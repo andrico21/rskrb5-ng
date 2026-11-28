@@ -3,6 +3,9 @@
 //! (plan 2 todo 20, WP-13a).
 #![cfg(feature = "spnego")]
 
+#[cfg(feature = "tokio")]
+extern crate alloc;
+
 /// Turns `Option` and `Result` failures into test errors.
 #[cfg(test)]
 #[path = "support/context.rs"]

@@ -15,7 +15,7 @@ use rskrb5_ng::{
     },
     spnego::{
         NegState, NegTokenInit, NegTokenResp, Token,
-        negoex::{AcceptStep, Acceptor, Initiator},
+        negoex::{AcceptStep, Accepted, Acceptor, Initiator},
         oid::ObjectIdentifier,
     },
 };
@@ -42,11 +42,15 @@ fn registry() -> Result<Registry, TestError> {
 
 /// `NegoEx` contexts of `hops` hops, offering both mechanisms.
 fn contexts(hops: u8) -> Result<(Context, Context), TestError> {
-    let registry = registry()?;
-    let knobs = Knobs {
+    contexts_with(Knobs {
         hops,
         ..Knobs::default()
-    };
+    })
+}
+
+/// `NegoEx` contexts under `knobs`, offering both mechanisms.
+fn contexts_with(knobs: Knobs) -> Result<(Context, Context), TestError> {
+    let registry = registry()?;
     let mechanisms: Vec<Arc<dyn Mechanism>> = vec![
         TestMechanism::shared(&OID_FIRST, knobs.clone()),
         TestMechanism::shared(&OID_SECOND, knobs),
@@ -264,5 +268,181 @@ fn a_wrong_verify_checksum_fails_through_spnego() -> Result<(), TestError> {
         initiator.into_session().is_err(),
         "no session after a failure"
     );
+    Ok(())
+}
+
+/// Run `hops` hops until the acceptor completes: the initiator that has not
+/// read the acceptor's last answer yet, the accepted context, and that answer.
+fn until_accepted(
+    (ours, theirs): (Context, Context),
+) -> Result<(Initiator, Accepted, Vec<u8>), TestError> {
+    let mut initiator = Initiator::new(ours);
+    let mut acceptor = Acceptor::new(theirs);
+    let InitStep::Continue(mut token) = initiator.init_sec_context(None)? else {
+        return Err("the first token".into());
+    };
+    for _ in 0_u8..10 {
+        match acceptor.accept_sec_context(&token)? {
+            AcceptStep::Continue(reply) => {
+                let InitStep::Continue(next) = initiator.init_sec_context(Some(&reply))? else {
+                    return Err("the initiator continues until the acceptor completes".into());
+                };
+                token = next;
+            }
+            AcceptStep::Complete(accepted) => {
+                let answer = accepted.output_token().to_vec();
+                return Ok((initiator, *accepted, answer));
+            }
+            _ => return Err("an unexpected acceptor step".into()),
+        }
+    }
+    Err("the acceptor never completed".into())
+}
+
+/// When the initiator's last token completes its `NegoEx` context, the
+/// acceptor's `accept-completed` carries no token and completes the initiator,
+/// which then reports the mechanism the acceptor selected.
+#[test]
+fn a_tokenless_completion_ends_a_completed_initiator() -> Result<(), TestError> {
+    // Given two hops, after which the initiator's VERIFY is the last message,
+    let (mut initiator, accepted, answer) = until_accepted(contexts(2)?)?;
+    let resp = resp_token(&answer)?;
+    assert_eq!(resp.neg_state(), Some(NegState::AcceptCompleted));
+    assert!(
+        resp.response_token().is_none(),
+        "no mechanism token is left"
+    );
+    // when the initiator reads the acceptor's completion,
+    let InitStep::Complete(None) = initiator.init_sec_context(Some(&answer))? else {
+        return Err("the tokenless completion completes the initiator".into());
+    };
+    // then it reports the acceptor's mechanism.
+    assert_eq!(initiator.selected().as_ref(), Some(accepted.mechanism()));
+    Ok(())
+}
+
+/// A completed initiator refuses a completion that still carries a token.
+#[test]
+fn a_completed_initiator_refuses_a_spurious_token() -> Result<(), TestError> {
+    // Given the initiator whose last token completed its context,
+    let (mut initiator, _accepted, answer) = until_accepted(contexts(2)?)?;
+    // when the acceptor's completion carries a mechanism token,
+    let mut resp = resp_token(&answer)?;
+    resp.set_response_token(Some(SIGNATURE.to_vec().into()));
+    // then the initiator refuses it.
+    let failure = initiator
+        .init_sec_context(Some(&resp.encode()?))
+        .err()
+        .context("a spurious token must fail")?;
+    assert!(matches!(failure, Gss::DefectiveToken(_)), "{failure}");
+    Ok(())
+}
+
+/// With a mechanism that offers integrity, a completion that carries a
+/// `mechListMIC` fails, since this module exchanges none, and a completion
+/// without one completes.
+#[test]
+fn a_mic_in_the_completion_of_an_integrity_context_is_refused() -> Result<(), TestError> {
+    let integrity = || {
+        contexts_with(Knobs {
+            hops: 2,
+            integ: true,
+            ..Knobs::default()
+        })
+    };
+    // Given an initiator whose last token completed an integrity context,
+    let (mut initiator, _accepted, answer) = until_accepted(integrity()?)?;
+    // when the acceptor's completion carries a mechListMIC,
+    let mut resp = resp_token(&answer)?;
+    resp.set_mech_list_mic(Some(vec![0x30, 0x00].into()));
+    let failure = initiator
+        .init_sec_context(Some(&resp.encode()?))
+        .err()
+        .context("a mechListMIC must fail")?;
+    // then the initiator refuses it,
+    assert!(
+        matches!(failure, Gss::Negoex(Negoex::MechListMicUnsupported)),
+        "{failure}"
+    );
+    // and the completion without one completes the same kind of context.
+    let (mut plain, _plain_accepted, plain_answer) = until_accepted(integrity()?)?;
+    let InitStep::Complete(None) = plain.init_sec_context(Some(&plain_answer))? else {
+        return Err("a completion without a mechListMIC completes".into());
+    };
+    Ok(())
+}
+
+/// The `NegoEx` messages of `token`, each with its type and its bytes.
+fn negoex_messages(token: &[u8]) -> Result<Vec<(u32, Vec<u8>)>, TestError> {
+    let mut messages = Vec::new();
+    let mut offset = 0_usize;
+    while let Some(header) = token.get(offset..offset.saturating_add(24)) {
+        let kind = u32::from_le_bytes(header.get(8..12).context("type")?.try_into()?);
+        let length = usize::try_from(u32::from_le_bytes(
+            header.get(20..24).context("length")?.try_into()?,
+        ))?;
+        let end = offset.saturating_add(length);
+        messages.push((kind, token.get(offset..end).context("message")?.to_vec()));
+        offset = end;
+    }
+    Ok(messages)
+}
+
+/// An answer that leaves the initiator nothing to send and its context incomplete is refused.
+///
+/// It is a stalled step, not the completion: here the acceptor's last `VERIFY`
+/// is replaced by a well-formed meta-data message at its sequence number.
+#[test]
+fn an_answer_that_completes_nothing_is_refused() -> Result<(), TestError> {
+    // Given three hops, so the acceptor's last answer is its VERIFY alone,
+    let (ours, theirs) = contexts(3)?;
+    let mut initiator = Initiator::new(ours);
+    let mut acceptor = Acceptor::new(theirs);
+    let InitStep::Continue(mut token) = initiator.init_sec_context(None)? else {
+        return Err("the first token".into());
+    };
+    let mut metadata = None;
+    let mut answer = None;
+    for _ in 0_u8..10 {
+        match acceptor.accept_sec_context(&token)? {
+            AcceptStep::Continue(reply) => {
+                let resp = resp_token(&reply)?;
+                for (kind, bytes) in negoex_messages(resp.response_token().unwrap_or_default())? {
+                    if kind == 3 && metadata.is_none() {
+                        metadata = Some(bytes);
+                    }
+                }
+                let InitStep::Continue(next) = initiator.init_sec_context(Some(&reply))? else {
+                    return Err("the initiator continues until the acceptor completes".into());
+                };
+                token = next;
+            }
+            AcceptStep::Complete(accepted) => {
+                answer = Some(accepted.output_token().to_vec());
+                break;
+            }
+            _ => return Err("an unexpected acceptor step".into()),
+        }
+    }
+    let mut resp = resp_token(&answer.context("the acceptor completed")?)?;
+    let last = negoex_messages(resp.response_token().context("the last answer")?)?;
+    let [(6, verify)] = last.as_slice() else {
+        return Err(format!("the last answer is one VERIFY: {last:?}").into());
+    };
+    // and the acceptor's meta-data message renumbered to that VERIFY's place,
+    let mut replacement = metadata.context("the acceptor's meta-data")?;
+    let sequence = verify.get(12..16).context("the sequence number")?;
+    replacement
+        .get_mut(12..16)
+        .context("the sequence number")?
+        .copy_from_slice(sequence);
+    resp.set_response_token(Some(replacement.into()));
+    // when the initiator reads it,
+    let failure = initiator
+        .init_sec_context(Some(&resp.encode()?))
+        .err()
+        .context("an answer that completes nothing must fail")?;
+    // then it fails as a step without a token.
+    assert!(matches!(failure, Gss::UnexpectedStep(_)), "{failure}");
     Ok(())
 }
