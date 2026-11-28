@@ -600,3 +600,70 @@ async fn s4u2self_options_add_canonicalize_and_forwardable() -> Result<(), TestE
     }
     Ok(())
 }
+
+/// After the first hop the user is fixed: a later KDC that names another
+/// user in its `PA-S4U-X509-USER` answer is refused (MIT
+/// `s4u_creds.c:529-533`).
+#[tokio::test]
+async fn s4u2self_refuses_a_user_renamed_after_the_first_hop() -> Result<(), TestError> {
+    // Given a service KDC that names mallory whoever the request names.
+    let service = Principal::user(SERVICE_REALM, "svc");
+    let (tab, key) = keytab(&service, "service-password")?;
+    let kdc = Kdc::new(&[(SERVICE_REALM, USER_REALM)])
+        .with_service(service.clone(), key)
+        .with_s4u_user_renamed(SERVICE_REALM, Principal::user(USER_REALM, "mallory"))
+        .leak();
+    let mut client = client(
+        profile(&[SERVICE_REALM, USER_REALM], "")?,
+        kdc,
+        &service,
+        tab,
+    )?;
+    // When the service impersonates alice of USER.TEST.
+    let refused = client
+        .s4u2self_identity(
+            S4uIdentity::Principal(Principal::user(USER_REALM, "alice")),
+            DelegationOptions::new(),
+        )
+        .await;
+    // Then the second hop's answer is refused as modified.
+    assert!(
+        matches!(refused, Err(ClientError::S4uReplyModified)),
+        "{refused:?}"
+    );
+    assert_eq!(kdc.s4u_requests().len(), 2);
+    Ok(())
+}
+
+/// A KDC that refers the `S4U2Self` request to its own realm is a referral
+/// loop (MIT `s4u_creds.c:620-628`).
+#[tokio::test]
+async fn s4u2self_referral_to_the_same_realm_is_a_loop() -> Result<(), TestError> {
+    // Given a user KDC that refers the enterprise request to itself.
+    let service = Principal::user(SERVICE_REALM, "svc");
+    let (tab, key) = keytab(&service, "service-password")?;
+    let kdc = Kdc::new(&[(SERVICE_REALM, USER_REALM)])
+        .with_service(service.clone(), key)
+        .with_s4u_self_referral(USER_REALM)
+        .leak();
+    let mut client = client(
+        profile(&[SERVICE_REALM, USER_REALM], "")?,
+        kdc,
+        &service,
+        tab,
+    )?;
+    // When the service impersonates alice of USER.TEST.
+    let looped = client
+        .s4u2self_identity(
+            S4uIdentity::Principal(Principal::user(USER_REALM, "alice")),
+            DelegationOptions::new(),
+        )
+        .await;
+    // Then the loop is named after one S4U request.
+    assert!(
+        matches!(&looped, Err(ClientError::ReferralLoop { realm }) if realm == USER_REALM),
+        "{looped:?}"
+    );
+    assert_eq!(kdc.s4u_requests().len(), 1);
+    Ok(())
+}

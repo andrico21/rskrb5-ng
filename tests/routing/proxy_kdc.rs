@@ -79,6 +79,10 @@ struct State {
     /// Every `S4U2Self` request: its `KDCOptions` and whether it carried a
     /// certificate.
     s4u_requests: Vec<(u32, bool)>,
+    /// The KDC realm that names another user in its `S4U2Self` answer, and that user.
+    s4u_renamed: Option<(String, Principal)>,
+    /// The KDC realm that refers an enterprise `S4U2Self` request to itself.
+    s4u_self_referral: Option<String>,
     /// Every request: KDC realm and requested principal.
     log: Vec<(String, Principal)>,
     /// Requests the KDC could not answer, with the reason.
@@ -158,6 +162,19 @@ impl Kdc {
     /// The requests the KDC could not answer.
     pub(crate) fn failures(&self) -> Vec<String> {
         self.state().failures.clone()
+    }
+
+    /// Let the KDC of `realm` issue `S4U2Self` evidence for, and name, `user`
+    /// whoever the request names.
+    pub(crate) fn with_s4u_user_renamed(self, realm: &str, user: Principal) -> Self {
+        self.state().s4u_renamed = Some((realm.to_owned(), user));
+        self
+    }
+
+    /// Let the KDC of `realm` refer enterprise `S4U2Self` requests to itself.
+    pub(crate) fn with_s4u_self_referral(self, realm: &str) -> Self {
+        self.state().s4u_self_referral = Some(realm.to_owned());
+        self
     }
 
     /// The `KDCOptions` of every `S4U2Self` request so far, and whether it
@@ -341,13 +358,17 @@ impl Kdc {
         element: (&[u8], &EncryptionKey),
     ) -> Result<Result<Issue, i32>, TestError> {
         let user_id = PaS4uX509User::decode_der(element.0)?.user_id;
-        let user = match &user_id.cname {
+        let named = match &user_id.cname {
             Some(cname) => principal(&user_id.crealm, cname)?,
             None => self
                 .state()
                 .certificate_user
                 .clone()
                 .ok_or("no certificate user")?,
+        };
+        let user = match &self.state().s4u_renamed {
+            Some((at, renamed)) if at == realm => renamed.clone(),
+            Some(_) | None => named,
         };
         let issued_for = if requested.name_type == 10_i32 {
             let (_, home) = requested
@@ -358,7 +379,12 @@ impl Kdc {
             if !self.trusted(realm, home) {
                 return Ok(Err(S_PRINCIPAL_UNKNOWN));
             }
-            Principal::new(realm, 2, ["krbtgt", home])
+            let referred = if self.state().s4u_self_referral.as_deref() == Some(realm) {
+                realm
+            } else {
+                home
+            };
+            Principal::new(realm, 2, ["krbtgt", referred])
         } else {
             requested
         };
