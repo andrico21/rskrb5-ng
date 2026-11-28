@@ -365,7 +365,7 @@ fn a_mic_in_the_completion_of_an_integrity_context_is_refused() -> Result<(), Te
         "{failure}"
     );
     // and the completion without one completes the same kind of context.
-    let (mut plain, _accepted, plain_answer) = until_accepted(integrity()?)?;
+    let (mut plain, _plain_accepted, plain_answer) = until_accepted(integrity()?)?;
     let InitStep::Complete(None) = plain.init_sec_context(Some(&plain_answer))? else {
         return Err("a completion without a mechListMIC completes".into());
     };
@@ -388,10 +388,10 @@ fn negoex_messages(token: &[u8]) -> Result<Vec<(u32, Vec<u8>)>, TestError> {
     Ok(messages)
 }
 
-/// An acceptor answer after which the initiator has nothing to send while its
-/// `NegoEx` context is still incomplete is refused as a stalled step, not taken
-/// as the completion: here the acceptor's last `VERIFY` is replaced by a
-/// well-formed meta-data message at its sequence number.
+/// An answer that leaves the initiator nothing to send and its context incomplete is refused.
+///
+/// It is a stalled step, not the completion: here the acceptor's last `VERIFY`
+/// is replaced by a well-formed meta-data message at its sequence number.
 #[test]
 fn an_answer_that_completes_nothing_is_refused() -> Result<(), TestError> {
     // Given three hops, so the acceptor's last answer is its VERIFY alone,

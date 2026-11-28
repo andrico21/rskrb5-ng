@@ -1,14 +1,15 @@
-//! Service tickets that a GSS initiator credential acquires from a KDC on the
-//! network (`gss_acquire_cred` followed by the first `gss_init_sec_context` in
-//! MIT): the in-process KDC of these scenarios behind a loopback TCP listener.
+//! Service tickets that a GSS initiator credential acquires from a KDC on the network.
+//!
+//! As `gss_acquire_cred` followed by the first `gss_init_sec_context` in MIT:
+//! the in-process KDC of these scenarios behind a loopback TCP listener.
 //!
 //! The profile sets `udp_preference_limit = 1`, so the client speaks TCP only
 //! and no UDP socket is involved.
 
+use alloc::sync::Arc;
 use core::time::Duration;
 use std::{
     fs,
-    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -23,6 +24,7 @@ use rskrb5_ng::{
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::{TcpListener, TcpStream},
+    runtime::Builder,
     time::timeout,
 };
 
@@ -93,71 +95,76 @@ fn kinds(kdc: &Kdc) -> Vec<&'static str> {
     kdc.log().iter().map(|(_realm, kind)| *kind).collect()
 }
 
-/// Acquire a ticket for `HTTP@<host>` into `credential` and check what it kept:
-/// the user's TGT and service ticket in a new cache for the user, the TGT's end
-/// as the credential's expiry, and a ticket the acceptor of the host takes.
-async fn acquire_and_check(mut credential: Credential) -> Result<(), TestError> {
-    let (kdc, config) = serve().await?;
-    // Given an initiator credential that holds no ticket yet,
-    assert!(credential.ccache().is_none());
-    assert_eq!(credential.inquire().expires(), None);
-    // when it acquires a ticket for the service,
-    timeout(
-        BOUND,
-        credential.acquire_service_ticket(&target()?, &config),
-    )
-    .await??;
-    // then the KDC answered the probe, the preauthenticated AS-REQ and the TGS-REQ,
-    assert_eq!(kinds(&kdc), ["AS", "AS", "TGS"]);
-    // the credential keeps both tickets in a cache of the user,
-    let cache = credential
-        .ccache()
-        .context("the credential keeps a cache")?;
-    assert_eq!(cache.client_name(), USER);
-    assert_eq!(cache.credentials().len(), 2);
-    assert!(cache.contains_server(&["krbtgt", REALM]));
-    assert!(cache.contains_server(&["HTTP", HOST]));
-    // its expiry is the TGT's end,
-    let tgt_end = cache
-        .credentials()
-        .iter()
-        .find(|entry| entry.server().components == ["krbtgt", REALM])
-        .map(|entry| entry.times().end_time)
-        .context("the TGT")?;
-    assert_eq!(
-        credential.inquire().expires(),
-        UNIX_EPOCH.checked_add(Duration::from_secs(u64::from(tgt_end)))
-    );
-    assert!(credential.inquire().expires() > Some(SystemTime::now()));
-    // and the kept service ticket opens a context with the host's acceptor
-    // without another exchange.
-    let mut initiator = Initiator::new(target()?, InitiatorOptions::new());
-    let InitStep::Continue(token) = initiator.init_sec_context(&credential, None)? else {
-        return Err("mutual authentication waits for the AP-REP".into());
-    };
-    let store = Credential::from_keytab(keytab());
-    let accepted = Acceptor::new(&store, AcceptorOptions::new())?.accept_sec_context(&token)?;
-    let inquiry = accepted.into_context().inquire();
-    let client = inquiry.source().principal();
-    assert_eq!(
-        (client.realm.as_str(), client.components.as_slice()),
-        (REALM, [USER.to_owned()].as_slice())
-    );
-    assert_eq!(kinds(&kdc).len(), 3);
-    Ok(())
+/// Acquire a ticket for `HTTP@<host>` into `credential` and check what it kept.
+///
+/// That is the user's TGT and service ticket in a new cache for the user, the
+/// TGT's end as the credential's expiry, and a ticket the acceptor of the host
+/// takes.
+fn acquire_and_check(mut credential: Credential) -> Result<(), TestError> {
+    let runtime = Builder::new_current_thread().enable_all().build()?;
+    runtime.block_on(async move {
+        let (kdc, config) = serve().await?;
+        // Given an initiator credential that holds no ticket yet,
+        assert!(credential.ccache().is_none());
+        assert_eq!(credential.inquire().expires(), None);
+        // when it acquires a ticket for the service,
+        timeout(
+            BOUND,
+            credential.acquire_service_ticket(&target()?, &config),
+        )
+        .await??;
+        // then the KDC answered the probe, the preauthenticated AS-REQ and the TGS-REQ,
+        assert_eq!(kinds(&kdc), ["AS", "AS", "TGS"]);
+        // the credential keeps both tickets in a cache of the user,
+        let cache = credential
+            .ccache()
+            .context("the credential keeps a cache")?;
+        assert_eq!(cache.client_name(), USER);
+        assert_eq!(cache.credentials().len(), 2);
+        assert!(cache.contains_server(&["krbtgt", REALM]));
+        assert!(cache.contains_server(&["HTTP", HOST]));
+        // its expiry is the TGT's end,
+        let tgt_end = cache
+            .credentials()
+            .iter()
+            .find(|entry| entry.server().components == ["krbtgt", REALM])
+            .map(|entry| entry.times().end_time)
+            .context("the TGT")?;
+        assert_eq!(
+            credential.inquire().expires(),
+            UNIX_EPOCH.checked_add(Duration::from_secs(u64::from(tgt_end)))
+        );
+        assert!(credential.inquire().expires() > Some(SystemTime::now()));
+        // and the kept service ticket opens a context with the host's acceptor
+        // without another exchange.
+        let mut initiator = Initiator::new(target()?, InitiatorOptions::new());
+        let InitStep::Continue(token) = initiator.init_sec_context(&credential, None)? else {
+            return Err("mutual authentication waits for the AP-REP".into());
+        };
+        let store = Credential::from_keytab(keytab());
+        let accepted = Acceptor::new(&store, AcceptorOptions::new())?.accept_sec_context(&token)?;
+        let inquiry = accepted.into_context().inquire();
+        let client = inquiry.source().principal();
+        assert_eq!(
+            (client.realm.as_str(), client.components.as_slice()),
+            (REALM, [USER.to_owned()].as_slice())
+        );
+        assert_eq!(kinds(&kdc).len(), 3);
+        Ok(())
+    })
 }
 
 /// A password credential acquires the TGT and the service ticket and keeps both.
-#[tokio::test]
-async fn a_password_credential_keeps_the_acquired_tickets() -> Result<(), TestError> {
-    acquire_and_check(password_credential(true)?).await
+#[test]
+fn a_password_credential_keeps_the_acquired_tickets() -> Result<(), TestError> {
+    acquire_and_check(password_credential(true)?)
 }
 
 /// A client-keytab credential acquires the TGT and the service ticket and keeps both.
-#[tokio::test]
-async fn a_client_keytab_credential_keeps_the_acquired_tickets() -> Result<(), TestError> {
+#[test]
+fn a_client_keytab_credential_keeps_the_acquired_tickets() -> Result<(), TestError> {
     let (credential, directory) = keytab_credential("acquire")?;
-    acquire_and_check(credential).await?;
+    acquire_and_check(credential)?;
     fs::remove_dir_all(&directory)?;
     Ok(())
 }
@@ -180,10 +187,11 @@ async fn an_acceptor_credential_acquires_no_ticket() -> Result<(), TestError> {
     Ok(())
 }
 
-/// An IAKERB initiator whose cache holds the realm's TGT behind a ticket for
-/// another service starts at the TGS exchange with that TGT (MIT
-/// `iakerb_get_initial_state`): the relay carries no AS-REQ, and the other
-/// ticket, which is not a `krbtgt` of the client's realm, is never used as one.
+/// IAKERB starts at the TGS exchange with the cached TGT of the client's realm.
+///
+/// MIT `iakerb_get_initial_state`: the relay carries no AS-REQ, and a ticket for
+/// another service cached before the TGT, which is not a `krbtgt` of the
+/// client's realm, is never used as one.
 #[tokio::test]
 async fn iakerb_starts_from_the_cached_tgt() -> Result<(), TestError> {
     let (kdc, config) = serve().await?;
@@ -218,8 +226,9 @@ async fn iakerb_starts_from_the_cached_tgt() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A cached TGT that ends in the very second IAKERB looks at it is no longer
-/// valid (MIT `ts_after`, strictly after now): with no other ticket source the
+/// A cached TGT that ends in the very second IAKERB looks at it is not used.
+///
+/// MIT `ts_after` (strictly after now): with no other ticket source the
 /// initiator fails, and nothing goes to the relay.
 #[tokio::test]
 async fn iakerb_skips_a_tgt_that_ends_now() -> Result<(), TestError> {
@@ -240,6 +249,6 @@ async fn iakerb_skips_a_tgt_that_ends_now() -> Result<(), TestError> {
     let result = establish(&Credential::from_ccache(cache)?, &relayed);
     // then the TGT is not used and the relay is never asked.
     assert!(result.is_err(), "an ending TGT is no ticket source");
-    assert!(kinds(&relayed).is_empty());
+    assert!(kinds(&relayed).is_empty(), "the relay was asked");
     Ok(())
 }

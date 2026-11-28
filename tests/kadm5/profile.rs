@@ -1,6 +1,8 @@
-//! What only the live kadmind suites reached: the client options a profile
-//! makes, a GSS initiator's options under them, the minimum character classes
-//! of a policy record, and MIT's names of every procedure.
+//! What only the live kadmind suites reached before.
+//!
+//! The client options a profile makes, a GSS initiator's options under them,
+//! the minimum character classes of a policy record, and MIT's names of every
+//! procedure.
 
 use rskrb5_ng::{
     client::principal::Principal,
@@ -70,8 +72,9 @@ async fn the_profile_sets_the_encryption_policy() -> Result<(), TestError> {
          permitted_enctypes = aes256-cts-hmac-sha1-96 arcfour-hmac\n",
     )?;
     // Given a client of a profile that allows RC4, when it asks for an RC4 tuple,
-    let (client, server) = connect(Script::plain(), Options::from_config(&legacy, REALM)?).await?;
-    let mut client = client?;
+    let (connected, server) =
+        connect(Script::plain(), Options::from_config(&legacy, REALM)?).await?;
+    let mut client = connected?;
     create_rc4(&mut client).await?;
     drop(client);
     // then the create call carries it,
@@ -81,15 +84,15 @@ async fn the_profile_sets_the_encryption_policy() -> Result<(), TestError> {
         [13, 18]
     );
     // and a client of the default profile refuses it before sending.
-    let (default_client, default_server) = connect(
+    let (default_connected, default_server) = connect(
         Script::plain(),
         Options::from_config(&Config::parse("")?, REALM)?,
     )
     .await?;
-    let mut default_client = default_client?;
+    let mut default_client = default_connected?;
     let refused = create_rc4(&mut default_client).await;
     assert!(
-        matches!(&refused, Err(Kadm5::Policy(Policy::EnctypeNotPermitted { etype, .. })) if *etype == RC4),
+        matches!(&refused, Err(Kadm5::Policy(Policy::EnctypeNotPermitted { etype, usage: _ })) if *etype == RC4),
         "{refused:?}"
     );
     drop(default_client);
@@ -97,9 +100,11 @@ async fn the_profile_sets_the_encryption_policy() -> Result<(), TestError> {
     Ok(())
 }
 
-/// `Options::from_config` takes the profile's GSS initiator relations: with
-/// `client_aware_channel_bindings` the initiator asserts the channel-binding
-/// option without bindings, which an acceptor holding bindings refuses.
+/// `Options::from_config` takes the profile's GSS initiator relations.
+///
+/// With `client_aware_channel_bindings` the initiator asserts the
+/// channel-binding option without bindings, which an acceptor holding bindings
+/// refuses.
 #[tokio::test]
 async fn the_profile_sets_the_initiator_relations() -> Result<(), TestError> {
     let aware = Config::parse("[libdefaults]\n client_aware_channel_bindings = true\n")?;
@@ -121,7 +126,7 @@ async fn the_profile_sets_the_initiator_relations() -> Result<(), TestError> {
     Ok(())
 }
 
-/// `Options::with_initiator_options` gives the RPCSEC_GSS initiator its
+/// `Options::with_initiator_options` gives the `RPCSEC_GSS` initiator its
 /// options: its channel bindings bind the context, other bindings are refused.
 #[tokio::test]
 async fn initiator_options_reach_the_gss_context() -> Result<(), TestError> {
@@ -155,11 +160,11 @@ async fn the_minimum_character_classes_are_set_and_sent() -> Result<(), TestErro
         .with_pw_min_classes(2)
         .with_pw_min_classes(3);
     // then the last value is kept and the mask names the field and nothing else.
-    assert_eq!(record.pw_min_classes(), 3);
+    assert_eq!(record.pw_min_classes(), 3_i32);
     assert_eq!(record.mask().bits(), PolicyMask::PW_MIN_CLASSES.bits());
     // When it is created on the server,
-    let (client, server) = connect(Script::plain(), support::options()).await?;
-    let mut client = client?;
+    let (connected, server) = connect(Script::plain(), support::options()).await?;
+    let mut client = connected?;
     client.create_policy(&record).await?;
     drop(client);
     // then the record carries the classes and the mask the field and the name.
@@ -219,7 +224,14 @@ fn every_procedure_has_its_mit_name() {
         (Procedure::ExtractKeys, "kadm5_get_principal_keys"),
         (Procedure::CreateAlias, "kadm5_create_alias"),
     ];
-    for (procedure, name) in names {
-        assert_eq!(procedure.name(), name, "{procedure:?}");
-    }
+    assert_eq!(
+        names
+            .iter()
+            .map(|(procedure, _name)| procedure.name())
+            .collect::<Vec<_>>(),
+        names
+            .iter()
+            .map(|(_procedure, name)| *name)
+            .collect::<Vec<_>>()
+    );
 }

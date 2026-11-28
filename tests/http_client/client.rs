@@ -519,9 +519,8 @@ fn an_ap_rep_of_another_server_does_not_prove_the_service() -> Result<(), TestEr
 /// and body.
 #[test]
 fn the_final_response_is_handed_over() -> Result<(), TestError> {
-    let network = Network::new();
     let server = Arc::new(Kerberos::new(&[HOST_A]));
-    let network = network.serve("https://a.example.com/", move |request| {
+    let network = Network::new().serve("https://a.example.com/", move |request| {
         server.respond(request, &|_| {
             let mut response = Response::new(b"handed over".to_vec());
             *response.status_mut() = StatusCode::ACCEPTED;

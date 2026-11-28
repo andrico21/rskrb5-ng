@@ -2,7 +2,9 @@
 //! from the keytab's key (MIT `iakerb_get_initial_state`, `iakerb.c:713-772`).
 
 use std::{
-    env, fs, process,
+    env, fs,
+    path::PathBuf,
+    process,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -19,7 +21,7 @@ use super::{
 };
 
 /// A fresh scratch directory named after `label`.
-fn scratch(label: &str) -> Result<std::path::PathBuf, TestError> {
+fn scratch(label: &str) -> Result<PathBuf, TestError> {
     let directory = env::temp_dir().join(format!(
         "iakerb-{label}-{}-{}",
         process::id(),
@@ -31,9 +33,7 @@ fn scratch(label: &str) -> Result<std::path::PathBuf, TestError> {
 
 /// The initiator credential of a client keytab, written under `label`, that
 /// holds the user's key; the directory goes with the returned path.
-pub(super) fn keytab_credential(
-    label: &str,
-) -> Result<(Credential, std::path::PathBuf), TestError> {
+pub(super) fn keytab_credential(label: &str) -> Result<(Credential, PathBuf), TestError> {
     let directory = scratch(label)?;
     let path = directory.join("client.keytab");
     let mut keys = Keytab::new();
