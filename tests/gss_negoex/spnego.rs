@@ -269,9 +269,7 @@ fn a_wrong_verify_checksum_fails_through_spnego() -> Result<(), TestError> {
 
 /// Run `hops` hops until the acceptor completes: the initiator that has not
 /// read the acceptor's last answer yet, the accepted context, and that answer.
-fn until_accepted(
-    hops: u8,
-) -> Result<(Initiator, Accepted, Vec<u8>), TestError> {
+fn until_accepted(hops: u8) -> Result<(Initiator, Accepted, Vec<u8>), TestError> {
     let (ours, theirs) = contexts(hops)?;
     let mut initiator = Initiator::new(ours);
     let mut acceptor = Acceptor::new(theirs);
@@ -305,7 +303,10 @@ fn a_tokenless_completion_ends_a_completed_initiator() -> Result<(), TestError> 
     let (mut initiator, accepted, answer) = until_accepted(2)?;
     let resp = resp_token(&answer)?;
     assert_eq!(resp.neg_state(), Some(NegState::AcceptCompleted));
-    assert!(resp.response_token().is_none(), "no mechanism token is left");
+    assert!(
+        resp.response_token().is_none(),
+        "no mechanism token is left"
+    );
     // when the initiator reads the acceptor's completion,
     let InitStep::Complete(None) = initiator.init_sec_context(Some(&answer))? else {
         return Err("the tokenless completion completes the initiator".into());

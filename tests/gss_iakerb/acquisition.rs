@@ -15,7 +15,10 @@ use std::{
 use rskrb5_ng::{
     Config,
     error::Gss,
-    gss::{Acceptor, AcceptorOptions, Credential, InitStep, Initiator, InitiatorOptions},
+    gss::{
+        Acceptor, AcceptorOptions, Credential, InitStep, Initiator, InitiatorOptions, Name,
+        NameType,
+    },
 };
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
@@ -28,7 +31,7 @@ use super::{
     context::{Context as _, TestError},
     kdc::Kdc,
     seal::{REALM, USER},
-    support::{HOST, keytab, password_credential, target},
+    support::{HOST, establish, keytab, password_credential, target},
 };
 
 /// The bound of every exchange and every read of the KDC.
@@ -174,5 +177,43 @@ async fn an_acceptor_credential_acquires_no_ticket() -> Result<(), TestError> {
         "{refused:?}"
     );
     assert!(kinds(&kdc).is_empty() && credential.ccache().is_none());
+    Ok(())
+}
+
+/// An IAKERB initiator whose cache holds the realm's TGT behind a ticket for
+/// another service starts at the TGS exchange with that TGT (MIT
+/// `iakerb_get_initial_state`): the relay carries no AS-REQ, and the other
+/// ticket, which is not a `krbtgt` of the client's realm, is never used as one.
+#[tokio::test]
+async fn iakerb_starts_from_the_cached_tgt() -> Result<(), TestError> {
+    let (kdc, config) = serve().await?;
+    // Given a cache with a ticket for another host first and the realm's TGT second,
+    let mut credential = password_credential(true)?;
+    let other = Name::import(b"HTTP@other.example.com", NameType::HostbasedService)?;
+    timeout(BOUND, credential.acquire_service_ticket(&other, &config)).await??;
+    let mut cache = credential.ccache().context("the acquired cache")?.clone();
+    cache.credentials_mut().reverse();
+    let servers: Vec<Vec<String>> = cache
+        .credentials()
+        .iter()
+        .map(|entry| entry.server().components.clone())
+        .collect();
+    assert_eq!(
+        servers,
+        [["HTTP", "other.example.com"], ["krbtgt", REALM]]
+            .map(|parts| parts.map(str::to_owned).to_vec())
+    );
+    // when IAKERB establishes a context for `HTTP@<host>` from that cache alone,
+    let relayed = Kdc::new();
+    let pair = establish(&Credential::from_ccache(cache)?, &relayed)?;
+    // then only the TGS exchange went through the relay, and the acceptor sees the user.
+    assert_eq!(kinds(&relayed), ["TGS"]);
+    assert_eq!(kinds(&kdc), ["AS", "AS", "TGS"]);
+    let inquiry = pair.acceptor.inquire();
+    let client = inquiry.source().principal();
+    assert_eq!(
+        (client.realm.as_str(), client.components.as_slice()),
+        (REALM, [USER.to_owned()].as_slice())
+    );
     Ok(())
 }
