@@ -1310,9 +1310,11 @@ TEST.GOKRB5 = {{
         Ok(())
     }
 
-    /// Pins the generated-metadata wrapper `change_password`: a change of the
-    /// client's own password is the version 1 protocol (MIT `changepw.c:308-315`),
-    /// whose KRB-PRIV carries the new password and the caller's sender address.
+    /// Pins the generated-metadata wrapper `change_password`.
+    ///
+    /// A change of the client's own password is the version 1 protocol (MIT
+    /// `changepw.c:308-315`), whose KRB-PRIV carries the new password and the
+    /// caller's sender address.
     #[cfg(feature = "tokio")]
     #[test]
     fn tokio_client_change_password_sends_its_own_password_change() -> Result<(), TestError> {
@@ -1325,7 +1327,10 @@ TEST.GOKRB5 = {{
                 let (authenticator, change_data) = decrypt_change_data(&parsed, &session_key)?;
                 assert!(change_data.targ_name().is_none(), "no target name");
                 assert!(change_data.targ_realm().is_none(), "no target realm");
-                assert_eq!(change_data.new_passwd().to_vec(), b"own-new-password".to_vec());
+                assert_eq!(
+                    change_data.new_passwd().to_vec(),
+                    b"own-new-password".to_vec()
+                );
                 let sender = krb_priv_sender_address(&parsed, &session_key)?;
                 assert_eq!(sender.address.as_ref(), [198, 51, 100, 9]);
                 let response = kpasswd_success_reply_with_ap_rep_subkey(

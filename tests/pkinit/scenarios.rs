@@ -4,8 +4,9 @@
 //! untrusted chain, RSA key transport, wrong nonce, malformed CMS, a wrong
 //! or missing anonymous key exchange).
 
+use alloc::sync::Arc;
 use std::{
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Mutex, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -18,6 +19,7 @@ use rskrb5_ng::{
         stepwise::{Exchange as _, ExchangeStep, InitCreds, InitCredsOptions, StepInput},
     },
     error::{Client as ClientError, Pkinit},
+    extensions::ProviderError,
     keytab::{EncryptionKey, Entry as KeytabEntry, Keytab, Principal as KeytabPrincipal},
     preauth::{
         fast::AnonymousArmor as _,
@@ -26,7 +28,6 @@ use rskrb5_ng::{
             Exchange, Identity, IdentityProvider, KDC_OPTION_REQUEST_ANONYMOUS, KdcTrust,
         },
     },
-    extensions::ProviderError,
 };
 
 use crate::kdc::{
@@ -419,7 +420,10 @@ fn provider_identity_authenticates_the_client() -> Result<(), TestError> {
     assert_eq!(outcome.map_err(|error| error.to_string())?, client());
     assert_eq!(kdc.auth_packs().len(), 1);
     assert!(kdc.checksums_match(), "the AuthPack binds the request body");
-    let asked = provider.asked.lock().unwrap_or_else(PoisonError::into_inner);
+    let asked = provider
+        .asked
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     assert_eq!(asked.as_slice(), [client()]);
     Ok(())
 }
@@ -447,7 +451,10 @@ fn provider_failure_ends_the_exchange_before_sending() -> Result<(), TestError> 
         "{outcome:?}"
     );
     assert!(kdc.auth_packs().is_empty(), "no PA-PK-AS-REQ was sent");
-    let asked = provider.asked.lock().unwrap_or_else(PoisonError::into_inner);
+    let asked = provider
+        .asked
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     assert_eq!(asked.as_slice(), [client()]);
     Ok(())
 }
@@ -459,7 +466,7 @@ fn now_seconds() -> Result<i64, TestError> {
     )?)
 }
 
-/// Under `kdc_timesync` the PKAuthenticator carries the KDC's time from its
+/// Under `kdc_timesync` the `PKAuthenticator` carries the KDC's time from its
 /// `PREAUTH_REQUIRED` error (MIT `pkinit_clnt.c` uses the preauth request
 /// time, `get_in_tkt.c:1425-1439`); without it, the local time.
 #[test]

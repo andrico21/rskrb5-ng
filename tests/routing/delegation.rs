@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use rskrb5_ng::{
     client::{
-        Tokio,
+        AsRepSession, Tokio,
         options::TgsReq,
         principal::Principal,
         transport::{KdcProtocol, Tokio as Transport},
@@ -358,8 +358,14 @@ async fn same_realm_rbcd_ends_with_the_first_proxy_reply() -> Result<(), TestErr
     )?;
     // Then the evidence is the user's ticket to the service.
     assert_eq!(delegation.evidence().client(), &user);
-    assert_eq!(delegation.evidence().service().components, service.components);
-    assert_eq!(decrypted_client(delegation.evidence().ticket(), &key)?, "alice");
+    assert_eq!(
+        delegation.evidence().service().components,
+        service.components
+    );
+    assert_eq!(
+        decrypted_client(delegation.evidence().ticket(), &key)?,
+        "alice"
+    );
     // And the target's key opens the delegated ticket in the user's name.
     assert_eq!(delegation.ticket().client(), &user);
     assert_eq!(delegation.ticket().service(), &target);
@@ -372,7 +378,10 @@ async fn same_realm_rbcd_ends_with_the_first_proxy_reply() -> Result<(), TestErr
         .log()
         .into_iter()
         .map(|(realm, principal)| {
-            assert_eq!(realm, SERVICE_REALM, "every request stays in the service realm");
+            assert_eq!(
+                realm, SERVICE_REALM,
+                "every request stays in the service realm"
+            );
             principal.components
         })
         .collect();
@@ -425,7 +434,10 @@ async fn named_s4u2self_without_the_kdc_answer_is_bound_to_the_user() -> Result<
     // When the service impersonates the user.
     let evidence = explained(
         client
-            .s4u2self_identity(S4uIdentity::Principal(user.clone()), DelegationOptions::new())
+            .s4u2self_identity(
+                S4uIdentity::Principal(user.clone()),
+                DelegationOptions::new(),
+            )
             .await,
         kdc,
     )?;
@@ -504,7 +516,11 @@ async fn referral_trace_reports_the_ticket_and_the_crossed_tgt() -> Result<(), T
         "alice"
     );
     // And the one crossed TGT is krbtgt/RES.TEST@USER.TEST.
-    let crossed: Vec<&Principal> = result.referral_tgts().iter().map(|tgt| tgt.service()).collect();
+    let crossed: Vec<&Principal> = result
+        .referral_tgts()
+        .iter()
+        .map(AsRepSession::service)
+        .collect();
     assert_eq!(
         crossed,
         [&Principal::new(USER_REALM, 2, ["krbtgt", RESOURCE_REALM])]
@@ -564,8 +580,16 @@ async fn cross_realm_certificate_s4u2self_sends_the_certificate_once() -> Result
 #[tokio::test]
 async fn s4u2self_options_add_canonicalize_and_forwardable() -> Result<(), TestError> {
     let cases = [
-        (" forwardable = true\n proxiable = true\n canonicalize = true\n", true, true),
-        (" forwardable = true\n proxiable = true\n canonicalize = true\n", false, true),
+        (
+            " forwardable = true\n proxiable = true\n canonicalize = true\n",
+            true,
+            true,
+        ),
+        (
+            " forwardable = true\n proxiable = true\n canonicalize = true\n",
+            false,
+            true,
+        ),
         (" proxiable = true\n", true, true),
         (" proxiable = true\n", false, false),
     ];
@@ -573,9 +597,7 @@ async fn s4u2self_options_add_canonicalize_and_forwardable() -> Result<(), TestE
         // Given a profile with `libdefaults` and a service with a TGT.
         let service = Principal::user(SERVICE_REALM, "svc");
         let (tab, key) = keytab(&service, "service-password")?;
-        let kdc = Kdc::new(&[])
-            .with_service(service.clone(), key)
-            .leak();
+        let kdc = Kdc::new(&[]).with_service(service.clone(), key).leak();
         let profiled = profile(&[SERVICE_REALM], libdefaults)?;
         let mut client = client(profiled, kdc, &service, tab)?;
         // When the service impersonates alice.

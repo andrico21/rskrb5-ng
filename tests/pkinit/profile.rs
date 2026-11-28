@@ -259,7 +259,9 @@ fn absent_relations_give_the_default_certificate_policy() -> Result<(), TestErro
     // And the other EKU settings and an explicit `false` map like MIT's.
     for (value, eku) in [("none", EkuChecking::None), ("kpKDC", EkuChecking::KpKdc)] {
         let named = CertificatePolicy::from_config(
-            &config(&format!(" pkinit_eku_checking = {value}\n pkinit_require_crl_checking = false"))?,
+            &config(&format!(
+                " pkinit_eku_checking = {value}\n pkinit_require_crl_checking = false"
+            ))?,
             REALM,
         )?;
         assert_eq!(named.eku_checking(), eku, "{value}");

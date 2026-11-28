@@ -178,8 +178,11 @@ fn capaths_back_off_stops_at_the_nearest_hop() -> Result<(), TestError> {
     let config = Config::parse("[capaths]\n TEST.RSKRB5 = {\n  FAR.EXAMPLE = OTHER.RSKRB5\n }\n")?;
     let path = RealmPath::client(&config.capaths, "TEST.RSKRB5", "FAR.EXAMPLE")?;
     let service = Principal::new("FAR.EXAMPLE", 2, ["HTTP", "http.far.example"]);
-    let mut exchange =
-        TicketCreds::new(tgt("TEST.RSKRB5")?, service, options().with_realm_path(path))?;
+    let mut exchange = TicketCreds::new(
+        tgt("TEST.RSKRB5")?,
+        service,
+        options().with_realm_path(path),
+    )?;
     let first = exchange.step(StepInput::Start)?;
     let second = refuse(&mut exchange, &first, KDC_ERR_S_PRINCIPAL_UNKNOWN)??;
     assert_eq!(request_of(&second)?.1, tgs("TEST.RSKRB5", "OTHER.RSKRB5"));

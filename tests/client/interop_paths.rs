@@ -1,10 +1,10 @@
 use super::*;
 
-/// The Tokio client and transport paths that only the live MIT and Samba
-/// suites reached before plan 2 todo 29: the `S4U` convenience wrappers with
-/// a keytab client, the forwardable re-login before `S4U2Self`, an explicit
-/// TGT renewal, and the password login's reply-without-preauthentication and
-/// UDP follow-up paths.
+/// Tokio client and transport paths that only the live suites reached before.
+///
+/// Plan 2 todo 29: the `S4U` convenience wrappers with a keytab client, the
+/// forwardable re-login before `S4U2Self`, an explicit TGT renewal, and the
+/// password login's reply-without-preauthentication and UDP follow-up paths.
 #[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,
@@ -137,9 +137,10 @@ mod tests {
         write_tcp_kdc_response(&mut socket, &response).await
     }
 
-    /// FU-IOP-P11 through the convenience wrapper: a keytab client whose TGT is
-    /// not forwardable first logs in again for a forwardable TGT, then asks for
-    /// forwardable evidence; the evidence decrypts with the client's own keytab.
+    /// FU-IOP-P11 through the convenience wrapper.
+    ///
+    /// A keytab client whose TGT is not forwardable first logs in again for a
+    /// forwardable TGT, then asks for forwardable evidence.
     #[test]
     fn s4u2self_relogs_in_for_a_forwardable_tgt_and_asks_for_forwardable_evidence()
     -> Result<(), TestError> {
@@ -190,7 +191,11 @@ mod tests {
                 .context("bind local KDC listener")?;
             let addr = listener.local_addr().context("local listener address")?;
             let mut client = keytab_client(&addr.to_string(), *TICKET_FLAGS)?;
-            let tgt_key = client.tgt_session().context("cached TGT")?.session_key().clone();
+            let tgt_key = client
+                .tgt_session()
+                .context("cached TGT")?
+                .session_key()
+                .clone();
             let user = Principal::user("TEST.GOKRB5", "delegated-user");
             let user_for_kdc = user.clone();
             let key_for_kdc = tgt_key.clone();
@@ -231,7 +236,11 @@ mod tests {
                 .context("bind local KDC listener")?;
             let addr = listener.local_addr().context("local listener address")?;
             let mut client = keytab_client(&addr.to_string(), *TICKET_FLAGS)?;
-            let tgt_key = client.tgt_session().context("cached TGT")?.session_key().clone();
+            let tgt_key = client
+                .tgt_session()
+                .context("cached TGT")?
+                .session_key()
+                .clone();
             let evidence = sample_service_ticket_session(&sample_tgt_session()?)?;
             let user = evidence.client().clone();
             let target = Principal::new("TEST.GOKRB5", 2, ["HTTP", "backend.test.gokrb5"]);
@@ -348,7 +357,7 @@ mod tests {
     async fn receive_as_req(
         socket: &UdpSocket,
     ) -> Result<(rasn_kerberos::AsReq, Vec<u8>, SocketAddr), TestError> {
-        let mut buffer = vec![0_u8; 65_536];
+        let mut buffer = vec![0_u8; 0x0001_0000];
         let (length, peer) = timeout(Duration::from_secs(10), socket.recv_from(&mut buffer))
             .await
             .context("AS-REQ within 10 s")?
