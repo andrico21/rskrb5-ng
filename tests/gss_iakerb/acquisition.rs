@@ -217,3 +217,29 @@ async fn iakerb_starts_from_the_cached_tgt() -> Result<(), TestError> {
     );
     Ok(())
 }
+
+/// A cached TGT that ends in the very second IAKERB looks at it is no longer
+/// valid (MIT `ts_after`, strictly after now): with no other ticket source the
+/// initiator fails, and nothing goes to the relay.
+#[tokio::test]
+async fn iakerb_skips_a_tgt_that_ends_now() -> Result<(), TestError> {
+    let (_kdc, config) = serve().await?;
+    // Given a cache that holds only the realm's TGT, ending now,
+    let mut credential = password_credential(true)?;
+    let other = Name::import(b"HTTP@other.example.com", NameType::HostbasedService)?;
+    timeout(BOUND, credential.acquire_service_ticket(&other, &config)).await??;
+    let mut cache = credential.ccache().context("the acquired cache")?.clone();
+    cache
+        .credentials_mut()
+        .retain(|entry| entry.server().components == ["krbtgt", REALM]);
+    let now = u32::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
+    let tgt = cache.credentials_mut().first_mut().context("the TGT")?;
+    tgt.times_mut().end_time = now;
+    // when IAKERB establishes a context from that cache alone,
+    let relayed = Kdc::new();
+    let result = establish(&Credential::from_ccache(cache)?, &relayed);
+    // then the TGT is not used and the relay is never asked.
+    assert!(result.is_err(), "an ending TGT is no ticket source");
+    assert!(kinds(&relayed).is_empty());
+    Ok(())
+}
