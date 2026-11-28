@@ -614,3 +614,30 @@ fn kdc_timesync_dates_the_encrypted_challenge_in_kdc_time() -> Result<(), TestEr
     }
     Ok(())
 }
+
+/// An armored `PREAUTH_REQUIRED` that does not offer the encrypted challenge
+/// is not answered with one (RFC 6113 section 5.4.6; MIT runs a module only
+/// for a PA type the KDC offers).
+#[test]
+fn unoffered_encrypted_challenge_is_not_answered() -> Result<(), TestError> {
+    // Given an armored KDC that offers only the etype information.
+    let mut kdc = Kdc::without_challenge_offer();
+    let mut fast = armored(&kdc, Policy::Required)?;
+    let mut exchange =
+        InitCreds::with_keytab(Principal::user(REALM, CLIENT), keytab(&kdc), options(false))
+            .with_armor(&mut fast);
+    // When the exchange answers its PREAUTH_REQUIRED.
+    let ExchangeStep::Outbound(first) = exchange.step(StepInput::Start)? else {
+        return Err("expected the first request".into());
+    };
+    let error = kdc.handle(first.message())?;
+    let ExchangeStep::Outbound(retry) = exchange.step(StepInput::Reply(&error))? else {
+        return Err("expected the preauthenticated retry".into());
+    };
+    drop(kdc.handle(retry.message()));
+    // Then the inner retry carries no encrypted challenge.
+    let retried = kdc.inner_padata().get(1).ok_or("no inner retry")?;
+    assert!(!retried.contains(&PA_ENCRYPTED_CHALLENGE), "{retried:?}");
+    assert!(!kdc.challenge_verified(), "no challenge was answered");
+    Ok(())
+}
