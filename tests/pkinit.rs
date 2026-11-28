@@ -9,6 +9,9 @@
 //! the leaf.
 #![cfg(feature = "messages")]
 
+#[cfg(feature = "pkinit")]
+extern crate alloc;
+
 /// The fake KDC.
 #[cfg(test)]
 #[cfg(feature = "pkinit")]
