@@ -10,8 +10,12 @@ use alloc::sync::Arc;
 
 use rskrb5_ng::{
     extensions::GssMechanism,
-    gss::negoex::{
-        AuthScheme, Mechanism, MechanismStep, ProviderFailure, Request, Role, Session, VerifyKeys,
+    gss::{
+        ContextFlags,
+        negoex::{
+            AuthScheme, Mechanism, MechanismStep, ProviderFailure, Request, Role, Session,
+            VerifyKeys,
+        },
     },
     keytab::EncryptionKey,
 };
@@ -65,6 +69,9 @@ pub(super) struct Knobs {
     pub binding: Option<Vec<u8>>,
     /// The encryption type of the keys (MIT's mechanism always uses AES256).
     pub etype: i32,
+    /// Not an MIT knob: the sessions report `GSS_C_INTEG_FLAG`, so SPNEGO needs a
+    /// `mechListMIC` exchange whenever one is required.
+    pub integ: bool,
 }
 
 impl Default for Knobs {
@@ -82,6 +89,7 @@ impl Default for Knobs {
             accept_exchange_fail: None,
             binding: None,
             etype: ETYPE_AES256,
+            integ: false,
         }
     }
 }
@@ -239,6 +247,14 @@ impl TestSession {
 }
 
 impl Session for TestSession {
+    fn context_flags(&self) -> ContextFlags {
+        if self.knobs.integ {
+            ContextFlags::INTEG
+        } else {
+            ContextFlags::default()
+        }
+    }
+
     fn query_meta_data(&mut self, _request: &Request) -> Result<Vec<u8>, ProviderFailure> {
         let (fail, none) = if matches!(self.role, Role::Initiator) {
             (self.knobs.init_query_fail, self.knobs.init_query_none)
