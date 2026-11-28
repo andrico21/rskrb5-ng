@@ -988,11 +988,11 @@ jobs:
         # outcomes.json, which the summary and `mutants-report` report as
         # unfinished. cargo-mutants' own statuses (2 = missed mutants,
         # 3 = timeouts) are advisory findings. The pinned rust-cache exports
-        # CARGO_INCREMENTAL=0 to every later step; this step's own env wins,
-        # and the first line logs the value each shard ran with.
-        env:
-          CARGO_INCREMENTAL: "1"
+        # CARGO_INCREMENTAL=0 for every later step; the run script exports 1
+        # itself (as the tuning probe did), and the echo logs the value each
+        # shard ran with.
         run: |
+          export CARGO_INCREMENTAL=1
           echo "CARGO_INCREMENTAL=$CARGO_INCREMENTAL"
           echo "$$" | sudo tee /sys/fs/cgroup/mutants/cgroup.procs
           set +e
