@@ -198,7 +198,8 @@ fn anchors_pool_and_crls_load_from_files() -> Result<(), TestError> {
     let trust = KdcTrust::from_config(&profile, REALM)?;
     assert_eq!(trust.anchors().len(), 1, "anchors");
     assert_eq!(trust.intermediates().len(), 1, "pool");
-    assert_eq!(trust.crls().len(), 1, "crls");
+    let (_, crl) = der::pem::decode_vec(&std::fs::read(fixture("crl-ec.pem"))?)?;
+    assert_eq!(trust.crls(), [crl], "the CRL's DER");
     let identity = Identity::from_files(
         fixture("client.pem").as_ref(),
         Some(fixture("client-pkcs8.key").as_ref()),

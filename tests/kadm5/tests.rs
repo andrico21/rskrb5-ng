@@ -46,3 +46,11 @@ mod profile;
 /// Record fields, setter masks, mask algebra and the array layouts.
 #[path = "fields.rs"]
 mod fields;
+
+/// The sans-io RPC client: numbering, handle, single replies, major status.
+#[path = "rpc_client.rs"]
+mod rpc_client;
+
+/// The RPC codec at the edges of its bounds and branches.
+#[path = "limits.rs"]
+mod limits;

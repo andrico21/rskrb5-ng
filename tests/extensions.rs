@@ -18,13 +18,15 @@ mod tests {
     use rskrb5_ng::{
         ccache::Principal,
         config::{Config, MAX_INCLUDE_BYTES, ParseMode},
-        error::{Any, Config as ConfigError, Extensions as Failure},
+        error::{Any, Config as ConfigError, Extensions as Failure, Keytab as KeytabError},
         extensions::{
             CacheCandidate, CacheSelector, Decision, Event, Extension, GssMechanism, HostRealm,
             HostnameSelector, Interface, K5Identity, LibraryObserver, LocalAuth, LocateRequest,
             LocateService, LocateTransport, Priority, ProfileProvider, ProviderError, RealmQuery,
             RealmSelector, Registry, Selection, SelectionRequest, ServerAddress, ServerLocator,
+            StoreProvider,
         },
+        keytab::stores::{KeyStore, KeytabType},
     };
 
     /// A selector with a fixed id, priority and answer.
@@ -416,6 +418,138 @@ mod tests {
         Ok(())
     }
 
+    /// A `.k5identity` text of exactly the size bound is read.
+    #[test]
+    fn k5identity_at_its_size_bound_is_read() -> Result<(), Box<dyn Error>> {
+        let mut file = b"bob@EXAMPLE.ORG\n".to_vec();
+        file.extend("#\n".repeat(0x7ff8).bytes());
+        assert_eq!(file.len(), 0x0001_0000);
+        let caches = [cache("bob", "EXAMPLE.ORG")];
+        let server = web("www.example.org", "EXAMPLE.ORG");
+        let chosen = K5Identity::from_bytes(file).choose(&request(&server, &caches))?;
+        assert_eq!(chosen, Selection::Cache(0));
+        Ok(())
+    }
+
+    /// `[[:class:]]` brackets match their POSIX class, and `service=` binds
+    /// only a host-based server (MIT `ccselect_k5identity.c:68-82`).
+    #[test]
+    fn k5identity_classes_and_service_constraint() -> Result<(), Box<dyn Error>> {
+        let wanted = Selection::Principal(Principal::new("EXAMPLE.ORG", 1, vec!["user".to_owned()]));
+        for (class, byte) in [
+            ("alnum", 'a'),
+            ("alpha", 'a'),
+            ("blank", '\t'),
+            ("cntrl", '\u{1}'),
+            ("graph", '!'),
+            ("lower", 'a'),
+            ("print", ' '),
+            ("punct", '!'),
+            ("space", '\n'),
+            ("upper", 'A'),
+            ("xdigit", 'f'),
+        ] {
+            // Given a line whose realm pattern holds the class between two letters.
+            let file = format!("user@EXAMPLE.ORG realm=X[[:{class}:]]Y\n").into_bytes();
+            let server = Principal::new(&format!("X{byte}Y"), 3, vec!["HTTP".to_owned(), "h".to_owned()]);
+            // When it is matched, Then a member of the class matches.
+            let chosen = K5Identity::from_bytes(file).choose(&request(&server, &[]))?;
+            assert_eq!(chosen, wanted, "[:{class}:] against {byte:?}");
+        }
+        let file = b"user@EXAMPLE.ORG service=HTTP\n".to_vec();
+        let selector = K5Identity::from_bytes(file);
+        let host_based = web("www.example.org", "EXAMPLE.ORG");
+        let plain = Principal::new("EXAMPLE.ORG", 1, vec!["HTTP".to_owned(), "www.example.org".to_owned()]);
+        assert_eq!(selector.choose(&request(&host_based, &[]))?, wanted, "host-based server");
+        assert_eq!(selector.choose(&request(&plain, &[]))?, Selection::NoHandle, "NT-PRINCIPAL server");
+        Ok(())
+    }
+
+    /// `hostname` keeps the earlier of two equal matches and needs a realm
+    /// that starts after a dot of the host.
+    #[test]
+    fn hostname_selector_tail_rules() -> Result<(), Box<dyn Error>> {
+        let caches = [cache("first", "EXAMPLE.ORG"), cache("second", "EXAMPLE.ORG")];
+        let selector = HostnameSelector::new();
+        assert_eq!(
+            selector.choose(&request(&web("www.example.org", ""), &caches))?,
+            Selection::Cache(0),
+            "earlier equal match"
+        );
+        assert_eq!(
+            selector.choose(&request(&web("wwwexample.org", ""), &caches))?,
+            Selection::NoHandle,
+            "no dot before the realm"
+        );
+        Ok(())
+    }
+
+    /// Each interface displays as its name.
+    #[test]
+    fn interfaces_display_their_names() {
+        for interface in [
+            Interface::ClientPreauth,
+            Interface::CacheSelector,
+            Interface::StoreProvider,
+        ] {
+            assert_eq!(interface.to_string(), interface.name());
+        }
+    }
+
+    /// A keytab type that resolves nothing.
+    #[derive(Debug)]
+    struct NoKeytabs;
+
+    impl KeytabType for NoKeytabs {
+        fn resolve(&self, _residual: &str) -> Result<Box<dyn KeyStore>, KeytabError> {
+            Err(KeytabError::IdentityUnavailable)
+        }
+    }
+
+    /// A store provider of the keytab type above under its own prefix.
+    struct Store(String);
+
+    impl StoreProvider for Store {
+        fn id(&self) -> &str {
+            &self.0
+        }
+
+        fn prefix(&self) -> &str {
+            &self.0
+        }
+
+        fn keytab_type(&self) -> Option<&dyn KeytabType> {
+            Some(&NoKeytabs)
+        }
+    }
+
+    /// Exactly `MAX_EXTENSIONS` (32) store providers install; one more does
+    /// not. The only installation of this test binary: the table is process-wide.
+    #[test]
+    fn store_installation_is_bounded() -> Result<(), Box<dyn Error>> {
+        let mut registry = Registry::new();
+        for index in 0..32 {
+            registry.register(Extension::StoreProvider(Arc::new(Store(format!(
+                "laneb{index:02}"
+            )))))?;
+        }
+        registry.install_stores()?;
+        let mut more = Registry::new();
+        more.register(Extension::StoreProvider(Arc::new(Store("laneb32".to_owned()))))?;
+        let failure = more.install_stores().err().ok_or("a 33rd store installed")?;
+        assert!(
+            matches!(
+                failure,
+                Failure::TooManyProviders {
+                    interface: Interface::StoreProvider,
+                    limit: 32
+                }
+            ),
+            "{failure}"
+        );
+        Ok(())
+    }
+
     /// Malformed selector output and selector failures stop the selection.
     #[test]
     fn malformed_selector_output_is_refused() -> Result<(), Box<dyn Error>> {
@@ -596,6 +730,14 @@ mod tests {
                 "{rejected}: {failure}"
             );
         }
+        let fitting = "#".repeat(MAX_INCLUDE_BYTES);
+        let (registry, _) = with_profile(Some(&fitting))?;
+        assert!(
+            registry
+                .parse_config("module site:r\n", ParseMode::Compatible)
+                .is_ok(),
+            "a profile at the bound is accepted"
+        );
         let huge = "#".repeat(MAX_INCLUDE_BYTES.saturating_add(1));
         let (registry, _) = with_profile(Some(&huge))?;
         let failure = registry
@@ -697,12 +839,24 @@ mod tests {
             (Some(Vec::new()), false),
             (Some(vec![String::new()]), false),
             (Some(vec!["A\u{7}B".to_owned()]), false),
+            (Some(vec!["R".to_owned(); 32]), true),
             (Some(vec!["R".to_owned(); 33]), false),
         ] {
+            let recorder = Arc::new(Recorder::default());
             let mut registry = Registry::new();
+            registry.register(Extension::LibraryObserver(Arc::<Recorder>::clone(
+                &recorder,
+            )))?;
             registry.register(Extension::HostRealm(Arc::new(Realms(answer.clone()))))?;
             let result = registry.realms(&config, &RealmQuery::Host("h.example.org"));
             assert_eq!(result.is_ok(), ok, "{answer:?}");
+            let refused = recorder
+                .events
+                .lock()
+                .map_err(|_poisoned| "poisoned")?
+                .iter()
+                .any(|event| event.starts_with("Refused"));
+            assert_eq!(refused, !ok, "refusal reported: {answer:?}");
         }
         let mut zero_port = Registry::new();
         zero_port.register(Extension::ServerLocator(Arc::new(Locator(vec![
@@ -719,6 +873,13 @@ mod tests {
             Some(vec![ServerAddress::new("kdc.example.org", 88)]),
             "address accepted"
         );
+        for host in ["", "kdc example.org", "kdc/example.org"] {
+            let mut refused = Registry::new();
+            refused.register(Extension::ServerLocator(Arc::new(Locator(vec![
+                ServerAddress::new(host, 88),
+            ]))))?;
+            assert!(refused.locate(&request).is_err(), "host {host:?} refused");
+        }
         let mut mapper = Registry::new();
         mapper.register(Extension::LocalAuth(Arc::new(Local {
             id: "map",
@@ -806,6 +967,7 @@ mod tests {
             ("empty", Vec::new()),
             ("padded", vec![0x2b, 0x80, 0x01]),
             ("open", vec![0x2b, 0x86]),
+            ("unterminated", vec![0x2b, 0x81, 0x80]),
             ("long", vec![0x01; 65]),
         ] {
             let failure = registry
@@ -1136,8 +1298,42 @@ mod tests {
                     "{types:?}: {failure}"
                 );
             }
+            let most: Vec<i32> = (1000..1032).collect();
+            Registry::new().register(mechanism("most", &most, Vec::new()))?;
+            let one_more: Vec<i32> = (1000..1033).collect();
+            let failure = Registry::new()
+                .register(mechanism("more", &one_more, Vec::new()))
+                .err()
+                .ok_or("33 PA types registered")?;
+            assert!(
+                matches!(
+                    failure,
+                    Failure::InvalidRegistration {
+                        interface: _,
+                        id: _,
+                        reason: _
+                    }
+                ),
+                "{failure}"
+            );
             let config = Config::parse("")?;
             let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
+            for answer in [
+                vec![(133_i32, vec![0; 0x0001_0000])],
+                vec![(133_i32, vec![0x01]); 16],
+            ] {
+                let mut bounded = Registry::new();
+                bounded.register(mechanism("bounded", &[133_i32], answer))?;
+                let mut session = bounded.preauth_session(&config, &policy);
+                assert!(
+                    format!("{session:?}").contains("\"bounded\""),
+                    "the session lists its mechanisms"
+                );
+                assert!(
+                    session.respond(133, &[], b"body")?.is_some(),
+                    "output at the bound accepted"
+                );
+            }
             for (answer, too_large) in [
                 (vec![(1_i32, vec![0x01])], false),
                 (vec![(133_i32, vec![0; 0x0001_0001])], true),

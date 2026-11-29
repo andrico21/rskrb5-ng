@@ -20,6 +20,11 @@
 )]
 mod sources;
 
+/// The GSS major status of NegoEx errors.
+#[cfg(all(test, feature = "spnego"))]
+#[path = "error_api/negoex_status.rs"]
+mod negoex_status;
+
 /// Domain failures retain their concrete cause through the crate-wide result alias.
 #[cfg(test)]
 #[expect(

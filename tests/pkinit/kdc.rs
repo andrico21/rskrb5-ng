@@ -105,6 +105,8 @@ pub(crate) enum Behaviour {
     Ahead,
     /// An empty PA-AS-FRESHNESS offer, which offers no token.
     EmptyFreshness,
+    /// Sign with this PEM certificate and SEC1 or PKCS#8 P-256 key.
+    Signer(&'static [u8], &'static [u8]),
 }
 
 /// `KDC_ERR_CLIENT_NOT_TRUSTED`.
@@ -462,6 +464,7 @@ impl Kdc {
     /// The DER `ContentInfo` of a `SignedData` of `content`.
     fn sign(&self, content: &[u8]) -> Result<Vec<u8>, TestError> {
         let (pem, key): (&[u8], &[u8]) = match self.behaviour {
+            Behaviour::Signer(pem, key) => (pem, key),
             Behaviour::NoEku => (fixture!("kdc-noeku.pem"), fixture!("kdc-noeku.key")),
             Behaviour::WrongSan => (fixture!("kdc-wrongsan.pem"), fixture!("kdc-wrongsan.key")),
             Behaviour::Untrusted => (fixture!("kdc-untrusted.pem"), fixture!("kdc-untrusted.key")),

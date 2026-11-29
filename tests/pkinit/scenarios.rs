@@ -39,14 +39,14 @@ use crate::kdc::{
 type Check = fn(&Pkinit) -> bool;
 
 /// The request template: AES256 only.
-fn request() -> AsReq {
+pub(crate) fn request() -> AsReq {
     AsReq::new(SystemTime::now(), 0x1234_5678)
         .with_etypes(vec![18_i32])
         .with_fast_negotiation(false)
 }
 
 /// The client principal.
-fn client() -> Principal {
+pub(crate) fn client() -> Principal {
     Principal::user(REALM, "pkinituser")
 }
 
@@ -60,7 +60,7 @@ fn exchange(policy: CertificatePolicy) -> Result<Exchange, TestError> {
 }
 
 /// Drive `engine` against `kdc` to its end.
-fn run(
+pub(crate) fn run(
     engine: &mut InitCreds<'_>,
     kdc: &mut Kdc,
 ) -> Result<Result<Principal, ClientError>, TestError> {
@@ -81,7 +81,7 @@ fn run(
 }
 
 /// The PKINIT error of an outcome.
-fn pkinit_error(outcome: &Result<Principal, ClientError>) -> Option<&Pkinit> {
+pub(crate) fn pkinit_error(outcome: &Result<Principal, ClientError>) -> Option<&Pkinit> {
     match outcome {
         Err(ClientError::Pkinit(error)) => Some(error),
         _ => None,
