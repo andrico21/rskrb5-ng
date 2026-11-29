@@ -92,16 +92,16 @@ async fn calls_are_numbered_and_answered_once() -> Result<(), TestError> {
     let first = client.call(INIT, &arguments)?;
     let first_reply = exchange(&mut stream, first.message()).await?;
     drop(client.reply(&first, &first_reply)?);
-    // Then the first one's reply is not accepted again.
-    let again = client.reply(&first, &first_reply);
+    let second = client.call(INIT, &arguments)?;
+    let second_reply = exchange(&mut stream, second.message()).await?;
+    drop(client.reply(&second, &second_reply)?);
+    // Then the second one's reply is not accepted again.
+    let again = client.reply(&second, &second_reply);
     assert!(
         matches!(again, Err(Rpc::UnexpectedStep(_))),
         "{:?}",
         again.err()
     );
-    let second = client.call(INIT, &arguments)?;
-    let second_reply = exchange(&mut stream, second.message()).await?;
-    drop(client.reply(&second, &second_reply)?);
     // And each call names its procedure, its sequence number and the XID
     // after the previous one, and carries the server's handle.
     assert_eq!(
