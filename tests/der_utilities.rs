@@ -169,10 +169,11 @@ mod der_utilities {
 
     /// Pins that a `Limits` reports the budgets it was given.
     #[test]
-    fn limits_report_the_budgets_they_were_given() {
+    fn limits_report_the_budgets_they_were_given() -> Result<(), TestError> {
         let limits = Limits::new().with_max_length(77).with_max_depth(5);
         assert_eq!(limits.max_length(), 77);
         assert_eq!(limits.max_depth(), 5);
+        Ok(())
     }
 
     /// Pins the class and the constructed bit read from each identifier octet, and tag 31 in the long form.
@@ -199,7 +200,7 @@ mod der_utilities {
                 "{input:02x?}"
             );
             assert_eq!(element.identifier().number(), number, "{input:02x?}");
-            assert!(rest.is_empty());
+            assert!(rest.is_empty(), "{input:02x?} is one whole element");
         }
         Ok(())
     }

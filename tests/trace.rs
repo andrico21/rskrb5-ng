@@ -510,7 +510,7 @@ mod tests {
 
     /// The last handle of a guard flushes its sink once, and a clone does not.
     #[test]
-    fn dropping_the_last_guard_flushes_the_sink_once() {
+    fn dropping_the_last_guard_flushes_the_sink_once() -> Result<(), Box<dyn Error>> {
         let flushes = Arc::new(AtomicUsize::new(0));
         let guard = Guard::new(Flushed(Arc::clone(&flushes)), Options::new());
         let clone = guard.clone();
@@ -518,11 +518,12 @@ mod tests {
         assert_eq!(flushes.load(Ordering::Relaxed), 0);
         drop(clone);
         assert_eq!(flushes.load(Ordering::Relaxed), 1);
+        Ok(())
     }
 
     /// Guards compare by the sink they share; the observer id and the debug form name the guard.
     #[test]
-    fn guards_compare_by_identity_and_report_their_state() {
+    fn guards_compare_by_identity_and_report_their_state() -> Result<(), Box<dyn Error>> {
         let (first, _sink) = captured(Options::new());
         let (second, _other) = captured(Options::new());
         assert!(first.is_enabled());
@@ -536,6 +537,7 @@ mod tests {
         assert!(shown.starts_with("Guard"), "{shown}");
         assert!(shown.contains("enabled: true"), "{shown}");
         assert!(shown.contains("emitted: 1"), "{shown}");
+        Ok(())
     }
 
     /// An identity shows its text only to the sink, never in `Debug`, and a withheld one shows nothing.
@@ -577,7 +579,7 @@ mod tests {
 
     /// The options report their defaults and their clamped event cap.
     #[test]
-    fn options_report_their_defaults_and_clamp_the_event_cap() {
+    fn options_report_their_defaults_and_clamp_the_event_cap() -> Result<(), Box<dyn Error>> {
         let defaults = Options::new();
         assert_eq!(defaults.max_events(), 100_000);
         assert_eq!(defaults.max_event_bytes(), 1024);
@@ -590,6 +592,7 @@ mod tests {
                 .max_event_bytes(),
             65_536
         );
+        Ok(())
     }
 
     /// A destination of exactly the largest size is accepted, one byte more is refused.
@@ -607,7 +610,7 @@ mod tests {
 
     /// The code of an error that is not a KDC refusal is zero in every feature closure.
     #[test]
-    fn a_report_of_a_non_kdc_error_has_code_zero() {
+    fn a_report_of_a_non_kdc_error_has_code_zero() -> Result<(), Box<dyn Error>> {
         let failure = std::io::Error::other("boom");
         let report = ErrFmt::new("%C: %M").report(&failure);
         assert_eq!(report.code(), 0);
@@ -617,5 +620,6 @@ mod tests {
             shown.contains("Report") && shown.contains("code: 0"),
             "{shown}"
         );
+        Ok(())
     }
 }
