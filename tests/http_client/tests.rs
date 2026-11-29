@@ -30,3 +30,7 @@ mod channel;
 /// Host acquisition: the service name may be canonicalized, the origin never.
 #[path = "canonicalization.rs"]
 mod canonicalization;
+
+/// Survivors of the mutation campaign (todo 29).
+#[path = "mutants.rs"]
+mod mutants;
