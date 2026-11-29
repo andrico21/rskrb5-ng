@@ -583,7 +583,7 @@ fn pss_message_hashes_select_the_binding_hash() -> Result<(), TestError> {
             (3, false) => Sha512::digest(&der).to_vec(),
             _ => Sha256::digest(&der).to_vec(),
         };
-        let channel = TlsChannel::from_end_entity(der.clone())?;
+        let channel = TlsChannel::from_end_entity(der)?;
         assert_eq!(
             channel.server_end_point(),
             Some(&ChannelBindings::tls_server_end_point(&expected)?),

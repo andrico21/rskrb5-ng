@@ -12,7 +12,9 @@
 mod tests {
     use core::error;
     use std::{
-        env, fs, process,
+        env, fs,
+        path::PathBuf,
+        process,
         time::{SystemTime, UNIX_EPOCH},
     };
 
@@ -37,7 +39,7 @@ mod tests {
 
     /// A fresh file keytab in a scratch directory holding the four entries of
     /// [`fill`]; the directory is returned for removal.
-    fn file_keytab(label: &str) -> Result<(std::path::PathBuf, Box<dyn KeyStore>), TestError> {
+    fn file_keytab(label: &str) -> Result<(PathBuf, Box<dyn KeyStore>), TestError> {
         let directory = env::temp_dir().join(format!(
             "keytab-mut-{label}-{}-{}",
             process::id(),
