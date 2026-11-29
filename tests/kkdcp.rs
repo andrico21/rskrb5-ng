@@ -525,9 +525,15 @@ mod tests {
         use rskrb5_ng::extensions::Registry;
 
         let registry = Arc::new(Registry::new());
-        let first = Tokio::new().with_registry(Arc::clone(&registry));
-        let same = Tokio::new().with_registry(Arc::clone(&registry));
-        let other = Tokio::new().with_registry(Arc::new(Registry::new()));
+        let first = Tokio::new()
+            .with_dns_server("127.0.0.1:53")?
+            .with_registry(Arc::clone(&registry));
+        let same = Tokio::new()
+            .with_dns_server("127.0.0.1:53")?
+            .with_registry(Arc::clone(&registry));
+        let other = Tokio::new()
+            .with_dns_server("127.0.0.1:53")?
+            .with_registry(Arc::new(Registry::new()));
         assert_eq!(first, same);
         assert_ne!(first, other);
         assert!(format!("{first:?}").contains("ClientPreauth"), "{first:?}");

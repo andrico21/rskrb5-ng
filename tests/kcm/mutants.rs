@@ -6,7 +6,6 @@ extern crate alloc;
 
 use alloc::sync::Arc;
 use core::{
-    array,
     error::Error as StdError,
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -368,7 +367,10 @@ fn store_and_remove_send_the_minimal_opcodes() -> Result<(), TestError> {
 fn wire_limits_and_uuid_debug_are_exact() -> Result<(), TestError> {
     assert_eq!(MAX_REPLY_SIZE, 0x00A0_0000);
     assert_eq!(MAX_REQUEST_SIZE, 0x00A0_0000);
-    let bytes: [u8; 16] = array::from_fn(|index| u8::try_from(index).unwrap_or(0));
+    let bytes: [u8; 16] = (0_u8..16)
+        .collect::<Vec<u8>>()
+        .try_into()
+        .map_err(|_wrong| "sixteen bytes")?;
     assert_eq!(
         format!("{:?}", Uuid::new(bytes)),
         "Uuid(000102030405060708090a0b0c0d0e0f)"
