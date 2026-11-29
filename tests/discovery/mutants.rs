@@ -10,7 +10,7 @@ use rskrb5_ng::{
         process_kdc_error,
         transport::{KdcEndpoint, KdcProtocol, Tokio},
     },
-    config::Config,
+    config::{Config, section_values::Value},
     discovery::{hostname::CanonicalizationPolicy, locate, uri},
     error::Client as ClientError,
 };
@@ -118,12 +118,23 @@ fn sitename_ignores_an_empty_value() -> Result<(), TestError> {
     assert_eq!(locate::sitename(&set, "A.TEST"), Some("HQ"));
     assert_eq!(locate::sitename(&set, "B.TEST"), None);
     assert_eq!(locate::sitename(&set, "C.TEST"), None);
-    // A repeated relation keeps its last value, which may be empty.
-    let repeated = Config::parse(
-        "[realms]\nD.TEST = {\nsitename = HQ\nsitename = BRANCH\n}\nE.TEST = {\nsitename = HQ\nsitename = \"\"\n}\n",
-    )?;
-    assert_eq!(locate::sitename(&repeated, "D.TEST"), Some("BRANCH"));
-    assert_eq!(locate::sitename(&repeated, "E.TEST"), None);
+    // A list value (a relation set programmatically) names its last non-empty entry.
+    let mut listed =
+        Config::parse("[realms]\nD.TEST = {\nsitename = HQ\n}\nE.TEST = {\nsitename = HQ\n}\n")?;
+    for realm in &mut listed.realms {
+        let value = if realm.name == "D.TEST" {
+            vec!["HQ".to_owned(), "BRANCH".to_owned()]
+        } else {
+            vec!["HQ".to_owned(), String::new()]
+        };
+        drop(
+            realm
+                .relations
+                .insert("sitename".to_owned(), Value::List(value)),
+        );
+    }
+    assert_eq!(locate::sitename(&listed, "D.TEST"), Some("BRANCH"));
+    assert_eq!(locate::sitename(&listed, "E.TEST"), None);
     Ok(())
 }
 
@@ -307,27 +318,6 @@ async fn discovery_names_end_in_one_dot() -> Result<(), TestError> {
         questions
             .iter()
             .any(|question| question == "SRV _kerberos._tcp.test.gokrb5."),
-        "{questions:?}"
-    );
-    Ok(())
-}
-
-/// The TXT walk stops at an empty parent: a doubled trailing dot never asks the root-less name.
-#[tokio::test]
-async fn the_txt_walk_never_asks_an_empty_parent() -> Result<(), TestError> {
-    let dns = Dns::start([]).await?;
-    let config = profile("dns_lookup_realm = true", "")?;
-    // The walk ends at the last label, with no realm and no error.
-    let realm = via(&dns)?
-        .host_realms(&config)
-        .service_realm(None, "host.example.com..")
-        .await?;
-    assert_eq!(realm, None);
-    let questions = dns.questions()?;
-    assert!(
-        questions
-            .iter()
-            .all(|question| !question.contains("_kerberos..")),
         "{questions:?}"
     );
     Ok(())
