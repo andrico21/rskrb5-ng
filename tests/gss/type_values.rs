@@ -4,6 +4,7 @@
 //! transfer blobs.
 
 use rskrb5_ng::{
+    error::Gss,
     gss::{
         AcceptorOptions, ChannelBindings, ContextFlags, Credential, InitiatorOptions, IovBuffer,
         IovKind, TransferBlob,
@@ -110,5 +111,26 @@ fn keytab_credentials_expose_their_keytab_and_mechanism() -> Result<(), TestErro
         credential.inquire().mechanisms(),
         [ObjectIdentifier::krb5()]
     );
+    Ok(())
+}
+
+/// Application data may be 64 KiB and an address 255 bytes; one byte more is
+/// `BindingTooLong`.
+#[test]
+fn binding_fields_are_bounded() -> Result<(), TestError> {
+    assert_eq!(
+        ChannelBindings::new(vec![0; 0x1_0000])?.application_data().len(),
+        0x1_0000
+    );
+    assert!(matches!(
+        ChannelBindings::new(vec![0; 0x1_0001]),
+        Err(Gss::BindingTooLong { maximum: 0x1_0000, actual: 0x1_0001, .. })
+    ));
+    let bindings = ChannelBindings::new(Vec::new())?;
+    drop(bindings.clone().with_initiator_address(2, vec![1; 255])?);
+    assert!(matches!(
+        bindings.with_initiator_address(2, vec![1; 256]),
+        Err(Gss::BindingTooLong { maximum: 255, actual: 256, .. })
+    ));
     Ok(())
 }

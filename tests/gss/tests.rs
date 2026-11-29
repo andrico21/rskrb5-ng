@@ -19,6 +19,10 @@ mod name_forms;
 #[path = "forged_requests.rs"]
 mod forged_requests;
 
+/// Initiator checks of AP-REPs built here.
+#[path = "forged_replies.rs"]
+mod forged_replies;
+
 /// The values of the mechanism's plain types.
 #[path = "type_values.rs"]
 mod type_values;
@@ -46,6 +50,10 @@ mod delegation;
 /// Credential acquisition from stores and `store_cred_into`.
 #[path = "credentials.rs"]
 mod credentials;
+
+/// The rules a credential applies to names, stores, lifetimes and targets.
+#[path = "credential_rules.rs"]
+mod credential_rules;
 
 /// The configuration relations the mechanism consumes.
 #[path = "relations.rs"]

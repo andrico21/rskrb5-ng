@@ -1706,4 +1706,21 @@ mod tests {
     fn hex_encode(bytes: &[u8]) -> String {
         hex::encode(bytes)
     }
+
+    /// The initiator options report the channel bindings and the
+    /// `client_aware_channel_bindings` switch they were given, none and off by
+    /// default.
+    #[test]
+    fn initiator_options_report_their_bindings() -> Result<(), TestError> {
+        let plain = InitiatorContextOptions::new();
+        assert!(plain.channel_bindings().is_none());
+        assert!(!plain.client_aware_channel_bindings());
+        let bindings = rskrb5_ng::gss::ChannelBindings::new(b"exporter".to_vec())?;
+        let bound = InitiatorContextOptions::new()
+            .with_channel_bindings(bindings.clone())
+            .with_client_aware_channel_bindings(true);
+        assert_eq!(bound.channel_bindings(), Some(&bindings));
+        assert!(bound.client_aware_channel_bindings());
+        Ok(())
+    }
 }

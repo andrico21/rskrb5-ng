@@ -54,6 +54,10 @@ struct Request {
     mutual: bool,
     /// The authenticator's authorization data.
     authorization: Option<rasn_kerberos::AuthorizationData>,
+    /// The delegation option's KRB-CRED bytes.
+    delegation: Option<Vec<u8>>,
+    /// Whether the AP-REQ goes raw (DCE style) instead of framed.
+    raw: bool,
 }
 
 impl Request {
@@ -65,6 +69,8 @@ impl Request {
             extensions: Vec::new(),
             mutual: false,
             authorization: None,
+            delegation: None,
+            raw: false,
         }
     }
 
@@ -73,6 +79,11 @@ impl Request {
         let mut out = 16_u32.to_le_bytes().to_vec();
         out.extend_from_slice(&self.bindings);
         out.extend_from_slice(&self.flags.to_le_bytes());
+        if let Some(credential) = &self.delegation {
+            out.extend_from_slice(&1_u16.to_le_bytes());
+            out.extend_from_slice(&u16::try_from(credential.len())?.to_le_bytes());
+            out.extend_from_slice(credential);
+        }
         for (kind, value) in &self.extensions {
             out.extend_from_slice(&kind.to_be_bytes());
             out.extend_from_slice(&u32::try_from(value.len())?.to_be_bytes());
@@ -114,7 +125,11 @@ impl Request {
             None,
             &[0x21; 16],
         )?;
-        Ok(Krb5MechToken::ap_req(der::encode(&request)?).encode()?)
+        let der = der::encode(&request)?;
+        if self.raw {
+            return Ok(der);
+        }
+        Ok(Krb5MechToken::ap_req(der).encode()?)
     }
 }
 
@@ -267,5 +282,28 @@ fn only_the_cbt_option_demands_bindings() -> Result<(), TestError> {
         );
         assert_eq!(result.is_ok(), !refused, "{value:#x}");
     }
+    Ok(())
+}
+
+/// A DCE-style acceptor never takes a delegated credential, even one the
+/// checksum carries (MIT `accept_sec_context.c:349-351`): the bytes are not
+/// even decoded.
+#[test]
+fn dce_contexts_take_no_delegation() -> Result<(), TestError> {
+    let mut request = Request::plain();
+    request.flags = ContextFlags::CONF
+        .union(ContextFlags::INTEG)
+        .union(ContextFlags::MUTUAL)
+        .union(ContextFlags::DELEG)
+        .union(ContextFlags::DCE_STYLE)
+        .bits();
+    request.mutual = true;
+    request.delegation = Some(vec![0x76, 0x00]);
+    request.raw = true;
+    let accepted = accept(&request, AcceptorOptions::new())?;
+    let flags = accepted.context().inquire().flags();
+    assert!(flags.contains(ContextFlags::DCE_STYLE));
+    assert!(!flags.contains(ContextFlags::DELEG));
+    assert!(accepted.context().delegated_credential().is_none());
     Ok(())
 }

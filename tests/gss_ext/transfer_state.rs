@@ -225,3 +225,20 @@ fn replay_windows_reach_64_tokens_back() -> Result<(), TestError> {
     ));
     Ok(())
 }
+
+/// A credential named by a certificate keeps the certificate through a
+/// transfer.
+#[test]
+fn certificate_names_survive_a_credential_transfer() -> Result<(), TestError> {
+    let certificate = [0x30, 0x03, 0x02, 0x01, 0x05];
+    let name = Name::import(&certificate, NameType::X509Cert)?;
+    let store = CredStore::new().with("password", "correct horse")?;
+    let credential = Credential::acquire_cred_from(Some(&name), CredentialUsage::Initiate, &store)?;
+    let blob = credential.export(&TransferKey::new(KEY))?;
+    let imported =
+        Credential::import(&blob, &TransferKey::new(KEY), &mut MemoryTransferLedger::new())?;
+    let kept = imported.name().context("a name")?;
+    assert_eq!(kept.certificate(), Some(&certificate[..]));
+    assert_eq!(kept.name_type(), NameType::X509Cert);
+    Ok(())
+}
