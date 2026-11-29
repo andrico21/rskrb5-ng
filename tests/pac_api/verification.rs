@@ -6,8 +6,8 @@ use rskrb5_ng::{
     error::Pac as PacError,
     keytab::EncryptionKey,
     pac::{
-        INFO_TYPE_KERB_VALIDATION_INFO, Pac, SignatureRequirement, TicketKind, Verification,
-        VerificationPolicy,
+        Builder, INFO_TYPE_KERB_VALIDATION_INFO, Pac, SignatureRequirement, Signing, TicketKind,
+        Verification, VerificationPolicy,
     },
 };
 
@@ -296,5 +296,108 @@ fn a_policy_without_client_binding_skips_the_client_check() -> Result<(), Box<dy
     let verified = pac.verify_ext(&request)?;
     // Then it verifies and reports the client unchecked.
     assert!(!verified.checks().client());
+    Ok(())
+}
+
+/// A PAC with `buffers` (type and bytes) in table order, each padded to eight bytes.
+fn pac_with(buffers: &[(u32, &[u8])]) -> Result<Pac, Box<dyn Error>> {
+    let start = 8 + 16 * buffers.len();
+    let mut table = Vec::new();
+    let mut body = Vec::new();
+    for (ul_type, data) in buffers {
+        table.extend_from_slice(&ul_type.to_le_bytes());
+        table.extend_from_slice(&u32::try_from(data.len())?.to_le_bytes());
+        table.extend_from_slice(&u64::try_from(start + body.len())?.to_le_bytes());
+        body.extend_from_slice(data);
+        while body.len() % 8 != 0 {
+            body.push(0);
+        }
+    }
+    let mut bytes = u32::try_from(buffers.len())?.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&table);
+    bytes.extend_from_slice(&body);
+    Ok(Pac::parse_and_process(&bytes)?)
+}
+
+/// A verification under `policy` with both keys and the client.
+fn demanding<'keys>(
+    policy: VerificationPolicy,
+    server: &'keys EncryptionKey,
+    kdc: &'keys EncryptionKey,
+) -> Result<Verification<'keys>, Box<dyn Error>> {
+    Ok(Verification::new(policy)
+        .with_server_key(server)
+        .with_kdc_key(kdc)
+        .with_client(client()?))
+}
+
+/// Every PAC buffer type a policy can require, and each signature it can demand, is named in the
+/// error when it is absent.
+#[test]
+fn an_absent_required_buffer_is_named_by_its_type() -> Result<(), Box<dyn Error>> {
+    let (server, kdc, input) = (server_key()?, kdc_key()?, ticket_input()?);
+    let named = |pac: Pac, request: &Verification<'_>, name: &str| {
+        let result = pac.verify_ext(request);
+        assert!(
+            matches!(&result, Err(PacError::MissingRequiredBuffer(shown)) if *shown == name),
+            "{name}: {result:?}"
+        );
+    };
+    // A signed service PAC holds the client info and the four signatures; the buffer types the
+    // policy adds are each missing from it.
+    for (ul_type, name) in [
+        (1, "KerbValidationInfo"),
+        (2, "Credentials"),
+        (11, "S4UDelegationInfo"),
+        (12, "UpnDnsInfo"),
+        (13, "ClientClaimsInfo"),
+        (14, "DeviceInfo"),
+        (15, "DeviceClaimsInfo"),
+        (17, "AttributesInfo"),
+        (18, "Requestor"),
+        (99, "buffer of an unnamed type"),
+    ] {
+        let signed = Builder::new().sign(
+            &Signing::new(&server, &kdc)
+                .with_client(client()?)
+                .with_ticket_signature_input(&input),
+        )?;
+        let request = Verification::new(VerificationPolicy::acceptor().require_buffer(ul_type));
+        named(signed, &request, name);
+    }
+    // The acceptor's own buffers come first: server signature, then KDC signature, then client info.
+    let acceptor = Verification::new(VerificationPolicy::acceptor());
+    let signature = [16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    named(pac_with(&[])?, &acceptor, "ServerChecksum");
+    named(pac_with(&[(6, &signature)])?, &acceptor, "KDCChecksum");
+    named(
+        pac_with(&[(6, &signature), (7, &signature)])?,
+        &acceptor,
+        "ClientInfo",
+    );
+    // A signed PAC of a ticket-granting ticket has no ticket signature and no full checksum; a
+    // policy that demands them names them, the full checksum first.
+    let tgs_pac = || -> Result<Pac, Box<dyn Error>> {
+        Ok(Builder::new().sign(
+            &Signing::new(&server, &kdc)
+                .with_client(client()?)
+                .with_ticket_kind(TicketKind::NoTicketSignature),
+        )?)
+    };
+    named(
+        tgs_pac()?,
+        &demanding(VerificationPolicy::kdc(), &server, &kdc)?,
+        "FullChecksum",
+    );
+    named(
+        tgs_pac()?,
+        &demanding(
+            VerificationPolicy::kdc().with_full(SignatureRequirement::IfPresent),
+            &server,
+            &kdc,
+        )?,
+        "TicketChecksum",
+    );
     Ok(())
 }
