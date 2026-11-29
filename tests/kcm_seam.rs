@@ -84,6 +84,7 @@ mod tests {
                 }),
                 Some(DESTROY) if name.starts_with(b"refused") => Ok(7_i32.to_be_bytes().to_vec()),
                 Some(DESTROY) if name.starts_with(b"huge") => Ok(vec![0; MAX_REPLY_SIZE + 1]),
+                Some(DESTROY) if name.starts_with(b"exact") => Ok(vec![0; MAX_REPLY_SIZE]),
                 Some(DESTROY) if name.starts_with(b"empty") => Ok(Vec::new()),
                 _ => Ok(vec![0; 4]),
             }
@@ -252,6 +253,61 @@ mod tests {
             assert!(by_name.is_ok(), "{by_name:?}");
             assert!(recorder.seen().contains(&request(DESTROY, cache)));
         }
+        Ok(())
+    }
+
+    /// A custom Mach service name needs no factory while a transport is installed.
+    #[test]
+    fn an_installed_transport_replaces_the_mach_service() -> Result<(), TestError> {
+        let _recorder = recorder()?;
+        let config = Config::parse("[libdefaults]\n kcm_mach_service = org.example.other\n")?;
+        let store = Store::from_libdefaults(&config.libdefaults);
+        assert!(store.is_ok(), "{:?}", store.err());
+        Ok(())
+    }
+
+    /// A reply of exactly the cap is accepted.
+    #[test]
+    fn a_reply_of_exactly_the_cap_is_accepted() -> Result<(), TestError> {
+        let _recorder = recorder()?;
+        file_store::resolve("KCM:exact", version())?.destroy()?;
+        Ok(())
+    }
+
+    /// A request of exactly the cap is sent; one byte more is refused.
+    #[test]
+    fn a_request_of_exactly_the_cap_is_sent() -> Result<(), TestError> {
+        use rskrb5_ng::ccache::{
+            Credential, CredentialTimes, EncryptionKey,
+            kcm::wire::{MAX_REQUEST_SIZE, Residual, calls},
+        };
+
+        let recorder = recorder()?;
+        let client = Principal::new("TEST.RSKRB5", 1, vec!["alice".to_owned()]);
+        let cache_with = |ticket: usize| {
+            let mut cache = CCache::new(client.clone());
+            cache.credentials_mut().push(Credential::new(
+                client.clone(),
+                Principal::new("TEST.RSKRB5", 2, vec!["krbtgt".to_owned(), "TEST.RSKRB5".to_owned()]),
+                EncryptionKey::new(18, vec![1; 32]),
+                CredentialTimes::default(),
+                [0; 4],
+                vec![7; ticket].into(),
+            ));
+            cache
+        };
+        let residual = Residual::new("big").ok_or("residual")?;
+        let base = calls::replace(&residual, &cache_with(0))?.request().as_bytes().len();
+        let room = MAX_REQUEST_SIZE.checked_sub(base).ok_or("base is larger than the cap")?;
+        let handle = file_store::resolve("KCM:big", version())?;
+        handle.replace(&cache_with(room))?;
+        assert!(recorder.seen().iter().any(|sent| sent.len() == MAX_REQUEST_SIZE));
+        let over = handle.replace(&cache_with(room + 1));
+        assert!(
+            matches!(over, Err(CcacheError::Kcm(Kcm::RequestTooBig { length })) if length == MAX_REQUEST_SIZE + 1),
+            "{:?}",
+            over.err()
+        );
         Ok(())
     }
 }
