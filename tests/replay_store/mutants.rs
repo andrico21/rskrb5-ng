@@ -16,13 +16,14 @@ use crate::context::TestError;
 
 /// The tag is the checksum at the end of the ciphertext, not its head.
 #[test]
-fn the_tag_is_the_trailing_checksum() {
+fn the_tag_is_the_trailing_checksum() -> Result<(), TestError> {
     let ciphertext: Vec<u8> = (0_u8..20).collect();
     let tail = Tag::from_checksum(ciphertext.get(8..).unwrap_or_default());
     assert_eq!(Tag::from_ciphertext(&ciphertext, 12), Some(tail));
     assert_eq!(Tag::from_ciphertext(&ciphertext, 21), None);
     // aes256-cts-hmac-sha1-96 carries a 12-byte checksum.
     assert_eq!(Tag::from_authenticator(18, &ciphertext), tail);
+    Ok(())
 }
 
 /// The memory store refuses a validator whose skew exceeds its ceiling.

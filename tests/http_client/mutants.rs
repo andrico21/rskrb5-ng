@@ -347,7 +347,7 @@ fn cookie_jar_limits_are_exact() -> Result<(), TestError> {
             actual: 4097
         })
     ));
-    assert!(!jar.is_empty());
+    assert!(!jar.is_empty(), "one cookie is held");
     assert_eq!(jar.len(), 1);
     assert!(format!("{jar:?}").contains("CookieStore"));
     Ok(())

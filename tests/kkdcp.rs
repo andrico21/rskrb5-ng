@@ -521,7 +521,7 @@ mod tests {
 
     /// Transports compare by the registry and the proxy they share, and print both.
     #[test]
-    fn transports_compare_and_print_their_shared_parts() {
+    fn transports_compare_and_print_their_shared_parts() -> Result<(), Box<dyn StdError>> {
         use rskrb5_ng::extensions::Registry;
 
         let registry = Arc::new(Registry::new());
@@ -540,5 +540,6 @@ mod tests {
             format!("{with_a:?}").contains("RustlsTransport"),
             "{with_a:?}"
         );
+        Ok(())
     }
 }

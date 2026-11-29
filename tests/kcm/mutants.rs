@@ -365,7 +365,7 @@ fn store_and_remove_send_the_minimal_opcodes() -> Result<(), TestError> {
 
 /// The wire limits and the UUID rendering.
 #[test]
-fn wire_limits_and_uuid_debug_are_exact() {
+fn wire_limits_and_uuid_debug_are_exact() -> Result<(), TestError> {
     assert_eq!(MAX_REPLY_SIZE, 0x00A0_0000);
     assert_eq!(MAX_REQUEST_SIZE, 0x00A0_0000);
     let bytes: [u8; 16] = array::from_fn(|index| u8::try_from(index).unwrap_or(0));
@@ -373,6 +373,7 @@ fn wire_limits_and_uuid_debug_are_exact() {
         format!("{:?}", Uuid::new(bytes)),
         "Uuid(000102030405060708090a0b0c0d0e0f)"
     );
+    Ok(())
 }
 
 /// The debug rendering of a cache handle names its session.
