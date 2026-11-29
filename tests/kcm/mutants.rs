@@ -394,13 +394,21 @@ fn a_cache_handle_debug_names_its_session() -> Result<(), Box<dyn StdError>> {
 /// The Tokio client: its reply limit and its broken flag.
 #[cfg(feature = "tokio")]
 mod tokio_limits {
+    use core::time::Duration;
+
     use rskrb5_ng::{
         ccache::kcm::{async_client::Client, wire::calls},
         error::Kcm as Error,
     };
-    use tokio::io::{AsyncWriteExt as _, duplex};
+    use tokio::{
+        io::{AsyncWriteExt as _, duplex},
+        time::timeout,
+    };
 
     use super::{MAX_REPLY_SIZE, TestError};
+
+    /// How long a call may take before the test fails instead of waiting.
+    const BOUND: Duration = Duration::from_secs(5);
 
     /// A reply longer than a lowered limit is refused, and a limit above the maximum is lowered.
     #[tokio::test]
@@ -408,21 +416,27 @@ mod tokio_limits {
         let (mut daemon, near) = duplex(64);
         daemon.write_all(&1025_u32.to_be_bytes()).await?;
         let mut client = Client::new(near).with_reply_limit(1024);
-        assert!(matches!(
-            client.call(&calls::get_default_cache()).await,
-            Err(Error::ReplyTooBig {
-                length: 1025,
-                limit: 1024
-            })
-        ));
+        // Bounded, so that a limit that is too high fails here instead of waiting for a body.
+        let lowered = timeout(BOUND, client.call(&calls::get_default_cache())).await;
+        assert!(
+            matches!(
+                lowered,
+                Ok(Err(Error::ReplyTooBig {
+                    length: 1025,
+                    limit: 1024
+                }))
+            ),
+            "{lowered:?}"
+        );
         let announced = u32::try_from(MAX_REPLY_SIZE)?.saturating_add(1);
         let (mut huge_daemon, huge_near) = duplex(64);
         huge_daemon.write_all(&announced.to_be_bytes()).await?;
         let mut unlimited = Client::new(huge_near).with_reply_limit(usize::MAX);
-        assert!(matches!(
-            unlimited.call(&calls::get_default_cache()).await,
-            Err(Error::ReplyTooBig { length: _, limit }) if limit == MAX_REPLY_SIZE
-        ));
+        let capped = timeout(BOUND, unlimited.call(&calls::get_default_cache())).await;
+        assert!(
+            matches!(capped, Ok(Err(Error::ReplyTooBig { length: _, limit })) if limit == MAX_REPLY_SIZE),
+            "{capped:?}"
+        );
         Ok(())
     }
 
@@ -448,12 +462,21 @@ mod tokio_limits {
 #[test]
 fn a_write_timeout_is_not_retried_on_a_new_connection() -> Result<(), TestError> {
     use core::time::Duration;
-    use std::sync::mpsc;
+    use std::{sync::mpsc, thread};
 
     use rskrb5_ng::error::KcmStage;
 
     let (release, held) = mpsc::channel::<()>();
-    let stalled: Script = Box::new(move |_stream| held.recv().map_err(io::Error::other));
+    // The first connection is accepted and then left unread by a holder thread, so
+    // that the daemon accepts a second connection should the client open one.
+    let stalled: Script = Box::new(move |stream| {
+        let kept = stream.try_clone()?;
+        drop(thread::spawn(move || {
+            drop(held.recv());
+            drop(kept);
+        }));
+        Ok(())
+    });
     let serving: Script = Box::new(|stream| {
         skip_request(stream)?;
         ok(stream, &[])
