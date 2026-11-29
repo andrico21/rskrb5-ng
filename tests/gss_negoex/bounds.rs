@@ -135,10 +135,11 @@ fn tokens_are_at_most_1_mib() {
     ));
 }
 
-/// The header sizes are checked before the signature: a message longer
-/// than the token, or a header length beyond the message, is a size error
-/// even with a bad signature; a 40-byte header length passes the generic
-/// check and reaches the signature check.
+/// The header sizes are checked before the signature.
+///
+/// A message longer than the token, or a header length beyond the message,
+/// is a size error even with a bad signature; a 40-byte header length passes
+/// the generic check and reaches the signature check.
 #[test]
 fn header_sizes_are_checked_before_the_signature() {
     assert!(matches!(

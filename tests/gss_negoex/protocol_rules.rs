@@ -1,6 +1,8 @@
-//! The `VERIFY` checksum key usages, checked against an independent
-//! computation (MS-NEGOEX section 3.1.5.5; MIT `negoex_ctx.c:421-426`), and
-//! the scheme and metadata rules of a context's first step.
+//! The `VERIFY` key usages and the scheme and metadata rules of a context.
+//!
+//! The key usages are checked against an independent computation (MS-NEGOEX
+//! section 3.1.5.5; MIT `negoex_ctx.c:421-426`); the scheme and metadata
+//! rules are those of a context's first steps.
 //!
 //! MIT makes a checksum with the usage of the other side and verifies one
 //! with its own: the initiator's `VERIFY` carries the RFC 3961 checksum of

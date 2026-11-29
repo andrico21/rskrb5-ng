@@ -1,7 +1,9 @@
-//! What an established context records and enforces: the flags the acceptor
-//! takes from the initiator's checksum, the random 30-bit initial sequence
-//! numbers, the security strength of the context key, the key of a context
-//! without an acceptor subkey, the remaining lifetime and the token bounds.
+//! What an established context records and enforces.
+//!
+//! The flags the acceptor takes from the initiator's checksum, the random
+//! 30-bit initial sequence numbers, the security strength of the context key,
+//! the key of a context without an acceptor subkey, the remaining lifetime
+//! and the token bounds.
 
 use core::time::Duration;
 

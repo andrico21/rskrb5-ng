@@ -1,6 +1,8 @@
-//! The values the `NegoEx` types report: provider failures, mechanism
-//! requests and steps, the scheme and conversation GUIDs, the mechanisms a
-//! context offers with their metadata, and the system random source.
+//! The values the `NegoEx` types report.
+//!
+//! Provider failures, mechanism requests and steps, the scheme and
+//! conversation GUIDs, the mechanisms a context offers with their metadata,
+//! and the system random source.
 
 use alloc::sync::Arc;
 use core::ops::Range;

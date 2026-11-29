@@ -1,6 +1,8 @@
-//! The bounds of the IAKERB proxy token: a realm of at most 255 bytes, a
-//! token of at most 256 KiB, and DER lengths in the short form below 128 or
-//! the long form with one to three length octets (MIT `iakerb.c:203-330`).
+//! The bounds of the IAKERB proxy token.
+//!
+//! A realm of at most 255 bytes, a token of at most 256 KiB, and DER lengths
+//! in the short form below 128 or the long form with one to three length
+//! octets (MIT `iakerb.c:203-330`).
 
 use rskrb5_ng::{error::Iakerb, gss::iakerb::token::Token};
 

@@ -1,7 +1,8 @@
-//! The values of the mechanism's plain types: context flag sets, IOV buffer
-//! type numbers (`GSS_IOV_BUFFER_TYPE_*`, the flag bits masked off), IOV
-//! buffer values and the redacted `Debug` form of channel bindings and
-//! transfer blobs.
+//! The values of the mechanism's plain types.
+//!
+//! Context flag sets, IOV buffer type numbers (`GSS_IOV_BUFFER_TYPE_*`, the
+//! flag bits masked off), IOV buffer values and the redacted `Debug` form of
+//! channel bindings and transfer blobs.
 
 use rskrb5_ng::{
     error::Gss,

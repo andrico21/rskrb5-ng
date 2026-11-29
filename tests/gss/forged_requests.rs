@@ -252,8 +252,10 @@ fn authorization_data_nests_at_most_eight_levels() -> Result<(), TestError> {
     request.authorization = Some(nested(leaf.clone(), 8)?);
     let _eight: Accepted = accept(&request, AcceptorOptions::new())?;
     request.authorization = Some(nested(leaf, 9)?);
-    assert!(matches!(accept(&request, AcceptorOptions::new()), Err(_)));
-    Ok(())
+    match accept(&request, AcceptorOptions::new()) {
+        Ok(_accepted) => Err("nine levels of AD-IF-RELEVANT are refused".into()),
+        Err(_refused) => Ok(()),
+    }
 }
 
 /// `AD-AP-OPTIONS` with `KERB_AP_OPTIONS_CBT` (0x4000) makes zero bindings a
