@@ -27,33 +27,44 @@ mod tests {
     /// A padata type no policy inspects.
     const UNKNOWN_PADATA: i32 = 9999;
 
+    /// The KDC option bits of initial-credentials options.
+    fn initial_bits(options: &InitCredsOptions) -> u32 {
+        options.request().kdc_option_bits()
+    }
+
+    /// The KDC option bits of service-ticket options.
+    fn ticket_bits(options: &TicketOptions) -> u32 {
+        options.request().kdc_option_bits()
+    }
+
     /// Setting a flag is idempotent, clearing it is idempotent, and no other bit moves.
     #[test]
     fn stepwise_flags_set_and_clear_only_their_bit() -> Result<(), TestError> {
         let now = timestamp(1_893_553_452)?;
         let initial = InitCredsOptions::new(AsReq::new(now, 1));
-        let base = initial.request().kdc_option_bits() & !(FORWARDABLE | PROXIABLE);
-        let bits = |options: &InitCredsOptions| options.request().kdc_option_bits();
-        let options = initial.with_forwardable(true).with_forwardable(true);
-        assert_eq!(bits(&options), base | FORWARDABLE);
-        let options = options.with_proxiable(true);
-        assert_eq!(bits(&options), base | FORWARDABLE | PROXIABLE);
-        let options = options.with_forwardable(false).with_forwardable(false);
-        assert_eq!(bits(&options), base | PROXIABLE);
-        let options = options.with_proxiable(false);
-        assert_eq!(bits(&options), base);
+        let initial_base = initial_bits(&initial) & !(FORWARDABLE | PROXIABLE);
+        let forwardable = initial.with_forwardable(true).with_forwardable(true);
+        assert_eq!(initial_bits(&forwardable), initial_base | FORWARDABLE);
+        let both = forwardable.with_proxiable(true);
+        assert_eq!(initial_bits(&both), initial_base | FORWARDABLE | PROXIABLE);
+        let proxiable = both.with_forwardable(false).with_forwardable(false);
+        assert_eq!(initial_bits(&proxiable), initial_base | PROXIABLE);
+        let none = proxiable.with_proxiable(false);
+        assert_eq!(initial_bits(&none), initial_base);
 
-        let initial = TicketOptions::new(TgsReq::new(now, 2));
-        let base = initial.request().kdc_option_bits() & !(FORWARDABLE | PROXIABLE);
-        let bits = |options: &TicketOptions| options.request().kdc_option_bits();
-        let options = initial.with_forwardable(true).with_forwardable(true);
-        assert_eq!(bits(&options), base | FORWARDABLE);
-        let options = options.with_proxiable(true);
-        assert_eq!(bits(&options), base | FORWARDABLE | PROXIABLE);
-        let options = options.with_forwardable(false).with_forwardable(false);
-        assert_eq!(bits(&options), base | PROXIABLE);
-        let options = options.with_proxiable(false);
-        assert_eq!(bits(&options), base);
+        let ticket = TicketOptions::new(TgsReq::new(now, 2));
+        let ticket_base = ticket_bits(&ticket) & !(FORWARDABLE | PROXIABLE);
+        let ticket_forwardable = ticket.with_forwardable(true).with_forwardable(true);
+        assert_eq!(ticket_bits(&ticket_forwardable), ticket_base | FORWARDABLE);
+        let ticket_both = ticket_forwardable.with_proxiable(true);
+        assert_eq!(
+            ticket_bits(&ticket_both),
+            ticket_base | FORWARDABLE | PROXIABLE
+        );
+        let ticket_proxiable = ticket_both.with_forwardable(false).with_forwardable(false);
+        assert_eq!(ticket_bits(&ticket_proxiable), ticket_base | PROXIABLE);
+        let ticket_none = ticket_proxiable.with_proxiable(false);
+        assert_eq!(ticket_bits(&ticket_none), ticket_base);
         Ok(())
     }
 
@@ -80,21 +91,21 @@ mod tests {
     fn the_nonce_can_be_replaced() -> Result<(), TestError> {
         let mut request = TgsReq::new(timestamp(1_893_553_452)?, 1);
         request.set_nonce(0x0102_0304);
-        assert_eq!(request.nonce(), 0x0102_0304);
+        assert_eq!(request.nonce(), 0x0102_0304_u32);
         Ok(())
     }
 
     /// The SPAKE policy and the anonymous request read back as they were set.
     #[test]
     fn stepwise_options_report_spake_and_anonymous_settings() -> Result<(), TestError> {
-        let options = InitCredsOptions::new(AsReq::new(timestamp(1_893_553_452)?, 1));
-        assert!(options.spake_policy().is_none());
-        assert!(options.anonymous().is_none());
-        let options = options
+        let plain = InitCredsOptions::new(AsReq::new(timestamp(1_893_553_452)?, 1));
+        assert!(plain.spake_policy().is_none());
+        assert!(plain.anonymous().is_none());
+        let configured = plain
             .with_spake_policy(Policy::default())
             .with_anonymous(AnonymousOptions::Full);
-        assert!(options.spake_policy().is_some());
-        assert_eq!(options.anonymous(), Some(AnonymousOptions::Full));
+        assert!(configured.spake_policy().is_some());
+        assert_eq!(configured.anonymous(), Some(AnonymousOptions::Full));
         Ok(())
     }
 
@@ -137,7 +148,7 @@ mod tests {
             .context("AP-REP verifies")?
             .context("successful reply has AP-REP")?;
         let subkey = verified.subkey().context("the subkey is reported")?;
-        assert_eq!(subkey.etype(), 18);
+        assert_eq!(subkey.etype(), 18_i32);
         assert_eq!(subkey.value().as_ref(), &[0x33_u8; 32][..]);
         Ok(())
     }
@@ -169,33 +180,34 @@ mod tests {
             None,
         )?;
         let stale_value = stale.value.to_vec();
-        let options = AsReq::new(now, 5)
+        let as_options = AsReq::new(now, 5)
             .with_etypes(vec![18_i32])
             .with_padata(vec![stale, marker(UNKNOWN_PADATA, 2)]);
-        let built = build_preauthenticated_tgt_as_req(
+        let as_built = build_preauthenticated_tgt_as_req(
             Principal::user("TEST.GOKRB5", "testuser1"),
-            options,
+            as_options,
             &key,
             None,
         )?;
-        let rasn_kerberos::AsReq(request) = der::decode(built.der())?;
-        let padata = request.padata.unwrap_or_default();
-        let stamps = values(&padata, PA_ENC_TIMESTAMP);
+        let rasn_kerberos::AsReq(as_request) = der::decode(as_built.der())?;
+        let as_padata = as_request.padata.unwrap_or_default();
+        let stamps = values(&as_padata, PA_ENC_TIMESTAMP);
         assert_eq!(stamps.len(), 1);
         assert_ne!(stamps.first(), Some(&stale_value));
-        assert_eq!(values(&padata, UNKNOWN_PADATA), [vec![2_u8]]);
+        assert_eq!(values(&as_padata, UNKNOWN_PADATA), [vec![2_u8]]);
         // S4U2Self: the caller's PA-FOR-USER is replaced by the built one.
         let tgt = sample_tgt_session()?;
-        let options = TgsReq::new(now, 6)
+        let tgs_options = TgsReq::new(now, 6)
             .with_etypes(vec![18_i32])
             .with_padata(vec![marker(PA_FOR_USER, 1), marker(UNKNOWN_PADATA, 2)]);
-        let built = build_s4u2self_req(&tgt, Principal::user("TEST.GOKRB5", "bob"), options)?;
-        let rasn_kerberos::TgsReq(request) = der::decode(built.der())?;
-        let padata = request.padata.unwrap_or_default();
-        let for_user = values(&padata, PA_FOR_USER);
+        let tgs_built =
+            build_s4u2self_req(&tgt, Principal::user("TEST.GOKRB5", "bob"), tgs_options)?;
+        let rasn_kerberos::TgsReq(tgs_request) = der::decode(tgs_built.der())?;
+        let tgs_padata = tgs_request.padata.unwrap_or_default();
+        let for_user = values(&tgs_padata, PA_FOR_USER);
         assert_eq!(for_user.len(), 1);
         assert_ne!(for_user.first(), Some(&vec![1_u8]));
-        assert_eq!(values(&padata, UNKNOWN_PADATA), [vec![2_u8]]);
+        assert_eq!(values(&tgs_padata, UNKNOWN_PADATA), [vec![2_u8]]);
         Ok(())
     }
 }

@@ -101,11 +101,11 @@ mod tests {
         assert_eq!(store.remove(&bob, 2, None)?, 2);
         assert_eq!(store.load()?.entries().len(), 4);
         // An enctype narrows it further, in the other realm and kvno 0.
-        assert_eq!(store.remove(&other_realm, 0, Some(17))?, 1);
+        assert_eq!(store.remove(&other_realm, 0, Some(17_i32))?, 1);
         assert_eq!(store.load()?.entries().len(), 3);
         // Nothing matches an absent kvno or enctype.
         assert_eq!(store.remove(&other_realm, 7, None)?, 0);
-        assert_eq!(store.remove(&other_realm, 0, Some(23))?, 0);
+        assert_eq!(store.remove(&other_realm, 0, Some(23_i32))?, 0);
         assert_eq!(store.load()?.entries().len(), 3);
         fs::remove_dir_all(directory)?;
         Ok(())
