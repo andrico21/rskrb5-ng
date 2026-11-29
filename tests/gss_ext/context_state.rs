@@ -175,19 +175,17 @@ fn per_message_tokens_are_bounded_at_16_mib() -> Result<(), TestError> {
 /// defective) and refuses one byte more as `TokenTooLarge`.
 #[test]
 fn context_tokens_are_bounded_at_256_kib() {
-    let keys = keytab();
-    let mut acceptor = Acceptor::from_validator(Validator::new(&keys), AcceptorOptions::new());
-    let at_bound = vec![0; MAX_CONTEXT_TOKEN_LEN];
     assert!(!matches!(
-        acceptor.accept_sec_context(&at_bound),
+        Acceptor::from_validator(Validator::new(&keytab()), AcceptorOptions::new())
+            .accept_sec_context(&vec![0; MAX_CONTEXT_TOKEN_LEN]),
         Err(Gss::TokenTooLarge {
             maximum: _,
             actual: _
         }) | Ok(_)
     ));
-    let over = vec![0; MAX_CONTEXT_TOKEN_LEN.saturating_add(1)];
     assert!(matches!(
-        acceptor.accept_sec_context(&over),
+        Acceptor::from_validator(Validator::new(&keytab()), AcceptorOptions::new())
+            .accept_sec_context(&vec![0; MAX_CONTEXT_TOKEN_LEN.saturating_add(1)]),
         Err(Gss::TokenTooLarge { maximum: MAX_CONTEXT_TOKEN_LEN, actual })
             if actual == MAX_CONTEXT_TOKEN_LEN.saturating_add(1)
     ));

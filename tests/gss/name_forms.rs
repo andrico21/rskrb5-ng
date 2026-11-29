@@ -67,13 +67,16 @@ fn anonymous_needs_components_and_realm() -> Result<(), TestError> {
 /// MIT's `krb5_unparse_name` does.
 #[test]
 fn display_quotes_control_characters() {
-    let name = Name::from_principal(&Principal::new(
-        "EXAMPLE.COM",
-        1,
-        ["a\nb", "c\u{8}d", "e\0f"],
-    ));
-    let (shown, _) = name.display();
-    assert_eq!(shown, "a\\nb/c\\bd/e\\0f@EXAMPLE.COM");
+    assert_eq!(
+        Name::from_principal(&Principal::new(
+            "EXAMPLE.COM",
+            1,
+            ["a\nb", "c\u{8}d", "e\0f"],
+        ))
+        .display()
+        .0,
+        "a\\nb/c\\bd/e\\0f@EXAMPLE.COM"
+    );
 }
 
 /// A string user id is decimal digits: a sign is refused before the

@@ -46,9 +46,14 @@ fn initiator() -> Result<Context, TestError> {
 /// A provider failure reports the reason it was made with.
 #[test]
 fn provider_failures_keep_their_reason() {
-    let failure = ProviderFailure::new("the token was refused");
-    assert_eq!(failure.reason(), "the token was refused");
-    assert_eq!(failure.to_string(), "the token was refused");
+    assert_eq!(
+        ProviderFailure::new("the token was refused").reason(),
+        "the token was refused"
+    );
+    assert_eq!(
+        ProviderFailure::new("the token was refused").to_string(),
+        "the token was refused"
+    );
 }
 
 /// A request names the target it was given.
@@ -65,16 +70,22 @@ fn requests_name_their_target() -> Result<(), TestError> {
 /// length.
 #[test]
 fn mechanism_steps_give_back_their_output() {
-    let step = MechanismStep::complete(Some(vec![7, 8, 9]));
-    assert_eq!(step.output(), Some(&[7, 8, 9][..]));
+    assert_eq!(
+        MechanismStep::complete(Some(vec![7, 8, 9])).output(),
+        Some(&[7, 8, 9][..])
+    );
     assert_eq!(MechanismStep::continue_needed(None).output(), None);
     assert_eq!(
         MechanismStep::continue_needed(Some(Vec::new())).output(),
         Some(&[][..])
     );
-    let shown = format!("{step:?}");
-    assert!(shown.starts_with("MechanismStep"), "{shown}");
-    assert!(shown.contains("output_len: Some(3)"), "{shown}");
+    assert!(
+        format!("{:?}", MechanismStep::complete(Some(vec![7, 8, 9]))).starts_with("MechanismStep")
+    );
+    assert!(
+        format!("{:?}", MechanismStep::complete(Some(vec![7, 8, 9])))
+            .contains("output_len: Some(3)")
+    );
 }
 
 /// Scheme and conversation GUIDs display in the mixed-endian GUID form, and
@@ -84,13 +95,14 @@ fn guids_display_in_guid_form() {
     let bytes = [
         0x69, 0x85, 0xa2, 0xc0, 0xac, 0x66, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     ];
-    let scheme = AuthScheme::from_bytes(bytes);
-    assert_eq!(scheme.to_string(), GUID_FIRST);
-    assert_eq!(format!("{scheme:?}"), format!("AuthScheme({GUID_FIRST})"));
-    let conversation = ConversationId::from_bytes(bytes);
-    assert_eq!(conversation.to_string(), GUID_FIRST);
+    assert_eq!(AuthScheme::from_bytes(bytes).to_string(), GUID_FIRST);
     assert_eq!(
-        format!("{conversation:?}"),
+        format!("{:?}", AuthScheme::from_bytes(bytes)),
+        format!("AuthScheme({GUID_FIRST})")
+    );
+    assert_eq!(ConversationId::from_bytes(bytes).to_string(), GUID_FIRST);
+    assert_eq!(
+        format!("{:?}", ConversationId::from_bytes(bytes)),
         format!("ConversationId({GUID_FIRST})")
     );
 }

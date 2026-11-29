@@ -33,8 +33,12 @@ const KINDS: [(IovKind, u32); 9] = [
 /// A union holds the flags of either set, each once.
 #[test]
 fn flag_unions_hold_both_sets() {
-    let both = ContextFlags::MUTUAL.union(ContextFlags::MUTUAL | ContextFlags::REPLAY);
-    assert_eq!(both.bits(), 6);
+    assert_eq!(
+        ContextFlags::MUTUAL
+            .union(ContextFlags::MUTUAL | ContextFlags::REPLAY)
+            .bits(),
+        6
+    );
     assert_eq!(ContextFlags::DELEG.union(ContextFlags::CONF).bits(), 0x11);
 }
 
@@ -42,7 +46,7 @@ fn flag_unions_hold_both_sets() {
 /// bits) its kind, and the unassigned numbers none.
 #[test]
 fn iov_kinds_map_to_their_numbers() {
-    for (kind, code) in KINDS {
+    for &(kind, code) in &KINDS {
         assert_eq!(kind.code(), code, "{kind:?}");
         assert_eq!(IovKind::from_code(code), Some(kind), "{code}");
         assert_eq!(
@@ -59,9 +63,16 @@ fn iov_kinds_map_to_their_numbers() {
 /// A buffer gives up exactly its bytes.
 #[test]
 fn iov_buffers_give_up_their_bytes() {
-    let value = IovBuffer::new(IovKind::Data, vec![5, 6, 7]).into_value();
-    assert_eq!(value.as_slice(), [5, 6, 7]);
-    assert!(IovBuffer::empty(IovKind::Header).into_value().is_empty());
+    assert_eq!(
+        IovBuffer::new(IovKind::Data, vec![5, 6, 7])
+            .into_value()
+            .as_slice(),
+        [5, 6, 7]
+    );
+    assert!(
+        IovBuffer::empty(IovKind::Header).into_value().is_empty(),
+        "an empty buffer gives up no bytes"
+    );
 }
 
 /// Channel bindings show their address types and the length of their
@@ -79,11 +90,14 @@ fn channel_binding_debug_hides_the_data() -> Result<(), TestError> {
 /// A blob shows its length only and gives up exactly its bytes.
 #[test]
 fn transfer_blobs_show_their_length_and_give_up_their_bytes() {
-    let blob = TransferBlob::from_bytes(vec![9, 8, 7, 6]);
-    let shown = format!("{blob:?}");
-    assert!(shown.starts_with("TransferBlob"), "{shown}");
-    assert!(shown.contains("len: 4"), "{shown}");
-    assert_eq!(blob.into_bytes(), [9, 8, 7, 6]);
+    assert!(
+        format!("{:?}", TransferBlob::from_bytes(vec![9, 8, 7, 6])).starts_with("TransferBlob")
+    );
+    assert!(format!("{:?}", TransferBlob::from_bytes(vec![9, 8, 7, 6])).contains("len: 4"));
+    assert_eq!(
+        TransferBlob::from_bytes(vec![9, 8, 7, 6]).into_bytes(),
+        [9, 8, 7, 6]
+    );
     assert_eq!(
         TransferBlob::from_bytes(Vec::new()).into_bytes(),
         Vec::<u8>::new()

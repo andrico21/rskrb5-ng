@@ -141,11 +141,12 @@ fn tokens_are_at_most_1_mib() {
 /// check and reaches the signature check.
 #[test]
 fn header_sizes_are_checked_before_the_signature() {
-    let truncated = header(*b"BADSIGNA", INITIATOR_NEGO, 96, 200);
-    assert!(matches!(parse(&truncated), Err(Negoex::InvalidMessageSize)));
-    let minimal = header(*b"BADSIGNA", INITIATOR_NEGO, 40, 40);
     assert!(matches!(
-        parse(&minimal),
+        parse(&header(*b"BADSIGNA", INITIATOR_NEGO, 96, 200)),
+        Err(Negoex::InvalidMessageSize)
+    ));
+    assert!(matches!(
+        parse(&header(*b"BADSIGNA", INITIATOR_NEGO, 40, 40)),
         Err(Negoex::InvalidMessageSignature)
     ));
 }

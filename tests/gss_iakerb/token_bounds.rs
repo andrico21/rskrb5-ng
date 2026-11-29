@@ -130,11 +130,13 @@ fn frame_lengths_use_at_most_three_octets() -> Result<(), TestError> {
 /// message, never their bytes.
 #[test]
 fn token_debug_shows_lengths() {
-    let shown = format!(
-        "{:?}",
-        Token::new("EXAMPLE.COM", Some(vec![0xc0, 0x0c]), vec![0x5e; 3])
+    assert!(format!("{:?}", Token::new("EXAMPLE.COM", None, Vec::new())).starts_with("Token"));
+    assert!(format!("{:?}", Token::new("EXAMPLE.COM", None, Vec::new())).contains("EXAMPLE.COM"));
+    assert!(
+        format!(
+            "{:?}",
+            Token::new("EXAMPLE.COM", Some(vec![0xc0]), vec![0x5e; 3])
+        )
+        .contains("message_len: 3")
     );
-    assert!(shown.starts_with("Token"), "{shown}");
-    assert!(shown.contains("EXAMPLE.COM"), "{shown}");
-    assert!(shown.contains("message_len: 3"), "{shown}");
 }
