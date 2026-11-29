@@ -472,7 +472,7 @@ fn a_write_timeout_is_not_retried_on_a_new_connection() -> Result<(), TestError>
     let stalled: Script = Box::new(move |stream| {
         let kept = stream.try_clone()?;
         drop(thread::spawn(move || {
-            drop(held.recv());
+            let _released: Result<(), mpsc::RecvError> = held.recv();
             drop(kept);
         }));
         Ok(())
