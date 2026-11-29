@@ -64,6 +64,9 @@ pub(crate) enum Tamper {
     UnarmoredReply,
     /// The armored error's cookie exceeds the client's bound.
     OversizedCookie,
+    /// An optimistic request (with PA-ENC-TIMESTAMP) is refused with
+    /// `PREAUTH_FAILED`, a cookie and no key hints.
+    OptimisticFailure,
     /// The armored error's ciphertext is corrupted.
     ErrorCiphertext,
     /// The armored AS-REP's ciphertext is corrupted.
@@ -296,7 +299,12 @@ impl Kdc {
         let clock = SystemTime::now()
             .checked_add(Duration::from_secs(self.ahead))
             .ok_or("KDC clock")?;
-        let fx_error = error(inner, None, clock)?;
+        let optimistic = self.tamper == Tamper::OptimisticFailure
+            && inner.padata.iter().any(|entry| entry.r#type == 2);
+        let mut fx_error = error(inner, None, clock)?;
+        if optimistic {
+            fx_error.error_code = 24;
+        }
         let info = vec![EtypeInfo2Entry {
             etype: 18,
             salt: Some(KerberosString::try_from(format!(
@@ -318,6 +326,9 @@ impl Kdc {
         ];
         if !self.challenge_offered {
             padata.retain(|entry| entry.r#type != PA_ENCRYPTED_CHALLENGE);
+        }
+        if optimistic {
+            padata.retain(|entry| matches!(entry.r#type, PA_FX_ERROR | PA_FX_COOKIE));
         }
         if self.tamper == Tamper::ErrorWithoutFxError {
             padata.retain(|entry| entry.r#type != PA_FX_ERROR);
@@ -398,6 +409,7 @@ impl Kdc {
             | Tamper::UnarmoredError
             | Tamper::UnarmoredReply
             | Tamper::OversizedCookie
+            | Tamper::OptimisticFailure
             | Tamper::ErrorCiphertext
             | Tamper::ReplyCiphertext => Some(strengthen.value().to_vec()),
         };

@@ -687,3 +687,30 @@ fn largest_cookie_is_echoed_once() -> Result<(), TestError> {
     );
     Ok(())
 }
+
+/// After an optimistic request fails with `PREAUTH_FAILED` and a cookie, the
+/// cookie-only discovery request carries that cookie exactly once.
+#[test]
+fn discovery_request_echoes_the_cookie_once() -> Result<(), TestError> {
+    let mut kdc = Kdc::tampering(Tamper::OptimisticFailure);
+    let mut fast = armored(&kdc, Policy::Required)?;
+    let request = AsReq::new(SystemTime::now(), 0x2a2a_2a2a)
+        .with_etypes(vec![18_i32])
+        .with_assume_preauthentication(true);
+    let mut exchange = InitCreds::with_keytab(
+        Principal::user(REALM, CLIENT),
+        keytab(&kdc),
+        InitCredsOptions::new(request),
+    )
+    .with_armor(&mut fast);
+    let outcome = drive(&mut kdc, &mut exchange);
+    let padata = kdc.inner_padata();
+    let probe = padata.get(1).ok_or_else(|| format!("no discovery request: {outcome:?}"))?;
+    assert!(!probe.contains(&2), "the probe is not optimistic: {padata:?}");
+    assert_eq!(
+        probe.iter().filter(|kind| **kind == 133).count(),
+        1,
+        "{padata:?}"
+    );
+    Ok(())
+}
