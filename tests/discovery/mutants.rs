@@ -1,12 +1,14 @@
-//! Survivor-driven discovery tests (todo 29): the host name length bound,
-//! non-principal-unknown KDC errors, host-to-realm guards, URI lookup
-//! failures and the `host:port` split.
+//! Survivor-driven discovery tests (todo 29).
+//!
+//! Host name bound, KDC error stop, realm guards, URI failures and `host:port`.
+
+use std::sync::Mutex;
 
 use hickory_resolver::proto::{op::ResponseCode, rr::RecordType};
 use rskrb5_ng::{
     client::{
         process_kdc_error,
-        transport::{KdcProtocol, Tokio},
+        transport::{KdcEndpoint, KdcProtocol, Tokio},
     },
     config::Config,
     discovery::{hostname::CanonicalizationPolicy, locate, uri},
@@ -15,7 +17,7 @@ use rskrb5_ng::{
 
 use crate::{
     TestError,
-    fixture::{Dns, Reply, cname, documentation, srv},
+    fixture::{Dns, Reply, cname, documentation, srv, txt},
     primary::krb_error,
 };
 
@@ -56,9 +58,8 @@ async fn expansion_asks_dns_up_to_253_bytes() -> Result<(), TestError> {
     )])
     .await?;
     let transport = via(&dns)?;
-    let policy = CanonicalizationPolicy::from_config(&Config::parse(
-        "[libdefaults]\nrdns = false\n",
-    )?);
+    let policy =
+        CanonicalizationPolicy::from_config(&Config::parse("[libdefaults]\nrdns = false\n")?);
     assert_eq!(
         policy.expand(&transport, &exact, true).await?,
         "real.example.com"
@@ -88,7 +89,7 @@ async fn acquisition_stops_at_another_kdc_error() -> Result<(), TestError> {
     )?);
     // Code 6 is KDC_ERR_C_PRINCIPAL_UNKNOWN: the client, not the host, is unknown.
     let other = krb_error(6)?;
-    let tried = std::sync::Mutex::new(Vec::new());
+    let tried = Mutex::new(Vec::new());
     let approve = |_requested: &str, _candidate: &str| true;
     let result = policy
         .acquire(&transport, ("short", &approve), async |name: &str| {
@@ -101,7 +102,7 @@ async fn acquisition_stops_at_another_kdc_error() -> Result<(), TestError> {
             Err::<String, _>(ClientError::Kdc(Box::new(process_kdc_error(&other)?)))
         })
         .await;
-    assert!(matches!(&result, Err(ClientError::Kdc(error)) if error.error_code() == 6));
+    assert!(matches!(&result, Err(ClientError::Kdc(error)) if error.error_code() == 6_i32));
     assert_eq!(
         tried.into_inner().map_err(|_poisoned| "poisoned")?,
         ["short"]
@@ -112,7 +113,8 @@ async fn acquisition_stops_at_another_kdc_error() -> Result<(), TestError> {
 /// The site of a realm is its non-empty `sitename`.
 #[test]
 fn sitename_ignores_an_empty_value() -> Result<(), TestError> {
-    let set = Config::parse("[realms]\nA.TEST = {\nsitename = HQ\n}\nB.TEST = {\nsitename = \"\"\n}\n")?;
+    let set =
+        Config::parse("[realms]\nA.TEST = {\nsitename = HQ\n}\nB.TEST = {\nsitename = \"\"\n}\n")?;
     assert_eq!(locate::sitename(&set, "A.TEST"), Some("HQ"));
     assert_eq!(locate::sitename(&set, "B.TEST"), None);
     assert_eq!(locate::sitename(&set, "C.TEST"), None);
@@ -125,7 +127,10 @@ fn a_bare_number_has_no_host() {
     assert_eq!(uri::host_port("1088", 88), None);
     assert_eq!(uri::host_port("", 88), None);
     assert_eq!(uri::host_port(":88", 88), None);
-    assert_eq!(uri::host_port("kdc.example", 88), Some(("kdc.example".to_owned(), 88)));
+    assert_eq!(
+        uri::host_port("kdc.example", 88),
+        Some(("kdc.example".to_owned(), 88))
+    );
 }
 
 /// A numeric address is never mapped by `[domain_realm]` or the domain heuristic.
@@ -157,10 +162,19 @@ async fn host_realm_needs_a_name_within_the_dns_bound() -> Result<(), TestError>
     let dns = Dns::start([]).await?;
     let config = profile("", "[domain_realm]\n.b.example = LONG.TEST\n")?;
     let resolver = via(&dns)?.host_realms(&config);
-    let fits = format!("{}.{}.{}.{}.b.example", "a".repeat(63), "a".repeat(63), "a".repeat(63), "c".repeat(253 - 3 * 64 - ".b.example".len()));
+    let fits = format!(
+        "{}.{}.{}.{}.b.example",
+        "a".repeat(63),
+        "a".repeat(63),
+        "a".repeat(63),
+        "c".repeat(253 - 3 * 64 - ".b.example".len())
+    );
     assert_eq!(fits.len(), 253);
     let over = format!("c{fits}");
-    assert_eq!(resolver.host_realm(None, &fits)?.as_deref(), Some("LONG.TEST"));
+    assert_eq!(
+        resolver.host_realm(None, &fits)?.as_deref(),
+        Some("LONG.TEST")
+    );
     assert_eq!(resolver.host_realm(None, &over)?, None);
     assert_eq!(resolver.host_realm(None, "")?, None);
     Ok(())
@@ -174,7 +188,10 @@ async fn service_realm_follows_realm_try_domains() -> Result<(), TestError> {
     let off = profile("realm_try_domains = -1", realms)?;
     let zero = profile("realm_try_domains = 0", realms)?;
     assert_eq!(
-        via(&dns)?.host_realms(&off).service_realm(None, "host.example.com").await?,
+        via(&dns)?
+            .host_realms(&off)
+            .service_realm(None, "host.example.com")
+            .await?,
         None
     );
     assert_eq!(
@@ -194,7 +211,7 @@ async fn default_realm_reads_txt_only_when_enabled() -> Result<(), TestError> {
     let dns = Dns::start([(
         "_kerberos.local.example.com.",
         RecordType::TXT,
-        Reply::Records(vec![crate::fixture::txt("TXT.REALM")]),
+        Reply::Records(vec![txt("TXT.REALM")]),
     )])
     .await?;
     let on = profile("dns_lookup_realm = true", "")?;
@@ -241,11 +258,24 @@ async fn uri_lookup_failure_is_not_absence() -> Result<(), TestError> {
             .discover_kdcs(&config, "TEST.GOKRB5", KdcProtocol::Tcp)
             .await;
         if failed {
-            assert!(matches!(found, Err(ClientError::DnsSrvLookup { .. })), "{found:?}");
+            assert!(
+                matches!(
+                    found,
+                    Err(ClientError::DnsSrvLookup {
+                        realm: _,
+                        protocol: _,
+                        message: _
+                    })
+                ),
+                "{found:?}"
+            );
         } else {
             let endpoints = found?;
             assert_eq!(
-                endpoints.iter().map(|endpoint| endpoint.authority()).collect::<Vec<_>>(),
+                endpoints
+                    .iter()
+                    .map(KdcEndpoint::authority)
+                    .collect::<Vec<_>>(),
                 ["127.0.0.1:2088"]
             );
         }
@@ -286,7 +316,9 @@ async fn the_txt_walk_never_asks_an_empty_parent() -> Result<(), TestError> {
     );
     let questions = dns.questions()?;
     assert!(
-        questions.iter().all(|question| !question.contains("_kerberos..")),
+        questions
+            .iter()
+            .all(|question| !question.contains("_kerberos..")),
         "{questions:?}"
     );
     Ok(())

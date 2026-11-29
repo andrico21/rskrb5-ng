@@ -57,12 +57,6 @@ mod namespaces;
 /// Survivors of the mutation campaign (todo 29).
 #[cfg(all(feature = "ccache-keyring", target_os = "linux"))]
 #[cfg(test)]
-#[expect(
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    reason = "test code is not rendered API documentation"
-)]
-#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "ccache_keyring/mutants.rs"]
 mod mutants;
 

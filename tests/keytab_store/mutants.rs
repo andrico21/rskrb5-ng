@@ -72,7 +72,10 @@ mod tests {
         assert_eq!(store.find(&alice, 0, 17)?.1, 9);
         assert_eq!(store.find(&bob, 0, 18)?.1, 8);
         assert_eq!(store.find(&other_realm, 0, 18)?.1, 7);
-        assert_eq!(store.name(), format!("FILE:{}", directory.join("keytab").display()));
+        assert_eq!(
+            store.name(),
+            format!("FILE:{}", directory.join("keytab").display())
+        );
         fs::remove_dir_all(directory)?;
         Ok(())
     }

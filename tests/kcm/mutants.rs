@@ -1,12 +1,19 @@
-//! Survivor-driven KCM tests (todo 29): which daemon statuses mean "missing"
-//! or "unsupported", the entry and cache count limits, the opcodes a store
-//! sends, and the exact limits and values of the wire module.
+//! Survivor-driven KCM tests (todo 29).
+//!
+//! Daemon statuses, count limits, the opcodes a store sends and the wire limits.
 
-use core::error::Error as StdError;
+extern crate alloc;
+
+use alloc::sync::Arc;
+use core::{
+    array,
+    error::Error as StdError,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use std::{
     io,
     os::unix::net::UnixStream,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Mutex, PoisonError},
 };
 
 use rskrb5_ng::{
@@ -53,7 +60,10 @@ enum Answer {
 /// The principal `realm`/`name` as the daemon marshals it (version 4, big-endian).
 fn principal_bytes(realm: &str, name: &str) -> Vec<u8> {
     let part = |text: &str| {
-        let mut bytes = u32::try_from(text.len()).unwrap_or(0).to_be_bytes().to_vec();
+        let mut bytes = u32::try_from(text.len())
+            .unwrap_or(0)
+            .to_be_bytes()
+            .to_vec();
         bytes.extend_from_slice(text.as_bytes());
         bytes
     };
@@ -66,12 +76,15 @@ fn principal_bytes(realm: &str, name: &str) -> Vec<u8> {
     .concat()
 }
 
+/// The opcodes a scripted daemon has seen.
+type Seen = Arc<Mutex<Vec<u16>>>;
+
+/// A scripted daemon and the opcodes it has seen.
+type Served = (Scripted, Seen);
+
 /// A daemon that answers each request by `rule(opcode)`, records every opcode,
 /// and ends when the client closes the connection.
-fn serve<R>(
-    label: &str,
-    rule: R,
-) -> Result<(Scripted, Arc<Mutex<Vec<u16>>>), TestError>
+fn serve<R>(label: &str, rule: R) -> Result<Served, TestError>
 where
     R: Fn(u16) -> Answer + Send + 'static,
 {
@@ -79,7 +92,9 @@ where
     let log = Arc::clone(&seen);
     let script: Script = Box::new(move |stream: &mut UnixStream| -> io::Result<()> {
         while let Ok((opcode, _parameters)) = read_request(stream) {
-            log.lock().unwrap_or_else(PoisonError::into_inner).push(opcode);
+            log.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(opcode);
             match rule(opcode) {
                 Answer::Ok(payload) => ok(stream, &payload)?,
                 Answer::Status(code) => reply(stream, 0, code, &[])?,
@@ -92,7 +107,7 @@ where
 }
 
 /// The opcodes the daemon has seen.
-fn opcodes(seen: &Mutex<Vec<u16>>) -> Vec<u16> {
+fn opcodes(seen: &Seen) -> Vec<u16> {
     seen.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
@@ -126,11 +141,20 @@ fn only_unsupported_statuses_fall_back_to_the_uuid_list() -> Result<(), TestErro
     let cache = store(daemon.path())?.resolve("0:1")?;
     let outcome = cache.load();
     assert!(
-        matches!(outcome, Err(CcacheError::Kcm(Kcm::Daemon { code: OTHER, opcode: _ }))),
+        matches!(
+            outcome,
+            Err(CcacheError::Kcm(Kcm::Daemon {
+                code: OTHER,
+                opcode: _
+            }))
+        ),
         "{:?}",
         outcome.err()
     );
-    assert!(!opcodes(&seen).contains(&9), "no fallback for an ordinary refusal");
+    assert!(
+        !opcodes(&seen).contains(&9),
+        "no fallback for an ordinary refusal"
+    );
     Ok(())
 }
 
@@ -188,7 +212,13 @@ fn each_missing_status_means_no_primary_cache() -> Result<(), TestError> {
     }
     let (daemon, _seen) = serve("refused", |_opcode| Answer::Status(OTHER))?;
     let outcome = store(daemon.path())?.collection("")?.primary();
-    assert!(matches!(outcome, Err(CcacheError::Kcm(Kcm::Daemon { code: OTHER, opcode: _ }))));
+    assert!(matches!(
+        outcome,
+        Err(CcacheError::Kcm(Kcm::Daemon {
+            code: OTHER,
+            opcode: _
+        }))
+    ));
     Ok(())
 }
 
@@ -197,21 +227,34 @@ fn each_missing_status_means_no_primary_cache() -> Result<(), TestError> {
 #[test]
 fn cache_enumeration_separates_missing_from_failing() -> Result<(), TestError> {
     // The list itself is missing: an empty collection.
-    let (daemon, _seen) = serve("list-missing", |_opcode| Answer::Status(CC_END))?;
-    assert_eq!(store(daemon.path())?.collection("")?.caches()?.count(), 0);
+    let (missing_daemon, _missing_seen) = serve("list-missing", |_opcode| Answer::Status(CC_END))?;
+    assert_eq!(
+        store(missing_daemon.path())?
+            .collection("")?
+            .caches()?
+            .count(),
+        0
+    );
     // The list fails: an error.
-    let (daemon, _seen) = serve("list-fails", |_opcode| Answer::Status(OTHER))?;
-    let outcome = store(daemon.path())?.collection("")?.caches();
-    assert!(matches!(outcome, Err(CcacheError::Kcm(Kcm::Daemon { code: OTHER, opcode: _ }))));
+    let (failing_daemon, _failing_seen) = serve("list-fails", |_opcode| Answer::Status(OTHER))?;
+    let failed = store(failing_daemon.path())?.collection("")?.caches();
+    assert!(matches!(
+        &failed,
+        Err(CcacheError::Kcm(Kcm::Daemon {
+            code: OTHER,
+            opcode: _
+        }))
+    ));
     // Two UUIDs; the lookup of the first is missing, the second names a cache.
-    for (lookup, expected) in [(Answer::Status(CC_END), Some(1_usize)), (Answer::Status(OTHER), None)] {
-        let first = Mutex::new(true);
+    for (lookup, expected) in [
+        (Answer::Status(CC_END), Some(1_usize)),
+        (Answer::Status(OTHER), None),
+    ] {
+        let first_lookup = AtomicBool::new(true);
         let rule = move |opcode: u16| match opcode {
             18 => Answer::Ok(vec![7_u8; 32]),
-            20 => Answer::Status(OTHER),
             19 => {
-                let mut first = first.lock().unwrap_or_else(PoisonError::into_inner);
-                if core::mem::replace(&mut *first, false) {
+                if first_lookup.swap(false, Ordering::SeqCst) {
                     lookup.clone()
                 } else {
                     Answer::Ok(b"0:9\0".to_vec())
@@ -219,11 +262,17 @@ fn cache_enumeration_separates_missing_from_failing() -> Result<(), TestError> {
             }
             _ => Answer::Status(OTHER),
         };
-        let (daemon, _seen) = serve("lookups", rule)?;
-        let outcome = store(daemon.path())?.collection("")?.caches();
-        match (outcome, expected) {
+        let (lookup_daemon, _lookup_seen) = serve("lookups", rule)?;
+        let listed = store(lookup_daemon.path())?.collection("")?.caches();
+        match (listed, expected) {
             (Ok(cursor), Some(count)) => assert_eq!(cursor.count(), count),
-            (Err(CcacheError::Kcm(Kcm::Daemon { code: OTHER, opcode: _ })), None) => {}
+            (
+                Err(CcacheError::Kcm(Kcm::Daemon {
+                    code: OTHER,
+                    opcode: _,
+                })),
+                None,
+            ) => {}
             (other, _) => return Err(format!("{:?}", other.err()).into()),
         }
     }
@@ -239,13 +288,26 @@ fn a_refused_replace_is_not_retried_as_initialize() -> Result<(), TestError> {
         _ => Answer::Ok(Vec::new()),
     })?;
     let cache = store(daemon.path())?.resolve("0:1")?;
-    let outcome = cache.replace(&CCache::new(Principal::new("TEST.RSKRB5", 1, vec!["alice".to_owned()])));
+    let outcome = cache.replace(&CCache::new(Principal::new(
+        "TEST.RSKRB5",
+        1,
+        vec!["alice".to_owned()],
+    )));
     assert!(
-        matches!(outcome, Err(CcacheError::Kcm(Kcm::Daemon { code: OTHER, opcode: _ }))),
+        matches!(
+            outcome,
+            Err(CcacheError::Kcm(Kcm::Daemon {
+                code: OTHER,
+                opcode: _
+            }))
+        ),
         "{:?}",
         outcome.err()
     );
-    assert!(!opcodes(&seen).contains(&4), "no initialize after a refusal");
+    assert!(
+        !opcodes(&seen).contains(&4),
+        "no initialize after a refusal"
+    );
     Ok(())
 }
 
@@ -256,7 +318,11 @@ fn credential(client: &Principal, service: &str, tag: u8) -> Credential {
     times.end_time = 2_000_000_000;
     Credential::new(
         client.clone(),
-        Principal::new("TEST.RSKRB5", 1, vec![service.to_owned(), "TEST.RSKRB5".to_owned()]),
+        Principal::new(
+            "TEST.RSKRB5",
+            1,
+            vec![service.to_owned(), "TEST.RSKRB5".to_owned()],
+        ),
         EncryptionKey::new(18, vec![tag; 32]),
         times,
         [0x40, 0, 0, 0],
@@ -268,38 +334,54 @@ fn credential(client: &Principal, service: &str, tag: u8) -> Credential {
 /// an absent server writes nothing.
 #[test]
 fn store_and_remove_send_the_minimal_opcodes() -> Result<(), TestError> {
-    let fake = Fake::start(Features { replace: true, cred_list: true })?;
+    let fake = Fake::start(Features {
+        replace: true,
+        cred_list: true,
+    })?;
     let cache = store(fake.path())?.resolve("0:1")?;
     let alice = Principal::new("TEST.RSKRB5", 1, vec!["alice".to_owned()]);
     cache.initialize(&alice)?;
     cache.store(credential(&alice, "krbtgt", 1))?;
-    let before = fake.seen().len();
+    let before_append = fake.seen().len();
     // Same client, another server: appended with STORE (6), no REPLACE (13002).
     cache.store(credential(&alice, "host", 2))?;
-    let appended: Vec<u16> = fake.seen().split_at(before).1.to_vec();
-    assert!(appended.contains(&6) && !appended.contains(&13_002), "{appended:?}");
+    let appended: Vec<u16> = fake.seen().split_at(before_append).1.to_vec();
+    assert!(
+        appended.contains(&6) && !appended.contains(&13_002),
+        "{appended:?}"
+    );
     assert_eq!(cache.load()?.credentials().len(), 2);
     // Removing a server the cache does not hold changes nothing and sends no REPLACE.
-    let before = fake.seen().len();
-    let absent = Principal::new("TEST.RSKRB5", 1, vec!["absent".to_owned(), "TEST.RSKRB5".to_owned()]);
+    let before_remove = fake.seen().len();
+    let absent = Principal::new(
+        "TEST.RSKRB5",
+        1,
+        vec!["absent".to_owned(), "TEST.RSKRB5".to_owned()],
+    );
     assert_eq!(cache.remove(&absent)?, 0);
-    assert!(!fake.seen().split_at(before).1.contains(&13_002));
+    assert!(!fake.seen().split_at(before_remove).1.contains(&13_002));
     Ok(())
 }
 
 /// The wire limits and the UUID rendering.
 #[test]
 fn wire_limits_and_uuid_debug_are_exact() {
-    assert_eq!(MAX_REPLY_SIZE, 10_485_760);
-    assert_eq!(MAX_REQUEST_SIZE, 10_485_760);
-    let bytes: [u8; 16] = core::array::from_fn(|index| u8::try_from(index).unwrap_or(0));
-    assert_eq!(format!("{:?}", Uuid::new(bytes)), "Uuid(000102030405060708090a0b0c0d0e0f)");
+    assert_eq!(MAX_REPLY_SIZE, 0x00A0_0000);
+    assert_eq!(MAX_REQUEST_SIZE, 0x00A0_0000);
+    let bytes: [u8; 16] = array::from_fn(|index| u8::try_from(index).unwrap_or(0));
+    assert_eq!(
+        format!("{:?}", Uuid::new(bytes)),
+        "Uuid(000102030405060708090a0b0c0d0e0f)"
+    );
 }
 
 /// The debug rendering of a cache handle names its session.
 #[test]
 fn a_cache_handle_debug_names_its_session() -> Result<(), Box<dyn StdError>> {
-    let fake = Fake::start(Features { replace: true, cred_list: true })?;
+    let fake = Fake::start(Features {
+        replace: true,
+        cred_list: true,
+    })?;
     let cache = store(fake.path())?.resolve("0:1")?;
     let shown = format!("{cache:?}");
     assert!(shown.contains("Session"), "{shown}");
@@ -325,14 +407,17 @@ mod tokio_limits {
         let mut client = Client::new(near).with_reply_limit(1024);
         assert!(matches!(
             client.call(&calls::get_default_cache()).await,
-            Err(Error::ReplyTooBig { length: 1025, limit: 1024 })
+            Err(Error::ReplyTooBig {
+                length: 1025,
+                limit: 1024
+            })
         ));
         let announced = u32::try_from(MAX_REPLY_SIZE)?.saturating_add(1);
-        let (mut daemon, near) = duplex(64);
-        daemon.write_all(&announced.to_be_bytes()).await?;
-        let mut client = Client::new(near).with_reply_limit(usize::MAX);
+        let (mut huge_daemon, huge_near) = duplex(64);
+        huge_daemon.write_all(&announced.to_be_bytes()).await?;
+        let mut unlimited = Client::new(huge_near).with_reply_limit(usize::MAX);
         assert!(matches!(
-            client.call(&calls::get_default_cache()).await,
+            unlimited.call(&calls::get_default_cache()).await,
             Err(Error::ReplyTooBig { length: _, limit }) if limit == MAX_REPLY_SIZE
         ));
         Ok(())
@@ -346,7 +431,10 @@ mod tokio_limits {
             .write_all(&[0_u8, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, b'0', b':', b'4', 0])
             .await?;
         let mut client = Client::new(near);
-        assert_eq!(client.call(&calls::get_default_cache()).await?.as_str(), "0:4");
+        assert_eq!(
+            client.call(&calls::get_default_cache()).await?.as_str(),
+            "0:4"
+        );
         assert!(!client.is_broken());
         Ok(())
     }
@@ -373,17 +461,21 @@ fn a_write_timeout_is_not_retried_on_a_new_connection() -> Result<(), TestError>
     let mut big = CCache::new(alice.clone());
     big.credentials_mut().push(Credential::new(
         alice,
-        Principal::new("TEST.RSKRB5", 2, vec!["krbtgt".to_owned(), "TEST.RSKRB5".to_owned()]),
+        Principal::new(
+            "TEST.RSKRB5",
+            2,
+            vec!["krbtgt".to_owned(), "TEST.RSKRB5".to_owned()],
+        ),
         EncryptionKey::new(18, vec![1; 32]),
         CredentialTimes::default(),
         [0; 4],
-        vec![7; 4 * 1024 * 1024].into(),
+        vec![7; 0x0040_0000].into(),
     ));
     let outcome = store.resolve("0:1")?.replace(&big);
     assert!(
         matches!(
-            outcome,
-            Err(CcacheError::Kcm(Kcm::Io { stage: KcmStage::Write, ref source })) if source.kind() == io::ErrorKind::TimedOut
+            &outcome,
+            Err(CcacheError::Kcm(Kcm::Io { stage: KcmStage::Write, source })) if source.kind() == io::ErrorKind::TimedOut
         ),
         "{:?}",
         outcome.err()

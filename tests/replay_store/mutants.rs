@@ -1,6 +1,6 @@
-//! Survivor-driven replay store tests (todo 29): the tag of a ciphertext, the
-//! memory store's skew ceiling and name-type-blind keys, and the private-file
-//! check on a non-regular file.
+//! Survivor-driven replay store tests (todo 29).
+//!
+//! The tag of a ciphertext, the skew ceiling, name-type-blind keys and a FIFO.
 
 use core::time::Duration;
 use std::time::UNIX_EPOCH;
@@ -11,7 +11,7 @@ use rskrb5_ng::{
     service::Principal,
 };
 
-use super::support::{evidence_with_skew, tag_of};
+use super::support::tag_of;
 use crate::context::TestError;
 
 /// The tag is the checksum at the end of the ciphertext, not its head.
@@ -27,13 +27,17 @@ fn the_tag_is_the_trailing_checksum() {
 
 /// The memory store refuses a validator whose skew exceeds its ceiling.
 #[test]
-fn the_memory_store_enforces_its_skew_ceiling() {
+fn the_memory_store_enforces_its_skew_ceiling() -> Result<(), Error> {
     let store = MemoryReplayStore::new();
-    assert!(store.ensure_skew(Duration::from_secs(1)).is_ok());
+    store.ensure_skew(Duration::from_secs(1))?;
     assert!(matches!(
         store.ensure_skew(Duration::from_hours(24)),
-        Err(Error::SkewExceeded { maximum: _, requested: _ })
+        Err(Error::SkewExceeded {
+            maximum: _,
+            requested: _
+        })
     ));
+    Ok(())
 }
 
 /// The memory key ignores the name types of the service and the client.
@@ -43,18 +47,25 @@ fn the_memory_key_ignores_name_types() -> Result<(), TestError> {
     let at = UNIX_EPOCH + Duration::from_secs(1_000_000);
     let presented = |service_type: i32, client_type: i32| {
         let presentation = Presentation::new(
-            Principal::new("EXAMPLE.TEST".to_owned(), service_type, vec!["HTTP".to_owned()]),
-            Principal::new("EXAMPLE.TEST".to_owned(), client_type, vec!["alice".to_owned()]),
+            Principal::new(
+                "EXAMPLE.TEST".to_owned(),
+                service_type,
+                vec!["HTTP".to_owned()],
+            ),
+            Principal::new(
+                "EXAMPLE.TEST".to_owned(),
+                client_type,
+                vec!["alice".to_owned()],
+            ),
             1_000_000,
             7,
         );
-        Evidence::new(tag_of(1), [1; 32], presentation)
-            .with_window(at, Duration::from_mins(5))
+        Evidence::new(tag_of(1), [1; 32], presentation).with_window(at, Duration::from_mins(5))
     };
-    assert_eq!(store.admit(&presented(1, 1))?, Admission::Fresh);
+    assert_eq!(store.admit(&presented(1_i32, 1_i32))?, Admission::Fresh);
     // Same key, other name types: the same authenticator, with another digest to
     // show that the key (not the digest) recognises it.
-    for (service_type, client_type) in [(3, 1), (1, 10), (2, 2)] {
+    for (service_type, client_type) in [(3_i32, 1_i32), (1_i32, 10_i32), (2_i32, 2_i32)] {
         let mut again = presented(service_type, client_type);
         again.digest = [2; 32];
         assert_eq!(
@@ -63,7 +74,6 @@ fn the_memory_key_ignores_name_types() -> Result<(), TestError> {
             "{service_type} {client_type}"
         );
     }
-    drop(evidence_with_skew(1, 1_000_000, Duration::from_mins(5))?);
     Ok(())
 }
 
@@ -111,7 +121,8 @@ fn the_validator_reports_its_replay_store() -> Result<(), TestError> {
 
     let keytab = Keytab::new();
     assert!(Validator::new(&keytab).replay_store().is_none());
-    let validator = Validator::new(&keytab).with_replay_store(Arc::new(MemoryReplayStore::new()))?;
+    let validator =
+        Validator::new(&keytab).with_replay_store(Arc::new(MemoryReplayStore::new()))?;
     assert!(validator.replay_store().is_some());
     Ok(())
 }

@@ -10,20 +10,23 @@
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
+    extern crate alloc;
+
+    use alloc::sync::Arc;
     use core::error;
-    use std::{
-        env, fs,
-        path::{Path, PathBuf},
-        process,
-        time::{SystemTime, UNIX_EPOCH},
-    };
-    use std::{io, sync::{Arc, Mutex}};
     #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt as _, symlink};
+    use std::{
+        env, fs, io,
+        path::{Path, PathBuf},
+        process,
+        sync::Mutex,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
     use rskrb5_ng::{
         ccache::{
-            CCache, Credential, CredentialTimes, EncryptionKey, Principal,
+            CCache, Credential, CredentialTimes, EncryptionKey, HeaderField, Principal,
             dir_store::DirStore,
             file_store::{self, FileStore},
             in_memory::MemoryStore,
@@ -41,7 +44,7 @@ mod tests {
     struct Recorder(Arc<Mutex<Vec<Principal>>>);
 
     impl CacheSelector for Recorder {
-        fn id(&self) -> &str {
+        fn id(&self) -> &'static str {
             "recorder"
         }
 
@@ -105,12 +108,17 @@ mod tests {
     #[test]
     fn set_version_clears_the_header_below_version_four() -> Result<(), TestError> {
         let client = principal("alice", "A.TEST");
-        for (number, kept) in [(4, true), (3, false), (2, false), (1, false)] {
+        for (number, kept) in [
+            (4_i32, true),
+            (3_i32, false),
+            (2_i32, false),
+            (1_i32, false),
+        ] {
             let mut cache = CCache::new(client.clone());
             cache
                 .header_mut()
                 .fields
-                .push(rskrb5_ng::ccache::HeaderField::new(1, vec![0; 8])?);
+                .push(HeaderField::new(1, vec![0; 8])?);
             cache.set_version(CacheVersion::new(number)?);
             assert_eq!(
                 cache.header().fields.len(),
@@ -137,12 +145,10 @@ mod tests {
     fn file_collection_name_is_the_cache_name() -> Result<(), TestError> {
         let directory = scratch("file-name")?;
         let path = directory.join("cache");
-        let collection = file_store::collection(
-            &format!("FILE:{}", path.display()),
-            CacheVersion::V4,
-        )?;
+        let collection =
+            file_store::collection(&format!("FILE:{}", path.display()), CacheVersion::V4)?;
         let cache = file_store::resolve(&format!("FILE:{}", path.display()), CacheVersion::V4)?;
-        assert!(!collection.name().is_empty());
+        assert_ne!(collection.name(), "");
         assert_eq!(collection.name(), cache.name());
         fs::remove_dir_all(directory)?;
         Ok(())
@@ -156,7 +162,10 @@ mod tests {
         let cache = FileStore::default().resolve(&path.to_string_lossy())?;
         cache.initialize(&principal("alice", "A.TEST"))?;
         fs::write(&path, b"")?;
-        assert!(matches!(cache.load(), Err(Error::CacheNotFound { name: _ })));
+        assert!(matches!(
+            cache.load(),
+            Err(Error::CacheNotFound { name: _ })
+        ));
         assert!(matches!(
             cache.store(credential(&principal("alice", "A.TEST"), "x", "A.TEST")),
             Err(Error::CacheNotFound { name: _ })
@@ -179,7 +188,7 @@ mod tests {
         cache.store(credential(&alice, "target", "A.TEST"))?;
         // The same components in another realm: only the realm differs.
         let other_realm = Credential::new(
-            alice.clone(),
+            principal("alice", "A.TEST"),
             Principal::new("B.TEST", 2, vec!["target".to_owned(), "A.TEST".to_owned()]),
             EncryptionKey::new(18, vec![8; 32]),
             CredentialTimes::default(),
@@ -194,7 +203,12 @@ mod tests {
         let mut names: Vec<(String, String)> = left
             .entries()
             .iter()
-            .map(|entry| (entry.server().realm.clone(), entry.server().components.join("/")))
+            .map(|entry| {
+                (
+                    entry.server().realm.clone(),
+                    entry.server().components.join("/"),
+                )
+            })
             .collect();
         names.sort();
         assert_eq!(
@@ -236,7 +250,10 @@ mod tests {
         gone.destroy()?;
         assert!(matches!(
             store.switch(gone.as_ref()),
-            Err(Error::OutsideCollection { name: _, collection: _ })
+            Err(Error::OutsideCollection {
+                name: _,
+                collection: _
+            })
         ));
         Ok(())
     }
@@ -246,27 +263,30 @@ mod tests {
     fn memory_destroy_targets_the_named_initialized_cache() -> Result<(), TestError> {
         let store = MemoryStore::new();
         let alice = principal("alice", "A.TEST");
-        let (a, b, c, empty) = (
+        let (first, second, third, empty) = (
             store.resolve("a")?,
             store.resolve("b")?,
             store.resolve("c")?,
             store.resolve("empty")?,
         );
-        for cache in [&a, &b, &c] {
+        for cache in [&first, &second, &third] {
             cache.initialize(&alice)?;
         }
         // An uninitialized cache cannot be destroyed, and nothing else goes.
-        assert!(matches!(empty.destroy(), Err(Error::CacheNotFound { name: _ })));
+        assert!(matches!(
+            empty.destroy(),
+            Err(Error::CacheNotFound { name: _ })
+        ));
         assert_eq!(store.caches()?.count(), 4);
         // Destroying a cache that is not primary keeps the primary pointer.
-        store.switch(c.as_ref())?;
-        a.destroy()?;
+        store.switch(third.as_ref())?;
+        first.destroy()?;
         assert_eq!(store.primary()?.name(), "MEMORY:c");
         let mut names: Vec<String> = store.caches()?.map(|cache| cache.name()).collect();
         names.sort();
         assert_eq!(names, ["MEMORY:b", "MEMORY:c", "MEMORY:empty"]);
         // Destroying the primary clears it: the first table entry takes over.
-        c.destroy()?;
+        third.destroy()?;
         assert_eq!(store.primary()?.name(), "MEMORY:b");
         Ok(())
     }
@@ -320,7 +340,7 @@ mod tests {
         symlink(looped, looped)?;
         let result = DirStore::default().collection(&looped.to_string_lossy());
         assert!(
-            matches!(result, Err(Error::Io(ref error)) if error.kind() != io::ErrorKind::AlreadyExists),
+            matches!(&result, Err(Error::Io(error)) if error.kind() != io::ErrorKind::AlreadyExists),
             "{result:?}"
         );
         fs::remove_dir_all(directory)?;
@@ -347,7 +367,7 @@ mod tests {
             .collection(&collection.to_string_lossy())?
             .primary();
         assert!(
-            matches!(result, Err(Error::Io(ref error)) if error.kind() == io::ErrorKind::PermissionDenied),
+            matches!(&result, Err(Error::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied),
             "{:?}",
             result.err()
         );
@@ -364,7 +384,7 @@ mod tests {
         fs::remove_dir_all(&residual)?;
         let result = collection.new_unique();
         assert!(
-            matches!(result, Err(Error::Io(ref error)) if error.kind() == io::ErrorKind::NotFound),
+            matches!(&result, Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound),
             "{:?}",
             result.err()
         );
@@ -377,7 +397,9 @@ mod tests {
     fn selection_rewrites_only_realmless_host_based_servers() -> Result<(), TestError> {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let mut registry = Registry::new();
-        registry.register(Extension::CacheSelector(Arc::new(Recorder(Arc::clone(&seen)))))?;
+        registry.register(Extension::CacheSelector(Arc::new(Recorder(Arc::clone(
+            &seen,
+        )))))?;
         let config = Config::parse("[libdefaults]\n default_realm = DEF.TEST\n")?;
         let store = MemoryStore::new();
         store
@@ -391,16 +413,19 @@ mod tests {
             )
         };
         for (asked, realm) in [
-            (host("", 3), "DEF.TEST"),
-            (host("", 1), ""),
-            (host("X.TEST", 3), "X.TEST"),
+            (host("", 3_i32), "DEF.TEST"),
+            (host("", 1_i32), ""),
+            (host("X.TEST", 3_i32), "X.TEST"),
         ] {
             seen.lock().map_err(|_poisoned| "poisoned")?.clear();
             let chosen = selection::select_cache(&registry, &config, &store, &asked)?;
             assert!(matches!(chosen, selection::Selected::NotFound));
-            let seen = seen.lock().map_err(|_poisoned| "poisoned")?;
-            assert_eq!(seen.len(), 1);
-            assert_eq!(seen.first().map(|server| server.realm.as_str()), Some(realm));
+            let asked_about = seen.lock().map_err(|_poisoned| "poisoned")?;
+            assert_eq!(asked_about.len(), 1);
+            assert_eq!(
+                asked_about.first().map(|server| server.realm.as_str()),
+                Some(realm)
+            );
         }
         Ok(())
     }
@@ -419,7 +444,7 @@ mod tests {
         if fs::File::open(&path).is_err() {
             let load = cache.load();
             assert!(
-                matches!(load, Err(Error::Io(ref error)) if error.kind() == io::ErrorKind::PermissionDenied),
+                matches!(&load, Err(Error::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied),
                 "{:?}",
                 load.err()
             );
@@ -429,17 +454,18 @@ mod tests {
         if fs::OpenOptions::new().write(true).open(&path).is_err() {
             let write = cache.initialize(&principal("bob", "A.TEST"));
             assert!(
-                matches!(write, Err(Error::Io(ref error)) if error.kind() == io::ErrorKind::PermissionDenied),
+                matches!(&write, Err(Error::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied),
                 "{:?}",
                 write.err()
             );
         }
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         // A directory that does not exist: the creation error itself.
-        let orphan = FileStore::default().resolve(&directory.join("absent").join("cache").to_string_lossy())?;
+        let orphan = FileStore::default()
+            .resolve(&directory.join("absent").join("cache").to_string_lossy())?;
         let created = orphan.initialize(&principal("alice", "A.TEST"));
         assert!(
-            matches!(created, Err(Error::Io(ref error)) if error.kind() == io::ErrorKind::NotFound),
+            matches!(&created, Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound),
             "{:?}",
             created.err()
         );
@@ -464,7 +490,10 @@ mod tests {
         assert!(!path.exists());
         let left = fs::read(&link)?;
         assert_eq!(u64::try_from(left.len())?, length);
-        assert!(left.iter().all(|byte| *byte == 0), "the contents were not wiped");
+        assert!(
+            left.iter().all(|byte| *byte == 0),
+            "the contents were not wiped"
+        );
         fs::remove_dir_all(directory)?;
         Ok(())
     }

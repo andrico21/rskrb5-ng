@@ -272,7 +272,13 @@ mod tests {
         let _recorder = recorder()?;
         let outcome = file_store::resolve("KCM:exact", version())?.destroy();
         assert!(
-            matches!(outcome, Err(CcacheError::Kcm(Kcm::MalformedReply { opcode: DESTROY, what: _ }))),
+            matches!(
+                outcome,
+                Err(CcacheError::Kcm(Kcm::MalformedReply {
+                    opcode: DESTROY,
+                    what: _
+                }))
+            ),
             "{:?}",
             outcome.err()
         );
@@ -293,7 +299,11 @@ mod tests {
             let mut cache = CCache::new(client.clone());
             cache.credentials_mut().push(Credential::new(
                 client.clone(),
-                Principal::new("TEST.RSKRB5", 2, vec!["krbtgt".to_owned(), "TEST.RSKRB5".to_owned()]),
+                Principal::new(
+                    "TEST.RSKRB5",
+                    2,
+                    vec!["krbtgt".to_owned(), "TEST.RSKRB5".to_owned()],
+                ),
                 EncryptionKey::new(18, vec![1; 32]),
                 CredentialTimes::default(),
                 [0; 4],
@@ -302,11 +312,21 @@ mod tests {
             cache
         };
         let residual = Residual::new("big").ok_or("residual")?;
-        let base = calls::replace(&residual, &cache_with(0))?.request().as_bytes().len();
-        let room = MAX_REQUEST_SIZE.checked_sub(base).ok_or("base is larger than the cap")?;
+        let base = calls::replace(&residual, &cache_with(0))?
+            .request()
+            .as_bytes()
+            .len();
+        let room = MAX_REQUEST_SIZE
+            .checked_sub(base)
+            .ok_or("base is larger than the cap")?;
         let handle = file_store::resolve("KCM:big", version())?;
         handle.replace(&cache_with(room))?;
-        assert!(recorder.seen().iter().any(|sent| sent.len() == MAX_REQUEST_SIZE));
+        assert!(
+            recorder
+                .seen()
+                .iter()
+                .any(|sent| sent.len() == MAX_REQUEST_SIZE)
+        );
         let over = handle.replace(&cache_with(room + 1));
         assert!(
             matches!(over, Err(CcacheError::Kcm(Kcm::RequestTooBig { length })) if length == MAX_REQUEST_SIZE + 1),

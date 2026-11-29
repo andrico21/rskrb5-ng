@@ -1,13 +1,10 @@
-//! Survivor-driven HTTP client tests (todo 29): redirect method and credential
-//! rules, request and challenge bounds, cookie jar limits, session cookie
-//! bounds and forged cookies, and `tls-server-end-point` hashes.
+//! Survivor-driven HTTP client tests (todo 29).
+//!
+//! Redirect rules, bounds, the cookie jar, session cookies and PSS hashes.
 
 use alloc::sync::Arc;
 use core::time::Duration;
-use std::{
-    thread,
-    time::UNIX_EPOCH,
-};
+use std::{thread, time::UNIX_EPOCH};
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use http_types::{
@@ -17,7 +14,10 @@ use http_types::{
 use pretty_assertions::assert_eq;
 use rskrb5_ng::{
     cryptography::AesSha2Etype,
-    error::{HttpClient as ClientError, HttpCookie as CookieError, HttpSession as SessionError},
+    error::{
+        HttpClient as ClientError, HttpCookie as CookieError, HttpExchange as ExchangeError,
+        HttpSession as SessionError,
+    },
     gss::{ChannelBindings, TransferKey},
     http::{
         agent::{NegotiateHttpClient, RedirectPolicy},
@@ -25,7 +25,7 @@ use rskrb5_ng::{
         cookies::CookieStore,
         origin,
         sessions::SessionManager,
-        wire::{CookieJar as _, TlsChannel},
+        wire::{CookieJar as _, PreparedConnection, TlsChannel},
     },
     service::Principal,
 };
@@ -41,10 +41,11 @@ const HOST_A: &str = "a.example.com";
 
 /// A client for `network` holding a ticket for `HOST_A`.
 fn client(network: &Network) -> Result<NegotiateHttpClient<Network>, TestError> {
-    Ok(
-        NegotiateHttpClient::new(negotiate_client(&[HOST_A, "b.example.com"])?, network.clone())
-            .with_service_realm(super::support::REALM),
+    Ok(NegotiateHttpClient::new(
+        negotiate_client(&[HOST_A, "b.example.com"])?,
+        network.clone(),
     )
+    .with_service_realm(super::support::REALM))
 }
 
 /// A `200` response.
@@ -62,8 +63,12 @@ fn request(
     let mut built = Request::new(body.to_vec());
     *built.method_mut() = method;
     *built.uri_mut() = uri.parse::<Uri>()?;
-    for (name, value) in headers {
-        drop(built.headers_mut().insert(name.clone(), HeaderValue::from_static(*value)));
+    for (name, value) in headers.iter().cloned() {
+        drop(
+            built
+                .headers_mut()
+                .insert(name, HeaderValue::from_static(value)),
+        );
     }
     Ok(built)
 }
@@ -74,13 +79,13 @@ fn the_client_limits_default_to_their_documented_values() {
     assert_eq!(NegotiateHttpClient::<Network>::DEFAULT_MAX_CHALLENGES, 2);
     assert_eq!(
         NegotiateHttpClient::<Network>::DEFAULT_MAX_CHALLENGE_BYTES,
-        16_384
+        0x4000
     );
     assert_eq!(
         NegotiateHttpClient::<Network>::DEFAULT_MAX_BODY_BYTES,
-        1_048_576
+        0x0010_0000
     );
-    assert_eq!(TlsChannel::MAX_CERTIFICATE_BYTES, 65_536);
+    assert_eq!(TlsChannel::MAX_CERTIFICATE_BYTES, 0x0001_0000);
     assert_eq!(origin::MAX_LOCATION_BYTES, 8192);
 }
 
@@ -103,13 +108,22 @@ fn redirects_change_the_method_by_status() -> Result<(), TestError> {
             }
         })?;
         let mut client = client(&network)?;
-        let sent = request("https://a.example.com/start", method.clone(), b"payload", &[])?;
+        let sent = request(
+            "https://a.example.com/start",
+            method.clone(),
+            b"payload",
+            &[],
+        )?;
         let result = run(async { client.send(sent).await })??;
         assert_eq!(result.redirects(), 1);
         let seen = network.seen_by("https://a.example.com/")?;
         let second = seen.get(1).context("the redirect target was asked")?;
         assert_eq!(second.method, expected, "{code} {method}");
-        let carried: &[u8] = if expected == Method::GET { b"" } else { b"payload" };
+        let carried: &[u8] = if expected == Method::GET {
+            b""
+        } else {
+            b"payload"
+        };
         assert_eq!(second.body.as_slice(), carried, "{code} {method}");
     }
     Ok(())
@@ -118,10 +132,7 @@ fn redirects_change_the_method_by_status() -> Result<(), TestError> {
 /// A caller's `Authorization` survives a same-origin redirect and goes no further.
 #[test]
 fn caller_credentials_stay_on_their_origin() -> Result<(), TestError> {
-    for (target, same_origin) in [
-        ("/next", true),
-        ("https://b.example.com/next", false),
-    ] {
+    for (target, same_origin) in [("/next", true), ("https://b.example.com/next", false)] {
         let location = target.to_owned();
         let network = Network::new()
             .serve("https://a.example.com/", move |request| {
@@ -133,7 +144,8 @@ fn caller_credentials_stay_on_their_origin() -> Result<(), TestError> {
                 }
             })?
             .serve("https://b.example.com/", |_request| ok())?;
-        let mut client = client(&network)?.with_redirect_policy(RedirectPolicy::AnyOrigin { max: 3 });
+        let mut client =
+            client(&network)?.with_redirect_policy(RedirectPolicy::AnyOrigin { max: 3 });
         let sent = request(
             "https://a.example.com/start",
             Method::GET,
@@ -177,7 +189,9 @@ fn an_authenticated_origin_sends_its_next_hop_with_a_token() -> Result<(), TestE
         })
     })?;
     let mut client = client(&network)?;
-    drop(run(async { client.get("https://a.example.com/start").await })??);
+    drop(run(async {
+        client.get("https://a.example.com/start").await
+    })??);
     let seen = network.seen_by("https://a.example.com/")?;
     assert_eq!(seen.len(), 3, "challenge, authenticated start, final");
     assert!(seen.get(2).context("final")?.authorization().is_some());
@@ -189,11 +203,10 @@ fn an_authenticated_origin_sends_its_next_hop_with_a_token() -> Result<(), TestE
 fn a_basic_challenge_gets_no_token() -> Result<(), TestError> {
     let network = Network::new().serve("https://a.example.com/", |_request| {
         let mut response = status(StatusCode::UNAUTHORIZED);
-        drop(
-            response
-                .headers_mut()
-                .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"x\"")),
-        );
+        drop(response.headers_mut().insert(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"x\""),
+        ));
         response
     })?;
     let mut client = client(&network)?;
@@ -208,9 +221,10 @@ fn a_basic_challenge_gets_no_token() -> Result<(), TestError> {
 fn request_and_challenge_bounds_are_inclusive() -> Result<(), TestError> {
     let network = Network::new().serve("https://a.example.com/", |_request| {
         let mut response = challenge_response();
-        let _added = response
-            .headers_mut()
-            .append(WWW_AUTHENTICATE, HeaderValue::from_static("Basic realm=\"xx\""));
+        let _added = response.headers_mut().append(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"xx\""),
+        );
         response
     })?;
     let total: usize = challenge_response::<Vec<u8>>()
@@ -221,15 +235,27 @@ fn request_and_challenge_bounds_are_inclusive() -> Result<(), TestError> {
         .sum::<usize>()
         + "Basic realm=\"xx\"".len();
     let mut exact = client(&network)?.with_max_challenge_bytes(total);
-    let accepted = run(async { exact.get("https://a.example.com/").await })?;
+    let exact_outcome = run(async { exact.get("https://a.example.com/").await })?;
     assert!(
-        !matches!(accepted, Err(ClientError::ChallengeTooLarge { limit: _, actual: _ })),
-        "{accepted:?}"
+        !matches!(
+            exact_outcome,
+            Err(ClientError::ChallengeTooLarge {
+                limit: _,
+                actual: _
+            })
+        ),
+        "{exact_outcome:?}"
     );
     let mut short = client(&network)?.with_max_challenge_bytes(total - 1);
     let refused = run(async { short.get("https://a.example.com/").await })?;
     assert!(
-        matches!(refused, Err(ClientError::ChallengeTooLarge { limit: _, actual: _ })),
+        matches!(
+            refused,
+            Err(ClientError::ChallengeTooLarge {
+                limit: _,
+                actual: _
+            })
+        ),
         "{refused:?}"
     );
     let mut small = client(&network)?.with_max_body_bytes(7);
@@ -238,13 +264,25 @@ fn request_and_challenge_bounds_are_inclusive() -> Result<(), TestError> {
             .post("https://a.example.com/", "text/plain", b"12345678".to_vec())
             .await
     })?;
-    assert!(matches!(eight, Err(ClientError::BodyTooLarge { limit: 7, actual: 8 })));
+    assert!(matches!(
+        eight,
+        Err(ClientError::BodyTooLarge {
+            limit: 7,
+            actual: 8
+        })
+    ));
     let mut fits = client(&network)?.with_max_body_bytes(8);
-    let accepted = run(async {
+    let fitting = run(async {
         fits.post("https://a.example.com/", "text/plain", b"12345678".to_vec())
             .await
     })?;
-    assert!(!matches!(accepted, Err(ClientError::BodyTooLarge { limit: _, actual: _ })));
+    assert!(!matches!(
+        fitting,
+        Err(ClientError::BodyTooLarge {
+            limit: _,
+            actual: _
+        })
+    ));
     Ok(())
 }
 
@@ -253,15 +291,24 @@ fn request_and_challenge_bounds_are_inclusive() -> Result<(), TestError> {
 fn location_bounds_and_scheme_shape() -> Result<(), TestError> {
     let base: Uri = "https://a.example.com/dir/page".parse()?;
     let prefix = "/p";
-    let fits = format!("{prefix}{}", "a".repeat(origin::MAX_LOCATION_BYTES - prefix.len()));
-    assert!(origin::resolve_location(&base, &fits).is_ok());
-    assert!(origin::resolve_location(&base, &format!("{fits}a")).is_err());
+    let fits = format!(
+        "{prefix}{}",
+        "a".repeat(origin::MAX_LOCATION_BYTES - prefix.len())
+    );
+    drop(origin::resolve_location(&base, &fits)?);
+    assert!(matches!(
+        origin::resolve_location(&base, &format!("{fits}a")),
+        Err(ClientError::InvalidLocation { reason: _ })
+    ));
     // Not schemes: the first byte is no letter, or a byte outside the scheme set.
     for relative in ["1a:b", "a_b:c", "a$b:c"] {
         let resolved = origin::resolve_location(&base, relative)?;
         assert_eq!(resolved.path(), format!("/dir/{relative}"), "{relative}");
     }
-    assert!(origin::resolve_location(&base, "ftp:x").is_err());
+    assert!(matches!(
+        origin::resolve_location(&base, "ftp:x"),
+        Err(ClientError::InvalidLocation { reason: _ })
+    ));
     Ok(())
 }
 
@@ -270,12 +317,17 @@ fn location_bounds_and_scheme_shape() -> Result<(), TestError> {
 fn cookie_jar_limits_are_exact() -> Result<(), TestError> {
     // A valid list (one rule) padded with comment lines to exactly 1 MiB.
     let rules = "// ===BEGIN ICANN DOMAINS===\ncom\n// ===END ICANN DOMAINS===\n";
-    let rest = 1024 * 1024 - rules.len();
-    let odd = rest % 4;
-    let first = if odd == 0 { String::new() } else { format!("//{}\n", "x".repeat(odd + 1)) };
-    let list = format!("{rules}{first}{}", "//x\n".repeat((rest - first.len()) / 4));
-    assert_eq!(list.len(), 1024 * 1024);
-    assert!(CookieStore::new().with_public_suffix_list(&list).is_ok());
+    let rest = 0x0010_0000_usize.saturating_sub(rules.len());
+    let odd = rest.checked_rem(4).unwrap_or(0);
+    let first = if odd == 0 {
+        String::new()
+    } else {
+        format!("//{}\n", "x".repeat(odd.saturating_add(1)))
+    };
+    let lines = rest.saturating_sub(first.len()).checked_div(4).unwrap_or(0);
+    let list = format!("{rules}{first}{}", "//x\n".repeat(lines));
+    assert_eq!(list.len(), 0x0010_0000);
+    drop(CookieStore::new().with_public_suffix_list(&list)?);
     assert!(matches!(
         CookieStore::new().with_public_suffix_list(&format!("{list}\n")),
         Err(CookieError::SuffixList)
@@ -283,11 +335,17 @@ fn cookie_jar_limits_are_exact() -> Result<(), TestError> {
     let target: Uri = "https://www.example.com/".parse()?;
     let mut jar = CookieStore::new();
     let name = "n=";
-    let fits = format!("{name}{}", "v".repeat(CookieStore::MAX_SET_COOKIE_BYTES - name.len()));
+    let fits = format!(
+        "{name}{}",
+        "v".repeat(CookieStore::MAX_SET_COOKIE_BYTES - name.len())
+    );
     jar.store_set_cookie(&target, &fits)?;
     assert!(matches!(
         jar.store_set_cookie(&target, &format!("{fits}v")),
-        Err(CookieError::TooLarge { limit: 4096, actual: 4097 })
+        Err(CookieError::TooLarge {
+            limit: 4096,
+            actual: 4097
+        })
     ));
     assert!(!jar.is_empty());
     assert_eq!(jar.len(), 1);
@@ -309,7 +367,10 @@ fn a_full_jar_keeps_what_it_holds() -> Result<(), TestError> {
     assert_eq!(jar.len(), 2);
     let header = jar.cookie_header(&target).context("cookies are sent")?;
     let sent = header.to_str()?;
-    assert!(sent.contains("a=1") && sent.contains("b=2") && !sent.contains("c=3"), "{sent}");
+    assert!(
+        sent.contains("a=1") && sent.contains("b=2") && !sent.contains("c=3"),
+        "{sent}"
+    );
     Ok(())
 }
 
@@ -354,7 +415,7 @@ fn cookie_refusals_carry_distinct_reasons() -> Result<(), TestError> {
 fn manager() -> SessionManager {
     SessionManager::new(TransferKey::new([7; 32])).with_clock(|| {
         UNIX_EPOCH
-            .checked_add(Duration::from_secs(1_800_000_000))
+            .checked_add(Duration::from_hours(500_000))
             .unwrap_or(UNIX_EPOCH)
     })
 }
@@ -380,12 +441,8 @@ fn forged(value: &str, edit: impl FnOnce(&mut Vec<u8>)) -> Result<String, TestEr
     let (prefix, ciphertext) = blob.split_at(5);
     let mut plain = AesSha2Etype::Aes256.decrypt_message(&[7; 32], ciphertext, USAGE)?;
     edit(&mut plain);
-    let sealed = AesSha2Etype::Aes256.encrypt_message_with_confounder(
-        &[7; 32],
-        &plain,
-        USAGE,
-        &[9; 16],
-    )?;
+    let sealed =
+        AesSha2Etype::Aes256.encrypt_message_with_confounder(&[7; 32], &plain, USAGE, &[9; 16])?;
     Ok(URL_SAFE_NO_PAD.encode([prefix, sealed.as_slice()].concat()))
 }
 
@@ -405,17 +462,36 @@ fn a_principal_at_the_encoding_limits_round_trips() -> Result<(), TestError> {
 fn cookie_values_are_bounded_and_prefixed() -> Result<(), TestError> {
     let manager = manager();
     let at_limit = manager.resume(&"A".repeat(4096));
-    assert!(matches!(at_limit, Err(SessionError::Malformed { reason: _ })), "{at_limit:?}");
+    assert!(
+        matches!(at_limit, Err(SessionError::Malformed { reason: _ })),
+        "{at_limit:?}"
+    );
     let over = manager.resume(&"A".repeat(4097));
-    assert!(matches!(over, Err(SessionError::TooLarge { limit: 4096, actual: 4097 })), "{over:?}");
-    let (_identity, header) = manager.issue(&Principal::new("EXAMPLE.COM".to_owned(), 1, vec!["alice".to_owned()]))?;
+    assert!(
+        matches!(
+            over,
+            Err(SessionError::TooLarge {
+                limit: 4096,
+                actual: 4097
+            })
+        ),
+        "{over:?}"
+    );
+    let (_identity, header) = manager.issue(&Principal::new(
+        "EXAMPLE.COM".to_owned(),
+        1,
+        vec!["alice".to_owned()],
+    ))?;
     let value = value_of(&header)?;
     for position in [0_usize, 4] {
         let mut blob = URL_SAFE_NO_PAD.decode(&value)?;
         let byte = blob.get_mut(position).context("prefix byte")?;
         *byte ^= 1;
         let refused = manager.resume(&URL_SAFE_NO_PAD.encode(blob));
-        assert!(matches!(refused, Err(SessionError::Malformed { reason: _ })), "byte {position}: {refused:?}");
+        assert!(
+            matches!(refused, Err(SessionError::Malformed { reason: _ })),
+            "byte {position}: {refused:?}"
+        );
     }
     Ok(())
 }
@@ -424,7 +500,11 @@ fn cookie_values_are_bounded_and_prefixed() -> Result<(), TestError> {
 #[test]
 fn a_future_generation_is_unauthentic() -> Result<(), TestError> {
     let manager = manager();
-    let (_identity, header) = manager.issue(&Principal::new("EXAMPLE.COM".to_owned(), 1, vec!["alice".to_owned()]))?;
+    let (_identity, header) = manager.issue(&Principal::new(
+        "EXAMPLE.COM".to_owned(),
+        1,
+        vec!["alice".to_owned()],
+    ))?;
     let value = value_of(&header)?;
     // Plaintext: magic, version, id (16), then the generation.
     let newer = forged(&value, |plain| {
@@ -433,8 +513,11 @@ fn a_future_generation_is_unauthentic() -> Result<(), TestError> {
         }
     })?;
     let refused = manager.resume(&newer);
-    assert!(matches!(refused, Err(SessionError::Unauthentic)), "{refused:?}");
-    assert!(manager.resume(&value).is_ok());
+    assert!(
+        matches!(refused, Err(SessionError::Unauthentic)),
+        "{refused:?}"
+    );
+    drop(manager.resume(&value)?);
     Ok(())
 }
 
@@ -466,7 +549,10 @@ fn oid(content: &[u8]) -> Vec<u8> {
 
 /// `AlgorithmIdentifier` of a digest: its OID only.
 fn digest(tail: u8) -> Vec<u8> {
-    tlv(0x30, &oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, tail]))
+    tlv(
+        0x30,
+        &oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, tail]),
+    )
 }
 
 /// The SHA-1 `AlgorithmIdentifier`.
@@ -486,20 +572,12 @@ fn pss_certificate(fields: &[u8]) -> Vec<u8> {
     certificate_with(&tlv(0x30, &[id, tlv(0x30, fields)].concat()))
 }
 
-/// The bindings RFC 5929 derives from `der` with `hash`.
-fn bound(der: &[u8], hash: &[u8]) -> Result<Option<ChannelBindings>, TestError> {
-    let _ = der;
-    Ok(Some(ChannelBindings::tls_server_end_point(hash)?))
-}
-
 /// Each PSS message hash selects its own binding hash (SHA-1 maps to SHA-256).
 #[test]
 fn pss_message_hashes_select_the_binding_hash() -> Result<(), TestError> {
     for (tail, explicit_sha1) in [(4_u8, false), (1, false), (3, false), (0, true)] {
         let hash = if explicit_sha1 { sha1() } else { digest(tail) };
-        let der = pss_certificate(
-            &[tlv(0xa0, &hash), tlv(0xa1, &mgf1(&hash))].concat(),
-        );
+        let der = pss_certificate(&[tlv(0xa0, &hash), tlv(0xa1, &mgf1(&hash))].concat());
         let expected = match (tail, explicit_sha1) {
             (4, false) => Sha224::digest(&der).to_vec(),
             (3, false) => Sha512::digest(&der).to_vec(),
@@ -508,7 +586,7 @@ fn pss_message_hashes_select_the_binding_hash() -> Result<(), TestError> {
         let channel = TlsChannel::from_end_entity(der.clone())?;
         assert_eq!(
             channel.server_end_point(),
-            bound(&der, &expected)?.as_ref(),
+            Some(&ChannelBindings::tls_server_end_point(&expected)?),
             "hash {tail} {explicit_sha1}"
         );
     }
@@ -522,15 +600,29 @@ fn pss_trailer_and_mask_function_are_checked() -> Result<(), TestError> {
     let base = [tlv(0xa0, &hash), tlv(0xa1, &mgf1(&hash))].concat();
     let trailer = |value: u8| tlv(0xa3, &tlv(0x02, &[value]));
     let with_trailer_one = pss_certificate(&[base.clone(), trailer(1)].concat());
-    assert!(TlsChannel::from_end_entity(with_trailer_one)?.server_end_point().is_some());
-    assert!(TlsChannel::from_end_entity(pss_certificate(&[base, trailer(2)].concat())).is_err());
+    assert!(
+        TlsChannel::from_end_entity(with_trailer_one)?
+            .server_end_point()
+            .is_some()
+    );
+    assert!(matches!(
+        TlsChannel::from_end_entity(pss_certificate(&[base, trailer(2)].concat())),
+        Err(ExchangeError::PeerCertificate { reason: _ })
+    ));
     // A mask generation function with another identifier names no hash.
     let other = tlv(
         0x30,
-        &[oid(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x09]), hash.clone()].concat(),
+        &[
+            oid(&[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x09]),
+            hash.clone(),
+        ]
+        .concat(),
     );
     let foreign = pss_certificate(&[tlv(0xa0, &hash), tlv(0xa1, &other)].concat());
-    assert_eq!(TlsChannel::from_end_entity(foreign)?.server_end_point(), None);
+    assert_eq!(
+        TlsChannel::from_end_entity(foreign)?.server_end_point(),
+        None
+    );
     Ok(())
 }
 
@@ -554,24 +646,33 @@ fn padded_certificate(total: usize) -> Result<Vec<u8>, TestError> {
 
 /// A certificate whose opaque TBS is `tbs`.
 fn certificate_with_tbs(tbs: &[u8], algorithm: &[u8]) -> Vec<u8> {
-    tlv(0x30, &[tbs.to_vec(), algorithm.to_vec(), tlv(0x03, &[0])].concat())
+    tlv(
+        0x30,
+        &[tbs.to_vec(), algorithm.to_vec(), tlv(0x03, &[0])].concat(),
+    )
 }
 
 /// The certificate bound is 64 KiB inclusive, and a channel never prints its certificate.
 #[test]
 fn the_certificate_bound_is_inclusive() -> Result<(), TestError> {
-    assert!(TlsChannel::from_end_entity(padded_certificate(65_536)?).is_ok());
-    assert!(TlsChannel::from_end_entity(padded_certificate(65_537)?).is_err());
+    drop(TlsChannel::from_end_entity(padded_certificate(
+        0x0001_0000,
+    )?)?);
+    assert!(matches!(
+        TlsChannel::from_end_entity(padded_certificate(0x0001_0001)?),
+        Err(ExchangeError::PeerCertificate { reason: _ })
+    ));
     let channel = TlsChannel::from_end_entity(padded_certificate(100)?)?;
     let shown = format!("{channel:?}");
     assert!(shown.contains("TlsChannel"), "{shown}");
-    let prepared = rskrb5_ng::http::wire::PreparedConnection::new(Some(channel), |_request| {
-        Box::pin(async {
-            Err(rskrb5_ng::error::HttpExchange::InvalidRequest { reason: "unused" })
-        })
+    let prepared = PreparedConnection::new(Some(channel), |_request| {
+        Box::pin(async { Err(ExchangeError::InvalidRequest { reason: "unused" }) })
     });
-    let shown = format!("{prepared:?}");
-    assert!(shown.contains("PreparedConnection"), "{shown}");
+    let prepared_shown = format!("{prepared:?}");
+    assert!(
+        prepared_shown.contains("PreparedConnection"),
+        "{prepared_shown}"
+    );
     Ok(())
 }
 
@@ -584,6 +685,9 @@ fn a_session_identity_debug_names_its_type() -> Result<(), TestError> {
         vec!["alice".to_owned()],
     ))?;
     let shown = format!("{identity:?}");
-    assert!(shown.contains("SessionIdentity") && !shown.contains("alice"), "{shown}");
+    assert!(
+        shown.contains("SessionIdentity") && !shown.contains("alice"),
+        "{shown}"
+    );
     Ok(())
 }
