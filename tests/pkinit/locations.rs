@@ -1,7 +1,8 @@
-//! The `pkinit_*` file locations at their bounds: the file size, the
-//! directory listing, the identity count, `ENV:` references, the PEM block
-//! size and the CRLs as loaded (MIT `pkinit_identity.c`; todo 29 mutation
-//! triage, lane B).
+//! The `pkinit_*` file locations at their bounds.
+//!
+//! The file size, the directory listing, the identity count, `ENV:` references,
+//! the PEM block size and the CRLs as loaded (MIT `pkinit_identity.c`; todo 29
+//! mutation triage, lane B).
 
 use std::{env, ffi::OsStr, fs, path::PathBuf, process};
 

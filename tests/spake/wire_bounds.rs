@@ -1,6 +1,7 @@
-//! The PA-SPAKE decoder at its bounds (RFC 9588 section 4): the message
-//! size, the group and factor counts; and the client's redacted `Debug`
-//! (todo 29 mutation triage, lane B).
+//! The PA-SPAKE decoder at its bounds (RFC 9588 section 4).
+//!
+//! The message size, the group and factor counts, and the client's redacted
+//! `Debug` (todo 29 mutation triage, lane B).
 
 use core::error::Error;
 

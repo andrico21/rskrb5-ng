@@ -1,5 +1,6 @@
-//! MODP key agreement (RFC 4556 section 3.2.3.1, RFC 3526 group 14): the
-//! client's `DomainParameters` and public value, and the range check of the
+//! MODP key agreement (RFC 4556 section 3.2.3.1, RFC 3526 group 14).
+//!
+//! The client's `DomainParameters` and public value, and the range check of the
 //! KDC's value (todo 29 mutation triage, lane B).
 
 use der::{Decode as _, asn1::Uint};

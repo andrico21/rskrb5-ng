@@ -1,8 +1,9 @@
-//! KDC certificate path validation (RFC 5280 section 6 as MIT 1.22.2's
-//! OpenSSL backend applies it): signatures, CA constraints, path length, key
-//! usage, issuer names, validity, the signature budget, the certificate-set
-//! bounds and the CRLs, against the fixtures of `fixtures/chain/generate.sh`
-//! (todo 29 mutation triage, lane B).
+//! KDC certificate path validation.
+//!
+//! RFC 5280 section 6 as MIT 1.22.2's OpenSSL backend applies it: signatures,
+//! CA constraints, path length, key usage, issuer names, validity, the signature
+//! budget, the certificate-set bounds and the CRLs, against the fixtures of
+//! `fixtures/chain/generate.sh` (todo 29 mutation triage, lane B).
 
 use der::pem::decode_vec;
 use rskrb5_ng::{

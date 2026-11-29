@@ -1392,9 +1392,9 @@ mod tests {
         /// PA-DATA of 64 KiB each, the inclusive bounds.
         #[test]
         fn mechanism_bounds_are_inclusive() -> Result<(), Box<dyn Error>> {
-            let most: Vec<i32> = (1000_i32..1032).collect();
+            let most: Vec<i32> = (1_000_i32..1_032_i32).collect();
             Registry::new().register(mechanism("most", &most, Vec::new()))?;
-            let one_more: Vec<i32> = (1000_i32..1033).collect();
+            let one_more: Vec<i32> = (1_000_i32..1_033_i32).collect();
             let too_many = Registry::new()
                 .register(mechanism("more", &one_more, Vec::new()))
                 .err()

@@ -1,7 +1,8 @@
-//! The sans-io `RpcClient` against the loopback server: call numbering, the
-//! context handle, replies to calls that are not outstanding, and the GSS
-//! major status of the context-creation reply (RFC 2203 sections 5.2.2 and
-//! 5.3.3; todo 29 mutation triage, lane B).
+//! The sans-io `RpcClient` against the loopback server.
+//!
+//! Call numbering, the context handle, replies to calls that are not
+//! outstanding, and the GSS major status of the context-creation reply (RFC 2203
+//! sections 5.2.2 and 5.3.3; todo 29 mutation triage, lane B).
 
 use core::time::Duration;
 

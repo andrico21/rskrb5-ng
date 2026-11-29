@@ -1,7 +1,8 @@
-//! The bounds and branches of the RPC codec at their edges: every
-//! `accept_stat`, a verifier of exactly `MAX_AUTH_BYTES`, an array of
-//! exactly its maximum count, and the size an oversized record reports
-//! (RFC 5531 sections 8.2, 9 and 11; todo 29 mutation triage, lane B).
+//! The bounds and branches of the RPC codec at their edges.
+//!
+//! Every `accept_stat`, a verifier of exactly `MAX_AUTH_BYTES`, an array of
+//! exactly its maximum count, and the size an oversized record reports (RFC 5531
+//! sections 8.2, 9 and 11; todo 29 mutation triage, lane B).
 
 use rskrb5_ng::{
     error::{Kadm5, Rpc},

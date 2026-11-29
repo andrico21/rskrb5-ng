@@ -1,6 +1,8 @@
-//! `pkinit_cert_match` at its bounds: rule and pattern sizes, the rule and
-//! candidate counts, group and range syntax, the rules' identity, and which
-//! SAN entries are UPNs (todo 29 mutation triage, lane B).
+//! `pkinit_cert_match` at its bounds.
+//!
+//! Rule and pattern sizes, the rule and candidate counts, group and range
+//! syntax, the rules' identity, and which SAN entries are UPNs (todo 29 mutation
+//! triage, lane B).
 
 use rskrb5_ng::{
     error::Pkinit,
