@@ -271,4 +271,26 @@ mod tests {
                 Ok(())
             })
     }
+
+    /// A response body of exactly 8 MiB is accepted, one byte more is refused.
+    #[test]
+    fn the_response_body_bound_is_8_mib_inclusive() -> Result<(), Box<dyn StdError>> {
+        const LIMIT: usize = 8 * 1024 * 1024;
+        Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                for (size, accepted) in [(LIMIT, true), (LIMIT + 1, false)] {
+                    let body = vec![b'x'; size];
+                    let (port, task) = server("localhost", http("200 OK", "", &body)).await?;
+                    let outcome = trusting()?.exchange(get(port, "big")?).await;
+                    assert_eq!(outcome.is_ok(), accepted, "{size}: {:?}", outcome.err());
+                    if let Ok(response) = outcome {
+                        assert_eq!(response.body().len(), LIMIT);
+                    }
+                    drop(timeout(Duration::from_secs(20), task).await);
+                }
+                Ok(())
+            })
+    }
 }

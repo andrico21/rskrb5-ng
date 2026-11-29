@@ -400,4 +400,128 @@ mod tests {
         );
         Ok(())
     }
+
+    /// The message bound is 1 MiB, inclusive, and the DC-locator hint survives the wire.
+    #[test]
+    fn message_bounds_and_hint() -> Result<(), Box<dyn StdError>> {
+        assert_eq!(MAX_MESSAGE, 1_048_576);
+        let encoded = ProxyMessage::new(&[1, 2, 3], Some(b"R.TEST".as_slice()), Some(-7)).encode()?;
+        let decoded = ProxyMessage::decode(&encoded)?;
+        assert_eq!(decoded.dclocator_hint(), Some(-7));
+        assert_eq!(ProxyMessage::new(&[1], None, None).dclocator_hint(), None);
+        // Garbage of exactly the bound is malformed; one byte more is too large.
+        assert!(matches!(
+            ProxyMessage::decode(&vec![0xff; MAX_MESSAGE]),
+            Err(KdcProxy::Malformed { reason: _ })
+        ));
+        assert!(matches!(
+            ProxyMessage::decode(&vec![0xff; MAX_MESSAGE + 1]),
+            Err(KdcProxy::TooLarge { actual: _, limit: _ })
+        ));
+        Ok(())
+    }
+
+    /// A proxy URL of exactly `MAX_URL` bytes parses; one more byte does not.
+    #[test]
+    fn url_length_bound() -> Result<(), Box<dyn StdError>> {
+        use rskrb5_ng::transport::proxy::MAX_URL;
+
+        let head = "https://proxy.example:443/";
+        let fits = format!("{head}{}", "a".repeat(MAX_URL - head.len()));
+        assert!(Url::parse(&fits)?.is_some());
+        let over = format!("{fits}a");
+        assert!(matches!(
+            Url::parse(&over),
+            Err(KdcProxy::InvalidUrl { reason: _ })
+        ));
+        let url = Url::parse(&fits)?.ok_or("a URL")?;
+        assert!(format!("{url:?}").starts_with("Url("), "{url:?}");
+        let request = Request::new(&url, b"x");
+        assert!(format!("{request:?}").contains("Request"), "{request:?}");
+        assert!(
+            format!("{:?}", RustlsTransport::new()).contains("RustlsTransport")
+        );
+        Ok(())
+    }
+
+    /// An anchor file of exactly 1 MiB is read; one byte more is refused.
+    #[tokio::test]
+    async fn anchor_file_size_bound() -> Result<(), Box<dyn StdError>> {
+        let directory = std::env::temp_dir().join(format!("kkdcp-anchor-{}", std::process::id()));
+        fs::create_dir_all(&directory)?;
+        let ca = fs::read(fixture("ca.pem"))?;
+        for (size, refused) in [
+            (100 * 1024, false),
+            (1024 * 1024, false),
+            (1024 * 1024 + 1, true),
+        ] {
+            let mut bytes = ca.clone();
+            bytes.resize(size, b'\n');
+            let path = directory.join(format!("anchor-{size}.pem"));
+            fs::write(&path, &bytes)?;
+            let outcome = post(
+                &RustlsTransport::new(),
+                ("localhost", 9),
+                &[Location::File(path.display().to_string())],
+                MAX_MESSAGE,
+            )
+            .await;
+            let anchor_error = matches!(outcome, Err(KdcProxy::Anchor { anchor: _, reason: _ }));
+            assert_eq!(anchor_error, refused, "{size}: {outcome:?}");
+        }
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    /// A body of exactly the response bound is accepted.
+    #[tokio::test]
+    async fn a_body_of_exactly_the_limit_is_accepted() -> Result<(), Box<dyn StdError>> {
+        let body = [0x30_u8; 64];
+        let (port, task) = proxy("localhost", http("200 OK", &body)).await?;
+        let outcome = post(&RustlsTransport::new(), ("localhost", port), &[trusted()], 64).await?;
+        assert_eq!(outcome, body);
+        drop(seen(task).await?);
+        Ok(())
+    }
+
+    /// A proxied reply of exactly the TCP response limit is accepted; one byte less is not.
+    #[tokio::test]
+    async fn the_proxied_reply_limit_is_inclusive() -> Result<(), Box<dyn StdError>> {
+        let ca = fixture("ca.pem").display().to_string();
+        for (limit, accepted) in [(3_usize, true), (2, false)] {
+            let (port, task) = proxy("localhost", kdc_reply()?).await?;
+            let config = Config::parse(&format!(
+                "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nR.TEST = {{\nkdc = https://localhost:{port}/KdcProxy\nhttp_anchors = FILE:{ca}\n}}\n"
+            ))?;
+            let transport = Tokio::new()
+                .with_timeout(Duration::from_secs(10))
+                .with_tcp_response_limit(limit);
+            let outcome = transport
+                .send_to_realm(&config, KdcProtocol::Tcp, "R.TEST", &[0x6a, 7])
+                .await;
+            assert_eq!(outcome.is_ok(), accepted, "{limit}: {:?}", outcome.err());
+            drop(seen(task).await?);
+        }
+        Ok(())
+    }
+
+    /// Transports compare by the registry and the proxy they share, and print both.
+    #[test]
+    fn transports_compare_and_print_their_shared_parts() {
+        use rskrb5_ng::extensions::Registry;
+
+        let registry = Arc::new(Registry::new());
+        let first = Tokio::new().with_registry(Arc::clone(&registry));
+        let same = Tokio::new().with_registry(Arc::clone(&registry));
+        let other = Tokio::new().with_registry(Arc::new(Registry::new()));
+        assert_eq!(first, same);
+        assert_ne!(first, other);
+        assert!(format!("{first:?}").contains("Registry"), "{first:?}");
+        let proxy_a: &'static RustlsTransport = Box::leak(Box::new(RustlsTransport::new()));
+        let proxy_b: &'static RustlsTransport = Box::leak(Box::new(RustlsTransport::new()));
+        let with_a = Tokio::new().with_kdc_proxy(proxy_a);
+        assert_eq!(with_a, Tokio::new().with_kdc_proxy(proxy_a));
+        assert_ne!(with_a, Tokio::new().with_kdc_proxy(proxy_b));
+        assert!(format!("{with_a:?}").contains("RustlsTransport"), "{with_a:?}");
+    }
 }
