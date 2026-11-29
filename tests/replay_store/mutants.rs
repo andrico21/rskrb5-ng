@@ -2,17 +2,23 @@
 //!
 //! The tag of a ciphertext, the skew ceiling, name-type-blind keys and a FIFO.
 
+use alloc::sync::Arc;
 use core::time::Duration;
-use std::time::UNIX_EPOCH;
+use std::{path::PathBuf, time::UNIX_EPOCH};
 
 use rskrb5_ng::{
     error::Replay as Error,
-    replay::{Admission, Evidence, MemoryReplayStore, Presentation, Store as _, Tag},
+    replay::{
+        Admission, Evidence, File2ReplayStore, MemoryReplayStore, Presentation, Store as _, Tag,
+    },
     service::Principal,
 };
 
-use super::support::tag_of;
+use super::support::{MemoryFs, evidence, tag_of};
 use crate::context::TestError;
+
+/// The hash seed of the file model: bytes 0 to 15.
+const SEED: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
 /// The tag is the checksum at the end of the ciphertext, not its head.
 #[test]
@@ -84,9 +90,7 @@ fn the_memory_key_ignores_name_types() -> Result<(), TestError> {
 fn dfl_refuses_a_fifo_cache_file() -> Result<(), TestError> {
     use std::{fs, os::unix::fs::MetadataExt as _, process::Command};
 
-    use rskrb5_ng::replay::File2ReplayStore;
-
-    use super::support::{TempDir, evidence};
+    use super::support::TempDir;
     use crate::env::{in_child, run_in_child};
 
     const NAME: &str = "replay_store::mutants::dfl_refuses_a_fifo_cache_file";
@@ -125,5 +129,66 @@ fn the_validator_reports_its_replay_store() -> Result<(), TestError> {
     let validator =
         Validator::new(&keytab).with_replay_store(Arc::new(MemoryReplayStore::new()))?;
     assert!(validator.replay_store().is_some());
+    Ok(())
+}
+
+/// The record pair a tag hashes to in the first table, as `(offset, stamp-of-first)`.
+fn first_table_offset(index: u32) -> Result<usize, TestError> {
+    let seeded = MemoryFs::with_bytes(&SEED);
+    let store =
+        File2ReplayStore::new(PathBuf::from("memory")).with_file_system(Arc::new(seeded.clone()));
+    assert_eq!(store.admit(&evidence(index, 1_000_000)?)?, Admission::Fresh);
+    let bytes = seeded.bytes()?;
+    let (_, body) = bytes.split_at(16);
+    let (slots, _tail) = body.as_chunks::<16>();
+    let slot = slots
+        .iter()
+        .position(|record| record.get(12..).is_some_and(|stamp| stamp != [0, 0, 0, 0]))
+        .ok_or("the tag was stored")?;
+    Ok(slot.saturating_mul(16).saturating_add(16))
+}
+
+/// A pair whose first slot is empty and whose second is held takes the tag at once,
+/// without walking on to the later tables (MIT `rc_file2.c` `store`).
+#[test]
+fn an_empty_first_slot_of_a_held_pair_is_used_at_once() -> Result<(), TestError> {
+    let offset = first_table_offset(7)?;
+    // A file whose first-table pair for the tag is held by two other tags.
+    let mut crafted = SEED.to_vec();
+    crafted.resize(offset.saturating_add(32), 0);
+    for (slot, mark) in [(0_usize, 0xAA_u8), (16, 0xBB)] {
+        let start = offset.saturating_add(slot);
+        let record = crafted
+            .get_mut(start..start.saturating_add(16))
+            .ok_or("the pair fits")?;
+        let (tag, stamp) = record.split_at_mut(12);
+        tag.fill(mark);
+        stamp.copy_from_slice(&1_000_000_u32.to_be_bytes());
+    }
+    // The tag goes to a later table, since the first-table pair is full.
+    let first = MemoryFs::with_bytes(&crafted);
+    let store =
+        File2ReplayStore::new(PathBuf::from("memory")).with_file_system(Arc::new(first.clone()));
+    assert_eq!(store.admit(&evidence(7, 1_000_000)?)?, Admission::Fresh);
+    assert_eq!(store.admit(&evidence(7, 1_000_000)?)?, Admission::Replayed);
+    // The first slot of the pair is emptied; the second stays held.
+    let mut emptied = first.bytes()?;
+    emptied
+        .get_mut(offset..offset.saturating_add(16))
+        .ok_or("the first slot exists")?
+        .fill(0);
+    let second = MemoryFs::with_bytes(&emptied);
+    let again =
+        File2ReplayStore::new(PathBuf::from("memory")).with_file_system(Arc::new(second.clone()));
+    assert_eq!(
+        again.admit(&evidence(7, 1_000_000)?)?,
+        Admission::Fresh,
+        "the empty first slot is taken before any later table is read"
+    );
+    let after = second.bytes()?;
+    assert_eq!(
+        after.get(offset..offset.saturating_add(12)),
+        Some(tag_of(7).as_bytes().as_slice())
+    );
     Ok(())
 }
