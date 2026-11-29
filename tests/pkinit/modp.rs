@@ -42,7 +42,7 @@ fn halved(value: &[u8]) -> Vec<u8> {
         })
         .collect();
     if out.first() == Some(&0) {
-        out.remove(0);
+        let _: u8 = out.remove(0);
     }
     out
 }

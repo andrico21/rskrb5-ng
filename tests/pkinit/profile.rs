@@ -288,7 +288,10 @@ fn software_signatures_verify() -> Result<(), TestError> {
             &std::fs::read(fixture(certificate))?,
             &std::fs::read(fixture(key))?,
         )?;
-        let signature = identity.signer().sign(message)?;
+        let signature = identity
+            .signer()
+            .sign(message)
+            .map_err(|error| -> TestError { error })?;
         let parsed = x509_cert::Certificate::from_der(identity.certificate())?;
         let point = parsed
             .tbs_certificate()
