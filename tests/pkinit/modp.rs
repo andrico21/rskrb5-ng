@@ -36,8 +36,8 @@ fn halved(value: &[u8]) -> Vec<u8> {
     let mut out: Vec<u8> = value
         .iter()
         .map(|byte| {
-            let shifted = (byte >> 1) | carry;
-            carry = (byte & 1) << 7;
+            let shifted = (byte >> 1_u32) | carry;
+            carry = (byte & 1) << 7_u32;
             shifted
         })
         .collect();
@@ -66,12 +66,16 @@ fn modp_exchange_sends_the_group() -> Result<(), TestError> {
     let [prime, generator, order] = domain.as_slice() else {
         return Err(format!("{} DomainParameters", domain.len()).into());
     };
-    let p = prime.as_bytes();
-    assert_eq!(p.len(), 256, "a 2048-bit prime");
-    assert_eq!(p.get(..8), Some(&[0xff; 8][..]), "RFC 3526 high bits");
-    assert_eq!(p.get(248..), Some(&[0xff; 8][..]), "RFC 3526 low bits");
+    let modulus = prime.as_bytes();
+    assert_eq!(modulus.len(), 256, "a 2048-bit prime");
+    assert_eq!(modulus.get(..8), Some(&[0xff; 8][..]), "RFC 3526 high bits");
+    assert_eq!(
+        modulus.get(248..),
+        Some(&[0xff; 8][..]),
+        "RFC 3526 low bits"
+    );
     assert_eq!(generator.as_bytes(), [2], "g");
-    assert_eq!(order.as_bytes(), halved(p), "q");
+    assert_eq!(order.as_bytes(), halved(modulus), "q");
     let public = Uint::from_der(spki.subject_public_key.raw_bytes())?;
     assert!(
         public.as_bytes().len() <= 256 && public.as_bytes() > &[1][..],

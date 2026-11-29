@@ -5,6 +5,7 @@
 
 use std::{env, ffi::OsStr, fs, path::PathBuf, process};
 
+use der::pem::{self, LineEnding};
 use rskrb5_ng::{
     Config,
     error::Pkinit,
@@ -85,10 +86,10 @@ fn anchor_files_are_bounded() -> Result<(), TestError> {
 #[test]
 fn anchor_directories_list_regular_files_up_to_the_bound() -> Result<(), TestError> {
     let scratch = Scratch::new("directory-bound")?;
-    for index in 0..64 {
+    for index in 0_u8..64 {
         fs::write(scratch.file(&format!("{index:02}.pem")), CA_EC)?;
     }
-    fs::create_dir(scratch.file("zz.pem"))?;
+    fs::create_dir_all(scratch.file("zz.pem"))?;
     let profile = config(&format!(" pkinit_anchors = DIR:{}", scratch.text()))?;
     assert_eq!(KdcTrust::from_config(&profile, REALM)?.anchors().len(), 64);
     fs::write(scratch.file("64.pem"), CA_EC)?;
@@ -110,7 +111,7 @@ fn anchor_directories_list_regular_files_up_to_the_bound() -> Result<(), TestErr
 #[test]
 fn identity_directories_are_bounded() -> Result<(), TestError> {
     let scratch = Scratch::new("identity-bound")?;
-    for index in 0..20 {
+    for index in 0_u8..20 {
         fs::write(scratch.file(&format!("{index:02}.crt")), CLIENT_PEM)?;
         fs::write(scratch.file(&format!("{index:02}.key")), CLIENT_KEY)?;
     }
@@ -193,9 +194,7 @@ fn env_locations_need_a_path() -> Result<(), TestError> {
 /// parser; one byte more is refused by its size.
 #[test]
 fn pem_blocks_are_bounded() -> Result<(), TestError> {
-    let pem = |size: usize| {
-        der::pem::encode_string("CERTIFICATE", der::pem::LineEnding::LF, &vec![0; size])
-    };
+    let pem = |size: usize| pem::encode_string("CERTIFICATE", LineEnding::LF, &vec![0; size]);
     let at_bound = KdcTrust::from_pem(pem(0x4000)?.as_bytes());
     assert!(
         matches!(

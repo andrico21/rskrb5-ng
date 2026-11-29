@@ -473,9 +473,10 @@ fn policy_reports_its_bounds() {
 /// expiry notice to the inner responder.
 #[test]
 fn challenge_debug_and_expiry_notice() -> Result<(), TestError> {
+    use alloc::sync::Arc;
     use core::time::Duration;
     use std::{
-        sync::{Arc, Mutex},
+        sync::Mutex,
         time::{SystemTime, UNIX_EPOCH},
     };
 
@@ -512,7 +513,10 @@ fn challenge_debug_and_expiry_notice() -> Result<(), TestError> {
     let mut wire = PaOtpChallenge::new(vec![0x11; 16].into(), vec![token(&[])]);
     wire.otp_service = Some("lane-b-service".to_owned());
     let parsed = decode(&der::encode(&wire)?)?;
-    assert!(format!("{parsed:?}").contains("lane-b-service"), "{parsed:?}");
+    assert!(
+        format!("{parsed:?}").contains("lane-b-service"),
+        "{parsed:?}"
+    );
     let seen = Arc::new(Mutex::new(None));
     let mut responders = Responders::new(Expiry(Arc::clone(&seen)), NoToken);
     let at = UNIX_EPOCH + Duration::from_secs(1_900_000_000);

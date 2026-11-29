@@ -300,10 +300,10 @@ impl Kdc {
             .checked_add(Duration::from_secs(self.ahead))
             .ok_or("KDC clock")?;
         let optimistic = self.tamper == Tamper::OptimisticFailure
-            && inner.padata.iter().any(|entry| entry.r#type == 2);
+            && inner.padata.iter().any(|entry| entry.r#type == 2_i32);
         let mut fx_error = error(inner, None, clock)?;
         if optimistic {
-            fx_error.error_code = 24;
+            fx_error.error_code = 24_i32;
         }
         let info = vec![EtypeInfo2Entry {
             etype: 18,

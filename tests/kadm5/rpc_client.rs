@@ -52,12 +52,12 @@ async fn exchange(stream: &mut DuplexStream, message: &[u8]) -> Result<Vec<u8>, 
 /// The handle in the `RPCSEC_GSS` credential of a call message.
 fn handle(message: &[u8]) -> Result<Vec<u8>, TestError> {
     let mut call = Reader::new(message);
-    for _ in 0..6 {
+    for _ in 0_u8..6 {
         let _: u32 = call.u32()?;
     }
     assert_eq!(call.u32()?, server::RPCSEC_GSS);
     let mut credential = Reader::new(call.opaque()?);
-    for _ in 0..4 {
+    for _ in 0_u8..4 {
         let _: u32 = credential.u32()?;
     }
     Ok(credential.opaque()?.to_vec())
@@ -65,7 +65,7 @@ fn handle(message: &[u8]) -> Result<Vec<u8>, TestError> {
 
 /// The XID a call message carries.
 fn xid(message: &[u8]) -> Result<u32, TestError> {
-    Ok(Reader::new(message).u32()?)
+    Reader::new(message).u32()
 }
 
 /// Calls are numbered one XID and one sequence number apart, carry the
@@ -138,7 +138,10 @@ async fn context_creation_follows_the_major_status() -> Result<(), TestError> {
         let result = RemoteAdminClient::over_stream(stream, &credential, support::options()).await;
         // Then the failure names its status and the continuation is refused.
         let refused = match &result {
-            Err(Kadm5::Rpc(Rpc::ContextCreation { major, minor: 0 })) => *major,
+            Err(Kadm5::Rpc(Rpc::ContextCreation {
+                major: got,
+                minor: 0,
+            })) => *got,
             Err(Kadm5::Rpc(Rpc::UnexpectedStep(_))) => 1,
             _ => 0,
         };

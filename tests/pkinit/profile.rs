@@ -189,6 +189,10 @@ fn missing_anchors_are_a_typed_error() -> Result<(), TestError> {
 #[cfg(feature = "pkinit")]
 #[test]
 fn anchors_pool_and_crls_load_from_files() -> Result<(), TestError> {
+    use std::fs;
+
+    use der::pem::decode_vec;
+
     let profile = config(&format!(
         " pkinit_anchors = FILE:{}\n pkinit_pool = FILE:{}\n pkinit_revoke = FILE:{}",
         fixture("ca-ec.pem"),
@@ -198,7 +202,7 @@ fn anchors_pool_and_crls_load_from_files() -> Result<(), TestError> {
     let trust = KdcTrust::from_config(&profile, REALM)?;
     assert_eq!(trust.anchors().len(), 1, "anchors");
     assert_eq!(trust.intermediates().len(), 1, "pool");
-    let (_, crl) = der::pem::decode_vec(&std::fs::read(fixture("crl-ec.pem"))?)?;
+    let (_, crl) = decode_vec(&fs::read(fixture("crl-ec.pem"))?)?;
     assert_eq!(trust.crls(), [crl], "the CRL's DER");
     let identity = Identity::from_files(
         fixture("client.pem").as_ref(),
@@ -276,45 +280,50 @@ fn absent_relations_give_the_default_certificate_policy() -> Result<(), TestErro
 #[cfg(feature = "pkinit")]
 #[test]
 fn software_signatures_verify() -> Result<(), TestError> {
+    use std::fs;
+
     use der::Decode as _;
-    use p256::ecdsa::signature::Verifier as _;
+    use p256::ecdsa::{
+        Signature as P256Signature, VerifyingKey as P256Key, signature::Verifier as _,
+    };
+    use p384::ecdsa::{Signature as P384Signature, VerifyingKey as P384Key};
+    use x509_cert::Certificate;
 
     let message = b"an AuthPack";
     for (certificate, key) in [
         ("client.pem", "client.key"),
         ("client-p384.pem", "client-p384-pkcs8.key"),
     ] {
-        let identity = Identity::from_pem(
-            &std::fs::read(fixture(certificate))?,
-            &std::fs::read(fixture(key))?,
-        )?;
+        let identity =
+            Identity::from_pem(&fs::read(fixture(certificate))?, &fs::read(fixture(key))?)?;
         let signature = identity
             .signer()
             .sign(message)
             .map_err(|error| -> TestError { error })?;
-        let parsed = x509_cert::Certificate::from_der(identity.certificate())?;
+        let parsed = Certificate::from_der(identity.certificate())?;
         let point = parsed
             .tbs_certificate()
             .subject_public_key_info()
             .subject_public_key
             .raw_bytes();
         if point.len() == 65 {
-            p256::ecdsa::VerifyingKey::from_sec1_bytes(point)?
-                .verify(message, &p256::ecdsa::Signature::from_der(&signature)?)?;
+            P256Key::from_sec1_bytes(point)?
+                .verify(message, &P256Signature::from_der(&signature)?)?;
         } else {
-            p384::ecdsa::VerifyingKey::from_sec1_bytes(point)?
-                .verify(message, &p384::ecdsa::Signature::from_der(&signature)?)?;
+            P384Key::from_sec1_bytes(point)?
+                .verify(message, &P384Signature::from_der(&signature)?)?;
         }
     }
     Ok(())
 }
 
-/// An outgoing PA-PK-AS-REQ is admitted only through the leaf: with it, a
-/// value of exactly `MAX_MESSAGE_BYTES` reaches the decoder and one byte
-/// more is refused by its size; without it, every value is unavailable.
-/// Nothing reaches the KDC.
+/// An outgoing PA-PK-AS-REQ is admitted only through the leaf.
+///
+/// With it, a value of exactly `MAX_MESSAGE_BYTES` reaches the decoder and
+/// one byte more is refused by its size; without it, every value is
+/// unavailable. Nothing reaches the KDC.
 #[test]
-fn outgoing_pk_as_req_is_bounded_and_needs_the_leaf() -> Result<(), TestError> {
+fn outgoing_pk_as_req_is_bounded_and_needs_the_leaf() {
     use std::time::UNIX_EPOCH;
 
     use rasn_kerberos::PaData;
@@ -353,10 +362,18 @@ fn outgoing_pk_as_req_is_bounded_and_needs_the_leaf() -> Result<(), TestError> {
         });
         assert_eq!(transport.0, 0, "{length}: {result:?}");
         outcomes.push(match result {
-            Err(ClientError::Pkinit(Pkinit::Malformed { structure, .. })) => Some(structure),
-            Err(ClientError::Pkinit(Pkinit::TooLarge { structure, .. })) => {
-                Some(if structure == "PA-PK-AS-REQ" { "too large" } else { structure })
-            }
+            Err(ClientError::Pkinit(Pkinit::Malformed {
+                structure,
+                reason: _,
+            })) => Some(structure),
+            Err(ClientError::Pkinit(Pkinit::TooLarge {
+                structure,
+                limit: _,
+            })) => Some(if structure == "PA-PK-AS-REQ" {
+                "too large"
+            } else {
+                structure
+            }),
             Err(ClientError::Pkinit(Pkinit::Unavailable)) => Some("unavailable"),
             _ => None,
         });
@@ -367,5 +384,4 @@ fn outgoing_pk_as_req_is_bounded_and_needs_the_leaf() -> Result<(), TestError> {
         [Some("unavailable"), Some("unavailable")]
     };
     assert_eq!(outcomes, expected);
-    Ok(())
 }

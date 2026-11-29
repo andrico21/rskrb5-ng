@@ -420,7 +420,7 @@ mod tests {
 
     /// A `.k5identity` text of exactly the size bound is read.
     #[test]
-    fn k5identity_at_its_size_bound_is_read() -> Result<(), Box<dyn Error>> {
+    fn k5identity_at_its_size_bound_is_read() {
         let mut file = b"bob@EXAMPLE.ORG\n".to_vec();
         file.extend("#\n".repeat(0x7ff8).bytes());
         assert_eq!(file.len(), 0x0001_0000);
@@ -428,14 +428,14 @@ mod tests {
         let server = web("www.example.org", "EXAMPLE.ORG");
         let chosen = K5Identity::from_bytes(file).choose(&request(&server, &caches));
         assert_eq!(chosen.ok(), Some(Selection::Cache(0)));
-        Ok(())
     }
 
     /// `[[:class:]]` brackets match their POSIX class, and `service=` binds
     /// only a host-based server (MIT `ccselect_k5identity.c:68-82`).
     #[test]
-    fn k5identity_classes_and_service_constraint() -> Result<(), Box<dyn Error>> {
-        let wanted = Selection::Principal(Principal::new("EXAMPLE.ORG", 1, vec!["user".to_owned()]));
+    fn k5identity_classes_and_service_constraint() {
+        let wanted =
+            Selection::Principal(Principal::new("EXAMPLE.ORG", 1, vec!["user".to_owned()]));
         for (class, byte) in [
             ("alnum", 'a'),
             ("alpha", 'a'),
@@ -451,37 +451,62 @@ mod tests {
         ] {
             // Given a line whose realm pattern holds the class between two letters.
             let file = format!("user@EXAMPLE.ORG realm=X[[:{class}:]]Y\n").into_bytes();
-            let server = Principal::new(&format!("X{byte}Y"), 3, vec!["HTTP".to_owned(), "h".to_owned()]);
+            let server = Principal::new(
+                format!("X{byte}Y"),
+                3,
+                vec!["HTTP".to_owned(), "h".to_owned()],
+            );
             // When it is matched, Then a member of the class matches.
             let chosen = K5Identity::from_bytes(file).choose(&request(&server, &[]));
-            assert_eq!(chosen.ok(), Some(wanted.clone()), "[:{class}:] against {byte:?}");
+            assert_eq!(
+                chosen.ok(),
+                Some(wanted.clone()),
+                "[:{class}:] against {byte:?}"
+            );
         }
         let file = b"user@EXAMPLE.ORG service=HTTP\n".to_vec();
         let selector = K5Identity::from_bytes(file);
         let host_based = web("www.example.org", "EXAMPLE.ORG");
-        let plain = Principal::new("EXAMPLE.ORG", 1, vec!["HTTP".to_owned(), "www.example.org".to_owned()]);
-        assert_eq!(selector.choose(&request(&host_based, &[])).ok(), Some(wanted), "host-based server");
-        assert_eq!(selector.choose(&request(&plain, &[])).ok(), Some(Selection::NoHandle), "NT-PRINCIPAL server");
-        Ok(())
+        let plain = Principal::new(
+            "EXAMPLE.ORG",
+            1,
+            vec!["HTTP".to_owned(), "www.example.org".to_owned()],
+        );
+        assert_eq!(
+            selector.choose(&request(&host_based, &[])).ok(),
+            Some(wanted),
+            "host-based server"
+        );
+        assert_eq!(
+            selector.choose(&request(&plain, &[])).ok(),
+            Some(Selection::NoHandle),
+            "NT-PRINCIPAL server"
+        );
     }
 
     /// `hostname` keeps the earlier of two equal matches and needs a realm
     /// that starts after a dot of the host.
     #[test]
-    fn hostname_selector_tail_rules() -> Result<(), Box<dyn Error>> {
-        let caches = [cache("first", "EXAMPLE.ORG"), cache("second", "EXAMPLE.ORG")];
+    fn hostname_selector_tail_rules() {
+        let caches = [
+            cache("first", "EXAMPLE.ORG"),
+            cache("second", "EXAMPLE.ORG"),
+        ];
         let selector = HostnameSelector::new();
         assert_eq!(
-            selector.choose(&request(&web("www.example.org", ""), &caches)).ok(),
+            selector
+                .choose(&request(&web("www.example.org", ""), &caches))
+                .ok(),
             Some(Selection::Cache(0)),
             "earlier equal match"
         );
         assert_eq!(
-            selector.choose(&request(&web("wwwexample.org", ""), &caches)).ok(),
+            selector
+                .choose(&request(&web("wwwexample.org", ""), &caches))
+                .ok(),
             Some(Selection::NoHandle),
             "no dot before the realm"
         );
-        Ok(())
     }
 
     /// Each interface displays as its name.
@@ -528,15 +553,20 @@ mod tests {
     #[test]
     fn store_installation_is_bounded() -> Result<(), Box<dyn Error>> {
         let mut registry = Registry::new();
-        for index in 0..32 {
+        for index in 0_u8..32 {
             registry.register(Extension::StoreProvider(Arc::new(Store(format!(
                 "laneb{index:02}"
             )))))?;
         }
         registry.install_stores()?;
         let mut more = Registry::new();
-        more.register(Extension::StoreProvider(Arc::new(Store("laneb32".to_owned()))))?;
-        let failure = more.install_stores().err().ok_or("a 33rd store installed")?;
+        more.register(Extension::StoreProvider(Arc::new(Store(
+            "laneb32".to_owned(),
+        ))))?;
+        let failure = more
+            .install_stores()
+            .err()
+            .ok_or("a 33rd store installed")?;
         assert!(
             matches!(
                 failure,
@@ -731,9 +761,9 @@ mod tests {
             );
         }
         let fitting = "#".repeat(MAX_INCLUDE_BYTES);
-        let (registry, _) = with_profile(Some(&fitting))?;
+        let (at_bound, _) = with_profile(Some(&fitting))?;
         assert!(
-            registry
+            at_bound
                 .parse_config("module site:r\n", ParseMode::Compatible)
                 .is_ok(),
             "a profile at the bound is accepted"
@@ -1298,42 +1328,8 @@ mod tests {
                     "{types:?}: {failure}"
                 );
             }
-            let most: Vec<i32> = (1000..1032).collect();
-            Registry::new().register(mechanism("most", &most, Vec::new()))?;
-            let one_more: Vec<i32> = (1000..1033).collect();
-            let failure = Registry::new()
-                .register(mechanism("more", &one_more, Vec::new()))
-                .err()
-                .ok_or("33 PA types registered")?;
-            assert!(
-                matches!(
-                    failure,
-                    Failure::InvalidRegistration {
-                        interface: _,
-                        id: _,
-                        reason: _
-                    }
-                ),
-                "{failure}"
-            );
             let config = Config::parse("")?;
             let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
-            for answer in [
-                vec![(133_i32, vec![0; 0x0001_0000])],
-                vec![(133_i32, vec![0x01]); 16],
-            ] {
-                let mut bounded = Registry::new();
-                bounded.register(mechanism("bounded", &[133_i32], answer))?;
-                let mut session = bounded.preauth_session(&config, &policy);
-                assert!(
-                    format!("{session:?}").contains("\"bounded\""),
-                    "the session lists its mechanisms"
-                );
-                assert!(
-                    session.respond(133, &[], b"body")?.is_some(),
-                    "output at the bound accepted"
-                );
-            }
             for (answer, too_large) in [
                 (vec![(1_i32, vec![0x01])], false),
                 (vec![(133_i32, vec![0; 0x0001_0001])], true),
@@ -1389,6 +1385,49 @@ mod tests {
                 ),
                 "{refusal}"
             );
+            Ok(())
+        }
+
+        /// A mechanism may register 32 PA types, not 33, and answer with 16
+        /// PA-DATA of 64 KiB each, the inclusive bounds.
+        #[test]
+        fn mechanism_bounds_are_inclusive() -> Result<(), Box<dyn Error>> {
+            let most: Vec<i32> = (1000_i32..1032).collect();
+            Registry::new().register(mechanism("most", &most, Vec::new()))?;
+            let one_more: Vec<i32> = (1000_i32..1033).collect();
+            let too_many = Registry::new()
+                .register(mechanism("more", &one_more, Vec::new()))
+                .err()
+                .ok_or("33 PA types registered")?;
+            assert!(
+                matches!(
+                    too_many,
+                    Failure::InvalidRegistration {
+                        interface: _,
+                        id: _,
+                        reason: _
+                    }
+                ),
+                "{too_many}"
+            );
+            let config = Config::parse("")?;
+            let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
+            for answer in [
+                vec![(133_i32, vec![0; 0x0001_0000])],
+                vec![(133_i32, vec![0x01]); 16],
+            ] {
+                let mut bounded = Registry::new();
+                bounded.register(mechanism("bounded", &[133_i32], answer))?;
+                let mut session = bounded.preauth_session(&config, &policy);
+                assert!(
+                    format!("{session:?}").contains("\"bounded\""),
+                    "the session lists its mechanisms"
+                );
+                assert!(
+                    session.respond(133, &[], b"body")?.is_some(),
+                    "output at the bound accepted"
+                );
+            }
             Ok(())
         }
 

@@ -83,11 +83,16 @@ fn principal_record_reports_every_decoded_field() -> Result<(), TestError> {
             record.pw_expiration(),
             record.max_life(),
         ),
-        (1_900_000_011, 1_700_000_013, 1_800_000_017, 36_019)
+        (
+            1_900_000_011_i32,
+            1_700_000_013_i32,
+            1_800_000_017_i32,
+            36_019_i32
+        )
     );
     assert_eq!(
         (record.mod_date(), record.kvno(), record.mkvno()),
-        (1_700_000_023, 3, 5)
+        (1_700_000_023_i32, 3_u32, 5_u32)
     );
     assert_eq!(
         (
@@ -95,7 +100,7 @@ fn principal_record_reports_every_decoded_field() -> Result<(), TestError> {
             record.last_success(),
             record.last_failed()
         ),
-        (604_829, 1_700_000_031, 1_700_000_037)
+        (604_829_i32, 1_700_000_031_i32, 1_700_000_037_i32)
     );
     // And the version 2 key has its salt type, the version 1 key none.
     let keys: Vec<_> = record
@@ -110,7 +115,7 @@ fn principal_record_reports_every_decoded_field() -> Result<(), TestError> {
 /// A `/` or an `@` after the realm separator is refused, not read as a new
 /// component or a new realm.
 #[test]
-fn separators_inside_a_realm_are_refused() -> Result<(), TestError> {
+fn separators_inside_a_realm_are_refused() {
     for name in ["alice@EX/AMPLE.COM", "alice@EX@AMPLE.COM"] {
         // Given an otherwise valid record whose principal has a separator in its realm.
         let bytes = principal_reply(name);
@@ -121,7 +126,6 @@ fn separators_inside_a_realm_are_refused() -> Result<(), TestError> {
             "{name}: {result:?}"
         );
     }
-    Ok(())
 }
 
 /// Every policy field the server sent is the one its getter returns.
@@ -165,7 +169,7 @@ fn policy_record_reports_every_decoded_field() -> Result<(), TestError> {
             policy.pw_history_num(),
             policy.policy_refcnt()
         ),
-        (3_607, 86_413, 5, 9)
+        (3_607_i32, 86_413_i32, 5_i32, 9_i32)
     );
     assert_eq!(
         (
@@ -173,10 +177,10 @@ fn policy_record_reports_every_decoded_field() -> Result<(), TestError> {
             policy.attributes(),
             policy.max_life()
         ),
-        (61, 0x20, 36_011)
+        (61_i32, 0x20_i32, 36_011_i32)
     );
     let entry = policy.tl_data().first().context("a tagged-data entry")?;
-    assert_eq!((entry.kind(), entry.contents()), (7, &[4_u8, 5][..]));
+    assert_eq!((entry.kind(), entry.contents()), (7_i16, &[4_u8, 5][..]));
     Ok(())
 }
 
@@ -191,16 +195,25 @@ type PolicySetter = fn(PolicyRecord) -> PolicyRecord;
 fn setters_mark_their_bit_once_and_again() {
     let principals: [(PrincipalSetter, PrincipalMask); 7] = [
         (
-            |r| r.with_princ_expire_time(7),
+            |record| record.with_princ_expire_time(7),
             PrincipalMask::PRINC_EXPIRE_TIME,
         ),
-        (|r| r.with_pw_expiration(7), PrincipalMask::PW_EXPIRATION),
-        (|r| r.with_max_life(7), PrincipalMask::MAX_LIFE),
-        (|r| r.with_max_renewable_life(7), PrincipalMask::MAX_RLIFE),
-        (|r| r.with_attributes(7), PrincipalMask::ATTRIBUTES),
-        (|r| r.with_kvno(7), PrincipalMask::KVNO),
         (
-            |r| r.with_fail_auth_count(7),
+            |record| record.with_pw_expiration(7),
+            PrincipalMask::PW_EXPIRATION,
+        ),
+        (|record| record.with_max_life(7), PrincipalMask::MAX_LIFE),
+        (
+            |record| record.with_max_renewable_life(7),
+            PrincipalMask::MAX_RLIFE,
+        ),
+        (
+            |record| record.with_attributes(7),
+            PrincipalMask::ATTRIBUTES,
+        ),
+        (|record| record.with_kvno(7), PrincipalMask::KVNO),
+        (
+            |record| record.with_fail_auth_count(7),
             PrincipalMask::FAIL_AUTH_COUNT,
         ),
     ];
@@ -213,22 +226,34 @@ fn setters_mark_their_bit_once_and_again() {
         assert_eq!(twice.mask().bits(), bit.bits(), "principal setter {index}");
     }
     let policies: [(PolicySetter, PolicyMask); 10] = [
-        (|r| r.with_pw_min_life(7), PolicyMask::PW_MIN_LIFE),
-        (|r| r.with_pw_max_life(7), PolicyMask::PW_MAX_LIFE),
-        (|r| r.with_pw_min_length(7), PolicyMask::PW_MIN_LENGTH),
-        (|r| r.with_pw_history_num(7), PolicyMask::PW_HISTORY_NUM),
-        (|r| r.with_pw_max_fail(7), PolicyMask::PW_MAX_FAILURE),
+        (|record| record.with_pw_min_life(7), PolicyMask::PW_MIN_LIFE),
+        (|record| record.with_pw_max_life(7), PolicyMask::PW_MAX_LIFE),
         (
-            |r| r.with_pw_failcnt_interval(7),
+            |record| record.with_pw_min_length(7),
+            PolicyMask::PW_MIN_LENGTH,
+        ),
+        (
+            |record| record.with_pw_history_num(7),
+            PolicyMask::PW_HISTORY_NUM,
+        ),
+        (
+            |record| record.with_pw_max_fail(7),
+            PolicyMask::PW_MAX_FAILURE,
+        ),
+        (
+            |record| record.with_pw_failcnt_interval(7),
             PolicyMask::PW_FAILURE_COUNT_INTERVAL,
         ),
         (
-            |r| r.with_pw_lockout_duration(7),
+            |record| record.with_pw_lockout_duration(7),
             PolicyMask::PW_LOCKOUT_DURATION,
         ),
-        (|r| r.with_attributes(7), PolicyMask::ATTRIBUTES),
-        (|r| r.with_max_life(7), PolicyMask::MAX_LIFE),
-        (|r| r.with_max_renewable_life(7), PolicyMask::MAX_RLIFE),
+        (|record| record.with_attributes(7), PolicyMask::ATTRIBUTES),
+        (|record| record.with_max_life(7), PolicyMask::MAX_LIFE),
+        (
+            |record| record.with_max_renewable_life(7),
+            PolicyMask::MAX_RLIFE,
+        ),
     ];
     for (index, (set, bit)) in policies.into_iter().enumerate() {
         let once = set(PolicyRecord::new("p"));
@@ -265,7 +290,7 @@ fn masks_contain_join_and_clear_bits() {
 #[test]
 fn value_types_return_their_fields() {
     let aes128 = KeySaltTuple::new(17, SaltType::Normal);
-    assert_eq!(aes128.enctype(), 17);
+    assert_eq!(aes128.enctype(), 17_i32);
     let options = KeyOptions::new().keep_old(true).with_keysalts(vec![aes128]);
     assert!(options.keeps_old());
     assert_eq!(options.keysalts(), [aes128]);

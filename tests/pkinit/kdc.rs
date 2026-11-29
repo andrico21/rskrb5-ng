@@ -18,7 +18,9 @@ use cms::{
 };
 use der::{
     Decode as _, Encode as _,
-    asn1::{Any as DerAny, ObjectIdentifier, OctetString as DerOctetString, SetOfVec},
+    asn1::{
+        Any as DerAny, ObjectIdentifier, OctetString as DerOctetString, SetOfVec, Uint as DerUint,
+    },
     pem,
 };
 use p256::{
@@ -43,7 +45,7 @@ use rskrb5_ng::{
     },
 };
 use sha2::{Digest as _, Sha256};
-use x509_cert::{Certificate, attr::Attribute};
+use x509_cert::{Certificate, attr::Attribute, ext::pkix::SubjectKeyIdentifier};
 
 /// A boxed test failure.
 pub(crate) type TestError = Box<dyn Error>;
@@ -140,14 +142,14 @@ fn modp(
     spki: &spki::SubjectPublicKeyInfoOwned,
     value: ModpValue,
 ) -> Result<(Vec<u8>, Vec<u8>), TestError> {
-    let domain: Vec<der::asn1::Uint> = spki
+    let domain: Vec<DerUint> = spki
         .algorithm
         .parameters
         .as_ref()
         .ok_or("no DomainParameters")?
         .decode_as()?;
     let prime = domain.first().ok_or("no prime")?.as_bytes();
-    let client = der::asn1::Uint::from_der(spki.subject_public_key.raw_bytes())?;
+    let client = DerUint::from_der(spki.subject_public_key.raw_bytes())?;
     let mut shared = vec![0_u8; prime.len().saturating_sub(client.as_bytes().len())];
     shared.extend_from_slice(client.as_bytes());
     let public = match value {
@@ -156,20 +158,20 @@ fn modp(
             let mut sum = prime.to_vec();
             let mut carry = 2_u16;
             for byte in sum.iter_mut().rev() {
-                let total = u16::from(*byte) + carry;
-                *byte = u8::try_from(total & 0xff)?;
-                carry = total >> 8;
+                let [high, low] = u16::from(*byte).saturating_add(carry).to_be_bytes();
+                *byte = low;
+                carry = u16::from(high);
             }
             sum
         }
         ModpValue::Wide => {
-            let mut wide = vec![0_u8; prime.len() + 1];
+            let mut wide = vec![0_u8; prime.len().saturating_add(1)];
             *wide.first_mut().ok_or("empty")? = 1;
             *wide.last_mut().ok_or("empty")? = 2;
             wide
         }
     };
-    Ok((shared, der::asn1::Uint::new(&public)?.to_der()?))
+    Ok((shared, DerUint::new(&public)?.to_der()?))
 }
 
 /// `KDC_ERR_CLIENT_NOT_TRUSTED`.
@@ -454,7 +456,9 @@ impl Kdc {
     ) -> Result<Vec<u8>, TestError> {
         let spki = spki::SubjectPublicKeyInfoOwned::from_der(spki_der)?;
         let (z, kdc_value) = if let Behaviour::Modp(value) = self.behaviour {
-            assert_eq!(spki.algorithm.oid.to_string(), DH_PUBLIC_NUMBER);
+            if spki.algorithm.oid.to_string() != DH_PUBLIC_NUMBER {
+                return Err("the client value is not a dhpublicnumber".into());
+            }
             modp(&spki, value)?
         } else {
             let client_point =
@@ -586,9 +590,12 @@ impl Kdc {
         let (version, sid) = if let Behaviour::SignerByKeyId(..) = self.behaviour {
             let (_, key_id) = certificate
                 .tbs_certificate()
-                .get_extension::<x509_cert::ext::pkix::SubjectKeyIdentifier>()?
+                .get_extension::<SubjectKeyIdentifier>()?
                 .ok_or("no subject key identifier")?;
-            (CmsVersion::V3, SignerIdentifier::SubjectKeyIdentifier(key_id))
+            (
+                CmsVersion::V3,
+                SignerIdentifier::SubjectKeyIdentifier(key_id),
+            )
         } else {
             (
                 CmsVersion::V1,

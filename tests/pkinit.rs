@@ -51,6 +51,7 @@ mod matching;
 #[cfg(feature = "pkinit")]
 #[expect(
     clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
     reason = "test code is not rendered API documentation"
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
@@ -68,6 +69,7 @@ mod child_env;
 #[cfg(feature = "pkinit")]
 #[expect(
     clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
     reason = "test code is not rendered API documentation"
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
@@ -79,6 +81,7 @@ mod locations;
 #[cfg(feature = "pkinit")]
 #[expect(
     clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
     reason = "test code is not rendered API documentation"
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
@@ -90,6 +93,7 @@ mod modp;
 #[cfg(feature = "pkinit")]
 #[expect(
     clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
     reason = "test code is not rendered API documentation"
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]

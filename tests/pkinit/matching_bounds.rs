@@ -23,7 +23,10 @@ fn rule_bounds_are_inclusive() -> Result<(), TestError> {
         pattern(481)
     );
     assert_eq!(rule.len(), 2048);
-    assert!(CertificateRules::parse(&[rule.as_str()]).is_ok(), "at the bound");
+    assert!(
+        CertificateRules::parse(&[rule.as_str()]).is_ok(),
+        "at the bound"
+    );
     let longer = format!("{rule}a");
     assert!(
         matches!(
@@ -53,7 +56,10 @@ fn rules_compare_by_text_and_accept_groups_and_ranges() -> Result<(), TestError>
 fn candidate_count_is_bounded() -> Result<(), TestError> {
     let ambiguous = select_certificate(&["user"; 20], &["<SUBJECT>."])?;
     assert!(
-        matches!(ambiguous, Err(Pkinit::AmbiguousCertificates { .. })),
+        matches!(
+            ambiguous,
+            Err(Pkinit::AmbiguousCertificates { candidates: _ })
+        ),
         "{ambiguous:?}"
     );
     let over = select_certificate(&["user"; 21], &["<SUBJECT>."])?;
@@ -76,7 +82,10 @@ fn candidate_count_is_bounded() -> Result<(), TestError> {
 fn only_upn_other_names_are_upns() -> Result<(), TestError> {
     let outcome = select_certificate(&["user"], &["<SAN>^[^@]*$"])?;
     assert!(
-        matches!(outcome, Err(Pkinit::NoMatchingCertificate { .. })),
+        matches!(
+            outcome,
+            Err(Pkinit::NoMatchingCertificate { candidates: _ })
+        ),
         "{outcome:?}"
     );
     Ok(())

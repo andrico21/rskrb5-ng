@@ -5,6 +5,8 @@
 //! requires OTP.
 #![cfg(feature = "messages")]
 
+extern crate alloc;
+
 /// The RFC 6113 messages, written independently of the library.
 #[cfg(test)]
 #[path = "fast/asn1.rs"]

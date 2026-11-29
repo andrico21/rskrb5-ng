@@ -42,7 +42,7 @@ fn every_accept_status_has_its_outcome() -> Result<(), TestError> {
         (5, Outcome::SystemError),
     ];
     for (status, outcome) in cases {
-        let tail = if status == 2 { &versions[..] } else { &[][..] };
+        let tail: &[u8] = if status == 2 { &versions } else { &[] };
         let reply = Reply::decode(&accepted(status, b"mic", tail))?;
         assert_eq!(*reply.outcome(), outcome, "accept_stat {status}");
     }
@@ -113,8 +113,8 @@ fn key_data_count_is_bounded_at_its_maximum() -> Result<(), TestError> {
     };
     assert_eq!(record.key_data().len(), 4096);
     // Given one key more, When decoded, Then the count is refused as too large.
-    let bytes = principal_with_keys(MAX_KEYS + 1)?;
-    let result = Response::decode(Procedure::GetPrincipal, ApiVersion::V4, &bytes);
+    let one_more = principal_with_keys(MAX_KEYS + 1)?;
+    let result = Response::decode(Procedure::GetPrincipal, ApiVersion::V4, &one_more);
     assert!(
         matches!(
             result,

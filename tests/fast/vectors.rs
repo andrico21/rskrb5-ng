@@ -108,9 +108,18 @@ fn challenge_keys(row: &Derivation, armor: &[u8], long_term: &[u8]) -> Result<()
         .ok_or("time")?;
     let padata = challenge.padata((at, 123))?;
     let fractional = at.checked_add(Duration::from_nanos(5)).ok_or("time")?;
-    assert!(challenge.padata((fractional, 0)).is_err(), "a fractional second");
-    assert!(challenge.padata((at, 1_000_000)).is_err(), "a million microseconds");
-    assert!(challenge.padata((at, 999_999)).is_ok(), "the last microsecond");
+    assert!(
+        challenge.padata((fractional, 0)).is_err(),
+        "a fractional second"
+    );
+    assert!(
+        challenge.padata((at, 1_000_000)).is_err(),
+        "a million microseconds"
+    );
+    assert!(
+        challenge.padata((at, 999_999)).is_ok(),
+        "the last microsecond"
+    );
     assert_eq!(padata.r#type, PA_ENCRYPTED_CHALLENGE, "{}: type", row.etype);
     let encrypted: EncryptedData = der::decode(&padata.value)?;
     let etype = KerberosEtype::from_etype_id(row.etype).ok_or("etype")?;

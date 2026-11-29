@@ -2,6 +2,8 @@
 //! size, the group and factor counts; and the client's redacted `Debug`
 //! (todo 29 mutation triage, lane B).
 
+use core::error::Error;
+
 use rskrb5_ng::preauth::spake::{Client, Group, Message, Policy};
 
 /// One DER TLV with a definite length.
@@ -56,7 +58,11 @@ fn challenge_factor_count_is_bounded() {
     assert!(
         matches!(
             Message::decode(&challenge(32, 16)),
-            Ok(Message::Challenge { factors, .. }) if factors.len() == 16
+            Ok(Message::Challenge {
+                group: _,
+                pubkey: _,
+                factors
+            }) if factors.len() == 16
         ),
         "16 factors"
     );
@@ -65,7 +71,7 @@ fn challenge_factor_count_is_bounded() {
 
 /// A value of exactly `MAX_MESSAGE_BYTES` (4096) decodes; one byte more is refused.
 #[test]
-fn message_size_is_bounded() -> Result<(), Box<dyn core::error::Error>> {
+fn message_size_is_bounded() -> Result<(), Box<dyn Error>> {
     let sized = |total: usize| {
         (0..total)
             .map(|length| challenge(length, 1))

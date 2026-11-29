@@ -4,6 +4,7 @@
 //! bounds and the CRLs, against the fixtures of `fixtures/chain/generate.sh`
 //! (todo 29 mutation triage, lane B).
 
+use der::pem::decode_vec;
 use rskrb5_ng::{
     client::{
         principal::Principal,
@@ -60,7 +61,7 @@ fn trust_under(
     }
     let mut lists = Vec::new();
     for pem in crls {
-        let (_, der) = der::pem::decode_vec(pem)?;
+        let (_, der) = decode_vec(pem)?;
         lists.push(der);
     }
     Ok(KdcTrust::from_pem(root)?
@@ -110,10 +111,7 @@ fn valid_paths_are_accepted() -> Result<(), TestError> {
         ),
         (
             "signer named by its key identifier",
-            Behaviour::SignerByKeyId(
-                chain!("kdc-root.pem"),
-                chain!("kdc-root.key"),
-            ),
+            Behaviour::SignerByKeyId(chain!("kdc-root.pem"), chain!("kdc-root.key")),
             trust(&[], &[])?,
         ),
         (
@@ -201,16 +199,16 @@ fn certificate_set_bounds() -> Result<(), TestError> {
     let outcome = login(signer!("kdc-root"), trust(&at_bound, &[])?)?;
     assert!(no_path(&outcome), "{outcome:?}");
     let over: Vec<&[u8]> = vec![chain!("inter.pem"); 64];
-    let outcome = login(signer!("kdc-root"), trust(&over, &[])?)?;
+    let over_outcome = login(signer!("kdc-root"), trust(&over, &[])?)?;
     assert!(
         matches!(
-            pkinit_error(&outcome),
+            pkinit_error(&over_outcome),
             Some(Pkinit::TooLarge {
                 structure: "certificate set",
                 limit: 64
             })
         ),
-        "{outcome:?}"
+        "{over_outcome:?}"
     );
     Ok(())
 }
