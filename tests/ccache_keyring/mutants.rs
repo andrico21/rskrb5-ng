@@ -5,7 +5,7 @@
 use rskrb5_ng::ccache::{
     file_store,
     keyring::Keyring,
-    stores::{CacheCollection as _, CacheVersion, CredentialStore as _},
+    stores::{CacheVersion, CredentialStore as _},
 };
 
 use crate::support::{TestError, available, credential, open, principal};
