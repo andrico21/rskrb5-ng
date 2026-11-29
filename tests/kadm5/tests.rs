@@ -42,3 +42,7 @@ mod relations;
 /// The options a profile makes, the policy classes and the procedure names.
 #[path = "profile.rs"]
 mod profile;
+
+/// Record fields, setter masks, mask algebra and the array layouts.
+#[path = "fields.rs"]
+mod fields;
