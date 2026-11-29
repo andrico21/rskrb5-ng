@@ -44,9 +44,12 @@ fn seconds(at: SystemTime) -> Result<u32, TestError> {
 fn credential_names_must_fit_the_credential() -> Result<(), TestError> {
     let acceptor = Credential::from_keytab(keytab(&[HOST]));
     let named = acceptor.with_name(hostbased(HOST)?)?;
-    assert_eq!(
-        named.name().context("a name")?.display().0,
-        format!("HTTP@{HOST}")
+    assert!(
+        named
+            .inquire()
+            .name()
+            .context("a name")?
+            .compare(&hostbased(HOST)?)
     );
     assert!(matches!(
         Credential::from_keytab(keytab(&[HOST])).with_name(hostbased("other.example.com")?),
@@ -54,7 +57,7 @@ fn credential_names_must_fit_the_credential() -> Result<(), TestError> {
     ));
     let initiator = Credential::from_ccache(cache(vec![cached(&ticket_for(HOST, &[])?)?]))?;
     let alice = Name::import(b"alice@EXAMPLE.COM", NameType::Principal)?;
-    assert!(initiator.with_name(alice)?.name().is_some());
+    assert!(initiator.with_name(alice)?.inquire().name().is_some());
     let other = Credential::from_ccache(cache(vec![cached(&ticket_for(HOST, &[])?)?]))?;
     assert!(matches!(
         other.with_name(Name::import(b"bob@EXAMPLE.COM", NameType::Principal)?),
@@ -84,7 +87,10 @@ fn verify_keys_need_a_password_and_an_initiator() -> Result<(), TestError> {
         .with("verify", "")?;
     let initiating =
         Credential::acquire_cred_from(None, CredentialUsage::Initiate, &without_password);
-    assert!(matches!(initiating, Err(Gss::NoCredential(_))), "{initiating:?}");
+    assert!(
+        matches!(initiating, Err(Gss::NoCredential(_))),
+        "{initiating:?}"
+    );
     let accepting = CredStore::new()
         .with("password", "correct horse")?
         .with("keytab", &keytab_name)?
@@ -156,8 +162,7 @@ fn default_acceptor_names_must_be_in_the_keytab() -> Result<(), TestError> {
 
     use crate::env::{in_child, run_in_child};
 
-    const TEST_PATH: &str =
-        "tests::credential_rules::default_acceptor_names_must_be_in_the_keytab";
+    const TEST_PATH: &str = "tests::credential_rules::default_acceptor_names_must_be_in_the_keytab";
     if !in_child(TEST_PATH) {
         run_in_child(TEST_PATH, &[("KRB5_KTNAME", None)]);
         return Ok(());
@@ -174,8 +179,15 @@ fn default_acceptor_names_must_be_in_the_keytab() -> Result<(), TestError> {
         "[libdefaults]\n default_keytab_name = FILE:{}\n",
         keytab_path.display()
     ))?;
-    let named = Credential::acquire_cred(Some(&hostbased(HOST)?), CredentialUsage::Accept, &config)?;
-    assert_eq!(named.name().context("a name")?.display().0, format!("HTTP@{HOST}"));
+    let named =
+        Credential::acquire_cred(Some(&hostbased(HOST)?), CredentialUsage::Accept, &config)?;
+    assert!(
+        named
+            .inquire()
+            .name()
+            .context("a name")?
+            .compare(&hostbased(HOST)?)
+    );
     assert!(matches!(
         Credential::acquire_cred(
             Some(&hostbased("other.example.com")?),

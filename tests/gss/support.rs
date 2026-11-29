@@ -95,7 +95,10 @@ pub(super) fn text(value: &str) -> Result<rasn_kerberos::KerberosString, TestErr
 }
 
 /// A principal name.
-pub(super) fn name(kind: i32, components: &[&str]) -> Result<rasn_kerberos::PrincipalName, TestError> {
+pub(super) fn name(
+    kind: i32,
+    components: &[&str],
+) -> Result<rasn_kerberos::PrincipalName, TestError> {
     Ok(rasn_kerberos::PrincipalName {
         r#type: kind,
         string: components

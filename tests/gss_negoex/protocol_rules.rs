@@ -69,8 +69,12 @@ fn verify_in(token: &[u8]) -> Result<(usize, Vec<u8>), TestError> {
     let mut offset = 0_usize;
     while let Some(rest) = token.get(offset..).filter(|rest| !rest.is_empty()) {
         let field = |at: usize| -> Result<usize, TestError> {
-            let bytes = rest.get(at..at.saturating_add(4)).context("a header field")?;
-            Ok(usize::try_from(u32::from_le_bytes(<[u8; 4]>::try_from(bytes)?))?)
+            let bytes = rest
+                .get(at..at.saturating_add(4))
+                .context("a header field")?;
+            Ok(usize::try_from(u32::from_le_bytes(<[u8; 4]>::try_from(
+                bytes,
+            )?))?)
         };
         if field(8)? == 6 {
             let start = field(68)?;
@@ -125,7 +129,10 @@ const SECOND: u8 = 0x2c;
 fn acceptors_keep_only_the_offered_schemes() -> Result<(), TestError> {
     let mut initiator = context_of(true, &[OID_FIRST], &Knobs::default())?;
     let mut acceptor = context(false)?;
-    let first = initiator.step(None)?.into_token().context("a first token")?;
+    let first = initiator
+        .step(None)?
+        .into_token()
+        .context("a first token")?;
     let _answer = acceptor.step(Some(&first))?;
     let offered: Vec<_> = acceptor
         .mechanisms()
@@ -156,7 +163,10 @@ fn metadata_reaches_the_mechanism_of_its_scheme() -> Result<(), TestError> {
     };
     let mut initiator = context_of(true, &[OID_FIRST, OID_SECOND], &quiet)?;
     let mut acceptor = context_of(false, &[OID_FIRST, OID_SECOND], &failing)?;
-    let first = initiator.step(None)?.into_token().context("a first token")?;
+    let first = initiator
+        .step(None)?
+        .into_token()
+        .context("a first token")?;
     let _answer = acceptor.step(Some(&first))?;
     assert_eq!(acceptor.mechanisms().len(), 2);
     Ok(())
@@ -167,7 +177,10 @@ fn metadata_reaches_the_mechanism_of_its_scheme() -> Result<(), TestError> {
 #[test]
 fn acceptors_need_an_initiator_nego() -> Result<(), TestError> {
     let mut initiator = context(true)?;
-    let mut first = initiator.step(None)?.into_token().context("a first token")?;
+    let mut first = initiator
+        .step(None)?
+        .into_token()
+        .context("a first token")?;
     // The first message's type field: 0 (INITIATOR_NEGO) becomes 1.
     *first.get_mut(8).context("a message type")? = 1;
     assert!(matches!(
@@ -183,7 +196,9 @@ fn message_types(token: &[u8]) -> Result<Vec<u32>, TestError> {
     let mut offset = 0_usize;
     while let Some(rest) = token.get(offset..).filter(|rest| !rest.is_empty()) {
         let field = |at: usize| -> Result<u32, TestError> {
-            let bytes = rest.get(at..at.saturating_add(4)).context("a header field")?;
+            let bytes = rest
+                .get(at..at.saturating_add(4))
+                .context("a header field")?;
             Ok(u32::from_le_bytes(<[u8; 4]>::try_from(bytes)?))
         };
         types.push(field(8)?);
@@ -206,7 +221,10 @@ fn refused_optimistic_tokens_are_forgotten() -> Result<(), TestError> {
     };
     let mut initiator = context(true)?;
     let mut acceptor = context_of(false, &[OID_FIRST, OID_SECOND], &refusing)?;
-    let first = initiator.step(None)?.into_token().context("a first token")?;
+    let first = initiator
+        .step(None)?
+        .into_token()
+        .context("a first token")?;
     let answer = acceptor
         .step(Some(&first))?
         .into_token()
@@ -231,7 +249,11 @@ impl Session for RefusingSession {
         Ok(Vec::new())
     }
 
-    fn exchange_meta_data(&mut self, _request: &Request, _metadata: &[u8]) -> Result<(), ProviderFailure> {
+    fn exchange_meta_data(
+        &mut self,
+        _request: &Request,
+        _metadata: &[u8],
+    ) -> Result<(), ProviderFailure> {
         Ok(())
     }
 
@@ -286,8 +308,14 @@ fn refusals_without_a_token_are_errors() -> Result<(), TestError> {
         .with_optimistic_token(false);
     let mut acceptor = Context::acceptor(&registry, &mechanisms, Request::new())?
         .with_random_source(Arc::new(Fixed));
-    let first = initiator.step(None)?.into_token().context("a first token")?;
-    assert!(!message_types(&first)?.contains(&5), "no optimistic AP_REQUEST");
+    let first = initiator
+        .step(None)?
+        .into_token()
+        .context("a first token")?;
+    assert!(
+        !message_types(&first)?.contains(&5),
+        "no optimistic AP_REQUEST"
+    );
     let answer = acceptor
         .step(Some(&first))?
         .into_token()
@@ -303,30 +331,77 @@ fn refusals_without_a_token_are_errors() -> Result<(), TestError> {
     Ok(())
 }
 
-/// An initiator over `count` distinct test mechanisms (OIDs 2.25.1 onward).
-fn many(count: u8) -> Result<Context, Negoex> {
+/// An initiator offered the first test mechanism `count` times.
+fn many(count: usize) -> Result<Context, Negoex> {
     let mut registry = Registry::new();
-    let mut mechanisms: Vec<Arc<dyn Mechanism>> = Vec::new();
-    for arc in 1..=count {
-        let oid = [0x69, arc];
-        registry
-            .register(Extension::GssMechanism(Arc::new(Registered {
-                id: format!("many-{arc}"),
-                oid: oid.to_vec(),
-            })))
-            .map_err(|_duplicate| Negoex::NoAvailableMechs)?;
-        mechanisms.push(TestMechanism::shared(&oid, Knobs::default()));
-    }
+    registry
+        .register(Extension::GssMechanism(Arc::new(Registered {
+            id: "negoextest-first".to_owned(),
+            oid: OID_FIRST.to_vec(),
+        })))
+        .map_err(|_duplicate| Negoex::NoAvailableMechs)?;
+    let mechanisms: Vec<Arc<dyn Mechanism>> = (0..count)
+        .map(|_| TestMechanism::shared(&OID_FIRST, Knobs::default()))
+        .collect();
     Context::initiator(&registry, &mechanisms, Request::new())
 }
 
-/// A context negotiates at most 64 mechanisms.
+/// The mechanism count is checked first: 64 mechanisms pass it (and the
+/// repeated scheme is refused next), 65 are `TooManySchemes`.
 #[test]
-fn contexts_offer_at_most_64_mechanisms() -> Result<(), TestError> {
-    assert_eq!(many(64)?.mechanisms().len(), 64);
+fn contexts_offer_at_most_64_mechanisms() {
+    assert!(matches!(many(64), Err(Negoex::DuplicateScheme(_))));
     assert!(matches!(
         many(65),
-        Err(Negoex::TooManySchemes { maximum: 64, actual: 65 })
+        Err(Negoex::TooManySchemes {
+            maximum: 64,
+            actual: 65
+        })
     ));
+}
+
+/// A message header with the fixed conversation id of [`Fixed`].
+fn header(kind: u32, sequence: u32, header_len: u32, message_len: u32) -> Vec<u8> {
+    let mut out = b"NEGOEXTS".to_vec();
+    for field in [kind, sequence, header_len, message_len] {
+        out.extend_from_slice(&field.to_le_bytes());
+    }
+    out.extend_from_slice(&[0x42; 16]);
+    out
+}
+
+/// A non-optimistic initiator whose first mechanism never started keeps
+/// negotiating when the acceptor's answer carries a VERIFY message (for
+/// another scheme) and selects the acceptor's only scheme; it does not
+/// commit to its own first mechanism (MIT `check_optimistic_result`).
+#[test]
+fn unstarted_mechanisms_are_not_committed() -> Result<(), TestError> {
+    let mut initiator = context(true)?.with_optimistic_token(false);
+    let first = initiator
+        .step(None)?
+        .into_token()
+        .context("a first token")?;
+    assert_eq!(message_types(&first)?, [0, 2, 2]);
+    let mut second_scheme = [0_u8; 16];
+    for (slot, byte) in second_scheme.iter_mut().zip(OID_SECOND) {
+        *slot = byte;
+    }
+    let mut answer = header(1, 3, 96, 112);
+    answer.extend_from_slice(&[0x24; 32]);
+    answer.extend_from_slice(&0_u64.to_le_bytes());
+    answer.extend_from_slice(&96_u32.to_le_bytes());
+    answer.extend_from_slice(&1_u16.to_le_bytes());
+    answer.extend_from_slice(&112_u32.to_le_bytes());
+    answer.extend_from_slice(&0_u16.to_le_bytes());
+    answer.extend_from_slice(&[0; 4]);
+    answer.extend_from_slice(&second_scheme);
+    answer.extend_from_slice(&header(6, 4, 80, 80));
+    answer.extend_from_slice(&[0x99; 16]);
+    for field in [20_u32, 1, 16, 80, 0, 0] {
+        answer.extend_from_slice(&field.to_le_bytes());
+    }
+    let step = initiator.step(Some(&answer))?;
+    let request = step.token().context("the AP_REQUEST")?;
+    assert!(message_types(request)?.contains(&5));
     Ok(())
 }

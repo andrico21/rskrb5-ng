@@ -45,7 +45,11 @@ fn iov_kinds_map_to_their_numbers() {
     for (kind, code) in KINDS {
         assert_eq!(kind.code(), code, "{kind:?}");
         assert_eq!(IovKind::from_code(code), Some(kind), "{code}");
-        assert_eq!(IovKind::from_code(code | 0x1_0000), Some(kind), "{code} with a flag");
+        assert_eq!(
+            IovKind::from_code(code | 0x1_0000),
+            Some(kind),
+            "{code} with a flag"
+        );
     }
     for unassigned in [4, 5, 6, 8, 13, 0xffff] {
         assert_eq!(IovKind::from_code(unassigned), None, "{unassigned}");
@@ -119,18 +123,28 @@ fn keytab_credentials_expose_their_keytab_and_mechanism() -> Result<(), TestErro
 #[test]
 fn binding_fields_are_bounded() -> Result<(), TestError> {
     assert_eq!(
-        ChannelBindings::new(vec![0; 0x1_0000])?.application_data().len(),
+        ChannelBindings::new(vec![0; 0x1_0000])?
+            .application_data()
+            .len(),
         0x1_0000
     );
     assert!(matches!(
         ChannelBindings::new(vec![0; 0x1_0001]),
-        Err(Gss::BindingTooLong { maximum: 0x1_0000, actual: 0x1_0001, .. })
+        Err(Gss::BindingTooLong {
+            maximum: 0x1_0000,
+            actual: 0x1_0001,
+            ..
+        })
     ));
     let bindings = ChannelBindings::new(Vec::new())?;
     drop(bindings.clone().with_initiator_address(2, vec![1; 255])?);
     assert!(matches!(
         bindings.with_initiator_address(2, vec![1; 256]),
-        Err(Gss::BindingTooLong { maximum: 255, actual: 256, .. })
+        Err(Gss::BindingTooLong {
+            maximum: 255,
+            actual: 256,
+            ..
+        })
     ));
     Ok(())
 }

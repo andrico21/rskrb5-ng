@@ -6,6 +6,7 @@
 //! is checked for its length, its sealed copy and its rotation count.
 
 use rskrb5_ng::{
+    config::Config,
     crypto::CryptoPolicy,
     error::Gss,
     gss::{IovBuffer, IovKind},
@@ -168,7 +169,11 @@ fn arrays_without_data_are_only_signed() -> Result<(), TestError> {
 /// sealed token, which only the AES-SHA1 and AES-SHA2 tag layouts carry.
 #[test]
 fn sign_only_bytes_need_an_aes_tag_layout() -> Result<(), TestError> {
-    let mut ends = establish_with(CAMELLIA256, sequenced(), &CryptoPolicy::default())?;
+    let config = Config::parse(
+        "[libdefaults]\n permitted_enctypes = aes256-cts-hmac-sha1-96 camellia256-cts-cmac\n",
+    )?;
+    let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
+    let mut ends = establish_with(CAMELLIA256, sequenced(), &policy)?;
     let layout = |associated: &[u8]| {
         vec![
             IovBuffer::empty(IovKind::Header),

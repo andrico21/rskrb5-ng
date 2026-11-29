@@ -13,12 +13,15 @@ use std::time::UNIX_EPOCH;
 use rskrb5_ng::{
     crypto::{AesSha2Etype, CryptoPolicy},
     error::Gss,
-    gss::{ContextFlags, EstablishedContext, MemoryTransferLedger, TransferBlob, TransferKey},
+    gss::{
+        ContextFlags, CredStore, Credential, CredentialUsage, EstablishedContext,
+        MemoryTransferLedger, Name, NameType, TransferBlob, TransferKey,
+    },
 };
 
 use super::{
     context::{Context as _, TestError},
-    support::{AES128_SHA1, DES3, establish, establish_with, legacy_policy, sequenced},
+    support::{AES128_SHA1, DES3, establish, establish_with, keytab, legacy_policy, sequenced},
 };
 
 /// The transfer key of every blob here.
@@ -152,8 +155,7 @@ fn blob_size_and_magic_are_checked() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Both names keep their name type and their host-based kind through a
-/// transfer.
+/// Both names of a context keep their name type through a transfer.
 #[test]
 fn transferred_names_keep_their_type() -> Result<(), TestError> {
     let ends = establish(sequenced())?;
@@ -166,10 +168,27 @@ fn transferred_names_keep_their_type() -> Result<(), TestError> {
         (before.target(), after.target()),
     ] {
         assert_eq!(old.name_type(), new.name_type());
-        assert_eq!(old.is_hostbased(), new.is_hostbased());
         assert_eq!(old, new);
     }
-    assert!(after.target().is_hostbased());
+    Ok(())
+}
+
+/// A credential named by a host-based service name keeps the host-based kind
+/// and name type through a transfer.
+#[test]
+fn hostbased_names_survive_a_credential_transfer() -> Result<(), TestError> {
+    let name = Name::import(b"HTTP@www.example.com", NameType::HostbasedService)?;
+    let credential = Credential::from_keytab(keytab()).with_name(name)?;
+    let blob = credential.export(&TransferKey::new(KEY))?;
+    let imported = Credential::import(
+        &blob,
+        &TransferKey::new(KEY),
+        &mut MemoryTransferLedger::new(),
+    )?;
+    let inquiry = imported.inquire();
+    let kept = inquiry.name().context("a name")?;
+    assert!(kept.is_hostbased());
+    assert_eq!(kept.name_type(), NameType::HostbasedService);
     Ok(())
 }
 
@@ -235,9 +254,13 @@ fn certificate_names_survive_a_credential_transfer() -> Result<(), TestError> {
     let store = CredStore::new().with("password", "correct horse")?;
     let credential = Credential::acquire_cred_from(Some(&name), CredentialUsage::Initiate, &store)?;
     let blob = credential.export(&TransferKey::new(KEY))?;
-    let imported =
-        Credential::import(&blob, &TransferKey::new(KEY), &mut MemoryTransferLedger::new())?;
-    let kept = imported.name().context("a name")?;
+    let imported = Credential::import(
+        &blob,
+        &TransferKey::new(KEY),
+        &mut MemoryTransferLedger::new(),
+    )?;
+    let inquiry = imported.inquire();
+    let kept = inquiry.name().context("a name")?;
     assert_eq!(kept.certificate(), Some(&certificate[..]));
     assert_eq!(kept.name_type(), NameType::X509Cert);
     Ok(())

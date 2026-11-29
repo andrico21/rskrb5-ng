@@ -98,7 +98,13 @@ fn security_strength_follows_the_key_enctype() -> Result<(), TestError> {
 #[test]
 fn contexts_without_an_acceptor_subkey_exchange_tokens() -> Result<(), TestError> {
     let mut ends = establish(ContextFlags::CONF | ContextFlags::INTEG)?;
-    assert!(!ends.acceptor.inquire().flags().contains(ContextFlags::MUTUAL));
+    assert!(
+        !ends
+            .acceptor
+            .inquire()
+            .flags()
+            .contains(ContextFlags::MUTUAL)
+    );
     for confidential in [true, false] {
         let token = ends.initiator.wrap(b"to the acceptor", confidential)?;
         assert_eq!(ends.acceptor.unwrap(&token)?.message(), b"to the acceptor");
