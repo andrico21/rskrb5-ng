@@ -32,8 +32,8 @@ const ROOT: &[u8] = chain!("ca-chain.pem");
 macro_rules! signer {
     ($name:literal) => {
         Behaviour::Signer(
-            chain!(concat!($name, ".pem")),
-            chain!(concat!($name, ".key")),
+            include_bytes!(concat!("fixtures/chain/", $name, ".pem")),
+            include_bytes!(concat!("fixtures/chain/", $name, ".key")),
         )
     };
 }
@@ -107,6 +107,23 @@ fn valid_paths_are_accepted() -> Result<(), TestError> {
             "forged CRL",
             signer!("kdc-root"),
             trust(&[], &[chain!("crl-forged.pem")])?,
+        ),
+        (
+            "signer named by its key identifier",
+            Behaviour::SignerByKeyId(
+                chain!("kdc-root.pem"),
+                chain!("kdc-root.key"),
+            ),
+            trust(&[], &[])?,
+        ),
+        (
+            "an earlier certificate of the same issuer",
+            Behaviour::SignerWithDecoy(
+                chain!("kdc-root.pem"),
+                chain!("kdc-root.key"),
+                chain!("inter.pem"),
+            ),
+            trust(&[], &[])?,
         ),
         (
             "RSA-2048 root",
@@ -239,5 +256,54 @@ fn unsupported_curve_is_named() -> Result<(), TestError> {
         ),
         "{outcome:?}"
     );
+    Ok(())
+}
+
+/// A PA-PK-AS-REP of exactly `MAX_MESSAGE_BYTES` reaches the decoder; one
+/// byte more is refused by its size.
+#[test]
+fn kdc_reply_size_is_bounded() -> Result<(), TestError> {
+    let exact = login(Behaviour::ReplyBytes(0x0001_0000), trust(&[], &[])?)?;
+    assert!(
+        matches!(
+            pkinit_error(&exact),
+            Some(Pkinit::Malformed {
+                structure: "PA-PK-AS-REP",
+                reason: _
+            })
+        ),
+        "{exact:?}"
+    );
+    let over = login(Behaviour::ReplyBytes(0x0001_0001), trust(&[], &[])?)?;
+    assert!(
+        matches!(
+            pkinit_error(&over),
+            Some(Pkinit::TooLarge {
+                structure: "PA-PK-AS-REP",
+                limit: 0x0001_0000
+            })
+        ),
+        "{over:?}"
+    );
+    Ok(())
+}
+
+/// The redacted `Debug` of an identity and of a trust differs with their
+/// contents; a certificate exchange is not anonymous.
+#[test]
+fn debug_and_anonymity_follow_the_contents() -> Result<(), TestError> {
+    let p256 = Identity::from_pem(CLIENT_PEM, CLIENT_KEY)?;
+    let p384 = Identity::from_pem(
+        include_bytes!("fixtures/client-p384.pem"),
+        include_bytes!("fixtures/client-p384-pkcs8.key"),
+    )?;
+    assert_ne!(format!("{p256:?}"), format!("{p384:?}"));
+    let anchors = KdcTrust::from_pem(ROOT)?;
+    let with_crl = KdcTrust::from_pem(ROOT)?.with_crls(vec![vec![0x30]]);
+    assert_ne!(format!("{anchors:?}"), format!("{with_crl:?}"));
+    let exchange = Exchange::new(p256, anchors, CertificatePolicy::default());
+    assert!(!exchange.is_anonymous());
+    let anonymous = Exchange::anonymous(KdcTrust::from_pem(ROOT)?, CertificatePolicy::default());
+    assert!(anonymous.is_anonymous());
     Ok(())
 }

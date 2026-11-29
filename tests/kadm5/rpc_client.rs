@@ -53,12 +53,12 @@ async fn exchange(stream: &mut DuplexStream, message: &[u8]) -> Result<Vec<u8>, 
 fn handle(message: &[u8]) -> Result<Vec<u8>, TestError> {
     let mut call = Reader::new(message);
     for _ in 0..6 {
-        call.u32()?;
+        let _: u32 = call.u32()?;
     }
     assert_eq!(call.u32()?, server::RPCSEC_GSS);
     let mut credential = Reader::new(call.opaque()?);
     for _ in 0..4 {
-        credential.u32()?;
+        let _: u32 = credential.u32()?;
     }
     Ok(credential.opaque()?.to_vec())
 }

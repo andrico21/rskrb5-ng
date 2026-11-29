@@ -426,8 +426,8 @@ mod tests {
         assert_eq!(file.len(), 0x0001_0000);
         let caches = [cache("bob", "EXAMPLE.ORG")];
         let server = web("www.example.org", "EXAMPLE.ORG");
-        let chosen = K5Identity::from_bytes(file).choose(&request(&server, &caches))?;
-        assert_eq!(chosen, Selection::Cache(0));
+        let chosen = K5Identity::from_bytes(file).choose(&request(&server, &caches));
+        assert_eq!(chosen.ok(), Some(Selection::Cache(0)));
         Ok(())
     }
 
@@ -453,15 +453,15 @@ mod tests {
             let file = format!("user@EXAMPLE.ORG realm=X[[:{class}:]]Y\n").into_bytes();
             let server = Principal::new(&format!("X{byte}Y"), 3, vec!["HTTP".to_owned(), "h".to_owned()]);
             // When it is matched, Then a member of the class matches.
-            let chosen = K5Identity::from_bytes(file).choose(&request(&server, &[]))?;
-            assert_eq!(chosen, wanted, "[:{class}:] against {byte:?}");
+            let chosen = K5Identity::from_bytes(file).choose(&request(&server, &[]));
+            assert_eq!(chosen.ok(), Some(wanted.clone()), "[:{class}:] against {byte:?}");
         }
         let file = b"user@EXAMPLE.ORG service=HTTP\n".to_vec();
         let selector = K5Identity::from_bytes(file);
         let host_based = web("www.example.org", "EXAMPLE.ORG");
         let plain = Principal::new("EXAMPLE.ORG", 1, vec!["HTTP".to_owned(), "www.example.org".to_owned()]);
-        assert_eq!(selector.choose(&request(&host_based, &[]))?, wanted, "host-based server");
-        assert_eq!(selector.choose(&request(&plain, &[]))?, Selection::NoHandle, "NT-PRINCIPAL server");
+        assert_eq!(selector.choose(&request(&host_based, &[])).ok(), Some(wanted), "host-based server");
+        assert_eq!(selector.choose(&request(&plain, &[])).ok(), Some(Selection::NoHandle), "NT-PRINCIPAL server");
         Ok(())
     }
 
@@ -472,13 +472,13 @@ mod tests {
         let caches = [cache("first", "EXAMPLE.ORG"), cache("second", "EXAMPLE.ORG")];
         let selector = HostnameSelector::new();
         assert_eq!(
-            selector.choose(&request(&web("www.example.org", ""), &caches))?,
-            Selection::Cache(0),
+            selector.choose(&request(&web("www.example.org", ""), &caches)).ok(),
+            Some(Selection::Cache(0)),
             "earlier equal match"
         );
         assert_eq!(
-            selector.choose(&request(&web("wwwexample.org", ""), &caches))?,
-            Selection::NoHandle,
+            selector.choose(&request(&web("wwwexample.org", ""), &caches)).ok(),
+            Some(Selection::NoHandle),
             "no dot before the realm"
         );
         Ok(())

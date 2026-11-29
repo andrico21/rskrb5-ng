@@ -567,6 +567,10 @@ fn the_armor_cache_yields_the_realm_tgt() -> Result<(), TestError> {
     );
     let expired = ArmorCache::new(cache(seconds(-1)?)?);
     assert!(expired.armor_ticket(REALM, now).is_none(), "expired");
+    let end = UNIX_EPOCH
+        .checked_add(core::time::Duration::from_secs(u64::from(seconds(3600)?)))
+        .ok_or("time")?;
+    assert!(live.armor_ticket(REALM, end).is_none(), "expired at its end time");
     Ok(())
 }
 
@@ -639,5 +643,47 @@ fn unoffered_encrypted_challenge_is_not_answered() -> Result<(), TestError> {
     let retried = kdc.inner_padata().get(1).ok_or("no inner retry")?;
     assert!(!retried.contains(&PA_ENCRYPTED_CHALLENGE), "{retried:?}");
     assert!(!kdc.challenge_verified(), "no challenge was answered");
+    Ok(())
+}
+
+/// The armor ticket must be the realm's TGT: another service of the realm is refused.
+#[test]
+fn armor_ticket_for_another_service_is_refused() -> Result<(), TestError> {
+    let mut kdc = Kdc::new();
+    let mut ticket = kdc.armor_ticket()?;
+    ticket.set_service(Principal::new(
+        REALM,
+        3,
+        vec!["HTTP".to_owned(), "www.fast.test".to_owned()],
+    ));
+    let mut fast = Exchange::new(Policy::Required, ArmorSource::Ticket(Box::new(ticket)));
+    let error = login(&mut kdc, &mut fast, false)
+        .err()
+        .ok_or("a service ticket armored the request")?;
+    assert!(
+        matches!(
+            fast_cause(&error),
+            Some(Fast::ArmorTicket {
+                realm: _,
+                actual: _
+            })
+        ),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// A cookie of exactly `MAX_COOKIE_BYTES` is echoed, once.
+#[test]
+fn largest_cookie_is_echoed_once() -> Result<(), TestError> {
+    let mut kdc = Kdc::with_cookie(vec![0x43; MAX_COOKIE_BYTES]);
+    let mut fast = armored(&kdc, Policy::Required)?;
+    drop(login(&mut kdc, &mut fast, false)?);
+    let last = kdc.inner_padata().last().ok_or("an inner request")?;
+    assert_eq!(
+        last.iter().filter(|kind| **kind == 133).count(),
+        1,
+        "{last:?}"
+    );
     Ok(())
 }

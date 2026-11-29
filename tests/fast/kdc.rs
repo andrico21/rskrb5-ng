@@ -117,6 +117,14 @@ impl Kdc {
         }
     }
 
+    /// A KDC whose armored errors carry `cookie`.
+    pub(crate) fn with_cookie(cookie: Vec<u8>) -> Self {
+        Self {
+            cookie,
+            ..Self::new()
+        }
+    }
+
     /// A KDC whose `PREAUTH_REQUIRED` does not offer the encrypted challenge.
     pub(crate) fn without_challenge_offer() -> Self {
         Self {

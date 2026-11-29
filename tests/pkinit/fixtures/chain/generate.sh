@@ -3,7 +3,7 @@
 # todo 29, mutation triage lane B): generated with the OpenSSL CLI under the
 # root ca-chain, which the tests trust (re-running replaces every key and
 # certificate; the tests read the files). Run from this directory:  bash generate.sh
-# ca-chain        EC P-256 root CA; kdc-root is a KDC under it
+# ca-chain        EC P-256 root CA; kdc-root is a KDC under it (every KDC has a subject key identifier)
 # inter           CA:TRUE pathlen:0 under ca-chain; kdc-inter is a KDC under it
 # inter-impostor  subject CN=inter, CA, another key (signs nothing of kdc-inter)
 # noca            CA:FALSE intermediate; kdc-noca under it
@@ -32,6 +32,7 @@ cat >ext.cnf <<'EXT'
 basicConstraints = CA:FALSE
 keyUsage = digitalSignature, keyEncipherment, keyAgreement
 extendedKeyUsage = 1.3.6.1.5.2.3.5
+subjectKeyIdentifier = hash
 subjectAltName = otherName:1.3.6.1.5.2.2;SEQUENCE:kdc_name
 [kdc_badcomp]
 basicConstraints = CA:FALSE
