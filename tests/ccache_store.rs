@@ -2,6 +2,9 @@
 //! switching and contention, the configured output version, file checks and
 //! cache selection over a collection.
 
+#[path = "ccache_store/mutants.rs"]
+mod mutants;
+
 /// Credential store tests.
 #[cfg(test)]
 #[expect(
