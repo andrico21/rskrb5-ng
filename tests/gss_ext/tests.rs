@@ -15,6 +15,19 @@ mod prf;
 #[path = "iov.rs"]
 mod iov;
 
+/// The limits and framing checks of IOV tokens.
+#[path = "iov_limits.rs"]
+mod iov_limits;
+
+/// Per-message tokens checked against an independent computation.
+#[path = "token_keys.rs"]
+mod token_keys;
+
+/// Flags, sequence numbers, strength, keys, lifetime and token bounds of
+/// established contexts.
+#[path = "context_state.rs"]
+mod context_state;
+
 /// DCE-style three-leg establishment and its token rules.
 #[path = "dce.rs"]
 mod dce;
@@ -23,9 +36,17 @@ mod dce;
 #[path = "transfer.rs"]
 mod transfer;
 
+/// What a transferred context keeps, checked by opening its blob.
+#[path = "transfer_state.rs"]
+mod transfer_state;
+
 /// The RFC 1964 and RFC 4757 token formats of opted-in legacy contexts.
 #[path = "legacy.rs"]
 mod legacy;
+
+/// The wire format of legacy tokens, checked byte by byte.
+#[path = "legacy_wire.rs"]
+mod legacy_wire;
 
 /// Name attributes from the verified PAC.
 #[path = "attributes.rs"]

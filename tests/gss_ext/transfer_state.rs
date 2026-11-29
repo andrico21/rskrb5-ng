@@ -1,0 +1,227 @@
+//! What a transferred context keeps, checked by opening its blob.
+//!
+//! The test holds the transfer key, so it can open a blob under the RFC 8009
+//! profile and usage of the format (`aes256-cts-hmac-sha384-192`, usage
+//! "GSX1") and seal an edited one: an expired context, trailing payload
+//! bytes and a blob of another format are refused or behave as their
+//! contents say. The name types of both names and the replay window survive
+//! the transfer.
+
+use core::time::Duration;
+use std::time::UNIX_EPOCH;
+
+use rskrb5_ng::{
+    crypto::{AesSha2Etype, CryptoPolicy},
+    error::Gss,
+    gss::{ContextFlags, EstablishedContext, MemoryTransferLedger, TransferBlob, TransferKey},
+};
+
+use super::{
+    context::{Context as _, TestError},
+    support::{AES128_SHA1, DES3, establish, establish_with, legacy_policy, sequenced},
+};
+
+/// The transfer key of every blob here.
+const KEY: [u8; 32] = [0x42; 32];
+
+/// The key usage of the blob encryption, "GSX1".
+const USAGE: u32 = 0x4753_5831;
+
+/// The clear header: magic, version, kind, transfer id, export time.
+const HEADER: usize = 30;
+
+/// The longest blob.
+const MAX_BLOB: usize = 0x10_0000;
+
+/// The blob's clear header and its decrypted payload.
+fn open_blob(blob: &TransferBlob) -> Result<(Vec<u8>, Vec<u8>), TestError> {
+    let (header, ciphertext) = blob
+        .as_bytes()
+        .split_at_checked(HEADER)
+        .context("a blob header")?;
+    let plain = AesSha2Etype::Aes256.decrypt_message(&KEY, ciphertext, USAGE)?;
+    let payload = plain.get(HEADER..).context("a sealed header")?;
+    Ok((header.to_vec(), payload.to_vec()))
+}
+
+/// A blob of `header` and `payload`, sealed as the format seals it.
+fn seal_blob(header: &[u8], payload: &[u8]) -> Result<TransferBlob, TestError> {
+    let plain = [header, payload].concat();
+    let sealed =
+        AesSha2Etype::Aes256.encrypt_message_with_confounder(&KEY, &plain, USAGE, &[7; 16])?;
+    Ok(TransferBlob::from_bytes(
+        [header, sealed.as_slice()].concat(),
+    ))
+}
+
+/// Import `blob` into a fresh ledger.
+fn import(blob: &TransferBlob) -> Result<EstablishedContext, Gss> {
+    EstablishedContext::import(
+        blob,
+        &TransferKey::new(KEY),
+        &mut MemoryTransferLedger::new(),
+    )
+}
+
+/// The payload of `context` with its expiry moved two hours back: the
+/// expiry is the 8-byte POSIX seconds and 4-byte nanoseconds written after
+/// the replay window.
+fn expired_payload(context: EstablishedContext) -> Result<(Vec<u8>, Vec<u8>), TestError> {
+    let expires = context.inquire().expires();
+    let since = expires.duration_since(UNIX_EPOCH)?;
+    let field = [
+        since.as_secs().to_be_bytes().as_slice(),
+        &since.subsec_nanos().to_be_bytes(),
+    ]
+    .concat();
+    let (header, mut payload) = open_blob(&context.export(&TransferKey::new(KEY))?)?;
+    let at = payload
+        .windows(field.len())
+        .position(|window| window == field)
+        .context("the expiry in the payload")?;
+    let earlier = since
+        .saturating_sub(Duration::from_secs(7200))
+        .as_secs()
+        .to_be_bytes();
+    payload
+        .get_mut(at..at.saturating_add(8))
+        .context("the expiry seconds")?
+        .copy_from_slice(&earlier);
+    Ok((header, payload))
+}
+
+/// An imported context whose expiry has passed refuses per-message tokens
+/// with `ContextExpired`, for an RFC 4121 and for a legacy DES3 context.
+#[test]
+fn expired_contexts_refuse_tokens() -> Result<(), TestError> {
+    for etype_policy in [None, Some(legacy_policy()?)] {
+        let ends = match &etype_policy {
+            None => establish(sequenced())?,
+            Some(policy) => establish_with(DES3, sequenced(), policy)?,
+        };
+        let (header, payload) = expired_payload(ends.initiator)?;
+        // An imported context takes the default policy; the expiry is
+        // checked before the legacy key's policy.
+        let mut expired = import(&seal_blob(&header, &payload)?)?;
+        assert!(matches!(
+            expired.wrap(b"late", true),
+            Err(Gss::ContextExpired)
+        ));
+        assert!(matches!(expired.get_mic(b"late"), Err(Gss::ContextExpired)));
+    }
+    Ok(())
+}
+
+/// A payload with a trailing byte is malformed.
+#[test]
+fn trailing_payload_bytes_are_refused() -> Result<(), TestError> {
+    let ends = establish(sequenced())?;
+    let (header, payload) = open_blob(&ends.initiator.export(&TransferKey::new(KEY))?)?;
+    assert!(import(&seal_blob(&header, &payload)?).is_ok());
+    let longer = [payload.as_slice(), &[0]].concat();
+    assert!(matches!(
+        import(&seal_blob(&header, &longer)?),
+        Err(Gss::TransferRejected(_))
+    ));
+    Ok(())
+}
+
+/// A blob of exactly 1 MiB is read (and refused for its format), one byte
+/// more is `TokenTooLarge`; a blob whose magic differs is refused even when
+/// its version, kind and sealed header are consistent.
+#[test]
+fn blob_size_and_magic_are_checked() -> Result<(), TestError> {
+    assert!(matches!(
+        import(&TransferBlob::from_bytes(vec![0; MAX_BLOB])),
+        Err(Gss::TransferRejected(_))
+    ));
+    assert!(matches!(
+        import(&TransferBlob::from_bytes(vec![0; MAX_BLOB.saturating_add(1)])),
+        Err(Gss::TokenTooLarge { maximum: MAX_BLOB, actual }) if actual == MAX_BLOB.saturating_add(1)
+    ));
+    let ends = establish(sequenced())?;
+    let (mut header, payload) = open_blob(&ends.initiator.export(&TransferKey::new(KEY))?)?;
+    header
+        .get_mut(..4)
+        .context("the magic")?
+        .copy_from_slice(b"GSSY");
+    assert!(matches!(
+        import(&seal_blob(&header, &payload)?),
+        Err(Gss::TransferRejected(_))
+    ));
+    Ok(())
+}
+
+/// Both names keep their name type and their host-based kind through a
+/// transfer.
+#[test]
+fn transferred_names_keep_their_type() -> Result<(), TestError> {
+    let ends = establish(sequenced())?;
+    let before = ends.initiator.inquire();
+    let mut ledger = MemoryTransferLedger::new();
+    let blob = ends.initiator.export(&TransferKey::new(KEY))?;
+    let after = EstablishedContext::import(&blob, &TransferKey::new(KEY), &mut ledger)?.inquire();
+    for (old, new) in [
+        (before.source(), after.source()),
+        (before.target(), after.target()),
+    ] {
+        assert_eq!(old.name_type(), new.name_type());
+        assert_eq!(old.is_hostbased(), new.is_hostbased());
+        assert_eq!(old, new);
+    }
+    assert!(after.target().is_hostbased());
+    Ok(())
+}
+
+/// The replay and sequence window survives a transfer: the next token is
+/// admitted, a replayed one is refused as a duplicate and a gap is refused.
+#[test]
+fn transferred_windows_keep_their_state() -> Result<(), TestError> {
+    let mut ends = establish(sequenced())?;
+    let tokens = (0..4)
+        .map(|_| ends.initiator.wrap(b"numbered", false))
+        .collect::<Result<Vec<_>, _>>()?;
+    let [first, second, third, fourth] = tokens.as_slice() else {
+        return Err("four tokens".into());
+    };
+    assert_eq!(ends.acceptor.unwrap(first)?.message(), b"numbered");
+    assert_eq!(ends.acceptor.unwrap(second)?.message(), b"numbered");
+    let mut acceptor = import(&ends.acceptor.export(&TransferKey::new(KEY))?)?;
+    assert!(matches!(acceptor.unwrap(fourth), Err(Gss::GapToken(_))));
+    assert_eq!(acceptor.unwrap(third)?.message(), b"numbered");
+    assert!(matches!(
+        acceptor.unwrap(second),
+        Err(Gss::DuplicateToken(_))
+    ));
+    Ok(())
+}
+
+/// A context that detects replays but not sequence (MIT `g_seqstate` without
+/// `do_sequence`) refuses replays, admits a late token 64 behind the next
+/// expected number and refuses one 65 behind as old.
+#[test]
+fn replay_windows_reach_64_tokens_back() -> Result<(), TestError> {
+    let flags = ContextFlags::MUTUAL | ContextFlags::REPLAY | ContextFlags::INTEG;
+    let mut ends = establish_with(AES128_SHA1, flags, &CryptoPolicy::default())?;
+    let tokens = (0..66)
+        .map(|_| ends.initiator.get_mic(b"m"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let at = |index: usize| tokens.get(index).context("a numbered token");
+    // After token 65 the next expected is 66: token 2 is 64 behind, token 1
+    // is 65 behind.
+    ends.acceptor.verify_mic(b"m", at(65)?)?;
+    ends.acceptor.verify_mic(b"m", at(2)?)?;
+    assert!(matches!(
+        ends.acceptor.verify_mic(b"m", at(2)?),
+        Err(Gss::DuplicateToken(_))
+    ));
+    assert!(matches!(
+        ends.acceptor.verify_mic(b"m", at(1)?),
+        Err(Gss::OldToken(_))
+    ));
+    assert!(matches!(
+        ends.acceptor.verify_mic(b"m", at(65)?),
+        Err(Gss::DuplicateToken(_))
+    ));
+    Ok(())
+}

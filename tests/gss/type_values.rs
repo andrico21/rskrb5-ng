@@ -1,0 +1,114 @@
+//! The values of the mechanism's plain types: context flag sets, IOV buffer
+//! type numbers (`GSS_IOV_BUFFER_TYPE_*`, the flag bits masked off), IOV
+//! buffer values and the redacted `Debug` form of channel bindings and
+//! transfer blobs.
+
+use rskrb5_ng::{
+    gss::{
+        AcceptorOptions, ChannelBindings, ContextFlags, Credential, InitiatorOptions, IovBuffer,
+        IovKind, TransferBlob,
+    },
+    spnego::oid::ObjectIdentifier,
+};
+
+use super::{
+    context::{Context as _, TestError},
+    support::{HOST, keytab},
+};
+
+/// Every IOV kind with its `GSS_IOV_BUFFER_TYPE_*` number.
+const KINDS: [(IovKind, u32); 9] = [
+    (IovKind::Empty, 0),
+    (IovKind::Data, 1),
+    (IovKind::Header, 2),
+    (IovKind::MechParams, 3),
+    (IovKind::Trailer, 7),
+    (IovKind::Padding, 9),
+    (IovKind::Stream, 10),
+    (IovKind::SignOnly, 11),
+    (IovKind::MicToken, 12),
+];
+
+/// A union holds the flags of either set, each once.
+#[test]
+fn flag_unions_hold_both_sets() {
+    let both = ContextFlags::MUTUAL.union(ContextFlags::MUTUAL | ContextFlags::REPLAY);
+    assert_eq!(both.bits(), 6);
+    assert_eq!(ContextFlags::DELEG.union(ContextFlags::CONF).bits(), 0x11);
+}
+
+/// Each kind has its number, each number (with flag bits above the low 16
+/// bits) its kind, and the unassigned numbers none.
+#[test]
+fn iov_kinds_map_to_their_numbers() {
+    for (kind, code) in KINDS {
+        assert_eq!(kind.code(), code, "{kind:?}");
+        assert_eq!(IovKind::from_code(code), Some(kind), "{code}");
+        assert_eq!(IovKind::from_code(code | 0x1_0000), Some(kind), "{code} with a flag");
+    }
+    for unassigned in [4, 5, 6, 8, 13, 0xffff] {
+        assert_eq!(IovKind::from_code(unassigned), None, "{unassigned}");
+    }
+}
+
+/// A buffer gives up exactly its bytes.
+#[test]
+fn iov_buffers_give_up_their_bytes() {
+    let value = IovBuffer::new(IovKind::Data, vec![5, 6, 7]).into_value();
+    assert_eq!(value.as_slice(), [5, 6, 7]);
+    assert!(IovBuffer::empty(IovKind::Header).into_value().is_empty());
+}
+
+/// Channel bindings show their address types and the length of their
+/// application data, never the data.
+#[test]
+fn channel_binding_debug_hides_the_data() -> Result<(), TestError> {
+    let bindings = ChannelBindings::new(b"tls-exporter secret".to_vec())?;
+    let shown = format!("{bindings:?}");
+    assert!(shown.starts_with("ChannelBindings"), "{shown}");
+    assert!(shown.contains("application_data_len: 19"), "{shown}");
+    assert!(!shown.contains("secret"), "{shown}");
+    Ok(())
+}
+
+/// A blob shows its length only and gives up exactly its bytes.
+#[test]
+fn transfer_blobs_show_their_length_and_give_up_their_bytes() {
+    let blob = TransferBlob::from_bytes(vec![9, 8, 7, 6]);
+    let shown = format!("{blob:?}");
+    assert!(shown.starts_with("TransferBlob"), "{shown}");
+    assert!(shown.contains("len: 4"), "{shown}");
+    assert_eq!(blob.into_bytes(), [9, 8, 7, 6]);
+    assert!(TransferBlob::from_bytes(Vec::new()).into_bytes().is_empty());
+}
+
+/// The policy switches report what was set, off by default.
+#[test]
+fn option_switches_report_their_setting() {
+    assert!(!InitiatorOptions::new().enforce_ok_as_delegate());
+    assert!(
+        InitiatorOptions::new()
+            .with_enforce_ok_as_delegate(true)
+            .enforce_ok_as_delegate()
+    );
+    assert!(!AcceptorOptions::new().ignore_acceptor_hostname());
+    assert!(
+        AcceptorOptions::new()
+            .with_ignore_acceptor_hostname(true)
+            .ignore_acceptor_hostname()
+    );
+}
+
+/// An acceptor credential holds its keytab, and an inquiry lists the krb5
+/// mechanism.
+#[test]
+fn keytab_credentials_expose_their_keytab_and_mechanism() -> Result<(), TestError> {
+    let credential = Credential::from_keytab(keytab(&[HOST]));
+    let keys = credential.keytab().context("the keytab")?;
+    assert_eq!(keys.entries().len(), 1);
+    assert_eq!(
+        credential.inquire().mechanisms(),
+        [ObjectIdentifier::krb5()]
+    );
+    Ok(())
+}
