@@ -317,12 +317,12 @@ async fn discovery_names_end_in_one_dot() -> Result<(), TestError> {
 async fn the_txt_walk_never_asks_an_empty_parent() -> Result<(), TestError> {
     let dns = Dns::start([]).await?;
     let config = profile("dns_lookup_realm = true", "")?;
-    drop(
-        via(&dns)?
-            .host_realms(&config)
-            .service_realm(None, "host.example.com..")
-            .await,
-    );
+    // The walk ends at the last label, with no realm and no error.
+    let realm = via(&dns)?
+        .host_realms(&config)
+        .service_realm(None, "host.example.com..")
+        .await?;
+    assert_eq!(realm, None);
     let questions = dns.questions()?;
     assert!(
         questions
