@@ -83,8 +83,10 @@ struct State {
     s4u_renamed: Option<(String, Principal)>,
     /// The KDC realm that refers an enterprise `S4U2Self` request to itself.
     s4u_self_referral: Option<String>,
-    /// The client every `S4U2Self` ticket names, whoever the answer names.
+    /// The client the ticket of every `S4U2Self` reply names, whoever the reply and the answer name.
     s4u_ticket_user: Option<Principal>,
+    /// The client the next ticket issued names, in place of the reply's.
+    pending_ticket_user: Option<Principal>,
     /// Every `S4U2Proxy` request: its `KDCOptions` and whether it carried PA-PAC-OPTIONS.
     s4u_proxy_requests: Vec<(u32, bool)>,
     /// The nonce of every request.
@@ -183,7 +185,8 @@ impl Kdc {
         self
     }
 
-    /// Let every `S4U2Self` ticket name `user`, while the answer still names the requested user.
+    /// Let the ticket of every `S4U2Self` reply name `user`, while the reply and the answer still
+    /// name the requested user.
     pub(crate) fn with_s4u_ticket_user(self, user: Principal) -> Self {
         self.state().s4u_ticket_user = Some(user);
         self
@@ -424,8 +427,9 @@ impl Kdc {
             r#type: PA_S4U_X509_USER,
             value: der::encode(&answer)?.into(),
         }]);
-        let ticket_user = self.state().s4u_ticket_user.clone().unwrap_or(user);
-        Ok(Ok((issued_for, ticket_user, None, padata)))
+        let ticket_user = self.state().s4u_ticket_user.clone();
+        self.state().pending_ticket_user = ticket_user;
+        Ok(Ok((issued_for, user, None, padata)))
     }
 
     /// An `S4U2Proxy` request: a proxy TGT to the target's realm when the
@@ -473,7 +477,12 @@ impl Kdc {
     ) -> Result<Vec<u8>, TestError> {
         let (issued_for, client, seal, reply_padata) = issue;
         let (options, header_key) = header;
-        let (ticket, key) = self.issue(&issued_for, &client, seal.as_ref())?;
+        let ticket_client = self
+            .state()
+            .pending_ticket_user
+            .take()
+            .unwrap_or_else(|| client.clone());
+        let (ticket, key) = self.issue(&issued_for, &ticket_client, seal.as_ref())?;
         let now = time(SystemTime::now())?;
         let part = rasn_kerberos::EncTgsRepPart(rasn_kerberos::EncKdcRepPart {
             key: rasn_key(&key),

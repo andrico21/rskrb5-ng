@@ -731,31 +731,31 @@ async fn s4u2proxy_requests_carry_the_options_the_delegation_asks_for() -> Resul
         let case = format!("{libdefaults:?} {resource_based}: {options:#010x}");
         assert_eq!(options & CNAME_IN_ADDL_TKT, CNAME_IN_ADDL_TKT, "{case}");
         assert_eq!(options & CANONICALIZE, CANONICALIZE, "{case}");
-        assert_eq!(options & PROXIABLE, PROXIABLE, "{case}");
         assert_eq!(pac_options, resource_based, "{case}");
+        assert_eq!(options & PROXIABLE, PROXIABLE, "{case}");
     }
     Ok(())
 }
 
-/// Evidence whose ticket names another user than the requested one is refused even when the
-/// KDC predates the `PA-S4U-X509-USER` answer (MIT `s4u_creds.c:302-310`).
+/// Certificate `S4U2Self` evidence whose ticket names another user than the one the KDC named in
+/// its reply is refused: the client checks the decrypted ticket, which the reply does not vouch for
+/// (MIT `s4u_creds.c:302-310`).
 #[tokio::test]
 async fn s4u2self_evidence_for_another_user_is_refused() -> Result<(), TestError> {
-    // Given a KDC that omits the answer and issues the ticket for mallory.
+    // Given a KDC that maps the certificate to carol, names carol everywhere but seals mallory in
+    // the ticket.
     let service = Principal::user(SERVICE_REALM, "svc");
     let (tab, key) = keytab(&service, "service-password")?;
     let kdc = Kdc::new(&[])
         .with_service(service.clone(), key)
-        .without_s4u_answer()
+        .with_certificate_user(Principal::user(SERVICE_REALM, "carol"))
         .with_s4u_ticket_user(Principal::user(SERVICE_REALM, "mallory"))
         .leak();
     let mut client = client(profile(&[SERVICE_REALM], "")?, kdc, &service, tab)?;
-    // When the service impersonates alice.
+    // When the service asks for the user of a certificate.
+    let identity = CertificateIdentity::new(vec![0x30, 0x03, 0x02, 0x01, 0x05], SERVICE_REALM)?;
     let refused = client
-        .s4u2self_identity(
-            S4uIdentity::Principal(Principal::user(SERVICE_REALM, "alice")),
-            DelegationOptions::new(),
-        )
+        .s4u2self_identity(S4uIdentity::Certificate(identity), DelegationOptions::new())
         .await;
     // Then the ticket is refused for naming another user.
     assert!(

@@ -18,12 +18,18 @@ mod tests {
     /// A `[libdefaults]` relation name in another section is not that relation (no diagnostic, even strict).
     #[test]
     fn libdefaults_classification_reads_only_libdefaults() -> Result<(), Box<dyn Error>> {
-        let text = "[appdefaults]\n default_domain = example.com\n";
-        assert!(Config::parse(text)?.diagnostics().is_empty());
+        let text = "[domain_realm]\n plugin_base_dir = EXAMPLE.COM\n";
+        assert!(
+            Config::parse(text)?.diagnostics().is_empty(),
+            "a host mapping named like a libdefaults relation is not that relation"
+        );
         let strict = Config::parse_with_mode(text, ParseMode::Strict)?;
-        assert!(strict.diagnostics().is_empty());
-        let in_libdefaults = Config::parse("[libdefaults]\n default_domain = example.com\n")?;
-        assert!(!in_libdefaults.diagnostics().is_empty());
+        assert!(strict.diagnostics().is_empty(), "strict mode agrees");
+        let in_libdefaults = Config::parse("[libdefaults]\n plugin_base_dir = /never-load\n")?;
+        assert!(
+            !in_libdefaults.diagnostics().is_empty(),
+            "the same name in libdefaults is a relation that is out of scope"
+        );
         Ok(())
     }
 
