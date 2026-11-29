@@ -1,6 +1,9 @@
 //! Keytab stores: MEMORY keytab isolation and lookups, file keytabs through
 //! the store, and removal.
 
+#[path = "keytab_store/mutants.rs"]
+mod mutants;
+
 /// Keytab store tests.
 #[cfg(test)]
 #[expect(
