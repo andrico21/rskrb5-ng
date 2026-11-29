@@ -7,7 +7,7 @@
 //! contents say. The name types of both names and the replay window survive
 //! the transfer.
 
-use core::time::Duration;
+use core::{iter, time::Duration};
 use std::time::UNIX_EPOCH;
 
 use rskrb5_ng::{
@@ -83,7 +83,7 @@ fn expired_payload(context: EstablishedContext) -> Result<(Vec<u8>, Vec<u8>), Te
         .position(|window| window == field)
         .context("the expiry in the payload")?;
     let earlier = since
-        .saturating_sub(Duration::from_secs(7200))
+        .saturating_sub(Duration::from_hours(2))
         .as_secs()
         .to_be_bytes();
     payload
@@ -120,7 +120,7 @@ fn expired_contexts_refuse_tokens() -> Result<(), TestError> {
 fn trailing_payload_bytes_are_refused() -> Result<(), TestError> {
     let ends = establish(sequenced())?;
     let (header, payload) = open_blob(&ends.initiator.export(&TransferKey::new(KEY))?)?;
-    assert!(import(&seal_blob(&header, &payload)?).is_ok());
+    let _intact: EstablishedContext = import(&seal_blob(&header, &payload)?)?;
     let longer = [payload.as_slice(), &[0]].concat();
     assert!(matches!(
         import(&seal_blob(&header, &longer)?),
@@ -197,8 +197,8 @@ fn hostbased_names_survive_a_credential_transfer() -> Result<(), TestError> {
 #[test]
 fn transferred_windows_keep_their_state() -> Result<(), TestError> {
     let mut ends = establish(sequenced())?;
-    let tokens = (0..4)
-        .map(|_| ends.initiator.wrap(b"numbered", false))
+    let tokens = iter::repeat_with(|| ends.initiator.wrap(b"numbered", false))
+        .take(4)
         .collect::<Result<Vec<_>, _>>()?;
     let [first, second, third, fourth] = tokens.as_slice() else {
         return Err("four tokens".into());
@@ -222,8 +222,8 @@ fn transferred_windows_keep_their_state() -> Result<(), TestError> {
 fn replay_windows_reach_64_tokens_back() -> Result<(), TestError> {
     let flags = ContextFlags::MUTUAL | ContextFlags::REPLAY | ContextFlags::INTEG;
     let mut ends = establish_with(AES128_SHA1, flags, &CryptoPolicy::default())?;
-    let tokens = (0..66)
-        .map(|_| ends.initiator.get_mic(b"m"))
+    let tokens = iter::repeat_with(|| ends.initiator.get_mic(b"m"))
+        .take(66)
         .collect::<Result<Vec<_>, _>>()?;
     let at = |index: usize| tokens.get(index).context("a numbered token");
     // After token 65 the next expected is 66: token 2 is 64 behind, token 1

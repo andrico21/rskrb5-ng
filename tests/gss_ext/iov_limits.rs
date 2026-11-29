@@ -23,6 +23,9 @@ const MAX_BUFFERS: usize = 64;
 /// The per-message byte bound of the mechanism.
 const MAX_TOKEN_LEN: usize = 0x100_0000;
 
+/// Half the bound.
+const HALF_TOKEN_LEN: usize = 0x80_0000;
+
 /// `camellia256-cts-cmac`, etype 26.
 const CAMELLIA256: i32 = 26;
 
@@ -38,7 +41,7 @@ fn value(buffers: &[IovBuffer], index: usize) -> Vec<u8> {
         .map_or_else(Vec::new, |item| item.value().to_vec())
 }
 
-/// `buffers` with byte `offset` of the buffer at `index` XORed with `mask`.
+/// `buffers` with byte `offset` of the buffer at `index` flipped by `mask`.
 fn patched(buffers: &[IovBuffer], index: usize, offset: usize, mask: u8) -> Vec<IovBuffer> {
     buffers
         .iter()
@@ -103,13 +106,15 @@ fn arrays_hold_at_most_64_buffers() -> Result<(), TestError> {
     Ok(())
 }
 
-/// The bytes of all buffers together are bounded by 16 MiB: exactly the bound
-/// passes the check (the missing header is reported instead), one byte more,
-/// spread over two buffers, is `TokenTooLarge` for wrap and unwrap.
+/// The bytes of all buffers together are bounded by 16 MiB.
+///
+/// Exactly the bound passes the check (the missing header is reported
+/// instead), one byte more, spread over two buffers, is `TokenTooLarge` for
+/// wrap and unwrap.
 #[test]
 fn arrays_carry_at_most_16_mib() -> Result<(), TestError> {
     let mut ends = establish(sequenced())?;
-    let half = MAX_TOKEN_LEN / 2;
+    let half = HALF_TOKEN_LEN;
     let mut at_bound = vec![
         IovBuffer::new(IovKind::Data, vec![0; half]),
         IovBuffer::new(
@@ -164,9 +169,11 @@ fn arrays_without_data_are_only_signed() -> Result<(), TestError> {
     Ok(())
 }
 
+/// `SIGN_ONLY` bytes in a sealed token need an AES tag layout.
+///
 /// A Camellia context seals IOV arrays whose `SIGN_ONLY` buffers are empty
-/// with the ordinary RFC 3961 profile, and refuses `SIGN_ONLY` bytes in a
-/// sealed token, which only the AES-SHA1 and AES-SHA2 tag layouts carry.
+/// with the ordinary RFC 3961 profile, and refuses `SIGN_ONLY` bytes, which
+/// only the AES-SHA1 and AES-SHA2 tag layouts carry.
 #[test]
 fn sign_only_bytes_need_an_aes_tag_layout() -> Result<(), TestError> {
     let config = Config::parse(
@@ -222,9 +229,11 @@ fn short_token_headers_are_defective() -> Result<(), TestError> {
     Ok(())
 }
 
-/// The sealed header copy must repeat the outer header's token ID, flags,
-/// filler, EC and sequence number: an outer header with another flag bit or
-/// another sequence number is refused, rotated or with a TRAILER buffer.
+/// A sealed token's header copy must repeat its outer header.
+///
+/// The copy repeats the token ID, flags, filler, EC and sequence number: an
+/// outer header with another flag bit or another sequence number is refused,
+/// rotated or with a TRAILER buffer.
 #[test]
 fn sealed_tokens_repeat_their_header() -> Result<(), TestError> {
     let mut ends = establish(sequenced())?;
@@ -253,9 +262,11 @@ fn sealed_tokens_repeat_their_header() -> Result<(), TestError> {
     Ok(())
 }
 
-/// An integrity-only token without a TRAILER rotates its checksum into the
-/// HEADER (RRC equals the checksum length) and unwraps through the same
-/// layout; another RRC is refused although the checksum does not cover it.
+/// A rotated integrity-only token carries its rotation count.
+///
+/// Without a TRAILER the checksum is rotated into the HEADER (RRC equals the
+/// checksum length) and the token unwraps through the same layout; another
+/// RRC is refused although the checksum does not cover it.
 #[test]
 fn rotated_integrity_tokens_carry_their_rotation() -> Result<(), TestError> {
     let mut ends = establish(sequenced())?;

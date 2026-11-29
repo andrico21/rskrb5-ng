@@ -10,6 +10,7 @@
 //! initiator and 0 for the acceptor, AES256-SHA1.
 
 use alloc::sync::Arc;
+use core::iter;
 
 use rskrb5_ng::{
     crypto::KerberosEtype,
@@ -115,8 +116,12 @@ fn verify_checksums_use_the_peer_usage() -> Result<(), TestError> {
         .step(Some(&first))?
         .into_token()
         .context("an answer")?;
-    let (at, answered) = verify_in(&second)?;
-    let transcript = [first.as_slice(), second.get(..at).context("the answer")?].concat();
+    let (answer_at, answered) = verify_in(&second)?;
+    let transcript = [
+        first.as_slice(),
+        second.get(..answer_at).context("the answer")?,
+    ]
+    .concat();
     assert_eq!(answered, checksum(0, &transcript, 23)?);
     Ok(())
 }
@@ -340,9 +345,10 @@ fn many(count: usize) -> Result<Context, Negoex> {
             oid: OID_FIRST.to_vec(),
         })))
         .map_err(|_duplicate| Negoex::NoAvailableMechs)?;
-    let mechanisms: Vec<Arc<dyn Mechanism>> = (0..count)
-        .map(|_| TestMechanism::shared(&OID_FIRST, Knobs::default()))
-        .collect();
+    let mechanisms: Vec<Arc<dyn Mechanism>> =
+        iter::repeat_with(|| TestMechanism::shared(&OID_FIRST, Knobs::default()))
+            .take(count)
+            .collect();
     Context::initiator(&registry, &mechanisms, Request::new())
 }
 
@@ -370,6 +376,8 @@ fn header(kind: u32, sequence: u32, header_len: u32, message_len: u32) -> Vec<u8
     out
 }
 
+/// An initiator commits only to a mechanism that started.
+///
 /// A non-optimistic initiator whose first mechanism never started keeps
 /// negotiating when the acceptor's answer carries a VERIFY message (for
 /// another scheme) and selects the acceptor's only scheme; it does not

@@ -252,7 +252,7 @@ fn authorization_data_nests_at_most_eight_levels() -> Result<(), TestError> {
     request.authorization = Some(nested(leaf.clone(), 8)?);
     let _eight: Accepted = accept(&request, AcceptorOptions::new())?;
     request.authorization = Some(nested(leaf, 9)?);
-    assert!(accept(&request, AcceptorOptions::new()).is_err());
+    assert!(matches!(accept(&request, AcceptorOptions::new()), Err(_)));
     Ok(())
 }
 

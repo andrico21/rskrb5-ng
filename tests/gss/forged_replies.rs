@@ -56,7 +56,7 @@ fn ap_reps_echo_both_time_fields() -> Result<(), TestError> {
     let credential = Credential::from_ccache(cache(vec![cached(&ticket_for(HOST, &[])?)?]))?;
     let earlier = time(
         SystemTime::now()
-            .checked_sub(Duration::from_secs(3600))
+            .checked_sub(Duration::from_hours(1))
             .context("an hour ago")?,
     )?;
     for keep_ctime in [true, false] {

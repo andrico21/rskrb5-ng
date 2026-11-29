@@ -101,7 +101,10 @@ fn received_tokens_are_bounded_by_the_message_bound() -> Result<(), TestError> {
     let under = RelayPolicy::new(REALM)?.with_max_message_bytes(bound.saturating_sub(1));
     assert!(matches!(
         accept(under, &token, 1),
-        Err(Iakerb::TokenTooLarge { .. })
+        Err(Iakerb::TokenTooLarge {
+            maximum: _,
+            actual: _
+        })
     ));
     Ok(())
 }
@@ -117,7 +120,7 @@ fn transcripts_are_bounded_by_the_transcript_bound() -> Result<(), TestError> {
     let short = RelayPolicy::new(REALM)?.with_max_transcript_bytes(total.saturating_sub(1));
     assert!(matches!(
         accept(short, &token, 1),
-        Err(Iakerb::TranscriptTooLarge { .. })
+        Err(Iakerb::TranscriptTooLarge { maximum: _ })
     ));
     Ok(())
 }
@@ -133,7 +136,10 @@ fn relayed_replies_are_bounded_by_the_message_bound() -> Result<(), TestError> {
     };
     assert!(matches!(
         accept(policy()?, &token, bound),
-        Err(Iakerb::TokenTooLarge { .. })
+        Err(Iakerb::TokenTooLarge {
+            maximum: _,
+            actual: _
+        })
     ));
     assert!(matches!(
         accept(policy()?, &token, bound.saturating_add(1)),
@@ -146,12 +152,15 @@ fn relayed_replies_are_bounded_by_the_message_bound() -> Result<(), TestError> {
 #[test]
 fn as_request_nonces_are_random_31_bit_values() -> Result<(), TestError> {
     let mut nonces = Vec::new();
-    for _ in 0..16 {
+    for _ in 0_u8..16 {
         let token = Token::decode(&first_token()?)?;
         let request: rasn_kerberos::AsReq = der::decode(token.message())?;
         nonces.push(request.0.req_body.nonce);
     }
-    assert!(nonces.iter().all(|nonce| *nonce < 1 << 31), "{nonces:x?}");
+    assert!(
+        nonces.iter().all(|nonce| *nonce < 1_u32 << 31_u32),
+        "{nonces:x?}"
+    );
     let first = nonces.first().copied().context("sixteen nonces")?;
     assert!(nonces.iter().any(|nonce| *nonce != first), "{nonces:x?}");
     Ok(())
@@ -169,7 +178,7 @@ fn both_ends_report_establishment() -> Result<(), TestError> {
     let mut acceptor = Acceptor::new(&store, AcceptorOptions::new())?;
     let mut relay = Relay::new(&kdc);
     let mut input: Option<Vec<u8>> = None;
-    for _ in 0..20 {
+    for _ in 0_u8..20 {
         assert!(!acceptor_context.is_established());
         let InitStep::Continue(token) =
             initiator.init_sec_context(&credential, input.as_deref())?

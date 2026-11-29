@@ -3,6 +3,7 @@
 //! context offers with their metadata, and the system random source.
 
 use alloc::sync::Arc;
+use core::ops::Range;
 
 use rskrb5_ng::{
     extensions::{Extension, Registry},
@@ -121,14 +122,14 @@ fn contexts_list_their_mechanisms_with_metadata() -> Result<(), TestError> {
 #[test]
 fn the_system_random_source_fills_ids_and_nonces() -> Result<(), TestError> {
     let mut tokens = Vec::new();
-    for _ in 0..2 {
+    for _ in 0_u8..2 {
         let token = initiator()?
             .step(None)?
             .into_token()
             .context("a first token")?;
         tokens.push(token);
     }
-    let field = |token: &[u8], range: core::ops::Range<usize>| -> Result<Vec<u8>, TestError> {
+    let field = |token: &[u8], range: Range<usize>| -> Result<Vec<u8>, TestError> {
         Ok(token.get(range).context("a NEGO header")?.to_vec())
     };
     for range in [24..40, 40..72] {

@@ -183,9 +183,11 @@ fn the_verify_key_needs_a_password() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A proxy credential asks for its ticket with the evidence ticket its cache
-/// holds for the impersonator's own service: the request gets past the
-/// evidence lookup and fails only at the KDC lookup (no KDC is configured).
+/// A proxy credential starts from the evidence ticket in its cache.
+///
+/// The evidence is the ticket its cache holds for the impersonator's own
+/// service: the request gets past the evidence lookup and fails only at the
+/// KDC lookup (no KDC is configured).
 #[cfg(feature = "tokio")]
 #[test]
 fn proxy_tickets_start_from_the_evidence_ticket() -> Result<(), TestError> {

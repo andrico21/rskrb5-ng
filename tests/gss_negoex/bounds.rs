@@ -30,7 +30,7 @@ const ALERT: u32 = 7;
 const PULSE: u32 = 1;
 
 /// The 40-byte `MESSAGE_HEADER` with `signature`.
-fn header(signature: &[u8; 8], kind: u32, header_len: u32, message_len: u32) -> Vec<u8> {
+fn header(signature: [u8; 8], kind: u32, header_len: u32, message_len: u32) -> Vec<u8> {
     let mut out = signature.to_vec();
     for field in [kind, 0, header_len, message_len] {
         out.extend_from_slice(&field.to_le_bytes());
@@ -62,7 +62,7 @@ fn nego(header_len: usize, schemes: usize, extensions: &[u32]) -> Vec<u8> {
             .to_le_bytes(),
     );
     fixed.resize(header_len.saturating_sub(40), 0);
-    let mut out = header(b"NEGOEXTS", INITIATOR_NEGO, word(header_len), word(total));
+    let mut out = header(*b"NEGOEXTS", INITIATOR_NEGO, word(header_len), word(total));
     out.extend_from_slice(&fixed);
     for index in 0..schemes {
         out.extend_from_slice(&[u8::try_from(index & 0xff).unwrap_or(0); 16]);
@@ -98,7 +98,7 @@ fn alert(header_len: usize, alerts: &[(u32, Vec<u8>)]) -> Vec<u8> {
             .to_le_bytes(),
     );
     fixed.resize(header_len.saturating_sub(40), 0);
-    let mut out = header(b"NEGOEXTS", ALERT, word(header_len), word(total));
+    let mut out = header(*b"NEGOEXTS", ALERT, word(header_len), word(total));
     out.extend_from_slice(&fixed);
     out.extend_from_slice(&entries);
     out.extend_from_slice(&values);
@@ -130,7 +130,7 @@ fn tokens_are_at_most_1_mib() {
         parse(&vec![0; MAX_TOKEN_LEN.saturating_add(1)]),
         Err(Negoex::TokenTooLarge {
             maximum: MAX_TOKEN_LEN,
-            ..
+            actual: _,
         })
     ));
 }
@@ -141,18 +141,19 @@ fn tokens_are_at_most_1_mib() {
 /// check and reaches the signature check.
 #[test]
 fn header_sizes_are_checked_before_the_signature() {
-    let truncated = header(b"BADSIGNA", INITIATOR_NEGO, 96, 200);
+    let truncated = header(*b"BADSIGNA", INITIATOR_NEGO, 96, 200);
     assert!(matches!(parse(&truncated), Err(Negoex::InvalidMessageSize)));
-    let minimal = header(b"BADSIGNA", INITIATOR_NEGO, 40, 40);
+    let minimal = header(*b"BADSIGNA", INITIATOR_NEGO, 40, 40);
     assert!(matches!(
         parse(&minimal),
         Err(Negoex::InvalidMessageSignature)
     ));
 }
 
-/// A message type's fixed header may be longer than its fields (the spare
-/// bytes are skipped) but not shorter, even when the fields it does hold
-/// fit: NEGO needs 96 bytes, ALERT 72.
+/// A fixed header may be longer than its fields but not shorter.
+///
+/// The spare bytes are skipped; a short header is refused even when the
+/// fields it does hold fit: NEGO needs 96 bytes, ALERT 72.
 #[test]
 fn fixed_headers_have_their_minimum_size() -> Result<(), TestError> {
     assert_eq!(parse(&nego(100, 1, &[]))?.len(), 1);
@@ -185,7 +186,7 @@ fn nego_lists_are_bounded() -> Result<(), TestError> {
         Err(Negoex::TooManyEntries {
             maximum: 16,
             actual: 17,
-            ..
+            field: _,
         })
     ));
     Ok(())
@@ -214,7 +215,7 @@ fn alert_lists_are_bounded() -> Result<(), TestError> {
         Err(Negoex::TooManyEntries {
             maximum: 16,
             actual: 17,
-            ..
+            field: _,
         })
     ));
     Ok(())

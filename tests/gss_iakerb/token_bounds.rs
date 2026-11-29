@@ -92,7 +92,7 @@ fn tokens_are_at_most_256_kib() -> Result<(), TestError> {
         Token::decode(&over),
         Err(Iakerb::TokenTooLarge {
             maximum: MAX_TOKEN_BYTES,
-            ..
+            actual: _,
         })
     ));
     Ok(())

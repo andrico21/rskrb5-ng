@@ -8,6 +8,8 @@
 //! checksum as IV; for RC4 with the key `HMAC-MD5(HMAC-MD5(K, 0), cksum)`),
 //! and the checks a received token passes before its checksum.
 
+use core::iter;
+
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use md5::Md5;
 use rc4::{Rc4, StreamCipher as _};
@@ -155,7 +157,9 @@ fn legacy_framing_accepts_up_to_four_length_octets() -> Result<(), TestError> {
         let token = ends.initiator.get_mic(b"framed")?;
         Ok(token.get(2..).context("an inner MIC")?.to_vec())
     };
-    let tokens = (0..9).map(|_| fresh()).collect::<Result<Vec<_>, _>>()?;
+    let tokens = iter::repeat_with(&mut fresh)
+        .take(9)
+        .collect::<Result<Vec<_>, _>>()?;
     let inner = |index: usize| tokens.get(index).context("a token");
     let len = u8::try_from(inner(0)?.len())?;
     for (index, length) in [
@@ -196,7 +200,7 @@ fn legacy_framing_accepts_up_to_four_length_octets() -> Result<(), TestError> {
             .verify_mic(b"framed", &reframe(&[0x81, 0x80], &single_des)),
         Err(Gss::Policy(Policy::RejectedFeature {
             feature: RejectedFeature::SingleDes,
-            ..
+            reason: _,
         }))
     ));
     Ok(())
@@ -218,7 +222,7 @@ fn legacy_headers_are_checked_in_order() -> Result<(), TestError> {
         ends.acceptor.verify_mic(b"m", &framed(&sixteen)),
         Err(Gss::Policy(Policy::RejectedFeature {
             feature: RejectedFeature::SingleDes,
-            ..
+            reason: _,
         }))
     ));
     assert!(matches!(
@@ -232,7 +236,7 @@ fn legacy_headers_are_checked_in_order() -> Result<(), TestError> {
         ends.acceptor.unwrap(&framed(&des_seal)),
         Err(Gss::Policy(Policy::RejectedFeature {
             feature: RejectedFeature::SingleDes,
-            ..
+            reason: _,
         }))
     ));
     Ok(())

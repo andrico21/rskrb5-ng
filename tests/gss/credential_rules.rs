@@ -120,7 +120,7 @@ fn expired_service_tickets_are_not_used() -> Result<(), TestError> {
     let mut entry = cached(&ticket_for(HOST, &[])?)?;
     let past = seconds(
         SystemTime::now()
-            .checked_sub(Duration::from_secs(600))
+            .checked_sub(Duration::from_mins(10))
             .context("ten minutes ago")?,
     )?;
     entry.times_mut().end_time = past;
@@ -140,7 +140,7 @@ fn credential_lifetime_is_the_tgts() -> Result<(), TestError> {
     let mut service = cached(&ticket_for(HOST, &[])?)?;
     let sooner = seconds(
         SystemTime::now()
-            .checked_add(Duration::from_secs(1200))
+            .checked_add(Duration::from_mins(20))
             .context("in twenty minutes")?,
     )?;
     service.times_mut().end_time = sooner;

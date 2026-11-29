@@ -33,10 +33,12 @@ fn first_sequence(end: &mut EstablishedContext) -> Result<u64, TestError> {
     Ok(u64::from_be_bytes(<[u8; 8]>::try_from(bytes)?))
 }
 
+/// The requested flags reach the acceptor's context.
+///
 /// Every flag the initiator's checksum carries and the acceptor takes over
-/// (`init_sec_context.c:546-550`, `accept_sec_context.c:413-416`) reaches
-/// the acceptor's context: confidentiality, integrity, mutual authentication,
-/// replay and sequence detection, identify and extended errors.
+/// (`init_sec_context.c:546-550`, `accept_sec_context.c:413-416`):
+/// confidentiality, integrity, mutual authentication, replay and sequence
+/// detection, identify and extended errors.
 #[test]
 fn requested_flags_reach_the_acceptor() -> Result<(), TestError> {
     let requested = sequenced() | ContextFlags::IDENTIFY | ContextFlags::EXTENDED_ERROR;
@@ -61,11 +63,11 @@ fn requested_flags_reach_the_acceptor() -> Result<(), TestError> {
 #[test]
 fn initial_sequence_numbers_are_random_30_bit_values() -> Result<(), TestError> {
     let mut seen = Vec::new();
-    for _ in 0..8 {
+    for _ in 0_u8..8 {
         let mut ends = establish(sequenced())?;
         for end in [&mut ends.initiator, &mut ends.acceptor] {
             let number = first_sequence(end)?;
-            assert!(number < 1 << 30, "{number:#x}");
+            assert!(number < 1_u64 << 30_u32, "{number:#x}");
             seen.push(number);
         }
     }
@@ -129,8 +131,8 @@ fn context_time_is_the_remaining_ticket_lifetime() -> Result<(), TestError> {
     let ends = establish(sequenced())?;
     for end in [&ends.initiator, &ends.acceptor] {
         let left = end.context_time();
-        assert!(left > Duration::from_secs(50 * 60), "{left:?}");
-        assert!(left <= Duration::from_secs(61 * 60), "{left:?}");
+        assert!(left > Duration::from_mins(50), "{left:?}");
+        assert!(left <= Duration::from_mins(61), "{left:?}");
     }
     Ok(())
 }
@@ -144,11 +146,17 @@ fn per_message_tokens_are_bounded_at_16_mib() -> Result<(), TestError> {
     let over = vec![0; MAX_TOKEN_LEN.saturating_add(1)];
     assert!(!matches!(
         ends.acceptor.unwrap(&at_bound),
-        Err(Gss::TokenTooLarge { .. }) | Ok(_)
+        Err(Gss::TokenTooLarge {
+            maximum: _,
+            actual: _
+        }) | Ok(_)
     ));
     assert!(!matches!(
         ends.acceptor.verify_mic(b"message", &at_bound),
-        Err(Gss::TokenTooLarge { .. }) | Ok(())
+        Err(Gss::TokenTooLarge {
+            maximum: _,
+            actual: _
+        }) | Ok(())
     ));
     for result in [
         ends.acceptor.unwrap(&over).map(drop),
@@ -166,13 +174,16 @@ fn per_message_tokens_are_bounded_at_16_mib() -> Result<(), TestError> {
 /// An acceptor parses a first token of 256 KiB (and refuses it as
 /// defective) and refuses one byte more as `TokenTooLarge`.
 #[test]
-fn context_tokens_are_bounded_at_256_kib() -> Result<(), TestError> {
+fn context_tokens_are_bounded_at_256_kib() {
     let keys = keytab();
     let mut acceptor = Acceptor::from_validator(Validator::new(&keys), AcceptorOptions::new());
     let at_bound = vec![0; MAX_CONTEXT_TOKEN_LEN];
     assert!(!matches!(
         acceptor.accept_sec_context(&at_bound),
-        Err(Gss::TokenTooLarge { .. }) | Ok(_)
+        Err(Gss::TokenTooLarge {
+            maximum: _,
+            actual: _
+        }) | Ok(_)
     ));
     let over = vec![0; MAX_CONTEXT_TOKEN_LEN.saturating_add(1)];
     assert!(matches!(
@@ -180,5 +191,4 @@ fn context_tokens_are_bounded_at_256_kib() -> Result<(), TestError> {
         Err(Gss::TokenTooLarge { maximum: MAX_CONTEXT_TOKEN_LEN, actual })
             if actual == MAX_CONTEXT_TOKEN_LEN.saturating_add(1)
     ));
-    Ok(())
 }

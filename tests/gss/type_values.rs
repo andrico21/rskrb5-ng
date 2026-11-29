@@ -84,7 +84,10 @@ fn transfer_blobs_show_their_length_and_give_up_their_bytes() {
     assert!(shown.starts_with("TransferBlob"), "{shown}");
     assert!(shown.contains("len: 4"), "{shown}");
     assert_eq!(blob.into_bytes(), [9, 8, 7, 6]);
-    assert!(TransferBlob::from_bytes(Vec::new()).into_bytes().is_empty());
+    assert_eq!(
+        TransferBlob::from_bytes(Vec::new()).into_bytes(),
+        Vec::<u8>::new()
+    );
 }
 
 /// The policy switches report what was set, off by default.
@@ -133,7 +136,7 @@ fn binding_fields_are_bounded() -> Result<(), TestError> {
         Err(Gss::BindingTooLong {
             maximum: 0x1_0000,
             actual: 0x1_0001,
-            ..
+            field: _,
         })
     ));
     let bindings = ChannelBindings::new(Vec::new())?;
@@ -143,7 +146,7 @@ fn binding_fields_are_bounded() -> Result<(), TestError> {
         Err(Gss::BindingTooLong {
             maximum: 255,
             actual: 256,
-            ..
+            field: _,
         })
     ));
     Ok(())

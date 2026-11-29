@@ -29,14 +29,14 @@ fn kind_of(name: &str) -> Result<i32, Gss> {
 #[test]
 fn principal_kinds_follow_mit_parsing() -> Result<(), TestError> {
     for (name, kind) in [
-        ("krbtgt/EXAMPLE.COM@EXAMPLE.COM", 2),
-        ("krbtgt@EXAMPLE.COM", 1),
-        ("krbtgt/EXAMPLE.COM/extra@EXAMPLE.COM", 1),
-        ("host/krbtgt@EXAMPLE.COM", 1),
-        ("WELLKNOWN/ANONYMOUS@WELLKNOWN:ANONYMOUS", 11),
-        ("WELLKNOWN/ANONYMOUS@EXAMPLE.COM", 1),
-        ("WELLKNOWN/OTHER@WELLKNOWN:ANONYMOUS", 1),
-        ("alice@EXAMPLE.COM", 1),
+        ("krbtgt/EXAMPLE.COM@EXAMPLE.COM", 2_i32),
+        ("krbtgt@EXAMPLE.COM", 1_i32),
+        ("krbtgt/EXAMPLE.COM/extra@EXAMPLE.COM", 1_i32),
+        ("host/krbtgt@EXAMPLE.COM", 1_i32),
+        ("WELLKNOWN/ANONYMOUS@WELLKNOWN:ANONYMOUS", 11_i32),
+        ("WELLKNOWN/ANONYMOUS@EXAMPLE.COM", 1_i32),
+        ("WELLKNOWN/OTHER@WELLKNOWN:ANONYMOUS", 1_i32),
+        ("alice@EXAMPLE.COM", 1_i32),
     ] {
         assert_eq!(kind_of(name)?, kind, "{name}");
     }
@@ -66,7 +66,7 @@ fn anonymous_needs_components_and_realm() -> Result<(), TestError> {
 /// The display quotes a newline, a backspace and a NUL in a component as
 /// MIT's `krb5_unparse_name` does.
 #[test]
-fn display_quotes_control_characters() -> Result<(), TestError> {
+fn display_quotes_control_characters() {
     let name = Name::from_principal(&Principal::new(
         "EXAMPLE.COM",
         1,
@@ -74,7 +74,6 @@ fn display_quotes_control_characters() -> Result<(), TestError> {
     ));
     let (shown, _) = name.display();
     assert_eq!(shown, "a\\nb/c\\bd/e\\0f@EXAMPLE.COM");
-    Ok(())
 }
 
 /// A string user id is decimal digits: a sign is refused before the

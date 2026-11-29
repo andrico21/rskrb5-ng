@@ -28,6 +28,7 @@ mod tests {
         },
         crypto::AesSha1Etype,
         error::{Service, Spnego},
+        gss::ChannelBindings,
         keytab::{EncryptionKey, Keytab},
         service::{ApRepOptions, Validator},
         spnego::{
@@ -1715,7 +1716,7 @@ mod tests {
         let plain = InitiatorContextOptions::new();
         assert!(plain.channel_bindings().is_none());
         assert!(!plain.client_aware_channel_bindings());
-        let bindings = rskrb5_ng::gss::ChannelBindings::new(b"exporter".to_vec())?;
+        let bindings = ChannelBindings::new(b"exporter".to_vec())?;
         let bound = InitiatorContextOptions::new()
             .with_channel_bindings(bindings.clone())
             .with_client_aware_channel_bindings(true);
