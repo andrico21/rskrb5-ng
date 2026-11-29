@@ -177,8 +177,18 @@ mod tests {
         cache.store(credential(&alice, "other", "A.TEST"))?;
         cache.store(credential(&alice, "target", "B.TEST"))?;
         cache.store(credential(&alice, "target", "A.TEST"))?;
+        // The same components in another realm: only the realm differs.
+        let other_realm = Credential::new(
+            alice.clone(),
+            Principal::new("B.TEST", 2, vec!["target".to_owned(), "A.TEST".to_owned()]),
+            EncryptionKey::new(18, vec![8; 32]),
+            CredentialTimes::default(),
+            [0x40, 0, 0, 0],
+            vec![8; 24].into(),
+        );
+        cache.store(other_realm)?;
         assert_eq!(cache.remove(&server("absent", "A.TEST"))?, 0);
-        assert_eq!(cache.load()?.entries().len(), 3);
+        assert_eq!(cache.load()?.entries().len(), 4);
         assert_eq!(cache.remove(&server("target", "A.TEST"))?, 1);
         let left = cache.load()?;
         let mut names: Vec<(String, String)> = left
@@ -191,6 +201,7 @@ mod tests {
             names,
             [
                 ("A.TEST".to_owned(), "other/A.TEST".to_owned()),
+                ("B.TEST".to_owned(), "target/A.TEST".to_owned()),
                 ("B.TEST".to_owned(), "target/B.TEST".to_owned()),
             ]
         );
@@ -391,6 +402,70 @@ mod tests {
             assert_eq!(seen.len(), 1);
             assert_eq!(seen.first().map(|server| server.realm.as_str()), Some(realm));
         }
+        Ok(())
+    }
+
+    /// A cache file that cannot be opened is an error, not an absent cache; a missing
+    /// directory is the creation error, not a name taken.
+    #[cfg(unix)]
+    #[test]
+    fn file_open_failures_are_reported_as_they_are() -> Result<(), TestError> {
+        let directory = scratch("open-failures")?;
+        let path = directory.join("cache");
+        let cache = FileStore::default().resolve(&path.to_string_lossy())?;
+        cache.initialize(&principal("alice", "A.TEST"))?;
+        // Neither readable nor writable: skipped when the process may open it anyway.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
+        if fs::File::open(&path).is_err() {
+            let load = cache.load();
+            assert!(
+                matches!(load, Err(Error::Io(ref error)) if error.kind() == io::ErrorKind::PermissionDenied),
+                "{:?}",
+                load.err()
+            );
+        }
+        // Readable only: a write is refused with the open error, whatever the retry count.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o400))?;
+        if fs::OpenOptions::new().write(true).open(&path).is_err() {
+            let write = cache.initialize(&principal("bob", "A.TEST"));
+            assert!(
+                matches!(write, Err(Error::Io(ref error)) if error.kind() == io::ErrorKind::PermissionDenied),
+                "{:?}",
+                write.err()
+            );
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        // A directory that does not exist: the creation error itself.
+        let orphan = FileStore::default().resolve(&directory.join("absent").join("cache").to_string_lossy())?;
+        let created = orphan.initialize(&principal("alice", "A.TEST"));
+        assert!(
+            matches!(created, Err(Error::Io(ref error)) if error.kind() == io::ErrorKind::NotFound),
+            "{:?}",
+            created.err()
+        );
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    /// Destroying a cache overwrites its contents with zeros before the name goes.
+    #[test]
+    fn destroy_wipes_the_file_before_removing_it() -> Result<(), TestError> {
+        let directory = scratch("wipe")?;
+        let path = directory.join("cache");
+        let link = directory.join("kept");
+        let cache = FileStore::default().resolve(&path.to_string_lossy())?;
+        let alice = principal("alice", "A.TEST");
+        cache.initialize(&alice)?;
+        cache.store(credential(&alice, "krbtgt", "A.TEST"))?;
+        let length = fs::metadata(&path)?.len();
+        assert!(length > 0);
+        fs::hard_link(&path, &link)?;
+        cache.destroy()?;
+        assert!(!path.exists());
+        let left = fs::read(&link)?;
+        assert_eq!(u64::try_from(left.len())?, length);
+        assert!(left.iter().all(|byte| *byte == 0), "the contents were not wiped");
+        fs::remove_dir_all(directory)?;
         Ok(())
     }
 }
