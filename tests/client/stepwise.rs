@@ -531,4 +531,58 @@ mod tests {
         assert_eq!(kdc.calls, 0, "a finished exchange sends nothing");
         Ok(())
     }
+
+    /// A user-to-user request keeps an ENC-TKT-IN-SKEY bit the caller already set.
+    #[test]
+    fn user_to_user_keeps_a_preset_enc_tkt_in_skey_bit() -> Result<(), TestError> {
+        let tgt = sample_tgt_session()?;
+        let server_tgt = sample_tgt_session()?;
+        let service = Principal::user("TEST.GOKRB5", "u2u-server");
+        let options = TicketOptions::new(
+            TgsReq::new(timestamp(1_893_553_450)?, 0x7766_5544)
+                .with_etypes(vec![18_i32])
+                .with_kdc_option_bits(0x0000_0008),
+        )
+        .with_user_to_user(server_tgt.ticket())?;
+        let mut exchange = TicketCreds::new(tgt, service, options)?;
+        let (_, request, _) = outbound(exchange.step(StepInput::Start)?)?;
+        let decoded: rasn_kerberos::TgsReq = der::decode(&request)?;
+        let bits = u32::from_be_bytes(decoded.0.req_body.kdc_options.0.as_raw_slice().try_into()?);
+        assert_eq!(bits & 0x0000_0008, 0x0000_0008, "ENC-TKT-IN-SKEY");
+        Ok(())
+    }
+
+    /// A realm path is used only when it runs from the TGT's realm to the service's.
+    #[test]
+    fn a_realm_path_must_end_at_the_service_realm() -> Result<(), TestError> {
+        use rskrb5_ng::{config::Config, routing::RealmPath};
+
+        let config = Config::parse(
+            "[capaths]\nTEST.GOKRB5 = {\nOTHER.GOKRB5 = MID.GOKRB5\nFINAL.GOKRB5 = MID.GOKRB5\n}\n",
+        )?;
+        let first_target = |server: &str| -> Result<String, TestError> {
+            let tgt = sample_tgt_session()?;
+            let path = RealmPath::client(&config.capaths, "TEST.GOKRB5", server)?;
+            let service = Principal::new("FINAL.GOKRB5", 2, ["HTTP", "host.final.gokrb5"]);
+            let options = TicketOptions::new(
+                TgsReq::new(timestamp(1_893_553_450)?, 0x7766_5544).with_etypes(vec![18_i32]),
+            )
+            .with_realm_path(path);
+            let mut exchange = TicketCreds::new(tgt, service, options)?;
+            let (_, request, _) = outbound(exchange.step(StepInput::Start)?)?;
+            let decoded: rasn_kerberos::TgsReq = der::decode(&request)?;
+            let name = decoded.0.req_body.sname.ok_or("sname")?;
+            Ok(name
+                .string
+                .iter()
+                .map(|part| String::from_utf8_lossy(part.as_bytes()).into_owned())
+                .collect::<Vec<_>>()
+                .join("/"))
+        };
+        // The path ends at the service's realm: its farthest realm is asked first.
+        assert_eq!(first_target("FINAL.GOKRB5")?, "krbtgt/FINAL.GOKRB5");
+        // The path ends elsewhere: it is ignored and the service's realm is asked.
+        assert_eq!(first_target("OTHER.GOKRB5")?, "krbtgt/FINAL.GOKRB5");
+        Ok(())
+    }
 }

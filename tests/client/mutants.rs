@@ -24,6 +24,8 @@ mod tests {
     const FORWARDABLE: u32 = 0x4000_0000;
     /// The proxiable bit.
     const PROXIABLE: u32 = 0x1000_0000;
+    /// A padata type no policy inspects.
+    const UNKNOWN_PADATA: i32 = 9999;
 
     /// Setting a flag is idempotent, clearing it is idempotent, and no other bit moves.
     #[test]
@@ -159,9 +161,17 @@ mod tests {
         let now = timestamp(1_893_553_452)?;
         // AS-REQ: the caller's PA-ENC-TIMESTAMP is replaced by the built one.
         let key = EncryptionKey::new(18, vec![0x11; 32]);
+        let stale = pa_enc_timestamp_with_confounder(
+            &key,
+            timestamp(1_893_553_000)?,
+            1,
+            &decode_hex(AS_REP_CONFOUNDER)?,
+            None,
+        )?;
+        let stale_value = stale.value.to_vec();
         let options = AsReq::new(now, 5)
             .with_etypes(vec![18_i32])
-            .with_padata(vec![marker(PA_ENC_TIMESTAMP, 1), marker(PA_PAC_OPTIONS, 2)]);
+            .with_padata(vec![stale, marker(UNKNOWN_PADATA, 2)]);
         let built = build_preauthenticated_tgt_as_req(
             Principal::user("TEST.GOKRB5", "testuser1"),
             options,
@@ -172,20 +182,20 @@ mod tests {
         let padata = request.padata.unwrap_or_default();
         let stamps = values(&padata, PA_ENC_TIMESTAMP);
         assert_eq!(stamps.len(), 1);
-        assert_ne!(stamps.first(), Some(&vec![1_u8]));
-        assert_eq!(values(&padata, PA_PAC_OPTIONS), [vec![2_u8]]);
+        assert_ne!(stamps.first(), Some(&stale_value));
+        assert_eq!(values(&padata, UNKNOWN_PADATA), [vec![2_u8]]);
         // S4U2Self: the caller's PA-FOR-USER is replaced by the built one.
         let tgt = sample_tgt_session()?;
         let options = TgsReq::new(now, 6)
             .with_etypes(vec![18_i32])
-            .with_padata(vec![marker(PA_FOR_USER, 1), marker(PA_PAC_OPTIONS, 2)]);
+            .with_padata(vec![marker(PA_FOR_USER, 1), marker(UNKNOWN_PADATA, 2)]);
         let built = build_s4u2self_req(&tgt, Principal::user("TEST.GOKRB5", "bob"), options)?;
         let rasn_kerberos::TgsReq(request) = der::decode(built.der())?;
         let padata = request.padata.unwrap_or_default();
         let for_user = values(&padata, PA_FOR_USER);
         assert_eq!(for_user.len(), 1);
         assert_ne!(for_user.first(), Some(&vec![1_u8]));
-        assert_eq!(values(&padata, PA_PAC_OPTIONS), [vec![2_u8]]);
+        assert_eq!(values(&padata, UNKNOWN_PADATA), [vec![2_u8]]);
         Ok(())
     }
 }

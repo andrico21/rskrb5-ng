@@ -516,7 +516,7 @@ mod tests {
         let other = Tokio::new().with_registry(Arc::new(Registry::new()));
         assert_eq!(first, same);
         assert_ne!(first, other);
-        assert!(format!("{first:?}").contains("Registry"), "{first:?}");
+        assert!(format!("{first:?}").contains("ClientPreauth"), "{first:?}");
         let proxy_a: &'static RustlsTransport = Box::leak(Box::new(RustlsTransport::new()));
         let proxy_b: &'static RustlsTransport = Box::leak(Box::new(RustlsTransport::new()));
         let with_a = Tokio::new().with_kdc_proxy(proxy_a);

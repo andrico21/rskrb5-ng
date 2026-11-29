@@ -268,10 +268,16 @@ fn location_bounds_and_scheme_shape() -> Result<(), TestError> {
 /// The jar limits: suffix list size, `Set-Cookie` size, and eviction at capacity.
 #[test]
 fn cookie_jar_limits_are_exact() -> Result<(), TestError> {
-    let comment = |length: usize| format!("//{}", "x".repeat(length - 2));
-    assert!(CookieStore::new().with_public_suffix_list(&comment(1024 * 1024)).is_ok());
+    // A valid list (one rule) padded with comment lines to exactly 1 MiB.
+    let rules = "// ===BEGIN ICANN DOMAINS===\ncom\n// ===END ICANN DOMAINS===\n";
+    let rest = 1024 * 1024 - rules.len();
+    let odd = rest % 4;
+    let first = if odd == 0 { String::new() } else { format!("//{}\n", "x".repeat(odd + 1)) };
+    let list = format!("{rules}{first}{}", "//x\n".repeat((rest - first.len()) / 4));
+    assert_eq!(list.len(), 1024 * 1024);
+    assert!(CookieStore::new().with_public_suffix_list(&list).is_ok());
     assert!(matches!(
-        CookieStore::new().with_public_suffix_list(&comment(1024 * 1024 + 1)),
+        CookieStore::new().with_public_suffix_list(&format!("{list}\n")),
         Err(CookieError::SuffixList)
     ));
     let target: Uri = "https://www.example.com/".parse()?;

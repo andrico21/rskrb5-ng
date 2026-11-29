@@ -266,11 +266,16 @@ mod tests {
         Ok(())
     }
 
-    /// A reply of exactly the cap is accepted.
+    /// A reply of exactly the cap passes the size check (and then fails to decode).
     #[test]
-    fn a_reply_of_exactly_the_cap_is_accepted() -> Result<(), TestError> {
+    fn a_reply_of_exactly_the_cap_passes_the_size_check() -> Result<(), TestError> {
         let _recorder = recorder()?;
-        file_store::resolve("KCM:exact", version())?.destroy()?;
+        let outcome = file_store::resolve("KCM:exact", version())?.destroy();
+        assert!(
+            matches!(outcome, Err(CcacheError::Kcm(Kcm::MalformedReply { opcode: DESTROY, what: _ }))),
+            "{:?}",
+            outcome.err()
+        );
         Ok(())
     }
 
