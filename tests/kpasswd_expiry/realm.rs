@@ -36,6 +36,10 @@ pub(super) struct ExpiryFields {
     pub last_req_password: Option<SystemTime>,
     /// A `last-req` entry of type 7 (account expiration).
     pub last_req_account: Option<SystemTime>,
+    /// A `last-req` entry of type -6 (password expiration known to this server only).
+    pub last_req_password_one_server: Option<SystemTime>,
+    /// A `last-req` entry of type -7 (account expiration known to this server only).
+    pub last_req_account_one_server: Option<SystemTime>,
 }
 
 /// One AS request the KDC answered.
@@ -242,6 +246,8 @@ fn as_rep(
     for (kind, value) in [
         (6_i32, expiry.last_req_password),
         (7_i32, expiry.last_req_account),
+        (-6_i32, expiry.last_req_password_one_server),
+        (-7_i32, expiry.last_req_account_one_server),
     ] {
         if let Some(time) = value {
             last_req.push(rasn_kerberos::LastReqValue {

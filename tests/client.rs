@@ -161,6 +161,8 @@ mod review_refresh;
 mod review_renewal_eligibility;
 #[path = "client/review_reply_constraints.rs"]
 mod review_reply_constraints;
+#[path = "client/mutants.rs"]
+mod mutants;
 #[path = "client/review_s4u.rs"]
 mod review_s4u;
 #[path = "client/review_salt.rs"]
