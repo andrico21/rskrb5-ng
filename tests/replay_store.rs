@@ -22,6 +22,7 @@ mod replay_store {
     mod dfl;
     mod failures;
     mod layout;
+    mod mutants;
     mod name;
     mod support;
     mod validator;
