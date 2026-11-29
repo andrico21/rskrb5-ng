@@ -166,4 +166,65 @@ mod der_utilities {
         validate(AP_REQ, &Limits::new()).context("the AP-REQ fixture is canonical")?;
         Ok(())
     }
+
+    /// Pins that a `Limits` reports the budgets it was given.
+    #[test]
+    fn limits_report_the_budgets_they_were_given() {
+        let limits = Limits::new().with_max_length(77).with_max_depth(5);
+        assert_eq!(limits.max_length(), 77);
+        assert_eq!(limits.max_depth(), 5);
+    }
+
+    /// Pins the class and the constructed bit read from each identifier octet, and tag 31 in the long form.
+    #[test]
+    fn identifiers_carry_class_form_and_number() -> Result<(), TestError> {
+        let limits = Limits::new();
+        for (input, class, constructed, number) in [
+            (&[0x02_u8, 0x01, 0x05][..], Class::Universal, false, 2),
+            (&[0x41, 0x00], Class::Application, false, 1),
+            (
+                &[0xa2, 0x03, 0x02, 0x01, 0x05],
+                Class::ContextSpecific,
+                true,
+                2,
+            ),
+            (&[0xc3, 0x00], Class::Private, false, 3),
+            (&[0x1f, 0x1f, 0x00], Class::Universal, false, 31),
+        ] {
+            let (element, rest) = read_element(input, &limits)?;
+            assert_eq!(element.identifier().class(), class, "{input:02x?}");
+            assert_eq!(
+                element.identifier().is_constructed(),
+                constructed,
+                "{input:02x?}"
+            );
+            assert_eq!(element.identifier().number(), number, "{input:02x?}");
+            assert!(rest.is_empty());
+        }
+        Ok(())
+    }
+
+    /// Pins the shortest `[APPLICATION n]` tag encodings, one octet up to 30 and one 7-bit group per octet from 31.
+    #[test]
+    fn application_tags_use_the_shortest_form() {
+        assert_eq!(add_application_tag(30, &[]), [0x7e, 0x00]);
+        assert_eq!(add_application_tag(31, &[0x00]), [0x7f, 0x1f, 0x01, 0x00]);
+        assert_eq!(add_application_tag(300, &[]), [0x7f, 0x82, 0x2c, 0x00]);
+        assert_eq!(
+            add_application_tag(0x4000, &[]),
+            [0x7f, 0x81, 0x80, 0x00, 0x00]
+        );
+    }
+
+    /// Pins that the nesting budget counts the primitive leaf: four levels fit a budget of four, not three.
+    #[test]
+    fn the_depth_budget_is_inclusive() -> Result<(), TestError> {
+        let nested = [0x30, 0x06, 0x30, 0x04, 0x30, 0x02, 0x02, 0x00];
+        validate(&nested, &Limits::new().with_max_depth(4))?;
+        assert!(matches!(
+            validate(&nested, &Limits::new().with_max_depth(3)),
+            Err(Der::TooDeep { limit: 3 })
+        ));
+        Ok(())
+    }
 }

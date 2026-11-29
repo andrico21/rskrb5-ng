@@ -258,4 +258,25 @@ mod tests {
         );
         Ok(())
     }
+
+    /// The PRF block size of each etype: 16 for AES-SHA1, DES3 and Camellia, the hash size for AES-SHA2, 20 for RC4.
+    #[test]
+    fn output_len_is_the_prf_block_size() -> Result<(), TestError> {
+        for (id, size) in [(17, 16), (18, 16), (19, 32), (20, 48), (16, 16), (23, 20)] {
+            assert_eq!(prf::output_len(etype(id)?), size, "etype {id}");
+        }
+        Ok(())
+    }
+
+    /// The debug form of a PRF key names the etype and hides the material.
+    #[test]
+    fn a_prf_key_debug_form_hides_the_material() -> Result<(), TestError> {
+        let material = [0xab_u8; 16];
+        let shown = format!("{:?}", Key::new(etype(17)?, &material));
+        assert!(shown.starts_with("Key"), "{shown}");
+        assert!(shown.contains("etype: 17"), "{shown}");
+        assert!(shown.contains("<redacted>"), "{shown}");
+        assert!(!shown.contains("171") && !shown.contains("ab"), "{shown}");
+        Ok(())
+    }
 }

@@ -15,6 +15,18 @@ mod tests {
         error::Config as ConfigError,
     };
 
+    /// A `[libdefaults]` relation name in another section is not that relation (no diagnostic, even strict).
+    #[test]
+    fn libdefaults_classification_reads_only_libdefaults() -> Result<(), Box<dyn Error>> {
+        let text = "[appdefaults]\n default_domain = example.com\n";
+        assert!(Config::parse(text)?.diagnostics().is_empty());
+        let strict = Config::parse_with_mode(text, ParseMode::Strict)?;
+        assert!(strict.diagnostics().is_empty());
+        let in_libdefaults = Config::parse("[libdefaults]\n default_domain = example.com\n")?;
+        assert!(!in_libdefaults.diagnostics().is_empty());
+        Ok(())
+    }
+
     /// Dynamic namespaces retain their exact recognized and unknown leaf shapes.
     #[test]
     fn profile_leaf_diagnostics_distinguish_namespaces() -> Result<(), Box<dyn Error>> {

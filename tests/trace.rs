@@ -14,7 +14,10 @@ mod tests {
     extern crate alloc;
 
     use alloc::sync::Arc;
-    use core::error::Error;
+    use core::{
+        error::Error,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
     use std::{
         env::{temp_dir, var_os},
         ffi::OsStr,
@@ -29,12 +32,12 @@ mod tests {
         config::{Config, ParseMode},
         error::Trace as TraceError,
         extensions::{
-            CacheSelector, Event as ProviderEvent, Extension, Interface, Priority, ProviderError,
-            Refusal, Registry, Selection, SelectionRequest,
+            CacheSelector, Event as ProviderEvent, Extension, Interface, LibraryObserver, Priority,
+            ProviderError, Refusal, Registry, Selection, SelectionRequest,
         },
         trace::{
-            Event, ExchangeKind, Guard, Identity, Options, Sink, TransportStep, TransportWire,
-            capture::Memory, err_fmt::ErrFmt, file::Append,
+            Event, ExchangeKind, Guard, Identity, MAX_DESTINATION_BYTES, Options, Sink,
+            TransportStep, TransportWire, capture::Memory, err_fmt::ErrFmt, file::Append,
         },
     };
 
@@ -489,5 +492,130 @@ mod tests {
         ))));
         assert_eq!(format.report(&wrapped).code(), -1_765_328_384 + 24);
         Ok(())
+    }
+
+    /// A sink that counts its flushes.
+    struct Flushed(Arc<AtomicUsize>);
+
+    impl Sink for Flushed {
+        fn write(&self, _event: &Event<'_>, _text: &str) -> Result<(), TraceError> {
+            Ok(())
+        }
+
+        fn flush(&self) -> Result<(), TraceError> {
+            let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        }
+    }
+
+    /// The last handle of a guard flushes its sink once, and a clone does not.
+    #[test]
+    fn dropping_the_last_guard_flushes_the_sink_once() {
+        let flushes = Arc::new(AtomicUsize::new(0));
+        let guard = Guard::new(Flushed(Arc::clone(&flushes)), Options::new());
+        let clone = guard.clone();
+        drop(guard);
+        assert_eq!(flushes.load(Ordering::Relaxed), 0);
+        drop(clone);
+        assert_eq!(flushes.load(Ordering::Relaxed), 1);
+    }
+
+    /// Guards compare by the sink they share; the observer id and the debug form name the guard.
+    #[test]
+    fn guards_compare_by_identity_and_report_their_state() {
+        let (first, _sink) = captured(Options::new());
+        let (second, _other) = captured(Options::new());
+        assert!(first.is_enabled());
+        assert!(first == first.clone());
+        assert!(first != second);
+        assert!(first != Guard::disabled());
+        assert!(Guard::disabled() == Guard::disabled());
+        assert_eq!(LibraryObserver::id(&first), "trace");
+        first.emit(&started("a", "b"));
+        let shown = format!("{first:?}");
+        assert!(shown.starts_with("Guard"), "{shown}");
+        assert!(shown.contains("enabled: true"), "{shown}");
+        assert!(shown.contains("emitted: 1"), "{shown}");
+    }
+
+    /// An identity shows its text only to the sink, never in `Debug`, and a withheld one shows nothing.
+    #[test]
+    fn identities_report_their_text_and_debug_names_the_state() {
+        assert_eq!(Identity::new("alice").text(), Some("alice"));
+        assert_eq!(Identity::withheld().text(), None);
+        assert_eq!(
+            format!("{:?}", Identity::new("alice")),
+            "Identity(<redacted>)"
+        );
+        assert_eq!(
+            format!("{:?}", Identity::withheld()),
+            "Identity(<withheld>)"
+        );
+    }
+
+    /// Each refusal reason has its own stable name in the event line.
+    #[test]
+    fn refusal_reasons_are_named_in_the_event_line() -> Result<(), Box<dyn Error>> {
+        for (reason, name) in [
+            (Refusal::Failed, "failed"),
+            (Refusal::Malformed, "malformed"),
+            (Refusal::TooLarge, "too-large"),
+            (Refusal::Policy, "policy"),
+            (Refusal::Conflict, "conflict"),
+        ] {
+            let (guard, sink) = captured(Options::new());
+            guard.emit(&Event::Provider(ProviderEvent::Refused {
+                interface: Interface::CacheSelector,
+                id: "p",
+                reason,
+            }));
+            let line = only_line(&sink)?;
+            assert!(line.ends_with(&format!(" reason={name}")), "{line}");
+        }
+        Ok(())
+    }
+
+    /// The options report their defaults and their clamped event cap.
+    #[test]
+    fn options_report_their_defaults_and_clamp_the_event_cap() {
+        let defaults = Options::new();
+        assert_eq!(defaults.max_events(), 100_000);
+        assert_eq!(defaults.max_event_bytes(), 1024);
+        assert_eq!(defaults.max_total_bytes(), 64 * 1024 * 1024);
+        assert_eq!(defaults.with_max_event_bytes(100).max_event_bytes(), 100);
+        assert_eq!(Options::new().with_max_event_bytes(1).max_event_bytes(), 32);
+        assert_eq!(
+            Options::new()
+                .with_max_event_bytes(usize::MAX)
+                .max_event_bytes(),
+            65_536
+        );
+    }
+
+    /// A destination of exactly the largest size is accepted, one byte more is refused.
+    #[test]
+    fn a_destination_of_4096_bytes_is_accepted() -> Result<(), Box<dyn Error>> {
+        let at_limit = "p".repeat(MAX_DESTINATION_BYTES);
+        assert!(Options::new().with_file(&at_limit).is_ok());
+        let past = "p".repeat(MAX_DESTINATION_BYTES + 1);
+        assert!(matches!(
+            Options::new().with_file(&past),
+            Err(TraceError::InvalidDestination { reason: _ })
+        ));
+        Ok(())
+    }
+
+    /// The code of an error that is not a KDC refusal is zero in every feature closure.
+    #[test]
+    fn a_report_of_a_non_kdc_error_has_code_zero() {
+        let failure = std::io::Error::other("boom");
+        let report = ErrFmt::new("%C: %M").report(&failure);
+        assert_eq!(report.code(), 0);
+        assert_eq!(report.to_string(), "0: boom");
+        let shown = format!("{report:?}");
+        assert!(
+            shown.contains("Report") && shown.contains("code: 0"),
+            "{shown}"
+        );
     }
 }

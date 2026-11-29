@@ -1,12 +1,17 @@
 //! KRB-PRIV and KRB-SAFE through the context.
 
 use rskrb5_ng::{
+    config::Config,
+    crypto::CryptoPolicy,
     error::{AuthMessage as Error, KrbPriv, KrbSafe},
+    keytab::EncryptionKey,
     krb_priv::ipv4_host_address,
-    messages::{AuthContext, MessagePolicy},
+    messages::{AuthContext, MessagePolicy, ProtectedChannel},
 };
 
-use super::support::{acceptor, acceptor_subkey, at, initiator, initiator_subkey, session_key};
+use super::support::{
+    ACCEPTOR, INITIATOR, acceptor, acceptor_subkey, at, initiator, initiator_subkey, session_key,
+};
 use crate::context::{Context as _, TestError};
 
 /// The time of every message of these tests.
@@ -112,4 +117,71 @@ fn a_local_address_and_a_key_are_required() -> Result<(), TestError> {
     assert!(matches!(keyless.mk_priv(b"x"), Err(Error::NoKey)));
     assert!(matches!(keyless.mk_safe(b"x"), Err(Error::NoKey)));
     Ok(())
+}
+
+/// The policy that permits RC4 (a legacy enctype the default policy refuses).
+fn rc4_allowed() -> Result<CryptoPolicy, TestError> {
+    let config = Config::parse(
+        "[libdefaults]\n allow_rc4 = true\n permitted_enctypes = aes256-cts-hmac-sha1-96 rc4-hmac\n",
+    )?;
+    Ok(CryptoPolicy::from_libdefaults(&config.libdefaults)?)
+}
+
+/// One end of a conversation under an RC4 session key.
+fn rc4_end(
+    policy: MessagePolicy,
+    local: [u8; 4],
+    remote: [u8; 4],
+) -> Result<AuthContext, TestError> {
+    Ok(
+        AuthContext::new(EncryptionKey::new(23, vec![0x11; 16]), policy)
+            .with_local_address(ipv4_host_address(local))
+            .with_remote_address(ipv4_host_address(remote))
+            .with_now(at(NOW)?),
+    )
+}
+
+/// Pins that the crypto policy of the message policy governs the session key: RC4 is refused
+/// by default and works once the policy permits it.
+#[test]
+fn the_crypto_policy_governs_the_session_key() -> Result<(), TestError> {
+    assert!(
+        rc4_end(MessagePolicy::new(), INITIATOR, ACCEPTOR)?
+            .mk_priv(b"x")
+            .is_err()
+    );
+    let permitted = || -> Result<MessagePolicy, TestError> {
+        Ok(MessagePolicy::new().with_crypto_policy(rc4_allowed()?))
+    };
+    let wire = rc4_end(permitted()?, INITIATOR, ACCEPTOR)?.mk_priv(b"x")?;
+    let delivered = rc4_end(permitted()?, ACCEPTOR, INITIATOR)?.rd_priv(&wire)?;
+    assert_eq!(delivered.content().as_slice(), b"x");
+    Ok(())
+}
+
+/// Pins that setting the crypto policy keeps the settings made before it (sequence numbers stay required).
+#[test]
+fn setting_the_crypto_policy_keeps_the_other_settings() -> Result<(), TestError> {
+    let unnumbered = MessagePolicy::new()
+        .checking_time(false)
+        .with_crypto_policy(rc4_allowed()?);
+    let wire = rc4_end(unnumbered, INITIATOR, ACCEPTOR)?.mk_priv(b"x")?;
+    let numbered = MessagePolicy::new()
+        .checking_time(false)
+        .checking_sequence(true)
+        .with_crypto_policy(rc4_allowed()?);
+    assert!(matches!(
+        rc4_end(numbered, ACCEPTOR, INITIATOR)?.rd_priv(&wire),
+        Err(Error::MissingSequence)
+    ));
+    Ok(())
+}
+
+/// Pins that a protected channel reports why it is protected.
+#[test]
+fn a_protected_channel_names_why_it_is_protected() {
+    assert_eq!(
+        ProtectedChannel::vouch("TLS with channel binding").description(),
+        "TLS with channel binding"
+    );
 }

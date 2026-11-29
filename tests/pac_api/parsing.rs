@@ -4,9 +4,11 @@ use core::error::Error;
 
 use rskrb5_ng::{
     error::Pac as PacError,
+    keytab::EncryptionKey,
     pac::{
         AttributesInfo, INFO_TYPE_PAC_ATTRIBUTES_INFO, INFO_TYPE_PAC_CLIENT_INFO,
-        INFO_TYPE_PAC_REQUESTOR, Pac, RequestorSid,
+        INFO_TYPE_PAC_KDC_SIGNATURE_DATA, INFO_TYPE_PAC_REQUESTOR,
+        INFO_TYPE_PAC_SERVER_SIGNATURE_DATA, Pac, RequestorSid,
     },
 };
 
@@ -206,6 +208,77 @@ fn malformed_requestor_sids_are_refused() -> Result<(), Box<dyn Error>> {
             needed: 4,
             remaining: 0
         })
+    ));
+    Ok(())
+}
+
+/// The largest attribute flag count and the largest requestor SID are accepted.
+#[test]
+fn the_documented_maxima_are_accepted() -> Result<(), Box<dyn Error>> {
+    // Given 1024 flag bits (32 words) and a SID with 15 sub-authorities.
+    let mut bits = 1024_u32.to_le_bytes().to_vec();
+    bits.extend_from_slice(&[0; 128]);
+    let mut sid = vec![1, 15, 0, 0, 0, 0, 0, 5];
+    sid.extend_from_slice(&[0; 60]);
+    // When they are parsed.
+    let attributes = AttributesInfo::parse(&bits)?;
+    let requestor = RequestorSid::parse(&sid)?;
+    // Then both are accepted whole.
+    assert!(!attributes.was_requested());
+    assert_eq!(requestor.sid().sub_authorities.len(), 15);
+    Ok(())
+}
+
+/// A PAC buffer type that no one interprets may repeat: only interpreted types are unique.
+#[test]
+fn a_repeated_uninterpreted_buffer_is_kept_apart() -> Result<(), Box<dyn Error>> {
+    // Given two buffers of one unknown type at different offsets.
+    let bytes = raw(&[(100, 8, 40), (100, 8, 48)], &[0; 16])?;
+    // When the PAC is processed.
+    let pac = Pac::parse_and_process(&bytes)?;
+    // Then both are listed.
+    assert_eq!(
+        pac.buffers()
+            .iter()
+            .filter(|buffer| buffer.ul_type == 100)
+            .count(),
+        2
+    );
+    Ok(())
+}
+
+/// A service verification names the first required buffer that is missing.
+#[test]
+fn a_pac_without_the_service_buffers_names_the_first_missing_one() -> Result<(), Box<dyn Error>> {
+    // Given the buffers `(type, size, offset)` of the PAC with a server signature (type 16:
+    // 12 bytes), a KDC signature and a client info, each built up one at a time.
+    let signature = [16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let key = EncryptionKey::new(18, vec![0x11; 32]);
+    let only_unknown = Pac::parse_and_process(&raw(&[(100, 8, 24)], &[0; 8])?)?;
+    let server = Pac::parse_and_process(&raw(
+        &[(INFO_TYPE_PAC_SERVER_SIGNATURE_DATA, 16, 24)],
+        &signature,
+    )?)?;
+    let both = Pac::parse_and_process(&raw(
+        &[
+            (INFO_TYPE_PAC_SERVER_SIGNATURE_DATA, 16, 40),
+            (INFO_TYPE_PAC_KDC_SIGNATURE_DATA, 16, 56),
+        ],
+        &[signature, signature].concat(),
+    )?)?;
+    // When each is verified for a service.
+    // Then the first absent buffer is named.
+    assert!(matches!(
+        only_unknown.verify(&key),
+        Err(PacError::MissingRequiredBuffer("ServerChecksum"))
+    ));
+    assert!(matches!(
+        server.verify(&key),
+        Err(PacError::MissingRequiredBuffer("KDCChecksum"))
+    ));
+    assert!(matches!(
+        both.verify(&key),
+        Err(PacError::MissingRequiredBuffer("ClientInfo"))
     ));
     Ok(())
 }

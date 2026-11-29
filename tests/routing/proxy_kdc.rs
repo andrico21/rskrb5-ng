@@ -83,6 +83,12 @@ struct State {
     s4u_renamed: Option<(String, Principal)>,
     /// The KDC realm that refers an enterprise `S4U2Self` request to itself.
     s4u_self_referral: Option<String>,
+    /// The client every `S4U2Self` ticket names, whoever the answer names.
+    s4u_ticket_user: Option<Principal>,
+    /// Every `S4U2Proxy` request: its `KDCOptions` and whether it carried PA-PAC-OPTIONS.
+    s4u_proxy_requests: Vec<(u32, bool)>,
+    /// The nonce of every request.
+    nonces: Vec<u32>,
     /// Every request: KDC realm and requested principal.
     log: Vec<(String, Principal)>,
     /// Requests the KDC could not answer, with the reason.
@@ -175,6 +181,23 @@ impl Kdc {
     pub(crate) fn with_s4u_self_referral(self, realm: &str) -> Self {
         self.state().s4u_self_referral = Some(realm.to_owned());
         self
+    }
+
+    /// Let every `S4U2Self` ticket name `user`, while the answer still names the requested user.
+    pub(crate) fn with_s4u_ticket_user(self, user: Principal) -> Self {
+        self.state().s4u_ticket_user = Some(user);
+        self
+    }
+
+    /// The `KDCOptions` of every `S4U2Proxy` request so far, and whether it
+    /// carried PA-PAC-OPTIONS.
+    pub(crate) fn s4u_proxy_requests(&self) -> Vec<(u32, bool)> {
+        self.state().s4u_proxy_requests.clone()
+    }
+
+    /// The nonce of every request so far.
+    pub(crate) fn nonces(&self) -> Vec<u32> {
+        self.state().nonces.clone()
     }
 
     /// The `KDCOptions` of every `S4U2Self` request so far, and whether it
@@ -291,6 +314,7 @@ impl Kdc {
         let body = &message.0.req_body;
         let requested = principal(&body.realm, body.sname.as_ref().ok_or("sname")?)?;
         self.state().log.push((realm.to_owned(), requested.clone()));
+        self.state().nonces.push(body.nonce);
         let padata = message.0.padata.as_deref().unwrap_or_default();
         let header: rasn_kerberos::ApReq = der::decode(
             &padata
@@ -318,6 +342,12 @@ impl Kdc {
             self.state().s4u_requests.push((options, certified));
             self.s4u2self(realm, requested.clone(), (&element.value, &header_key))?
         } else if options & 0x0002_0000 != 0 {
+            let resource_based = padata
+                .iter()
+                .any(|entry| entry.r#type == rskrb5_ng::client::PA_PAC_OPTIONS);
+            self.state()
+                .s4u_proxy_requests
+                .push((options, resource_based));
             self.s4u2proxy(
                 realm,
                 requested.clone(),
@@ -394,7 +424,8 @@ impl Kdc {
             r#type: PA_S4U_X509_USER,
             value: der::encode(&answer)?.into(),
         }]);
-        Ok(Ok((issued_for, user, None, padata)))
+        let ticket_user = self.state().s4u_ticket_user.clone().unwrap_or(user);
+        Ok(Ok((issued_for, ticket_user, None, padata)))
     }
 
     /// An `S4U2Proxy` request: a proxy TGT to the target's realm when the
