@@ -118,6 +118,12 @@ fn sitename_ignores_an_empty_value() -> Result<(), TestError> {
     assert_eq!(locate::sitename(&set, "A.TEST"), Some("HQ"));
     assert_eq!(locate::sitename(&set, "B.TEST"), None);
     assert_eq!(locate::sitename(&set, "C.TEST"), None);
+    // A repeated relation keeps its last value, which may be empty.
+    let repeated = Config::parse(
+        "[realms]\nD.TEST = {\nsitename = HQ\nsitename = BRANCH\n}\nE.TEST = {\nsitename = HQ\nsitename = \"\"\n}\n",
+    )?;
+    assert_eq!(locate::sitename(&repeated, "D.TEST"), Some("BRANCH"));
+    assert_eq!(locate::sitename(&repeated, "E.TEST"), None);
     Ok(())
 }
 
@@ -126,6 +132,9 @@ fn sitename_ignores_an_empty_value() -> Result<(), TestError> {
 fn a_bare_number_has_no_host() {
     assert_eq!(uri::host_port("1088", 88), None);
     assert_eq!(uri::host_port("", 88), None);
+    // An empty bracketed host, and a host that holds a second bracket.
+    assert_eq!(uri::host_port("[]", 88), None);
+    assert_eq!(uri::host_port("[a[b]", 88), None);
     assert_eq!(uri::host_port(":88", 88), None);
     assert_eq!(
         uri::host_port("kdc.example", 88),
