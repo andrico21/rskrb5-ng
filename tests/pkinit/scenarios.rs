@@ -10,6 +10,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use rasn::der;
 use rskrb5_ng::{
     Config,
     client::{
@@ -26,6 +27,7 @@ use rskrb5_ng::{
         pkinit::{
             AnonymousArmorSource, AnonymousOptions, CertificatePolicy, DhGroup, EkuChecking,
             Exchange, Identity, IdentityProvider, KDC_OPTION_REQUEST_ANONYMOUS, KdcTrust,
+            PA_AS_FRESHNESS,
         },
     },
 };
@@ -542,13 +544,13 @@ fn the_first_request_asks_for_a_freshness_token() -> Result<(), TestError> {
     let ExchangeStep::Outbound(first) = engine.step(StepInput::Start)? else {
         return Err("the exchange starts with a request".into());
     };
-    let decoded: rasn_kerberos::AsReq = rasn::der::decode(first.message())?;
+    let decoded: rasn_kerberos::AsReq = der::decode(first.message())?;
     let asked: Vec<_> = decoded
         .0
         .padata
         .unwrap_or_default()
         .into_iter()
-        .filter(|entry| entry.r#type == rskrb5_ng::preauth::pkinit::PA_AS_FRESHNESS)
+        .filter(|entry| entry.r#type == PA_AS_FRESHNESS)
         .collect();
     let [entry] = asked.as_slice() else {
         return Err(format!("one PA-AS-FRESHNESS, got {}", asked.len()).into());

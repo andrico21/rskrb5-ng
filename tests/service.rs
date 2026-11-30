@@ -21,6 +21,8 @@ mod pac_ad_win2k;
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod service {
+    #[cfg(feature = "spnego")]
+    mod acceptor_name;
     mod authorization_depth;
     mod client_address;
     mod configured_skew;
