@@ -164,11 +164,10 @@ fn a_new_unique_cache_gets_eight_random_characters() -> Result<(), TestError> {
                 CacheVersion::V4,
             )?;
             let mut names = Vec::new();
-            for _draw in 0..40_u8 {
-                let cache = collection.new_unique()?;
-                cache.initialize(&principal("alice"))?;
-                names.push(cache.name());
-                cache.destroy()?;
+            // Each name reserves one key of the process keyring until the process ends; the
+            // user's key quota is 200 and the other tests of this binary share it.
+            for _draw in 0..24_u8 {
+                names.push(collection.new_unique()?.name());
             }
             Ok(names)
         })();
@@ -190,7 +189,7 @@ fn a_new_unique_cache_gets_eight_random_characters() -> Result<(), TestError> {
     }
     assert!(
         letters.len() > 7,
-        "320 draws from 62 characters used only {letters:?}"
+        "192 draws from 62 characters used only {letters:?}"
     );
     Ok(())
 }
