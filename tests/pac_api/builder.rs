@@ -2,6 +2,7 @@
 
 use core::error::Error;
 
+use rasn::der;
 use rskrb5_ng::{
     error::Pac as PacError,
     keytab::EncryptionKey,
@@ -298,32 +299,35 @@ fn debug_forms_redact_the_keys() -> Result<(), Box<dyn Error>> {
         kdc_key()?,
         vector(pac_vectors::TICKET_INPUT)?,
     );
-    let shown = format!("{:?}", builder()?);
-    assert!(shown.starts_with("Builder"), "{shown}");
-    assert!(shown.contains("buffer_types: [17, 18]"), "{shown}");
+    let building = format!("{:?}", builder()?);
+    assert!(building.starts_with("Builder"), "{building}");
+    assert!(building.contains("buffer_types: [17, 18]"), "{building}");
     let signing = Signing::new(&server, &kdc)
         .with_client(client()?)
         .with_ticket_signature_input(&input);
-    let shown = format!("{signing:?}");
-    assert!(shown.starts_with("Signing"), "{shown}");
-    assert!(shown.contains("server_key: \"[REDACTED]\""), "{shown}");
+    let signing_text = format!("{signing:?}");
+    assert!(signing_text.starts_with("Signing"), "{signing_text}");
     assert!(
-        shown.contains(&format!(
+        signing_text.contains("server_key: \"[REDACTED]\""),
+        "{signing_text}"
+    );
+    assert!(
+        signing_text.contains(&format!(
             "ticket_signature_input_len: Some({})",
             input.len()
         )),
-        "{shown}"
+        "{signing_text}"
     );
     let request = Verification::new(VerificationPolicy::kdc())
         .with_server_key(&server)
         .with_ticket_signature_input(&input);
-    let shown = format!("{request:?}");
-    assert!(shown.starts_with("Verification"), "{shown}");
+    let request_text = format!("{request:?}");
+    assert!(request_text.starts_with("Verification"), "{request_text}");
     assert!(
-        shown.contains("server_key: Some(\"[REDACTED]\")"),
-        "{shown}"
+        request_text.contains("server_key: Some(\"[REDACTED]\")"),
+        "{request_text}"
     );
-    assert!(shown.contains("kdc_key: None"), "{shown}");
+    assert!(request_text.contains("kdc_key: None"), "{request_text}");
     Ok(())
 }
 
@@ -357,7 +361,7 @@ fn the_ticket_signature_input_walks_eight_wrappers_not_nine() -> Result<(), Box<
             data = rasn_kerberos::AuthorizationData::from(vec![
                 rasn_kerberos::AuthorizationDataValue {
                     r#type: AD_IF_RELEVANT,
-                    data: rasn::der::encode(&data)?.into(),
+                    data: der::encode(&data)?.into(),
                 },
             ]);
         }
@@ -366,7 +370,7 @@ fn the_ticket_signature_input_walks_eight_wrappers_not_nine() -> Result<(), Box<
     let ticket = |levels: usize| {
         pac_ticket::enc_ticket("pacuser", pac_ticket::AUTH_TIME, Some(wrapped(levels)?))
     };
-    assert!(ticket_signature_input(&ticket(8)?).is_ok());
+    drop(ticket_signature_input(&ticket(8)?)?);
     assert!(matches!(
         ticket_signature_input(&ticket(9)?),
         Err(PacError::AuthorizationDataDepthLimit)

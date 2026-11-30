@@ -145,10 +145,12 @@ fn rc4_end(
 /// by default and works once the policy permits it.
 #[test]
 fn the_crypto_policy_governs_the_session_key() -> Result<(), TestError> {
+    let refused = rc4_end(MessagePolicy::new(), INITIATOR, ACCEPTOR)?
+        .mk_priv(b"x")
+        .err();
     assert!(
-        rc4_end(MessagePolicy::new(), INITIATOR, ACCEPTOR)?
-            .mk_priv(b"x")
-            .is_err()
+        refused.is_some(),
+        "the default policy refuses an RC4 session key"
     );
     let permitted = || -> Result<MessagePolicy, TestError> {
         Ok(MessagePolicy::new().with_crypto_policy(rc4_allowed()?))

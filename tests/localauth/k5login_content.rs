@@ -83,8 +83,10 @@ fn line_match_is_exact() -> Result<(), TestError> {
 /// A file of exactly `MAX_FILE_BYTES` is read whole; one byte more is refused before any line is.
 #[test]
 fn the_file_size_bound_is_inclusive() -> Result<(), TestError> {
-    let line = [vec![b'x'; MAX_FILE_BYTES / MAX_LINES - 1], b"\n".to_vec()].concat();
+    // 16384 lines of 64 bytes (63 and the newline) are exactly 1 MiB.
+    let line = [vec![b'x'; 63], b"\n".to_vec()].concat();
     let mut content = line.repeat(MAX_LINES);
+    assert_eq!(u32::try_from(content.len())?, 0x10_0000);
     assert_eq!(content.len(), MAX_FILE_BYTES);
     let alice = Principal::new("KRBTEST.COM", 1, vec!["alice".to_owned()]);
     assert_eq!(lists(&content, &alice), Ok(false));

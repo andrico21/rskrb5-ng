@@ -301,17 +301,21 @@ fn a_policy_without_client_binding_skips_the_client_check() -> Result<(), Box<dy
 
 /// A PAC with `buffers` (type and bytes) in table order, each padded to eight bytes.
 fn pac_with(buffers: &[(u32, &[u8])]) -> Result<Pac, Box<dyn Error>> {
-    let start = 8 + 16 * buffers.len();
+    let start = buffers
+        .len()
+        .checked_mul(16)
+        .and_then(|table| table.checked_add(8))
+        .ok_or("table size")?;
     let mut table = Vec::new();
     let mut body = Vec::new();
     for (ul_type, data) in buffers {
         table.extend_from_slice(&ul_type.to_le_bytes());
         table.extend_from_slice(&u32::try_from(data.len())?.to_le_bytes());
-        table.extend_from_slice(&u64::try_from(start + body.len())?.to_le_bytes());
+        table.extend_from_slice(
+            &u64::try_from(start.checked_add(body.len()).ok_or("offset")?)?.to_le_bytes(),
+        );
         body.extend_from_slice(data);
-        while body.len() % 8 != 0 {
-            body.push(0);
-        }
+        body.resize(body.len().next_multiple_of(8), 0);
     }
     let mut bytes = u32::try_from(buffers.len())?.to_le_bytes().to_vec();
     bytes.extend_from_slice(&[0; 4]);

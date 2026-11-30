@@ -264,7 +264,9 @@ fn the_bounds_are_inclusive_at_the_limit() -> Result<(), TestError> {
             max: transited::MAX_REALMS
         })
     ));
-    assert!(transited::encode(many.get(..transited::MAX_REALMS).ok_or("64 realms")?).is_ok());
+    drop(transited::encode(
+        many.get(..transited::MAX_REALMS).ok_or("64 realms")?,
+    )?);
     // A realm of 512 bytes is the largest.
     let widest = "A".repeat(transited::MAX_REALM_BYTES);
     assert_eq!(transited::encode(&[widest.as_str()])?, widest.as_bytes());

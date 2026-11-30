@@ -21,7 +21,7 @@ mod tests {
     use std::{
         env::{temp_dir, var_os},
         ffi::OsStr,
-        fs,
+        fs, io,
         path::PathBuf,
         process,
         time::{SystemTime, UNIX_EPOCH},
@@ -515,24 +515,25 @@ mod tests {
         let guard = Guard::new(Flushed(Arc::clone(&flushes)), Options::new());
         let clone = guard.clone();
         drop(guard);
-        assert_eq!(flushes.load(Ordering::Relaxed), 0);
+        assert_eq!(u32::try_from(flushes.load(Ordering::Relaxed))?, 0);
         drop(clone);
-        assert_eq!(flushes.load(Ordering::Relaxed), 1);
+        assert_eq!(u32::try_from(flushes.load(Ordering::Relaxed))?, 1);
         Ok(())
     }
 
     /// Guards compare by the sink they share; the observer id and the debug form name the guard.
     #[test]
     fn guards_compare_by_identity_and_report_their_state() -> Result<(), Box<dyn Error>> {
-        let (first, _sink) = captured(Options::new());
+        let (first, sink) = captured(Options::new());
         let (second, _other) = captured(Options::new());
         assert!(first.is_enabled());
-        assert!(first == first.clone());
-        assert!(first != second);
-        assert!(first != Guard::disabled());
-        assert!(Guard::disabled() == Guard::disabled());
+        assert_eq!(first, first.clone());
+        assert_ne!(first, second);
+        assert_ne!(first, Guard::disabled());
+        assert_eq!(Guard::disabled(), Guard::disabled());
         assert_eq!(LibraryObserver::id(&first), "trace");
         first.emit(&started("a", "b"));
+        assert!(only_line(&sink)?.contains("exchange-started"));
         let shown = format!("{first:?}");
         assert!(shown.starts_with("Guard"), "{shown}");
         assert!(shown.contains("enabled: true"), "{shown}");
@@ -581,7 +582,7 @@ mod tests {
     #[test]
     fn options_report_their_defaults_and_clamp_the_event_cap() -> Result<(), Box<dyn Error>> {
         let defaults = Options::new();
-        assert_eq!(defaults.max_events(), 100_000);
+        assert_eq!(u32::try_from(defaults.max_events())?, 100_000);
         assert_eq!(defaults.max_event_bytes(), 1024);
         assert_eq!(defaults.max_total_bytes(), 64 * 1024 * 1024);
         assert_eq!(defaults.with_max_event_bytes(100).max_event_bytes(), 100);
@@ -590,7 +591,7 @@ mod tests {
             Options::new()
                 .with_max_event_bytes(usize::MAX)
                 .max_event_bytes(),
-            65_536
+            0x1_0000
         );
         Ok(())
     }
@@ -599,7 +600,7 @@ mod tests {
     #[test]
     fn a_destination_of_4096_bytes_is_accepted() -> Result<(), Box<dyn Error>> {
         let at_limit = "p".repeat(MAX_DESTINATION_BYTES);
-        assert!(Options::new().with_file(&at_limit).is_ok());
+        drop(Options::new().with_file(&at_limit)?);
         let past = "p".repeat(MAX_DESTINATION_BYTES + 1);
         assert!(matches!(
             Options::new().with_file(&past),
@@ -611,9 +612,9 @@ mod tests {
     /// The code of an error that is not a KDC refusal is zero in every feature closure.
     #[test]
     fn a_report_of_a_non_kdc_error_has_code_zero() -> Result<(), Box<dyn Error>> {
-        let failure = std::io::Error::other("boom");
+        let failure = io::Error::other("boom");
         let report = ErrFmt::new("%C: %M").report(&failure);
-        assert_eq!(report.code(), 0);
+        assert_eq!(i32::try_from(report.code())?, 0_i32);
         assert_eq!(report.to_string(), "0: boom");
         let shown = format!("{report:?}");
         assert!(

@@ -19,7 +19,7 @@ use std::{
 use chrono::{DateTime, FixedOffset, Utc};
 use rasn::der;
 use rskrb5_ng::{
-    client::{AsRepSession, principal::Principal},
+    client::{AsRepSession, PA_PAC_OPTIONS, principal::Principal},
     config::Config,
     crypto::AesSha1Etype,
     error::KdcProxy,
@@ -345,9 +345,7 @@ impl Kdc {
             self.state().s4u_requests.push((options, certified));
             self.s4u2self(realm, requested.clone(), (&element.value, &header_key))?
         } else if options & 0x0002_0000 != 0 {
-            let resource_based = padata
-                .iter()
-                .any(|entry| entry.r#type == rskrb5_ng::client::PA_PAC_OPTIONS);
+            let resource_based = padata.iter().any(|entry| entry.r#type == PA_PAC_OPTIONS);
             self.state()
                 .s4u_proxy_requests
                 .push((options, resource_based));

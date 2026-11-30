@@ -133,7 +133,10 @@ fn delivered(receiver: &mut AuthContext, received: u32) -> Result<bool, TestErro
     let wire = sender.mk_priv(b"n")?;
     match receiver.rd_priv(&wire) {
         Ok(_) => Ok(true),
-        Err(Error::BadSequence { received: seen, .. }) if seen == received => Ok(false),
+        Err(Error::BadSequence {
+            expected: _,
+            received: wrong,
+        }) if wrong == received => Ok(false),
         Err(other) => Err(other.into()),
     }
 }
@@ -149,269 +152,272 @@ fn receiver_for(learned: Learned, expected: u32) -> Result<AuthContext, TestErro
     Ok(receiver.with_sequence(0, expected))
 }
 
-/// Pins MIT's `k5_privsafe_check_seqnum`: exact numbers, the three Heimdal unsigned forms
-/// (accepted only when every bit of the form matches), what each side learns, and the
-/// start-of-conversation counters 0x100, 0x10000 and 0x1000000.
+/// The numbers delivered to receivers in each state, and what MIT accepts.
+const CASES: &[Case] = &[
+    // Plain numbers.
+    Case {
+        learned: Learned::Nothing,
+        expected: 5,
+        steps: &[(5, true), (6, true), (8, false), (7, true)],
+        remote_after: 8,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 5,
+        steps: &[(6, false), (4, false)],
+        remote_after: 5,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0xFFFF_FFFF,
+        steps: &[(0xFFFF_FFFF, true)],
+        remote_after: 0,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0xFF81_2345,
+        steps: &[(0xFF81_2345, true)],
+        remote_after: 0xFF81_2346,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0xFF81_2345,
+        steps: &[(0xFF81_2346, false)],
+        remote_after: 0xFF81_2345,
+    },
+    // A high number that is not the expected one, with no Heimdal form behind it.
+    Case {
+        learned: Learned::Nothing,
+        expected: 5,
+        steps: &[(0xFF80_0005, false)],
+        remote_after: 5,
+    },
+    // The Heimdal forms of 24-bit, 16-bit and 8-bit counters.
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x81_2345,
+        steps: &[(0xFF81_2345, true)],
+        remote_after: 0x81_2346,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x9234,
+        steps: &[(0xFFFF_9234, true)],
+        remote_after: 0x9235,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x91,
+        steps: &[(0xFFFF_FF91, true)],
+        remote_after: 0x92,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x80,
+        steps: &[(0xFFFF_FF80, true)],
+        remote_after: 0x81,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0xFF,
+        steps: &[(0xFFFF_FFFF, true)],
+        remote_after: 0x100,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0xFFFF,
+        steps: &[(0xFFFF_FFFF, true)],
+        remote_after: 0x1_0000,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0xFF_FFFF,
+        steps: &[(0xFFFF_FFFF, true)],
+        remote_after: 0x100_0000,
+    },
+    // Numbers that match the form only in part.
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x81_2345,
+        steps: &[(0xFF81_2346, false)],
+        remote_after: 0x81_2345,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x9234,
+        steps: &[
+            (0xFFFF_9235, false),
+            (0xFF80_9234, false),
+            (0xFF80_0001, false),
+        ],
+        remote_after: 0x9234,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x1234,
+        steps: &[(0xFF80_1234, false)],
+        remote_after: 0x1234,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 5,
+        steps: &[
+            (0xFFFF_9235, false),
+            (0xFFFF_FF85, false),
+            (0xFFFF_FF05, false),
+        ],
+        remote_after: 5,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x91,
+        steps: &[(0xFFFF_FF92, false), (0xFF80_0091, false)],
+        remote_after: 0x91,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x11,
+        steps: &[(0xFF80_0011, false)],
+        remote_after: 0x11,
+    },
+    // A peer that sends signed numbers is never given the Heimdal reading.
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x80,
+        steps: &[(0x80, true), (0xFFFF_FF81, false), (0x81, true)],
+        remote_after: 0x82,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0xBB,
+        steps: &[(0xBB, true), (0xFFFF_FFBC, false), (0xBC, true)],
+        remote_after: 0xBD,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x8123,
+        steps: &[(0x8123, true), (0xFFFF_8124, false), (0x8124, true)],
+        remote_after: 0x8125,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x81_2345,
+        steps: &[(0x81_2345, true), (0xFF81_2346, false), (0x81_2346, true)],
+        remote_after: 0x81_2347,
+    },
+    // A counter below those ranges teaches nothing, so the Heimdal form is still read.
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x7F,
+        steps: &[(0x7F, true), (0xFFFF_FF80, true)],
+        remote_after: 0x81,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x7FFF,
+        steps: &[(0x7FFF, true), (0xFFFF_8000, true)],
+        remote_after: 0x8001,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0x7F_FFFF,
+        steps: &[(0x7F_FFFF, true), (0xFF80_0000, true)],
+        remote_after: 0x80_0001,
+    },
+    Case {
+        learned: Learned::Signed,
+        expected: 7,
+        steps: &[(7, true), (8, true), (0x10, false)],
+        remote_after: 9,
+    },
+    Case {
+        learned: Learned::Signed,
+        expected: 0x81,
+        steps: &[(0xFFFF_FF81, false)],
+        remote_after: 0x81,
+    },
+    Case {
+        learned: Learned::Signed,
+        expected: 0xFF81_2345,
+        steps: &[(0xFF81_2345, true), (0xFF81_2347, false)],
+        remote_after: 0xFF81_2346,
+    },
+    // A peer known to be Heimdal: high numbers must equal the expected one.
+    Case {
+        learned: Learned::Heimdal,
+        expected: 0xFF81_2345,
+        steps: &[(0xFF81_2345, true), (0xFF81_2346, true)],
+        remote_after: 0xFF81_2347,
+    },
+    Case {
+        learned: Learned::Heimdal,
+        expected: 0xFF81_2345,
+        steps: &[(0xFF81_2346, false)],
+        remote_after: 0xFF81_2345,
+    },
+    Case {
+        learned: Learned::Heimdal,
+        expected: 0x81_2345,
+        steps: &[(0xFF81_2345, true)],
+        remote_after: 0x81_2346,
+    },
+    // The start of a conversation that began at zero.
+    Case {
+        learned: Learned::Nothing,
+        expected: 0,
+        steps: &[(0x100, true)],
+        remote_after: 0x101,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0,
+        steps: &[(0x1_0000, true)],
+        remote_after: 0x1_0001,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0,
+        steps: &[(0x100_0000, true)],
+        remote_after: 0x100_0001,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0,
+        steps: &[
+            (0x101, false),
+            (0x2_0000, false),
+            (1, false),
+            (0xFF00_0000, false),
+        ],
+        remote_after: 0,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 0,
+        steps: &[(0, true)],
+        remote_after: 1,
+    },
+    Case {
+        learned: Learned::Nothing,
+        expected: 5,
+        steps: &[(0x100, false), (0x1_0000, false), (0x100_0000, false)],
+        remote_after: 5,
+    },
+    Case {
+        learned: Learned::Heimdal,
+        expected: 0,
+        steps: &[(0x100, false), (0x1_0000, false), (0, true)],
+        remote_after: 1,
+    },
+];
+
+/// Pins MIT's `k5_privsafe_check_seqnum`.
+///
+/// Exact numbers, the three Heimdal unsigned forms (accepted only when every bit of the form
+/// matches), what each side learns, and the start-of-conversation counters 0x100, 0x10000 and
+/// 0x1000000.
 #[test]
 fn acceptance_follows_mit_for_every_form_of_the_number() -> Result<(), TestError> {
-    const CASES: &[Case] = &[
-        // Plain numbers.
-        Case {
-            learned: Learned::Nothing,
-            expected: 5,
-            steps: &[(5, true), (6, true), (8, false), (7, true)],
-            remote_after: 8,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 5,
-            steps: &[(6, false), (4, false)],
-            remote_after: 5,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0xFFFF_FFFF,
-            steps: &[(0xFFFF_FFFF, true)],
-            remote_after: 0,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0xFF81_2345,
-            steps: &[(0xFF81_2345, true)],
-            remote_after: 0xFF81_2346,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0xFF81_2345,
-            steps: &[(0xFF81_2346, false)],
-            remote_after: 0xFF81_2345,
-        },
-        // A high number that is not the expected one, with no Heimdal form behind it.
-        Case {
-            learned: Learned::Nothing,
-            expected: 5,
-            steps: &[(0xFF80_0005, false)],
-            remote_after: 5,
-        },
-        // The Heimdal forms of 24-bit, 16-bit and 8-bit counters.
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x81_2345,
-            steps: &[(0xFF81_2345, true)],
-            remote_after: 0x81_2346,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x9234,
-            steps: &[(0xFFFF_9234, true)],
-            remote_after: 0x9235,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x91,
-            steps: &[(0xFFFF_FF91, true)],
-            remote_after: 0x92,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x80,
-            steps: &[(0xFFFF_FF80, true)],
-            remote_after: 0x81,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0xFF,
-            steps: &[(0xFFFF_FFFF, true)],
-            remote_after: 0x100,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0xFFFF,
-            steps: &[(0xFFFF_FFFF, true)],
-            remote_after: 0x1_0000,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0xFF_FFFF,
-            steps: &[(0xFFFF_FFFF, true)],
-            remote_after: 0x100_0000,
-        },
-        // Numbers that match the form only in part.
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x81_2345,
-            steps: &[(0xFF81_2346, false)],
-            remote_after: 0x81_2345,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x9234,
-            steps: &[
-                (0xFFFF_9235, false),
-                (0xFF80_9234, false),
-                (0xFF80_0001, false),
-            ],
-            remote_after: 0x9234,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x1234,
-            steps: &[(0xFF80_1234, false)],
-            remote_after: 0x1234,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 5,
-            steps: &[
-                (0xFFFF_9235, false),
-                (0xFFFF_FF85, false),
-                (0xFFFF_FF05, false),
-            ],
-            remote_after: 5,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x91,
-            steps: &[(0xFFFF_FF92, false), (0xFF80_0091, false)],
-            remote_after: 0x91,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x11,
-            steps: &[(0xFF80_0011, false)],
-            remote_after: 0x11,
-        },
-        // A peer that sends signed numbers is never given the Heimdal reading.
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x80,
-            steps: &[(0x80, true), (0xFFFF_FF81, false), (0x81, true)],
-            remote_after: 0x82,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0xBB,
-            steps: &[(0xBB, true), (0xFFFF_FFBC, false), (0xBC, true)],
-            remote_after: 0xBD,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x8123,
-            steps: &[(0x8123, true), (0xFFFF_8124, false), (0x8124, true)],
-            remote_after: 0x8125,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x81_2345,
-            steps: &[(0x81_2345, true), (0xFF81_2346, false), (0x81_2346, true)],
-            remote_after: 0x81_2347,
-        },
-        // A counter below those ranges teaches nothing, so the Heimdal form is still read.
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x7F,
-            steps: &[(0x7F, true), (0xFFFF_FF80, true)],
-            remote_after: 0x81,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x7FFF,
-            steps: &[(0x7FFF, true), (0xFFFF_8000, true)],
-            remote_after: 0x8001,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0x7F_FFFF,
-            steps: &[(0x7F_FFFF, true), (0xFF80_0000, true)],
-            remote_after: 0x80_0001,
-        },
-        Case {
-            learned: Learned::Signed,
-            expected: 7,
-            steps: &[(7, true), (8, true), (0x10, false)],
-            remote_after: 9,
-        },
-        Case {
-            learned: Learned::Signed,
-            expected: 0x81,
-            steps: &[(0xFFFF_FF81, false)],
-            remote_after: 0x81,
-        },
-        Case {
-            learned: Learned::Signed,
-            expected: 0xFF81_2345,
-            steps: &[(0xFF81_2345, true), (0xFF81_2347, false)],
-            remote_after: 0xFF81_2346,
-        },
-        // A peer known to be Heimdal: high numbers must equal the expected one.
-        Case {
-            learned: Learned::Heimdal,
-            expected: 0xFF81_2345,
-            steps: &[(0xFF81_2345, true), (0xFF81_2346, true)],
-            remote_after: 0xFF81_2347,
-        },
-        Case {
-            learned: Learned::Heimdal,
-            expected: 0xFF81_2345,
-            steps: &[(0xFF81_2346, false)],
-            remote_after: 0xFF81_2345,
-        },
-        Case {
-            learned: Learned::Heimdal,
-            expected: 0x81_2345,
-            steps: &[(0xFF81_2345, true)],
-            remote_after: 0x81_2346,
-        },
-        // The start of a conversation that began at zero.
-        Case {
-            learned: Learned::Nothing,
-            expected: 0,
-            steps: &[(0x100, true)],
-            remote_after: 0x101,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0,
-            steps: &[(0x1_0000, true)],
-            remote_after: 0x1_0001,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0,
-            steps: &[(0x100_0000, true)],
-            remote_after: 0x100_0001,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0,
-            steps: &[
-                (0x101, false),
-                (0x2_0000, false),
-                (1, false),
-                (0xFF00_0000, false),
-            ],
-            remote_after: 0,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 0,
-            steps: &[(0, true)],
-            remote_after: 1,
-        },
-        Case {
-            learned: Learned::Nothing,
-            expected: 5,
-            steps: &[(0x100, false), (0x1_0000, false), (0x100_0000, false)],
-            remote_after: 5,
-        },
-        Case {
-            learned: Learned::Heimdal,
-            expected: 0,
-            steps: &[(0x100, false), (0x1_0000, false), (0, true)],
-            remote_after: 1,
-        },
-    ];
-
     for (index, case) in CASES.iter().enumerate() {
         let mut receiver = receiver_for(case.learned, case.expected)?;
         for &(received, accepted) in case.steps {

@@ -262,7 +262,14 @@ mod tests {
     /// The PRF block size of each etype: 16 for AES-SHA1, DES3 and Camellia, the hash size for AES-SHA2, 20 for RC4.
     #[test]
     fn output_len_is_the_prf_block_size() -> Result<(), TestError> {
-        for (id, size) in [(17, 16), (18, 16), (19, 32), (20, 48), (16, 16), (23, 20)] {
+        for (id, size) in [
+            (17_i32, 16_usize),
+            (18, 16),
+            (19, 32),
+            (20, 48),
+            (16, 16),
+            (23, 20),
+        ] {
             assert_eq!(prf::output_len(etype(id)?), size, "etype {id}");
         }
         Ok(())

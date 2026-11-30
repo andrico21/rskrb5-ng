@@ -171,8 +171,8 @@ mod der_utilities {
     #[test]
     fn limits_report_the_budgets_they_were_given() -> Result<(), TestError> {
         let limits = Limits::new().with_max_length(77).with_max_depth(5);
-        assert_eq!(limits.max_length(), 77);
-        assert_eq!(limits.max_depth(), 5);
+        assert_eq!(u32::try_from(limits.max_length())?, 77);
+        assert_eq!(u32::try_from(limits.max_depth())?, 5);
         Ok(())
     }
 

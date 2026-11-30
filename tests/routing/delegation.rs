@@ -1,6 +1,7 @@
 //! Delegation, user-to-user tickets and `verify_init_creds` through the Tokio
 //! client against the in-memory KDC (`proxy_kdc.rs`).
 
+use alloc::collections::BTreeSet;
 use std::time::SystemTime;
 
 use rskrb5_ng::{
@@ -791,10 +792,8 @@ async fn request_nonces_are_random_and_below_two_to_the_31st() -> Result<(), Tes
         nonces.iter().all(|nonce| *nonce <= 0x7fff_ffff),
         "{nonces:x?}"
     );
-    assert!(
-        nonces.windows(2).any(|pair| pair[0] != pair[1]),
-        "{nonces:x?}"
-    );
+    let distinct: BTreeSet<&u32> = nonces.iter().collect();
+    assert!(distinct.len() > 1, "{nonces:x?}");
     Ok(())
 }
 

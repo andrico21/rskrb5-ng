@@ -32,7 +32,7 @@ fn attributes_list_their_names_and_count() -> Result<(), Box<dyn Error>> {
     attributes.add("a", "2");
     attributes.add("a", "3");
     assert!(!attributes.is_empty(), "two attributes were added");
-    assert_eq!(attributes.len(), 2);
+    assert_eq!(u32::try_from(attributes.len())?, 2);
     assert_eq!(attributes.names().collect::<Vec<_>>(), ["a", "b"]);
     Ok(())
 }
