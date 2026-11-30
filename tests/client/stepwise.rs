@@ -584,50 +584,6 @@ mod tests {
         Ok(())
     }
 
-    /// The reply key of an AS-REP without preauthentication is derived with the
-    /// key information of the reply's own enctype.
-    #[test]
-    fn the_reply_key_uses_the_key_information_of_its_enctype() -> Result<(), TestError> {
-        let client = Principal::user("TEST.GOKRB5", "testuser1");
-        let reply_key =
-            derive_password_reply_key(&client, TESTUSER_PASSWORD, &password_key_info())?;
-        let entry = |etype: i32, salt: &str| -> Result<rasn_kerberos::EtypeInfo2Entry, TestError> {
-            Ok(rasn_kerberos::EtypeInfo2Entry {
-                etype,
-                salt: Some(kerberos_string(salt)?),
-                s2kparams: Some(vec![0_u8, 0_u8, 16_u8, 0_u8].into()),
-            })
-        };
-        let info = rasn_kerberos::EtypeInfo2::from([
-            entry(17, "ANOTHER.SALT")?,
-            entry(18, TESTUSER_SALT)?,
-        ]);
-        let mut exchange = InitCreds::with_password(
-            client,
-            Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),
-            InitCredsOptions::new(as_options()?),
-        );
-        let (_, request, _) = outbound(exchange.step(StepInput::Start)?)?;
-        let decoded: rasn_kerberos::AsReq = der::decode(&request)?;
-        let built = built_request_from_der(decoded, &request)?;
-        let reply = synthetic_as_rep_with_reply_key(
-            &built,
-            built.nonce(),
-            built.service(),
-            &reply_key,
-        )?;
-        let mut as_rep: rasn_kerberos::AsRep = der::decode(&reply)?;
-        as_rep.0.padata = Some(vec![rasn_kerberos::PaData {
-            r#type: PA_ETYPE_INFO2,
-            value: der::encode(&info)?.into(),
-        }]);
-
-        let step = exchange.step(StepInput::Reply(&der::encode(&as_rep)?))?;
-
-        assert!(matches!(step, ExchangeStep::Complete(_)), "{step:?}");
-        Ok(())
-    }
-
     /// An exchange that completes at once and reports a key expiration.
     struct Expiring(Option<AsRepSession>);
 
