@@ -191,7 +191,7 @@ mod tests {
             MAX_MESSAGE,
         )
         .await?;
-        assert!(!body.is_empty());
+        assert_ne!(body.len(), 0);
         let closed = timeout(Duration::from_secs(10), server).await???;
         assert_eq!(closed, 0, "the proxy's read after the response");
         Ok(())

@@ -1178,15 +1178,19 @@ mod tests {
     /// it runs, and it ends at the budget, not at a fresh per-attempt timeout.
     #[test]
     fn the_tcp_attempt_after_udp_shares_the_request_budget() -> Result<(), TestError> {
+        use core::future::pending;
+
+        use tokio::sync::oneshot;
+
         runtime()?.block_on(async {
             let (listener, udp) = bind_tcp_and_udp_pair().await?;
             let config = budgeted_config(&udp.local_addr()?.to_string(), 1)?;
-            let (seen, request_seen) = tokio::sync::oneshot::channel();
+            let (seen, request_seen) = oneshot::channel();
             let tcp_task = tokio::spawn(async move {
                 let (request, socket) = read_tcp_request(&listener).await?;
                 drop(seen.send(request));
                 let _held = socket;
-                core::future::pending::<()>().await;
+                pending::<()>().await;
                 Ok::<_, io::Error>(())
             });
 

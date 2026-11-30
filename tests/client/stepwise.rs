@@ -532,7 +532,7 @@ mod tests {
         let stamps = values(PA_ENC_TIMESTAMP);
         assert_eq!(stamps.len(), 1);
         assert_ne!(stamps.first(), Some(&stale_value));
-        assert_eq!(values(9999), [vec![2_u8]]);
+        assert_eq!(values(9_999_i32), [vec![2_u8]]);
         Ok(())
     }
 
@@ -570,8 +570,9 @@ mod tests {
             InitCredsOptions::new(as_options()?),
         )
         .with_armor(Recording(Arc::clone(&seen)));
-        assert!(exchange.step(StepInput::Start).is_err());
-        let recorded = seen.lock().map_err(|_poisoned| "poisoned")?;
+        let started = exchange.step(StepInput::Start);
+        assert!(matches!(started, Err(Error::Armor(_))), "{started:?}");
+        let recorded = seen.lock().map_err(|_poisoned| "poisoned")?.clone();
         let [(printed, request_bytes, body_bytes)] = recorded.as_slice() else {
             return Err("the armor is asked once".into());
         };
@@ -595,10 +596,10 @@ mod tests {
             "[capaths]\nTEST.GOKRB5 = {\nFINAL.GOKRB5 = MID1.GOKRB5\nFINAL.GOKRB5 = MID2.GOKRB5\n}\n",
         )?;
         let path = RealmPath::client(&config.capaths, "TEST.GOKRB5", "FINAL.GOKRB5")?;
-        let [_, first_hop, second_hop, last] = path.realms() else {
+        let [_, near, far, end] = path.realms() else {
             return Err(format!("a path of four realms, got {:?}", path.realms()).into());
         };
-        let (first_hop, second_hop, last) = (first_hop.clone(), second_hop.clone(), last.clone());
+        let (first_hop, second_hop, last) = (near.clone(), far.clone(), end.clone());
         let tgt = sample_tgt_session()?;
         let service = Principal::new("FINAL.GOKRB5", 2, ["HTTP", "host.final.gokrb5"]);
         let options = TicketOptions::new(
@@ -688,7 +689,7 @@ mod tests {
         let result = exchange.step(StepInput::Reply(&referral));
 
         assert!(
-            matches!(&result, Err(Error::Kdc(error)) if error.error_code() == 68),
+            matches!(&result, Err(Error::Kdc(error)) if error.error_code() == 68_i32),
             "{result:?}"
         );
         Ok(())

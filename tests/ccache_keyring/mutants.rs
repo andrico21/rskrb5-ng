@@ -2,12 +2,15 @@
 //!
 //! The store's type name, removal by server and the one-cache collection.
 
+extern crate alloc;
+
+use alloc::collections::BTreeSet;
+use core::time::Duration;
 use std::{
-    collections::BTreeSet,
-    fs,
+    fs, process,
     sync::mpsc,
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use rskrb5_ng::ccache::{
@@ -101,7 +104,7 @@ fn initializing_again_clears_the_cache() -> Result<(), TestError> {
     cache.store(credential("host/a.example.com", b"a".to_vec()))?;
     assert_eq!(cache.load()?.credentials().len(), 1);
     cache.initialize(&principal("bob"))?;
-    assert!(cache.load()?.credentials().is_empty());
+    assert_eq!(cache.load()?.credentials(), []);
     cache.destroy()?;
     Ok(())
 }
@@ -113,7 +116,7 @@ fn a_cache_with_a_live_credential_expires_in_the_kernel() -> Result<(), TestErro
     if !available("a_cache_with_a_live_credential_expires_in_the_kernel")? {
         return Ok(());
     }
-    let subsidiary = format!("rskrb5ng-mutants-expiry-{}", std::process::id());
+    let subsidiary = format!("rskrb5ng-mutants-expiry-{}", process::id());
     let cache = open(&format!("process:{subsidiary}"))?;
     cache.initialize(&principal("alice"))?;
     assert_eq!(expiry_of(&subsidiary)?.as_deref(), Some("perm"));
@@ -131,7 +134,7 @@ fn a_cache_whose_credentials_ended_now_still_expires() -> Result<(), TestError> 
     if !available("a_cache_whose_credentials_ended_now_still_expires")? {
         return Ok(());
     }
-    let subsidiary = format!("rskrb5ng-mutants-ended-{}", std::process::id());
+    let subsidiary = format!("rskrb5ng-mutants-ended-{}", process::id());
     let cache = open(&format!("process:{subsidiary}"))?;
     for _attempt in 0..3_u8 {
         cache.initialize(&principal("alice"))?;
