@@ -115,17 +115,20 @@ fn principal_record_reports_every_decoded_field() -> Result<(), TestError> {
 /// A `/` or an `@` after the realm separator is refused, not read as a new
 /// component or a new realm.
 #[test]
-fn separators_inside_a_realm_are_refused() {
+fn separators_inside_a_realm_are_refused() -> Result<(), TestError> {
     for name in ["alice@EX/AMPLE.COM", "alice@EX@AMPLE.COM"] {
         // Given an otherwise valid record whose principal has a separator in its realm.
         let bytes = principal_reply(name);
         // When it is decoded, Then the record is malformed.
-        let result = Response::decode(Procedure::GetPrincipal, ApiVersion::V4, &bytes);
+        let failure = Response::decode(Procedure::GetPrincipal, ApiVersion::V4, &bytes)
+            .err()
+            .ok_or("a separator inside the realm decoded")?;
         assert!(
-            matches!(result, Err(Kadm5::Malformed(_))),
-            "{name}: {result:?}"
+            matches!(failure, Kadm5::Malformed(_)),
+            "{name}: {failure:?}"
         );
     }
+    Ok(())
 }
 
 /// Every policy field the server sent is the one its getter returns.
@@ -190,76 +193,100 @@ type PrincipalSetter = fn(PrincipalRecord) -> PrincipalRecord;
 /// A policy setter.
 type PolicySetter = fn(PolicyRecord) -> PolicyRecord;
 
+/// Each principal setter with the mask bit it sets.
+const PRINCIPAL_SETTERS: [(PrincipalSetter, PrincipalMask); 7] = [
+    (
+        |record| record.with_princ_expire_time(7),
+        PrincipalMask::PRINC_EXPIRE_TIME,
+    ),
+    (
+        |record| record.with_pw_expiration(7),
+        PrincipalMask::PW_EXPIRATION,
+    ),
+    (|record| record.with_max_life(7), PrincipalMask::MAX_LIFE),
+    (
+        |record| record.with_max_renewable_life(7),
+        PrincipalMask::MAX_RLIFE,
+    ),
+    (
+        |record| record.with_attributes(7),
+        PrincipalMask::ATTRIBUTES,
+    ),
+    (|record| record.with_kvno(7), PrincipalMask::KVNO),
+    (
+        |record| record.with_fail_auth_count(7),
+        PrincipalMask::FAIL_AUTH_COUNT,
+    ),
+];
+
+/// Each policy setter with the mask bit it sets.
+const POLICY_SETTERS: [(PolicySetter, PolicyMask); 10] = [
+    (|record| record.with_pw_min_life(7), PolicyMask::PW_MIN_LIFE),
+    (|record| record.with_pw_max_life(7), PolicyMask::PW_MAX_LIFE),
+    (
+        |record| record.with_pw_min_length(7),
+        PolicyMask::PW_MIN_LENGTH,
+    ),
+    (
+        |record| record.with_pw_history_num(7),
+        PolicyMask::PW_HISTORY_NUM,
+    ),
+    (
+        |record| record.with_pw_max_fail(7),
+        PolicyMask::PW_MAX_FAILURE,
+    ),
+    (
+        |record| record.with_pw_failcnt_interval(7),
+        PolicyMask::PW_FAILURE_COUNT_INTERVAL,
+    ),
+    (
+        |record| record.with_pw_lockout_duration(7),
+        PolicyMask::PW_LOCKOUT_DURATION,
+    ),
+    (|record| record.with_attributes(7), PolicyMask::ATTRIBUTES),
+    (|record| record.with_max_life(7), PolicyMask::MAX_LIFE),
+    (
+        |record| record.with_max_renewable_life(7),
+        PolicyMask::MAX_RLIFE,
+    ),
+];
+
 /// A setter adds exactly its own bit, and setting a field again keeps it.
 #[test]
 fn setters_mark_their_bit_once_and_again() {
-    let principals: [(PrincipalSetter, PrincipalMask); 7] = [
-        (
-            |record| record.with_princ_expire_time(7),
-            PrincipalMask::PRINC_EXPIRE_TIME,
-        ),
-        (
-            |record| record.with_pw_expiration(7),
-            PrincipalMask::PW_EXPIRATION,
-        ),
-        (|record| record.with_max_life(7), PrincipalMask::MAX_LIFE),
-        (
-            |record| record.with_max_renewable_life(7),
-            PrincipalMask::MAX_RLIFE,
-        ),
-        (
-            |record| record.with_attributes(7),
-            PrincipalMask::ATTRIBUTES,
-        ),
-        (|record| record.with_kvno(7), PrincipalMask::KVNO),
-        (
-            |record| record.with_fail_auth_count(7),
-            PrincipalMask::FAIL_AUTH_COUNT,
-        ),
-    ];
-    for (index, (set, bit)) in principals.into_iter().enumerate() {
-        // Given a fresh record, When the field is set once and then again.
-        let once = set(PrincipalRecord::new(support::admin()));
-        let twice = set(once.clone());
+    for setter in PRINCIPAL_SETTERS {
+        // Given a fresh record, When the field is set once and then again,
         // Then the mask is the field's bit both times.
-        assert_eq!(once.mask().bits(), bit.bits(), "principal setter {index}");
-        assert_eq!(twice.mask().bits(), bit.bits(), "principal setter {index}");
+        assert_eq!(
+            (setter.0)(PrincipalRecord::new(support::admin()))
+                .mask()
+                .bits(),
+            setter.1.bits(),
+            "principal setter of {:?}",
+            setter.1
+        );
+        assert_eq!(
+            (setter.0)((setter.0)(PrincipalRecord::new(support::admin())))
+                .mask()
+                .bits(),
+            setter.1.bits(),
+            "principal setter of {:?}, twice",
+            setter.1
+        );
     }
-    let policies: [(PolicySetter, PolicyMask); 10] = [
-        (|record| record.with_pw_min_life(7), PolicyMask::PW_MIN_LIFE),
-        (|record| record.with_pw_max_life(7), PolicyMask::PW_MAX_LIFE),
-        (
-            |record| record.with_pw_min_length(7),
-            PolicyMask::PW_MIN_LENGTH,
-        ),
-        (
-            |record| record.with_pw_history_num(7),
-            PolicyMask::PW_HISTORY_NUM,
-        ),
-        (
-            |record| record.with_pw_max_fail(7),
-            PolicyMask::PW_MAX_FAILURE,
-        ),
-        (
-            |record| record.with_pw_failcnt_interval(7),
-            PolicyMask::PW_FAILURE_COUNT_INTERVAL,
-        ),
-        (
-            |record| record.with_pw_lockout_duration(7),
-            PolicyMask::PW_LOCKOUT_DURATION,
-        ),
-        (|record| record.with_attributes(7), PolicyMask::ATTRIBUTES),
-        (|record| record.with_max_life(7), PolicyMask::MAX_LIFE),
-        (
-            |record| record.with_max_renewable_life(7),
-            PolicyMask::MAX_RLIFE,
-        ),
-    ];
-    for (index, (set, bit)) in policies.into_iter().enumerate() {
-        let once = set(PolicyRecord::new("p"));
-        let twice = set(once.clone());
-        assert_eq!(once.mask().bits(), bit.bits(), "policy setter {index}");
-        assert_eq!(twice.mask().bits(), bit.bits(), "policy setter {index}");
+    for setter in POLICY_SETTERS {
+        assert_eq!(
+            (setter.0)(PolicyRecord::new("p")).mask().bits(),
+            setter.1.bits(),
+            "policy setter of {:?}",
+            setter.1
+        );
+        assert_eq!(
+            (setter.0)((setter.0)(PolicyRecord::new("p"))).mask().bits(),
+            setter.1.bits(),
+            "policy setter of {:?}, twice",
+            setter.1
+        );
     }
 }
 
@@ -286,18 +313,39 @@ fn masks_contain_join_and_clear_bits() {
     assert_eq!(get_add.without(Privileges::GET), Privileges::ADD);
 }
 
+/// The AES128 key/salt tuple with the normal salt.
+const AES128: KeySaltTuple = KeySaltTuple::new(17, SaltType::Normal);
+
 /// The plain value types return what they were built with.
 #[test]
 fn value_types_return_their_fields() {
-    let aes128 = KeySaltTuple::new(17, SaltType::Normal);
-    assert_eq!(aes128.enctype(), 17_i32);
-    let options = KeyOptions::new().keep_old(true).with_keysalts(vec![aes128]);
-    assert!(options.keeps_old());
-    assert_eq!(options.keysalts(), [aes128]);
-    assert!(!options.keep_old(false).keeps_old());
-    let key =
-        KeyData::new(7, EncryptionKey::new(18, vec![0x33; 32])).with_salt(4, b"salt".to_vec());
-    assert_eq!((key.salt_type(), key.salt()), (4, &b"salt"[..]));
+    assert_eq!(AES128.enctype(), 17_i32);
+    assert!(
+        KeyOptions::new()
+            .keep_old(true)
+            .with_keysalts(vec![AES128])
+            .keeps_old()
+    );
+    assert_eq!(
+        KeyOptions::new()
+            .keep_old(true)
+            .with_keysalts(vec![AES128])
+            .keysalts(),
+        [AES128]
+    );
+    assert!(!KeyOptions::new().keep_old(true).keep_old(false).keeps_old());
+    assert_eq!(
+        KeyData::new(7, EncryptionKey::new(18, vec![0x33; 32]))
+            .with_salt(4, b"salt".to_vec())
+            .salt_type(),
+        4
+    );
+    assert_eq!(
+        KeyData::new(7, EncryptionKey::new(18, vec![0x33; 32]))
+            .with_salt(4, b"salt".to_vec())
+            .salt(),
+        b"salt"
+    );
     assert_eq!(Options::new(REALM).realm(), REALM);
 }
 

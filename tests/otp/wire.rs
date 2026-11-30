@@ -452,18 +452,20 @@ fn responses_are_redacted() -> Result<(), TestError> {
 /// The policy reports the bounds it was given.
 #[test]
 fn policy_reports_its_bounds() {
-    let policy = Policy::default()
-        .with_max_challenge_bytes(700)
-        .with_max_tokens(7)
-        .with_max_field_bytes(70)
-        .with_max_value_bytes(17);
     assert_eq!(
-        (
-            policy.max_challenge_bytes(),
-            policy.max_tokens(),
-            policy.max_field_bytes(),
-            policy.max_value_bytes()
-        ),
+        {
+            let policy = Policy::default()
+                .with_max_challenge_bytes(700)
+                .with_max_tokens(7)
+                .with_max_field_bytes(70)
+                .with_max_value_bytes(17);
+            (
+                policy.max_challenge_bytes(),
+                policy.max_tokens(),
+                policy.max_field_bytes(),
+                policy.max_value_bytes(),
+            )
+        },
         (700, 7, 70, 17)
     );
     assert_eq!(Response::new(3, b"1".to_vec()).token(), 3);

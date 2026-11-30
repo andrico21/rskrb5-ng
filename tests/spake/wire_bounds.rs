@@ -87,7 +87,8 @@ fn message_size_is_bounded() -> Result<(), Box<dyn Error>> {
 /// The client's `Debug` shows its policy.
 #[test]
 fn client_debug_shows_its_policy() {
-    let p256 = format!("{:?}", Client::new(Policy::new([Group::P256])));
-    let edwards = format!("{:?}", Client::new(Policy::new([Group::Edwards25519])));
-    assert_ne!(p256, edwards);
+    assert_ne!(
+        format!("{:?}", Client::new(Policy::new([Group::P256]))),
+        format!("{:?}", Client::new(Policy::new([Group::Edwards25519])))
+    );
 }

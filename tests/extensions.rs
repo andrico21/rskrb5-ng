@@ -420,20 +420,21 @@ mod tests {
 
     /// A `.k5identity` text of exactly the size bound is read.
     #[test]
-    fn k5identity_at_its_size_bound_is_read() {
+    fn k5identity_at_its_size_bound_is_read() -> Result<(), ProviderError> {
         let mut file = b"bob@EXAMPLE.ORG\n".to_vec();
         file.extend("#\n".repeat(0x7ff8).bytes());
         assert_eq!(file.len(), 0x0001_0000);
         let caches = [cache("bob", "EXAMPLE.ORG")];
         let server = web("www.example.org", "EXAMPLE.ORG");
-        let chosen = K5Identity::from_bytes(file).choose(&request(&server, &caches));
-        assert_eq!(chosen.ok(), Some(Selection::Cache(0)));
+        let chosen = K5Identity::from_bytes(file).choose(&request(&server, &caches))?;
+        assert_eq!(chosen, Selection::Cache(0));
+        Ok(())
     }
 
     /// `[[:class:]]` brackets match their POSIX class, and `service=` binds
     /// only a host-based server (MIT `ccselect_k5identity.c:68-82`).
     #[test]
-    fn k5identity_classes_and_service_constraint() {
+    fn k5identity_classes_and_service_constraint() -> Result<(), ProviderError> {
         let wanted =
             Selection::Principal(Principal::new("EXAMPLE.ORG", 1, vec!["user".to_owned()]));
         for (class, byte) in [
@@ -457,12 +458,8 @@ mod tests {
                 vec!["HTTP".to_owned(), "h".to_owned()],
             );
             // When it is matched, Then a member of the class matches.
-            let chosen = K5Identity::from_bytes(file).choose(&request(&server, &[]));
-            assert_eq!(
-                chosen.ok(),
-                Some(wanted.clone()),
-                "[:{class}:] against {byte:?}"
-            );
+            let chosen = K5Identity::from_bytes(file).choose(&request(&server, &[]))?;
+            assert_eq!(chosen, wanted, "[:{class}:] against {byte:?}");
         }
         let file = b"user@EXAMPLE.ORG service=HTTP\n".to_vec();
         let selector = K5Identity::from_bytes(file);
@@ -473,40 +470,38 @@ mod tests {
             vec!["HTTP".to_owned(), "www.example.org".to_owned()],
         );
         assert_eq!(
-            selector.choose(&request(&host_based, &[])).ok(),
-            Some(wanted),
+            selector.choose(&request(&host_based, &[]))?,
+            wanted,
             "host-based server"
         );
         assert_eq!(
-            selector.choose(&request(&plain, &[])).ok(),
-            Some(Selection::NoHandle),
+            selector.choose(&request(&plain, &[]))?,
+            Selection::NoHandle,
             "NT-PRINCIPAL server"
         );
+        Ok(())
     }
 
     /// `hostname` keeps the earlier of two equal matches and needs a realm
     /// that starts after a dot of the host.
     #[test]
-    fn hostname_selector_tail_rules() {
+    fn hostname_selector_tail_rules() -> Result<(), ProviderError> {
         let caches = [
             cache("first", "EXAMPLE.ORG"),
             cache("second", "EXAMPLE.ORG"),
         ];
         let selector = HostnameSelector::new();
         assert_eq!(
-            selector
-                .choose(&request(&web("www.example.org", ""), &caches))
-                .ok(),
-            Some(Selection::Cache(0)),
+            selector.choose(&request(&web("www.example.org", ""), &caches))?,
+            Selection::Cache(0),
             "earlier equal match"
         );
         assert_eq!(
-            selector
-                .choose(&request(&web("wwwexample.org", ""), &caches))
-                .ok(),
-            Some(Selection::NoHandle),
+            selector.choose(&request(&web("wwwexample.org", ""), &caches))?,
+            Selection::NoHandle,
             "no dot before the realm"
         );
+        Ok(())
     }
 
     /// Each interface displays as its name.

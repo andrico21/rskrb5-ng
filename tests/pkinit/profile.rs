@@ -317,13 +317,9 @@ fn software_signatures_verify() -> Result<(), TestError> {
     Ok(())
 }
 
-/// An outgoing PA-PK-AS-REQ is admitted only through the leaf.
-///
-/// With it, a value of exactly `MAX_MESSAGE_BYTES` reaches the decoder and
-/// one byte more is refused by its size; without it, every value is
-/// unavailable. Nothing reaches the KDC.
-#[test]
-fn outgoing_pk_as_req_is_bounded_and_needs_the_leaf() {
+/// The outcomes of an outgoing PA-PK-AS-REQ of exactly `MAX_MESSAGE_BYTES`
+/// and of one byte more, each checked not to reach the KDC.
+fn outgoing_outcomes() -> Vec<Option<&'static str>> {
     use std::time::UNIX_EPOCH;
 
     use rasn_kerberos::PaData;
@@ -378,10 +374,22 @@ fn outgoing_pk_as_req_is_bounded_and_needs_the_leaf() {
             _ => None,
         });
     }
-    let expected = if cfg!(feature = "pkinit") {
-        [Some("PA-PK-AS-REQ"), Some("too large")]
-    } else {
-        [Some("unavailable"), Some("unavailable")]
-    };
-    assert_eq!(outcomes, expected);
+    outcomes
+}
+
+/// An outgoing PA-PK-AS-REQ is admitted only through the leaf.
+///
+/// With it, a value of exactly `MAX_MESSAGE_BYTES` reaches the decoder and
+/// one byte more is refused by its size; without it, every value is
+/// unavailable. Nothing reaches the KDC.
+#[test]
+fn outgoing_pk_as_req_is_bounded_and_needs_the_leaf() {
+    assert_eq!(
+        outgoing_outcomes(),
+        if cfg!(feature = "pkinit") {
+            [Some("PA-PK-AS-REQ"), Some("too large")]
+        } else {
+            [Some("unavailable"), Some("unavailable")]
+        }
+    );
 }
