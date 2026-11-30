@@ -47,6 +47,8 @@ mod aa_hang_canaries {
     mod kcm;
     #[cfg(unix)]
     mod kcm_socket;
+    #[cfg(all(feature = "ccache-keyring", target_os = "linux"))]
+    mod keyring;
     mod memory;
     #[cfg(feature = "messages")]
     mod replay;
