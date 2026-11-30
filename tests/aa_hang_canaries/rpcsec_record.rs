@@ -27,7 +27,7 @@ fn fragments_reassemble_up_to_the_last() -> Result<(), TestError> {
     assert_eq!(consumed, 14);
     // And a single empty last fragment is an empty message.
     let (empty, taken) = rpcsec_gss::decode_record(&[0x80, 0, 0, 0])?.context("an empty record")?;
-    assert!(empty.is_empty());
+    assert!(empty.is_empty(), "an empty last fragment holds no message");
     assert_eq!(taken, 4);
     Ok(())
 }

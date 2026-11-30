@@ -22,28 +22,27 @@ use core::error::Error;
 #[cfg(feature = "messages")]
 type TestError = Box<dyn Error + Send + Sync>;
 
-/// The in-process kadm5 fixtures: this binary uses part of them.
-#[cfg(all(test, feature = "spnego", feature = "tokio"))]
+/// The fake KDC of the routing tests.
+#[cfg(test)]
+#[cfg(feature = "messages")]
 #[expect(
     clippy::missing_errors_doc,
     reason = "test code is not rendered API documentation"
-)]
-#[expect(dead_code, reason = "the canary uses only some of the kadm5 fixtures")]
-#[path = "kadm5/support.rs"]
-mod kadm5_support;
-
-/// The fake KDC of the routing tests: this binary uses part of its helpers.
-#[cfg(all(test, feature = "messages"))]
-#[expect(
-    clippy::missing_errors_doc,
-    reason = "test code is not rendered API documentation"
-)]
-#[expect(
-    dead_code,
-    reason = "the canaries use only some of the routing helpers"
 )]
 #[path = "routing/kdc.rs"]
 mod kdc;
+
+/// The referral tests, run here too: a KDC error that gets a new request fails them.
+#[cfg(test)]
+#[cfg(feature = "messages")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "routing/referrals.rs"]
+mod referrals;
 
 #[cfg(test)]
 #[expect(
@@ -70,8 +69,6 @@ mod aa_hang_canaries {
     mod memory;
     #[cfg(feature = "messages")]
     mod replay;
-    #[cfg(feature = "messages")]
-    mod routing;
     #[cfg(feature = "spnego")]
     mod rpcsec_record;
     #[cfg(all(feature = "kkdcp-rustls", feature = "http", feature = "tokio"))]
