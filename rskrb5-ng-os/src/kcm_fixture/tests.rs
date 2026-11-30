@@ -27,6 +27,8 @@ use crate::marshal;
 mod operations;
 /// The MIG framing of the Mach messages the fixture is served with on macOS.
 mod mig_frames;
+/// The principal text forms of CCAPI.
+mod principal_names;
 
 /// Send `call` to `fixture`: the daemon's status and its payload.
 fn send<S>(fixture: &Fixture, call: &Call<S>) -> Result<(i32, Vec<u8>), Kcm> {
