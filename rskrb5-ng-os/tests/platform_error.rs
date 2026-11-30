@@ -3,15 +3,19 @@
 /// Display of [`rskrb5_ng_os::error::Platform`].
 #[cfg(test)]
 #[expect(
+    clippy::missing_errors_doc,
     clippy::missing_panics_doc,
     reason = "test code is not rendered API documentation"
 )]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
+    use core::{error::Error, fmt::Write as _};
+
     use rskrb5_ng_os::error::Platform;
 
     /// Every variant's text names its cache type, operation, codes or length.
     #[test]
-    fn each_failure_text_carries_its_values() {
+    fn each_failure_text_carries_its_values() -> Result<(), Box<dyn Error>> {
         // Given one failure of each kind with distinct values.
         let cases = [
             (
@@ -66,10 +70,12 @@ mod tests {
         // When each is formatted.
         // Then the text holds every value.
         for (failure, values) in cases {
-            let text = failure.to_string();
+            let mut text = String::new();
+            write!(text, "{failure}")?;
             for value in values {
                 assert!(text.contains(value), "{value} missing from {text:?}");
             }
         }
+        Ok(())
     }
 }

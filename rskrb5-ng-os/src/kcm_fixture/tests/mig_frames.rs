@@ -70,7 +70,7 @@ fn the_size_field_bounds_the_message() -> Result<(), Platform> {
 /// A send-once notification is a dead server; a simple reply is a server
 /// error only when it has the error reply's size and a nonzero code.
 #[test]
-fn notifications_and_simple_replies() {
+fn notifications_and_simple_replies() -> Result<(), Platform> {
     // Given a send-once notification and simple replies with code 0, with
     // a wrong size, and with the right size and a code.
     let notification = [&[0_u8; 20][..], &0x47_u32.to_le_bytes(), &[0; 12]].concat();
@@ -95,8 +95,9 @@ fn notifications_and_simple_replies() {
     let no_error = malformed("simple reply without an error");
     assert_eq!(decode_reply(&simple(36_u32, 0_i32)), Err(no_error));
     assert_eq!(decode_reply(&simple(40_u32, -301_i32)), Err(no_error));
-    assert_eq!(
-        decode_reply(&simple(36_u32, -301_i32)),
-        Err(Platform::MachRpc { code: -301_i32 })
-    );
+    let server_error = decode_reply(&simple(36_u32, -301_i32))
+        .err()
+        .ok_or(no_error)?;
+    assert_eq!(server_error, Platform::MachRpc { code: -301_i32 });
+    Ok(())
 }

@@ -40,7 +40,7 @@ fn handles() -> Result<u32, &'static str> {
 /// A cache-only retrieval of a ticket the session does not hold is the
 /// LSA's failure, not an empty answer.
 #[test]
-fn an_absent_ticket_is_an_lsa_failure() {
+fn an_absent_ticket_is_an_lsa_failure() -> Result<(), Platform> {
     // Given the identity of a ticket for a server no one asked for.
     let mut absent = credential(&[1; 32], 1000);
     absent.set_server(Principal::new(
@@ -48,7 +48,9 @@ fn an_absent_ticket_is_an_lsa_failure() {
         2,
         vec!["HTTP".to_owned(), "absent.rskrb5-ng.test".to_owned()],
     ));
-    // When the session's LSA is asked for it from its cache only.
+    // When the session's cache is listed and its LSA is asked for the ticket
+    // from its cache only.
+    let _listed: Vec<CacheInfo> = System.entries()?;
     let retrieved = System.retrieve(&CacheInfo::of(&absent));
     // Then the call reports the Kerberos package's failure status.
     assert!(
@@ -61,6 +63,7 @@ fn an_absent_ticket_is_an_lsa_failure() {
         ),
         "{retrieved:?}"
     );
+    Ok(())
 }
 
 /// Every call releases its LSA connection: many calls leave the process's
