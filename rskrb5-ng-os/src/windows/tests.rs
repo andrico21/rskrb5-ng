@@ -26,6 +26,9 @@ use crate::{error::Platform, lsa_wire::CacheInfo};
 mod replies;
 /// Initialization, replacement and the collection's name and switch.
 mod session;
+/// The LSA of the runner.
+#[cfg(windows)]
+mod system;
 
 /// The fixture realm.
 const REALM: &str = "FIXTURE.RSKRB5-NG.TEST";
