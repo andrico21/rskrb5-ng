@@ -245,9 +245,10 @@ fn replay_windows_reach_64_tokens_back() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Without replay detection the window follows the sequence switch: a
-/// sequenced context refuses a token after a gap, and a context with neither
-/// switch admits every token, 65 behind and twice.
+/// Without replay detection the window follows the sequence switch.
+///
+/// A sequenced context refuses a token after a gap, and a context with
+/// neither switch admits every token, 65 behind and twice.
 #[test]
 fn windows_without_replay_detection_follow_the_sequence_switch() -> Result<(), TestError> {
     let sequence_only = ContextFlags::MUTUAL | ContextFlags::SEQUENCE | ContextFlags::INTEG;

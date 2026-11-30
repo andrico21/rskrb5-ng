@@ -278,10 +278,11 @@ fn legacy_checksums_and_fillers_are_compared_whole() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A MIC token that names an algorithm the context does not use is refused
-/// as defective before its checksum is compared: the context's own sealing
-/// algorithm (a MIC seals nothing) with the right signing algorithm, and
-/// another signing algorithm with the right sealing field.
+/// A MIC token naming another algorithm is refused before its checksum.
+///
+/// The token is defective with the context's own sealing algorithm (a MIC
+/// seals nothing) and the right signing algorithm, and with another signing
+/// algorithm and the right sealing field.
 #[test]
 fn legacy_algorithm_fields_name_the_contexts_algorithms() -> Result<(), TestError> {
     let mut ends = legacy(DES3)?;
