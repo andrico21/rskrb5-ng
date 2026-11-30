@@ -13,14 +13,16 @@ mod tests {
 
     use alloc::sync::Arc;
     use core::net::{IpAddr, Ipv4Addr};
+    use std::sync::Mutex;
 
     use rasn::der;
     use rskrb5_ng::{
         client::{
             AsRepSession,
             stepwise::{
-                Answer, Exchange, ExchangeStep, InitCreds, InitCredsOptions, Prompt, Responder,
-                StepInput, TicketCreds, TicketOptions, drive,
+                Answer, ArmorRequest, ArmoredExchange, ArmoredReply, Exchange, ExchangeStep,
+                InitCreds, InitCredsOptions, Prompt, Responder, StepInput, TicketCreds,
+                TicketOptions, drive,
             },
         },
         crypto::CryptoPolicy,
@@ -29,6 +31,7 @@ mod tests {
         },
         ticket::encode as encode_ticket,
     };
+    use zeroize::Zeroizing;
 
     use super::*;
 
@@ -530,6 +533,98 @@ mod tests {
         assert_eq!(stamps.len(), 1);
         assert_ne!(stamps.first(), Some(&stale_value));
         assert_eq!(values(9999), [vec![2_u8]]);
+        Ok(())
+    }
+
+    /// An armor that records what the engine hands it, then refuses.
+    struct Recording(Arc<Mutex<Vec<(String, usize, usize)>>>);
+
+    impl ArmoredExchange for Recording {
+        fn armor_request(
+            &mut self,
+            request: &ArmorRequest<'_>,
+        ) -> Result<Zeroizing<Vec<u8>>, ProviderError> {
+            self.0
+                .lock()
+                .map_err(|_poisoned| ProviderError::from("poisoned"))?
+                .push((
+                    format!("{request:?}"),
+                    request.request.len(),
+                    request.body.len(),
+                ));
+            Err("recorded".into())
+        }
+
+        fn unwrap_reply(&mut self, _reply: &[u8]) -> Result<ArmoredReply, ProviderError> {
+            Err("no reply expected".into())
+        }
+    }
+
+    /// The `Debug` of an armor request names its sizes and flags and carries no bytes.
+    #[test]
+    fn an_armor_request_prints_its_sizes_and_flags() -> Result<(), TestError> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),
+            InitCredsOptions::new(as_options()?),
+        )
+        .with_armor(Recording(Arc::clone(&seen)));
+        assert!(exchange.step(StepInput::Start).is_err());
+        let recorded = seen.lock().map_err(|_poisoned| "poisoned")?;
+        let [(printed, request_bytes, body_bytes)] = recorded.as_slice() else {
+            return Err("the armor is asked once".into());
+        };
+        assert_eq!(
+            *printed,
+            format!(
+                "ArmorRequest {{ request_bytes: {request_bytes}, body_bytes: {body_bytes}, cookie: false, canonicalize: false }}"
+            )
+        );
+        Ok(())
+    }
+
+    /// The reply key of an AS-REP without preauthentication is derived with the
+    /// key information of the reply's own enctype.
+    #[test]
+    fn the_reply_key_uses_the_key_information_of_its_enctype() -> Result<(), TestError> {
+        let client = Principal::user("TEST.GOKRB5", "testuser1");
+        let reply_key =
+            derive_password_reply_key(&client, TESTUSER_PASSWORD, &password_key_info())?;
+        let entry = |etype: i32, salt: &str| -> Result<rasn_kerberos::EtypeInfo2Entry, TestError> {
+            Ok(rasn_kerberos::EtypeInfo2Entry {
+                etype,
+                salt: Some(kerberos_string(salt)?),
+                s2kparams: Some(vec![0_u8, 0_u8, 16_u8, 0_u8].into()),
+            })
+        };
+        let info = rasn_kerberos::EtypeInfo2::from([
+            entry(17, "ANOTHER.SALT")?,
+            entry(18, TESTUSER_SALT)?,
+        ]);
+        let mut exchange = InitCreds::with_password(
+            client,
+            Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),
+            InitCredsOptions::new(as_options()?),
+        );
+        let (_, request, _) = outbound(exchange.step(StepInput::Start)?)?;
+        let decoded: rasn_kerberos::AsReq = der::decode(&request)?;
+        let built = built_request_from_der(decoded, &request)?;
+        let reply = synthetic_as_rep_with_reply_key(
+            &built,
+            built.nonce(),
+            built.service(),
+            &reply_key,
+        )?;
+        let mut as_rep: rasn_kerberos::AsRep = der::decode(&reply)?;
+        as_rep.0.padata = Some(vec![rasn_kerberos::PaData {
+            r#type: PA_ETYPE_INFO2,
+            value: der::encode(&info)?.into(),
+        }]);
+
+        let step = exchange.step(StepInput::Reply(&der::encode(&as_rep)?))?;
+
+        assert!(matches!(step, ExchangeStep::Complete(_)), "{step:?}");
         Ok(())
     }
 
