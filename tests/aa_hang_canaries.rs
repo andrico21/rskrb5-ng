@@ -62,5 +62,7 @@ mod aa_hang_canaries {
     mod routing;
     #[cfg(feature = "spnego")]
     mod rpcsec_record;
+    #[cfg(all(feature = "kkdcp-rustls", feature = "http", feature = "tokio"))]
+    mod rustls_proxy;
     mod trace;
 }
