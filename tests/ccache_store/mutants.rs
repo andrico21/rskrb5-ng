@@ -16,9 +16,11 @@ mod tests {
     use core::error;
     #[cfg(unix)]
     use std::os::unix::fs::{PermissionsExt as _, symlink};
+    #[cfg(unix)]
+    use std::path::Path;
     use std::{
         env, fs, io,
-        path::{Path, PathBuf},
+        path::PathBuf,
         process,
         sync::Mutex,
         time::{SystemTime, UNIX_EPOCH},
