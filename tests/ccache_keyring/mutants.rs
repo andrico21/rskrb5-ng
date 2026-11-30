@@ -3,6 +3,7 @@
 //! The store's type name, removal by server and the one-cache collection.
 
 use std::{
+    collections::BTreeSet,
     fs,
     sync::mpsc,
     thread,
@@ -148,8 +149,8 @@ fn a_cache_whose_credentials_ended_now_still_expires() -> Result<(), TestError> 
     Ok(())
 }
 
-/// A new unique cache is named with the prefix and eight letters or digits,
-/// and the name is found without looping.
+/// New unique caches are named with the prefix and eight letters or digits, drawn from
+/// the whole alphabet, and the names are found without looping.
 #[test]
 fn a_new_unique_cache_gets_eight_random_characters() -> Result<(), TestError> {
     if !available("a_new_unique_cache_gets_eight_random_characters")? {
@@ -157,28 +158,39 @@ fn a_new_unique_cache_gets_eight_random_characters() -> Result<(), TestError> {
     }
     let (sender, receiver) = mpsc::channel();
     drop(thread::spawn(move || {
-        let named = (|| -> Result<String, TestError> {
+        let named = (|| -> Result<Vec<String>, TestError> {
             let collection = file_store::collection(
                 "KEYRING:process:rskrb5ng-mutants-unique",
                 CacheVersion::V4,
             )?;
-            let cache = collection.new_unique()?;
-            cache.initialize(&principal("alice"))?;
-            let name = cache.name();
-            cache.destroy()?;
-            Ok(name)
+            let mut names = Vec::new();
+            for _draw in 0..40_u8 {
+                let cache = collection.new_unique()?;
+                cache.initialize(&principal("alice"))?;
+                names.push(cache.name());
+                cache.destroy()?;
+            }
+            Ok(names)
         })();
         drop(sender.send(named.map_err(|error| error.to_string())));
     }));
-    let name = receiver
+    let names = receiver
         .recv_timeout(Duration::from_secs(5))
-        .map_err(|_unfinished| "the unique name was not found within 5 s")??;
-    let random = name
-        .rsplit(':')
-        .next()
-        .and_then(|last| last.strip_prefix("krb_ccache_"))
-        .ok_or("the unique name has no krb_ccache_ prefix")?;
-    assert_eq!(random.len(), 8, "{name}");
-    assert!(random.chars().all(|letter| letter.is_ascii_alphanumeric()));
+        .map_err(|_unfinished| "the unique names were not found within 5 s")??;
+    let mut letters = BTreeSet::new();
+    for name in &names {
+        let random = name
+            .rsplit(':')
+            .next()
+            .and_then(|last| last.strip_prefix("krb_ccache_"))
+            .ok_or("a unique name has no krb_ccache_ prefix")?;
+        assert_eq!(random.len(), 8, "{name}");
+        assert!(random.chars().all(|letter| letter.is_ascii_alphanumeric()));
+        letters.extend(random.chars());
+    }
+    assert!(
+        letters.len() > 7,
+        "320 draws from 62 characters used only {letters:?}"
+    );
     Ok(())
 }
