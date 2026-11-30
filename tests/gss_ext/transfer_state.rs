@@ -252,23 +252,23 @@ fn replay_windows_reach_64_tokens_back() -> Result<(), TestError> {
 #[test]
 fn windows_without_replay_detection_follow_the_sequence_switch() -> Result<(), TestError> {
     let sequence_only = ContextFlags::MUTUAL | ContextFlags::SEQUENCE | ContextFlags::INTEG;
-    let mut ends = establish_with(AES128_SHA1, sequence_only, &CryptoPolicy::default())?;
-    let first = ends.initiator.get_mic(b"m")?;
-    let second = ends.initiator.get_mic(b"m")?;
+    let mut sequenced_ends = establish_with(AES128_SHA1, sequence_only, &CryptoPolicy::default())?;
+    let first = sequenced_ends.initiator.get_mic(b"m")?;
+    let second = sequenced_ends.initiator.get_mic(b"m")?;
     assert!(matches!(
-        ends.acceptor.verify_mic(b"m", &second),
+        sequenced_ends.acceptor.verify_mic(b"m", &second),
         Err(Gss::GapToken(_))
     ));
-    ends.acceptor.verify_mic(b"m", &first)?;
+    sequenced_ends.acceptor.verify_mic(b"m", &first)?;
     let neither = ContextFlags::MUTUAL | ContextFlags::INTEG;
-    let mut ends = establish_with(AES128_SHA1, neither, &CryptoPolicy::default())?;
-    let tokens = iter::repeat_with(|| ends.initiator.get_mic(b"m"))
+    let mut open_ends = establish_with(AES128_SHA1, neither, &CryptoPolicy::default())?;
+    let tokens = iter::repeat_with(|| open_ends.initiator.get_mic(b"m"))
         .take(66)
         .collect::<Result<Vec<_>, _>>()?;
     let at = |index: usize| tokens.get(index).context("a numbered token");
-    ends.acceptor.verify_mic(b"m", at(65)?)?;
-    ends.acceptor.verify_mic(b"m", at(0)?)?;
-    ends.acceptor.verify_mic(b"m", at(0)?)?;
+    open_ends.acceptor.verify_mic(b"m", at(65)?)?;
+    open_ends.acceptor.verify_mic(b"m", at(0)?)?;
+    open_ends.acceptor.verify_mic(b"m", at(0)?)?;
     Ok(())
 }
 
