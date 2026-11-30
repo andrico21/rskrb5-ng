@@ -60,11 +60,8 @@ mod tests {
     /// What the proxy saw: its request head and body; `None` when TLS failed.
     type Seen = Option<(String, Vec<u8>)>;
 
-    /// A one-connection TLS proxy presenting `identity` that answers `response`.
-    async fn proxy(
-        identity: &str,
-        response: Vec<u8>,
-    ) -> Result<(u16, JoinHandle<Seen>), Box<dyn StdError>> {
+    /// The TLS acceptor presenting the certificate chain and key of `identity`.
+    fn acceptor(identity: &str) -> Result<TlsAcceptor, Box<dyn StdError>> {
         let chain = CertificateDer::pem_file_iter(fixture(&format!("{identity}.pem")))?
             .collect::<Result<Vec<_>, _>>()?;
         let key = PrivateKeyDer::from_pem_file(fixture(&format!("{identity}.key")))?;
@@ -72,7 +69,15 @@ mod tests {
             .with_safe_default_protocol_versions()?
             .with_no_client_auth()
             .with_single_cert(chain, key)?;
-        let acceptor = TlsAcceptor::from(Arc::new(config));
+        Ok(TlsAcceptor::from(Arc::new(config)))
+    }
+
+    /// A one-connection TLS proxy presenting `identity` that answers `response`.
+    async fn proxy(
+        identity: &str,
+        response: Vec<u8>,
+    ) -> Result<(u16, JoinHandle<Seen>), Box<dyn StdError>> {
+        let acceptor = acceptor(identity)?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let task = tokio::spawn(async move {
@@ -153,6 +158,43 @@ mod tests {
         timeout(Duration::from_secs(10), transport.post(request))
             .await
             .map_err(|elapsed| KdcProxy::NotDelivered(Box::new(elapsed)))?
+    }
+
+    /// The client ends the TLS session with a `close_notify`: after the response the proxy's
+    /// next read is a clean end of stream, not an abrupt close.
+    #[tokio::test]
+    async fn the_client_closes_the_tls_session_cleanly() -> Result<(), Box<dyn StdError>> {
+        let acceptor = acceptor("localhost")?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let reply = kdc_reply()?;
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await?;
+            let mut tls = acceptor.accept(tcp).await?;
+            let mut bytes = Vec::new();
+            let mut chunk = [0_u8; 4096];
+            // The request is the head, an empty line and the five body bytes.
+            while !bytes.windows(4).any(|window| window == b"\r\n\r\n")
+                || bytes.ends_with(b"\r\n\r\n")
+            {
+                let read = tls.read(&mut chunk).await?;
+                bytes.extend_from_slice(chunk.get(..read).unwrap_or_default());
+            }
+            tls.write_all(&reply).await?;
+            tls.flush().await?;
+            tls.read(&mut chunk).await
+        });
+        let body = post(
+            &RustlsTransport::new(),
+            ("localhost", port),
+            &[trusted()],
+            MAX_MESSAGE,
+        )
+        .await?;
+        assert!(!body.is_empty());
+        let closed = timeout(Duration::from_secs(10), server).await???;
+        assert_eq!(closed, 0, "the proxy's read after the response");
+        Ok(())
     }
 
     /// The happy path: the anchor verifies the chain, the request carries the MIT
