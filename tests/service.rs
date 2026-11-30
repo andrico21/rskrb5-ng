@@ -3,6 +3,8 @@
 
 extern crate alloc;
 
+#[path = "support/cammac.rs"]
+mod cammac_fixture;
 #[path = "support/context.rs"]
 mod context;
 #[path = "support/env.rs"]
@@ -19,6 +21,7 @@ mod pac_ad_win2k;
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod service {
+    mod authorization_depth;
     mod client_address;
     mod configured_skew;
     mod mandatory_pac;
