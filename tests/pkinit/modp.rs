@@ -105,9 +105,10 @@ fn modp_kdc_values_outside_the_range_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Twenty P-521 requests each carry a fresh uncompressed secp521r1 point: the
-/// client's scalar draw keeps only the top bit the 521-bit order allows, so a
-/// draw is practically never refused and the key is never missing.
+/// Twenty P-521 requests each carry a fresh uncompressed secp521r1 point.
+///
+/// The client's scalar draw keeps only the top bit the 521-bit order allows,
+/// so a draw is practically never refused and the key is never missing.
 #[test]
 fn p521_requests_carry_fresh_points() -> Result<(), TestError> {
     let secp521r1 = ObjectIdentifier::new("1.3.132.0.35")?;
