@@ -9,6 +9,7 @@
 //! these assertions fail the mutant at once, in seconds, before a sibling test
 //! that waits for ever can hold the run. Each test names the function it pins.
 
+#[cfg(all(feature = "tokio", feature = "http"))]
 extern crate alloc;
 
 #[path = "support/context.rs"]
