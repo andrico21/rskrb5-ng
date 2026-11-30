@@ -277,3 +277,33 @@ fn legacy_checksums_and_fillers_are_compared_whole() -> Result<(), TestError> {
     ));
     Ok(())
 }
+
+/// A MIC token that names an algorithm the context does not use is refused
+/// as defective before its checksum is compared: the context's own sealing
+/// algorithm (a MIC seals nothing) with the right signing algorithm, and
+/// another signing algorithm with the right sealing field.
+#[test]
+fn legacy_algorithm_fields_name_the_contexts_algorithms() -> Result<(), TestError> {
+    let mut ends = legacy(DES3)?;
+    let token = ends.initiator.get_mic(b"named")?;
+    let at = token.len().saturating_sub(body(&token)?.len());
+    let edited = |offset: usize, field: [u8; 2]| {
+        let mut copy = token.clone();
+        let start = at.saturating_add(offset);
+        if let Some(slot) = copy.get_mut(start..start.saturating_add(2)) {
+            slot.copy_from_slice(&field);
+        }
+        copy
+    };
+    // SEAL_ALG 0x0002 (DES3) at body offset 4, SGN_ALG 0x0011 (RC4) at 2.
+    assert!(matches!(
+        ends.acceptor.verify_mic(b"named", &edited(4, [0x02, 0x00])),
+        Err(Gss::DefectiveToken(_))
+    ));
+    assert!(matches!(
+        ends.acceptor.verify_mic(b"named", &edited(2, [0x11, 0x00])),
+        Err(Gss::DefectiveToken(_))
+    ));
+    ends.acceptor.verify_mic(b"named", &token)?;
+    Ok(())
+}

@@ -245,6 +245,32 @@ fn replay_windows_reach_64_tokens_back() -> Result<(), TestError> {
     Ok(())
 }
 
+/// Without replay detection the window follows the sequence switch: a
+/// sequenced context refuses a token after a gap, and a context with neither
+/// switch admits every token, 65 behind and twice.
+#[test]
+fn windows_without_replay_detection_follow_the_sequence_switch() -> Result<(), TestError> {
+    let sequence_only = ContextFlags::MUTUAL | ContextFlags::SEQUENCE | ContextFlags::INTEG;
+    let mut ends = establish_with(AES128_SHA1, sequence_only, &CryptoPolicy::default())?;
+    let first = ends.initiator.get_mic(b"m")?;
+    let second = ends.initiator.get_mic(b"m")?;
+    assert!(matches!(
+        ends.acceptor.verify_mic(b"m", &second),
+        Err(Gss::GapToken(_))
+    ));
+    ends.acceptor.verify_mic(b"m", &first)?;
+    let neither = ContextFlags::MUTUAL | ContextFlags::INTEG;
+    let mut ends = establish_with(AES128_SHA1, neither, &CryptoPolicy::default())?;
+    let tokens = iter::repeat_with(|| ends.initiator.get_mic(b"m"))
+        .take(66)
+        .collect::<Result<Vec<_>, _>>()?;
+    let at = |index: usize| tokens.get(index).context("a numbered token");
+    ends.acceptor.verify_mic(b"m", at(65)?)?;
+    ends.acceptor.verify_mic(b"m", at(0)?)?;
+    ends.acceptor.verify_mic(b"m", at(0)?)?;
+    Ok(())
+}
+
 /// A credential named by a certificate keeps the certificate through a
 /// transfer.
 #[test]
