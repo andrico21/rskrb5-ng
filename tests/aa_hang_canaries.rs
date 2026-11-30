@@ -22,6 +22,16 @@ use core::error::Error;
 #[cfg(feature = "messages")]
 type TestError = Box<dyn Error + Send + Sync>;
 
+/// The in-process kadm5 fixtures: this binary uses part of them.
+#[cfg(all(test, feature = "spnego", feature = "tokio"))]
+#[expect(
+    clippy::missing_errors_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(dead_code, reason = "the canary uses only some of the kadm5 fixtures")]
+#[path = "kadm5/support.rs"]
+mod kadm5_support;
+
 /// The fake KDC of the routing tests: this binary uses part of its helpers.
 #[cfg(all(test, feature = "messages"))]
 #[expect(
@@ -49,6 +59,8 @@ mod aa_hang_canaries {
     mod file_cache;
     #[cfg(all(feature = "tokio", feature = "http"))]
     mod http_agent;
+    #[cfg(all(feature = "spnego", feature = "tokio"))]
+    mod kadm5_record;
     #[cfg(unix)]
     mod kcm;
     #[cfg(unix)]
@@ -64,5 +76,4 @@ mod aa_hang_canaries {
     mod rpcsec_record;
     #[cfg(all(feature = "kkdcp-rustls", feature = "http", feature = "tokio"))]
     mod rustls_proxy;
-    mod trace;
 }
