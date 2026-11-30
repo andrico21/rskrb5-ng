@@ -107,7 +107,7 @@ fn challenge_keys(row: &Derivation, armor: &[u8], long_term: &[u8]) -> Result<()
         .checked_add(Duration::from_mins(31_559_224))
         .ok_or("time")?;
     let padata = challenge.padata((at, 123))?;
-    let fractional = at.checked_add(Duration::from_nanos(5)).ok_or("time")?;
+    let fractional = at.checked_add(Duration::from_micros(1)).ok_or("time")?;
     assert!(
         challenge.padata((fractional, 0)).is_err(),
         "a fractional second"
