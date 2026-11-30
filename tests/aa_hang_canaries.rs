@@ -12,6 +12,23 @@
 #[path = "support/context.rs"]
 mod context;
 
+#[cfg(feature = "messages")]
+use core::error::Error;
+
+/// Error type of the fake KDC's helpers.
+#[cfg(feature = "messages")]
+type TestError = Box<dyn Error + Send + Sync>;
+
+/// The fake KDC of the routing tests: this binary uses part of its helpers.
+#[cfg(all(test, feature = "messages"))]
+#[expect(
+    clippy::missing_errors_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(dead_code, reason = "the canaries use only some of the routing helpers")]
+#[path = "routing/kdc.rs"]
+mod kdc;
+
 #[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,
@@ -28,6 +45,9 @@ mod aa_hang_canaries {
     mod memory;
     #[cfg(feature = "messages")]
     mod replay;
+    #[cfg(feature = "messages")]
+    mod routing;
     #[cfg(feature = "spnego")]
     mod rpcsec_record;
+    mod trace;
 }
