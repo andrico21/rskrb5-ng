@@ -1088,6 +1088,125 @@ mod tests {
         })
     }
 
+    /// Pins that the switch from UDP to TCP after a `KRB_ERR_RESPONSE_TOO_BIG` reply is traced.
+    #[test]
+    fn tokio_transport_traces_the_switch_to_tcp() -> Result<(), TestError> {
+        use rskrb5_ng::{
+            client::transport::traced,
+            trace::{Guard, Options, capture::Memory},
+        };
+
+        runtime()?.block_on(async {
+            let (listener, udp) = bind_tcp_and_udp_pair().await?;
+            let addr = udp.local_addr()?;
+            let too_big = response_too_big_error()?;
+            let config = config_with_kdcs([addr.to_string()])?;
+            let udp_task = tokio::spawn(async move {
+                let mut request = [0_u8; 64];
+                let (_, peer) = bounded(
+                    Duration::from_secs(10),
+                    "traced UDP request",
+                    udp.recv_from(&mut request),
+                )
+                .await??;
+                let _: usize = udp.send_to(&too_big, peer).await?;
+                Ok::<_, io::Error>(())
+            });
+            let tcp_task = tokio::spawn(async move {
+                let (_, mut socket) = read_tcp_request(&listener).await?;
+                write_tcp_response(&mut socket, b"traced-tcp-as-rep").await
+            });
+            let sink = Memory::new();
+            let guard = Guard::new(sink.clone(), Options::new());
+
+            let response = traced(
+                guard,
+                Tokio::new().with_timeout(Duration::from_secs(2)).send_to_realm(
+                    &config,
+                    KdcProtocol::Auto,
+                    "TEST.GOKRB5",
+                    b"traced-as-req",
+                ),
+            )
+            .await?;
+
+            bounded(Duration::from_secs(10), "traced UDP peer", udp_task).await???;
+            bounded(Duration::from_secs(10), "traced TCP peer", tcp_task).await???;
+            assert_eq!(response, b"traced-tcp-as-rep");
+            let lines = sink.lines();
+            assert!(
+                lines.iter().any(|line| line.contains("switched")),
+                "{lines:?}"
+            );
+            Ok::<_, TestError>(())
+        })
+    }
+
+    /// Builds a configuration whose `TEST.GOKRB5` realm lists the KDC `kdc`, under a
+    /// `request_timeout` of `seconds`.
+    fn budgeted_config(kdc: &str, seconds: u32) -> Result<Config, TestError> {
+        Ok(Config::parse(&format!(
+            "[libdefaults]\n dns_lookup_kdc = false\n request_timeout = {seconds}s\n[realms]\n TEST.GOKRB5 = {{\n  kdc = {kdc}\n }}\n"
+        ))?)
+    }
+
+    /// Pins that a request that finishes inside its `request_timeout` is answered.
+    #[test]
+    fn a_request_inside_its_budget_is_answered() -> Result<(), TestError> {
+        runtime()?.block_on(async {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let config = budgeted_config(&listener.local_addr()?.to_string(), 5)?;
+            let task = tokio::spawn(async move {
+                let (request, mut socket) = read_tcp_request(&listener).await?;
+                assert_eq!(request, b"budgeted-tcp-req");
+                write_tcp_response(&mut socket, b"budgeted-tcp-rep").await
+            });
+
+            let response = Tokio::new()
+                .send_to_realm(&config, KdcProtocol::Tcp, "TEST.GOKRB5", b"budgeted-tcp-req")
+                .await?;
+
+            bounded(Duration::from_secs(10), "budgeted TCP peer", task).await???;
+            assert_eq!(response, b"budgeted-tcp-rep");
+            Ok::<_, TestError>(())
+        })
+    }
+
+    /// Pins that the TCP attempt after a silent UDP attempt shares the one request budget:
+    /// it runs, and it ends at the budget, not at a fresh per-attempt timeout.
+    #[test]
+    fn the_tcp_attempt_after_udp_shares_the_request_budget() -> Result<(), TestError> {
+        runtime()?.block_on(async {
+            let (listener, udp) = bind_tcp_and_udp_pair().await?;
+            let config = budgeted_config(&udp.local_addr()?.to_string(), 1)?;
+            let (seen, request_seen) = tokio::sync::oneshot::channel();
+            let tcp_task = tokio::spawn(async move {
+                let (request, socket) = read_tcp_request(&listener).await?;
+                drop(seen.send(request));
+                let _held = socket;
+                core::future::pending::<()>().await;
+                Ok::<_, io::Error>(())
+            });
+
+            let result = Tokio::new()
+                .with_timeout(Duration::from_millis(600))
+                .send_to_realm(&config, KdcProtocol::Auto, "TEST.GOKRB5", b"budgeted-as-req")
+                .await;
+
+            tcp_task.abort();
+            drop(udp);
+            assert!(
+                matches!(&result, Err(ClientError::KdcEndpointFailures { realm: _, protocol: KdcProtocol::Tcp, failures })
+                    if matches!(failures.as_slice(), [only] if only.ends_with("timed out after 1s"))),
+                "{:?}",
+                result.as_ref().err().map(ToString::to_string)
+            );
+            let request = request_seen.await.map_err(|_unseen| "the TCP attempt never ran")?;
+            assert_eq!(request, b"budgeted-as-req");
+            Ok::<_, TestError>(())
+        })
+    }
+
     /// Pins that an Auto kpasswd send goes to TCP whatever `udp_preference_limit` says.
     #[test]
     fn tokio_transport_auto_kpasswd_ignores_udp_preference_limit() -> Result<(), TestError> {

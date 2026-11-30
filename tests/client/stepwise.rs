@@ -584,6 +584,110 @@ mod tests {
         Ok(())
     }
 
+    /// After a referral along the configured path, a refused TGT backs off to the realm
+    /// just before the target and no further than the realm of the referral.
+    #[test]
+    fn a_refused_tgt_backs_off_from_the_realm_of_the_referral() -> Result<(), TestError> {
+        use rasn::types::Integer;
+        use rskrb5_ng::{config::Config, routing::RealmPath};
+
+        let config = Config::parse(
+            "[capaths]\nTEST.GOKRB5 = {\nFINAL.GOKRB5 = MID1.GOKRB5\nFINAL.GOKRB5 = MID2.GOKRB5\n}\n",
+        )?;
+        let path = RealmPath::client(&config.capaths, "TEST.GOKRB5", "FINAL.GOKRB5")?;
+        let [_, first_hop, second_hop, last] = path.realms() else {
+            return Err(format!("a path of four realms, got {:?}", path.realms()).into());
+        };
+        let (first_hop, second_hop, last) = (first_hop.clone(), second_hop.clone(), last.clone());
+        let tgt = sample_tgt_session()?;
+        let service = Principal::new("FINAL.GOKRB5", 2, ["HTTP", "host.final.gokrb5"]);
+        let options = TicketOptions::new(
+            TgsReq::new(timestamp(1_893_553_450)?, 0x7766_5544).with_etypes(vec![18_i32]),
+        )
+        .with_realm_path(path);
+        let mut exchange = TicketCreds::new(tgt.clone(), service, options)?;
+        let target_of = |wire: &[u8]| -> Result<String, TestError> {
+            let decoded: rasn_kerberos::TgsReq = der::decode(wire)?;
+            let name = decoded.0.req_body.sname.ok_or("sname")?;
+            Ok(name
+                .string
+                .iter()
+                .map(|part| String::from_utf8_lossy(part.as_bytes()).into_owned())
+                .collect::<Vec<_>>()
+                .join("/"))
+        };
+        let (_, first, _) = outbound(exchange.step(StepInput::Start)?)?;
+        assert_eq!(target_of(&first)?, format!("krbtgt/{last}"));
+        let decoded: rasn_kerberos::TgsReq = der::decode(&first)?;
+        let built = built_tgs_request_from_der(decoded, &first)?;
+        let referral = synthetic_tgs_rep_with_service(
+            &built,
+            built.nonce(),
+            tgt.session_key(),
+            &Principal::new("TEST.GOKRB5", 2, ["krbtgt", first_hop.as_str()]),
+        )?;
+        let (hop_realm, second, _) = outbound(exchange.step(StepInput::Reply(&referral))?)?;
+        assert_eq!((hop_realm.as_str(), target_of(&second)?), (first_hop.as_str(), format!("krbtgt/{last}")));
+        let refusal = der::encode(&rasn_kerberos::KrbError {
+            pvno: Integer::from(5_i32),
+            msg_type: Integer::from(30_i32),
+            ctime: None,
+            cusec: None,
+            stime: kerberos_time(1_893_553_440)?,
+            susec: Integer::from(0_i32),
+            error_code: 7,
+            crealm: None,
+            cname: None,
+            realm: realm(&first_hop)?,
+            sname: rasn_principal(&Principal::new(first_hop.as_str(), 2, ["krbtgt", last.as_str()]))?,
+            e_text: None,
+            e_data: None,
+        })?;
+
+        let (_, third, _) = outbound(exchange.step(StepInput::Reply(&refusal))?)?;
+
+        assert_eq!(target_of(&third)?, format!("krbtgt/{second_hop}"));
+        Ok(())
+    }
+
+    /// A client referral is followed only when the KDC error was authenticated by FAST: an
+    /// unarmored exchange that asked for canonicalization gets the KDC's error instead.
+    #[test]
+    fn an_unarmored_exchange_does_not_follow_a_referral() -> Result<(), TestError> {
+        use rasn::types::Integer;
+
+        let client = Principal::user("TEST.GOKRB5", "testuser1");
+        let options = InitCredsOptions::new(
+            as_options()?.with_kdc_option_bits(KDC_OPTION_CANONICALIZE),
+        );
+        let mut exchange =
+            InitCreds::with_keytab(client.clone(), keytab_with_reply_key(3)?, options);
+        drop(outbound(exchange.step(StepInput::Start)?)?);
+        let referral = der::encode(&rasn_kerberos::KrbError {
+            pvno: Integer::from(5_i32),
+            msg_type: Integer::from(30_i32),
+            ctime: None,
+            cusec: None,
+            stime: kerberos_time(1_893_553_440)?,
+            susec: Integer::from(0_i32),
+            error_code: 68,
+            crealm: Some(realm("OTHER.GOKRB5")?),
+            cname: Some(rasn_principal(&client)?),
+            realm: realm("TEST.GOKRB5")?,
+            sname: rasn_principal(&Principal::tgt_service("TEST.GOKRB5"))?,
+            e_text: None,
+            e_data: None,
+        })?;
+
+        let result = exchange.step(StepInput::Reply(&referral));
+
+        assert!(
+            matches!(&result, Err(Error::Kdc(error)) if error.error_code() == 68),
+            "{result:?}"
+        );
+        Ok(())
+    }
+
     /// An exchange that completes at once and reports a key expiration.
     struct Expiring(Option<AsRepSession>);
 

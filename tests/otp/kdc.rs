@@ -56,6 +56,8 @@ pub(crate) struct Kdc {
     challenge: Offer,
     /// How many `PA-OTP-CHALLENGE` entries the error carries.
     copies: usize,
+    /// Further preauthentication types the error offers, with no value.
+    extra: Vec<i32>,
     /// The OTP value the KDC accepts.
     accepts: Vec<u8>,
     /// The nonce the KDC issued.
@@ -77,6 +79,7 @@ impl Kdc {
             tgs_key: EncryptionKey::new(18, vec![0x11; 32]),
             challenge,
             copies: 1,
+            extra: Vec::new(),
             accepts: value.to_vec(),
             nonce,
             requests: Vec::new(),
@@ -88,6 +91,12 @@ impl Kdc {
     /// Offer the challenge `copies` times.
     pub(crate) const fn offering(mut self, copies: usize) -> Self {
         self.copies = copies;
+        self
+    }
+
+    /// Offer the preauthentication types `types` as well.
+    pub(crate) fn offering_also(mut self, types: &[i32]) -> Self {
+        self.extra = types.to_vec();
         self
     }
 
@@ -197,7 +206,8 @@ impl Kdc {
     pub(crate) fn plain_challenge(&mut self, request: &[u8]) -> Result<Vec<u8>, TestError> {
         self.requests.push(request.to_vec());
         let rasn_kerberos::AsReq(outer) = der::decode(request)?;
-        let method_data = vec![pa(PA_OTP_CHALLENGE, self.challenge_value()?)];
+        let mut method_data = vec![pa(PA_OTP_CHALLENGE, self.challenge_value()?)];
+        method_data.extend(self.extra.iter().map(|&offered| pa(offered, Vec::new())));
         Ok(der::encode(&error(
             outer.req_body.cname.as_ref(),
             25,
@@ -219,6 +229,7 @@ impl Kdc {
         for _ in 0..self.copies {
             padata.push(pa(PA_OTP_CHALLENGE, value.clone()));
         }
+        padata.extend(self.extra.iter().map(|&offered| pa(offered, Vec::new())));
         padata.push(pa(PA_FX_COOKIE, b"otp-cookie".to_vec()));
         armored_error(context, inner, padata, 25)
     }
