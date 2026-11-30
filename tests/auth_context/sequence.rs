@@ -127,16 +127,16 @@ struct Case {
     remote_after: u32,
 }
 
-/// Deliver `received` to `receiver`: whether it is accepted.
-fn delivered(receiver: &mut AuthContext, received: u32) -> Result<bool, TestError> {
-    let mut sender = initiator(sequenced(), NOW)?.with_sequence(received, 0);
+/// Deliver `number` to `receiver`: whether it is accepted.
+fn delivered(receiver: &mut AuthContext, number: u32) -> Result<bool, TestError> {
+    let mut sender = initiator(sequenced(), NOW)?.with_sequence(number, 0);
     let wire = sender.mk_priv(b"n")?;
     match receiver.rd_priv(&wire) {
         Ok(_) => Ok(true),
         Err(Error::BadSequence {
             expected: _,
             received: wrong,
-        }) if wrong == received => Ok(false),
+        }) if wrong == number => Ok(false),
         Err(other) => Err(other.into()),
     }
 }
