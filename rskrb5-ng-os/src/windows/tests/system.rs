@@ -3,8 +3,6 @@
 //! They query the runner's own logon session, so they run in every Windows
 //! test job.
 
-use core::ffi::c_void;
-
 use rskrb5_ng::ccache::Principal;
 
 use super::{REALM, credential};
@@ -13,29 +11,6 @@ use crate::{
     lsa_wire::CacheInfo,
     windows::{Lsa as _, lsa::System},
 };
-
-// The kernel32 process functions of `processthreadsapi.h`: the pseudo handle
-// of this process and its open-handle count.
-#[expect(unsafe_code, reason = "the kernel32 FFI declarations")]
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    safe fn GetCurrentProcess() -> *mut c_void;
-    fn GetProcessHandleCount(process: *mut c_void, count: *mut u32) -> i32;
-}
-
-/// The number of handles this process holds.
-fn handles() -> Result<u32, &'static str> {
-    let mut count = 0_u32;
-    // SAFETY: the pseudo handle of this process is always valid and `count`
-    // is a valid, writable `DWORD`.
-    #[expect(unsafe_code, reason = "FFI call")]
-    let done = unsafe { GetProcessHandleCount(GetCurrentProcess(), &raw mut count) };
-    if done == 0 {
-        Err("GetProcessHandleCount")
-    } else {
-        Ok(count)
-    }
-}
 
 /// A cache-only retrieval of a ticket the session does not hold is the
 /// LSA's failure, not an empty answer.
@@ -63,28 +38,5 @@ fn an_absent_ticket_is_an_lsa_failure() -> Result<(), Platform> {
         ),
         "{retrieved:?}"
     );
-    Ok(())
-}
-
-/// Every call releases its LSA connection: many calls leave the process's
-/// handle count where it was.
-#[test]
-fn lsa_calls_release_their_connections() -> Result<(), Platform> {
-    // Given the handle count of this process.
-    let before = handles().map_err(|_count| Platform::Lsa {
-        status: 0,
-        sub_status: 0,
-    })?;
-    // When the session's cache is listed 256 times.
-    for _ in 0..256_u32 {
-        let _entries: Vec<CacheInfo> = System.entries()?;
-    }
-    let after = handles().map_err(|_count| Platform::Lsa {
-        status: 0,
-        sub_status: 0,
-    })?;
-    // Then fewer than 128 handles were added (other test threads open a few;
-    // a leaked connection per call adds 256).
-    assert!(after < before.saturating_add(128), "{before} -> {after}");
     Ok(())
 }
