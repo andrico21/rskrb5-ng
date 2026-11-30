@@ -25,7 +25,10 @@ type TestError = Box<dyn Error + Send + Sync>;
     clippy::missing_errors_doc,
     reason = "test code is not rendered API documentation"
 )]
-#[expect(dead_code, reason = "the canaries use only some of the routing helpers")]
+#[expect(
+    dead_code,
+    reason = "the canaries use only some of the routing helpers"
+)]
 #[path = "routing/kdc.rs"]
 mod kdc;
 
@@ -42,6 +45,8 @@ mod aa_hang_canaries {
     mod camellia;
     #[cfg(unix)]
     mod kcm;
+    #[cfg(unix)]
+    mod kcm_socket;
     mod memory;
     #[cfg(feature = "messages")]
     mod replay;

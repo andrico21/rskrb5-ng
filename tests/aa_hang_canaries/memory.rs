@@ -20,7 +20,10 @@ fn new_unique_reserves_distinct_names() -> Result<(), TestError> {
     for name in [&names.0, &names.1] {
         let digits = name.strip_prefix("MEMORY:").ok_or("the MEMORY: prefix")?;
         assert_eq!(digits.len(), 16, "{name}");
-        assert!(digits.bytes().all(|byte| byte.is_ascii_hexdigit()), "{name}");
+        assert!(
+            digits.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{name}"
+        );
     }
     assert_ne!(names.0, names.1);
     Ok(())

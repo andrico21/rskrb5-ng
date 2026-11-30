@@ -19,9 +19,7 @@ fn request_frames_carry_their_length_and_body() -> Result<(), TestError> {
     let name = Residual::new("0:777").context("a residual")?;
     assert_eq!(
         calls::get_principal(&name).request().frame()?.as_slice(),
-        [
-            0, 0, 0, 10, 2, 0, 0, 8, b'0', b':', b'7', b'7', b'7', 0
-        ]
+        [0, 0, 0, 10, 2, 0, 0, 8, b'0', b':', b'7', b'7', b'7', 0]
     );
     Ok(())
 }
