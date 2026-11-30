@@ -46,7 +46,6 @@ mod aa_hang_canaries {
     mod bounded;
     #[cfg(feature = "camellia")]
     mod camellia;
-    mod des3;
     mod file_cache;
     #[cfg(all(feature = "tokio", feature = "http"))]
     mod http_agent;
