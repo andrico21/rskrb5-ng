@@ -10,7 +10,15 @@
 `mutants.out` of `cargo mutants --shard k/N`, as CI uploads it). The campaign
 is incomplete when a shard is missing or did not finish: no `outcomes.json`,
 `end_time` null, no successful baseline, an empty `mutants.json`, or tested
-mutant identities that differ from the generated inventory.
+mutant identities that differ from the generated inventory. One shard with no
+`outcomes.json` is complete anyway: an empty slice. cargo-mutants 27.1.0 gives
+shard k the slice `[k*chunk, (k+1)*chunk)` of the mutant list with
+`chunk = ceil(total / N)`, so when `k*chunk >= total` the shard generates
+nothing and writes an empty `mutants.json` but no `outcomes.json`. Such a shard
+is accepted only when its artifact exists and every shard's generated count
+equals the count that arithmetic predicts (full chunks, one short shard, then
+empty shards); a crashed or missing shard breaks that pattern and stays
+unfinished.
 
 With `--register FILE` (docs/review/mutants.md) every missed or timed-out
 mutant of the campaign needs a row with a final status in the table
@@ -36,6 +44,7 @@ from contextlib import redirect_stdout
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
+from shutil import rmtree
 from tempfile import TemporaryDirectory
 from typing import Final
 
@@ -95,12 +104,35 @@ def register_rows(markdown: str) -> list[Row]:
     return rows
 
 
-def shard_report(directory: Path, shard: int) -> tuple[list[str], dict[str, str]]:
-    """(problems, {mutant name: outcome}) of one shard's mutants.out."""
+def generated_count(directory: Path) -> int | None:
+    """The number of mutants a shard generated, None when it is unknown."""
+    try:
+        return len(json.loads((directory / "mutants.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return None
+
+
+def predicted_counts(total: int, shards: int) -> list[int]:
+    """The generated count of every shard under cargo-mutants' slice sharding."""
+    chunk = -(-total // shards)
+    return [max(0, min(total - k * chunk, chunk)) for k in range(shards)]
+
+
+def shard_report(
+    directory: Path, shard: int, empty_slice: bool = False
+) -> tuple[list[str], dict[str, str]]:
+    """(problems, {mutant name: outcome}) of one shard's mutants.out.
+
+    `empty_slice` says the campaign's generated counts predict this shard to be
+    empty: a shard with an empty `mutants.json` and no `outcomes.json` is then
+    complete.
+    """
     outcomes_path = directory / "outcomes.json"
     if not directory.is_dir():
         return [f"shard {shard}: missing"], {}
     if not outcomes_path.is_file():
+        if empty_slice and generated_count(directory) == 0:
+            return [], {}
         return [f"shard {shard}: did not finish (no outcomes.json)"], {}
     outcomes = json.loads(outcomes_path.read_text(encoding="utf-8"))
     mutants: dict[str, str] = {}
@@ -191,9 +223,21 @@ def report(args: argparse.Namespace) -> tuple[list[str], Counter[str]]:
         return ["expected shard count must be positive"], Counter()
     problems: list[str] = []
     mutants: dict[str, str] = {}
-    for shard in range(args.expect_shards):
+    directories = [
+        args.artifacts / f"mutants-out-shard-{shard}"
+        for shard in range(args.expect_shards)
+    ]
+    counts = [generated_count(directory) for directory in directories]
+    known = [count for count in counts if count is not None]
+    total = sum(known)
+    pattern = (
+        len(known) == len(counts)
+        and total > 0
+        and counts == predicted_counts(total, args.expect_shards)
+    )
+    for shard, directory in enumerate(directories):
         shard_problems, shard_mutants = shard_report(
-            args.artifacts / f"mutants-out-shard-{shard}", shard
+            directory, shard, pattern and counts[shard] == 0
         )
         problems += shard_problems
         overlap = mutants.keys() & shard_mutants.keys()
@@ -392,8 +436,68 @@ def self_test() -> int:
         assert shard_report(empty, 0) == ([], {missed: "caught"})
         (empty / "mutants.json").write_text(json.dumps([{"name": missed_col}]))
         assert any("identities" in problem for problem in shard_report(empty, 0)[0])
+        # An empty slice (no outcomes.json, empty mutants.json) is complete only
+        # when cargo-mutants' chunk arithmetic predicts it.
+        def slices(name: str, counts: list[int], damage: dict[int, str]) -> Path:
+            campaign = root / name
+            for k, count in enumerate(counts):
+                if count:
+                    shard(
+                        campaign,
+                        k,
+                        [(f"src/s{k}.rs:{i}:1: m", "CaughtMutant") for i in range(count)],
+                        count,
+                    )
+                else:
+                    (campaign / f"mutants-out-shard-{k}").mkdir(parents=True)
+                    (campaign / f"mutants-out-shard-{k}/mutants.json").write_text("[]")
+            for k, how in damage.items():
+                directory = campaign / f"mutants-out-shard-{k}"
+                if how == "remove":
+                    rmtree(directory)
+                elif how == "crash":
+                    (directory / "outcomes.json").unlink()
+                elif how == "no-listing":
+                    (directory / "outcomes.json").unlink()
+                    (directory / "mutants.json").unlink()
+                elif how == "empty":
+                    (directory / "outcomes.json").unlink()
+                    (directory / "mutants.json").write_text("[]")
+            return campaign
+
+        def problems_of(campaign: Path, shards: int) -> str:
+            printed = StringIO()
+            with redirect_stdout(printed):
+                code = main(
+                    ["--artifacts", str(campaign), "--expect-shards", str(shards), "--enforce"]
+                )
+            return f"{code} {printed.getvalue()}"
+
+        round_one = [54] * 222 + [27, 0]
+        assert predicted_counts(12015, 224) == round_one
+        assert predicted_counts(12015, 256) == [47] * 255 + [30]
+        out = problems_of(slices("r1", round_one, {}), 224)
+        assert out.startswith("0 ") and "0 problem(s)" in out, out
+        out = problems_of(slices("full256", predicted_counts(12015, 256), {}), 256)
+        assert out.startswith("0 ") and "0 problem(s)" in out, out
+        # An empty shard in the middle, a short shard that is not the last
+        # non-empty one, and a missing listing each break the pattern, so the
+        # trailing empty shard stays unfinished too.
+        counts = [*round_one]
+        counts[100] = 27
+        for label, shape, damage in (
+            ("middle", round_one, {100: "empty"}),
+            ("short", counts, {}),
+            ("no-listing", round_one, {0: "no-listing"}),
+        ):
+            out = problems_of(slices(f"r1-{label}", shape, damage), 224)
+            assert out.startswith("1 ") and "shard 223: did not finish" in out, (label, out)
+        out = problems_of(slices("r1-missing", round_one, {223: "remove"}), 224)
+        assert out.startswith("1 ") and "shard 223: missing" in out, out
+        out = problems_of(slices("r1-crash", round_one, {222: "crash"}), 224)
+        assert "shard 222: did not finish" in out and "shard 223" not in out, out
     print(
-        "mutants_report self-test: ok (missing and unfinished shards, unrecorded, open, misplaced hang, escaped names)"
+        "mutants_report self-test: ok (missing and unfinished shards, empty slices, unrecorded, open, misplaced hang, escaped names)"
     )
     return 0
 
