@@ -1062,12 +1062,24 @@ jobs:
   fuzz:
     name: fuzz
     # Every target `cargo fuzz list` prints, 300 s each on top of the seed
-    # corpus. A crash is a finding: the loop runs every target, then fails;
-    # the crash inputs are uploaded.
+    # corpus, split over the matrix: the targets, sorted, go round robin
+    # (target i to shard i % strategy.job-total), so each target runs in exactly
+    # one shard. One job ran all of them and could not finish: 41 targets take
+    # about 5.05 minutes each (run 46194756419, job 141133330581), 207 minutes
+    # against `timeout-minutes: 150`, and so the job was cancelled at 150
+    # minutes there and in the scheduled run 45185121286. Six shards run at most
+    # seven targets, about 36 minutes of fuzzing plus about 3 minutes of build
+    # per shard, which leaves room for 28 targets per shard (168 in all) inside
+    # the unchanged 150-minute bound. A crash is a finding: a shard runs every
+    # one of its targets, then fails, and its crash inputs are uploaded.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
     # The fuzz crate builds rskrb5-ng as a path dependency, so the profile runs
     # on nightly; cap it there (lints are enforced on stable by `closures`).
     env:
@@ -1080,18 +1092,26 @@ jobs:
           toolchain: nightly-2026-10-03
       - name: Install cargo-fuzz
         run: cargo +nightly-2026-10-03 install cargo-fuzz --locked
-      - name: Fuzz every target (300 s each)
+      - name: Fuzz this shard's targets (300 s each)
         shell: bash
+        env:
+          FUZZ_SHARD: ${{ matrix.shard }}
+          FUZZ_SHARDS: ${{ strategy.job-total }}
         run: |
           set -uo pipefail
-          targets="$(cargo +nightly-2026-10-03 fuzz list)"
+          targets="$(cargo +nightly-2026-10-03 fuzz list | sort)"
           test -n "$targets" || exit 1
+          test "$FUZZ_SHARD" -lt "$FUZZ_SHARDS" || exit 1
           failed=""
+          index=0
           for target in $targets; do
-            echo "--- fuzz run $target"
-            if ! cargo +nightly-2026-10-03 fuzz run "$target" -- -max_total_time=300 -rss_limit_mb=4096; then
-              failed="$failed $target"
+            if [ $((index % FUZZ_SHARDS)) -eq "$FUZZ_SHARD" ]; then
+              echo "--- fuzz run $target (shard $FUZZ_SHARD/$FUZZ_SHARDS)"
+              if ! cargo +nightly-2026-10-03 fuzz run "$target" -- -max_total_time=300 -rss_limit_mb=4096; then
+                failed="$failed $target"
+              fi
             fi
+            index=$((index + 1))
           done
           if [ -n "$failed" ]; then
             echo "::error::fuzz targets failed:$failed"
@@ -1101,13 +1121,17 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-artifacts
+          name: fuzz-artifacts-shard-${{ matrix.shard }}
           path: fuzz/artifacts
           retention-days: 14
+      # Not on cancellation: a cancelled job (the timeout) ends the step while
+      # libFuzzer is still rewriting and deleting corpus files, and the upload
+      # then fails with ENOENT on a file it listed a moment before (job
+      # 141133330581). When the shard runs to the end no fuzzer is left.
       - name: Upload corpus
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz-corpus
+          name: fuzz-corpus-shard-${{ matrix.shard }}
           path: fuzz/corpus
           retention-days: 14
