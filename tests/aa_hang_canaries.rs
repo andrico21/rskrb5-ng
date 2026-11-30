@@ -7,7 +7,9 @@
 //! binaries after it in the order of their names, and it stops at the first
 //! binary that fails. This binary sorts before every other integration test, so
 //! these assertions fail the mutant at once, in seconds, before a sibling test
-//! that waits for ever can hold the run. Each test names the function it pins.
+//! that waits for ever can hold the run. Each test names what it pins; the
+//! `referrals` module re-runs the referral tests of `tests/routing.rs` for the
+//! same reason.
 
 #[cfg(all(feature = "tokio", feature = "http"))]
 extern crate alloc;
