@@ -530,3 +530,29 @@ fn empty_freshness_offer_sends_no_token() -> Result<(), TestError> {
     assert_eq!(pack.pk_authenticator.freshness_token, None, "no token");
     Ok(())
 }
+
+/// The first request asks the KDC for a freshness token with one empty `PA-AS-FRESHNESS`.
+#[test]
+fn the_first_request_asks_for_a_freshness_token() -> Result<(), TestError> {
+    let mut engine = InitCreds::with_pkinit(
+        client(),
+        exchange(CertificatePolicy::default())?,
+        InitCredsOptions::new(request()),
+    );
+    let ExchangeStep::Outbound(first) = engine.step(StepInput::Start)? else {
+        return Err("the exchange starts with a request".into());
+    };
+    let decoded: rasn_kerberos::AsReq = rasn::der::decode(first.message())?;
+    let asked: Vec<_> = decoded
+        .0
+        .padata
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.r#type == rskrb5_ng::preauth::pkinit::PA_AS_FRESHNESS)
+        .collect();
+    let [entry] = asked.as_slice() else {
+        return Err(format!("one PA-AS-FRESHNESS, got {}", asked.len()).into());
+    };
+    assert!(entry.value.is_empty(), "an empty request for a token");
+    Ok(())
+}
