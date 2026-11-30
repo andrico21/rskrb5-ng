@@ -149,7 +149,7 @@ everything else is timeless or a dated record.
    `fuzz-build`; `package`; `cargo-issue` (on the weekly schedule only: it fails once
    rust-lang/cargo#17730 is closed, which ends the temporary `manual_readme` exemption).
    Advisory (`continue-on-error`): `geiger`,
-   `rustdoc-nightly-canary`, and on schedule or dispatch `mutants` (224 shards),
+   `rustdoc-nightly-canary`, and on schedule or dispatch `mutants` (256 shards),
    `mutants-report` and `fuzz`.
 9. **Releases go only through the tag-gated workflows.** Release tags are `N.N.N`, without
    a `v`. The secret-free coordinator `release.yml` runs after a green CI run and, when an

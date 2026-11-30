@@ -929,13 +929,18 @@ jobs:
 
   mutants:
     name: mutants
-    # The whole crate, split deterministically into 224 shards (cargo-mutants
-    # shards are zero-indexed: `--shard k/224` takes k = 0..223; plan 1's
-    # 8-shard campaign 7953988 left two shards unfinished and its 16-shard
-    # campaign 38970af (run 41325372774) had three cut off at 170 minutes, so
-    # it ran 32; plan 2's 12,015 mutants took about 94 s each under
-    # CARGO_INCREMENTAL=0 (run 46127757923) and ran about 1.4 times faster
-    # with incremental builds (run 46148010049), hence 224 shards). `--all-features`
+    # The whole crate, split deterministically into 256 shards (cargo-mutants
+    # shards are zero-indexed: `--shard k/256` takes k = 0..255, the slice
+    # [k*chunk, (k+1)*chunk) of the mutant list with chunk = ceil(12,015/256)
+    # = 47, so all 256 shards are non-empty; 256 is also the matrix limit of
+    # GitHub). Plan 1's 8-shard campaign 7953988 left two shards unfinished
+    # and its 16-shard campaign 38970af (run 41325372774) had three cut off at
+    # 170 minutes, so it ran 32; plan 2's 12,015 mutants took about 94 s each
+    # under CARGO_INCREMENTAL=0 (run 46127757923) and ran about 1.4 times
+    # faster with incremental builds (run 46148010049), hence 224 shards. Round
+    # 1 of the todo 29 campaign (run 46194756419) at 224 shards had its slowest
+    # shard at 165 of the 170 permitted minutes and, with chunk = 54, an empty
+    # shard 223 (222 x 54 + 27 = 12,015), hence 256 shards. `--all-features`
     # because cargo-mutants ignores `cfg`: without it every mutant in
     # feature-gated code
     # (`src/http.rs`, the tokio transport) is a false MISSED. No fixed
@@ -950,7 +955,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255]
     # Mutation runs only need the build to compile. The deny-level profile
     # would make most mutants unviable (a mutant often leaves an unused
     # binding), so lints are capped and warnings let through for this job.
@@ -982,7 +987,7 @@ jobs:
           echo 12G | sudo tee /sys/fs/cgroup/mutants/memory.max
           echo 0 | sudo tee /sys/fs/cgroup/mutants/memory.swap.max
           echo 16384 | sudo tee /sys/fs/cgroup/mutants/pids.max
-      - name: Run cargo mutants (shard ${{ matrix.shard }}/224, wall-capped at 170m)
+      - name: Run cargo mutants (shard ${{ matrix.shard }}/256, wall-capped at 170m)
         # `timeout` sends TERM at 170m and KILL 5m later if the run ignores
         # TERM, reporting 124 or 137: the untested tail is then absent from
         # outcomes.json, which the summary and `mutants-report` report as
@@ -996,7 +1001,7 @@ jobs:
           echo "CARGO_INCREMENTAL=$CARGO_INCREMENTAL"
           echo "$$" | sudo tee /sys/fs/cgroup/mutants/cgroup.procs
           set +e
-          timeout -k 5m 170m cargo mutants --all-features --no-shuffle --cap-lints=true --shard ${{ matrix.shard }}/224 -j 2
+          timeout -k 5m 170m cargo mutants --all-features --no-shuffle --cap-lints=true --shard ${{ matrix.shard }}/256 -j 2
           status=$?
           set -e
           echo "MUTANTS_STATUS=$status" >> "$GITHUB_ENV"
@@ -1006,7 +1011,7 @@ jobs:
             echo "TRUNCATED=0" >> "$GITHUB_ENV"
           fi
           exit "$status"
-      - name: Summarize mutation results (shard ${{ matrix.shard }}/224)
+      - name: Summarize mutation results (shard ${{ matrix.shard }}/256)
         if: always()
         shell: bash
         run: |
@@ -1016,7 +1021,7 @@ jobs:
           summary=$(jq -r '"caught=\(.caught) missed=\(.missed) unviable=\(.unviable) timeout=\(.timeout) success=\(.success)"' "$out/outcomes.json" 2>/dev/null || echo "no outcomes.json")
           oom_kills=$(awk '$1 == "oom_kill" {print $2}' /sys/fs/cgroup/mutants/memory.events 2>/dev/null || echo unknown)
           disk_free=$(df --output=avail -BG / 2>/dev/null | tail -1 | tr -d ' ' || echo unknown)
-          line="shard ${{ matrix.shard }}/224: generated=$generated tested=$total $summary status=${MUTANTS_STATUS:-none} truncated=${TRUNCATED:-unknown} oom_kills=${oom_kills:-unknown} disk_free=${disk_free:-unknown}"
+          line="shard ${{ matrix.shard }}/256: generated=$generated tested=$total $summary status=${MUTANTS_STATUS:-none} truncated=${TRUNCATED:-unknown} oom_kills=${oom_kills:-unknown} disk_free=${disk_free:-unknown}"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload mutants.out
@@ -1048,7 +1053,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          args=(--artifacts mutants-artifacts --expect-shards 224 --campaign "$GITHUB_SHA" --enforce)
+          args=(--artifacts mutants-artifacts --expect-shards 256 --campaign "$GITHUB_SHA" --enforce)
           if [ -f docs/review/mutants.md ]; then
             args+=(--register docs/review/mutants.md --allow-open)
           fi
