@@ -23,10 +23,10 @@ use rskrb5_ng::{
 use super::Fixture;
 use crate::marshal;
 
-/// Each operation of the fixture with its status codes.
-mod operations;
 /// The MIG framing of the Mach messages the fixture is served with on macOS.
 mod mig_frames;
+/// Each operation of the fixture with its status codes.
+mod operations;
 /// The principal text forms of CCAPI.
 mod principal_names;
 

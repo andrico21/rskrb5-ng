@@ -105,9 +105,7 @@ fn store_and_destroy_need_a_cache() -> Result<(), Box<dyn Error>> {
     let alice = Principal::new("R", 1, vec!["alice".to_owned()]);
     let web = ticket(&alice, "R", "web");
     let (_, generated) = send(&fixture, &calls::gen_new())?;
-    let name = residual(from_utf8(
-        generated.strip_suffix(&[0]).ok_or("NUL")?,
-    )?)?;
+    let name = residual(from_utf8(generated.strip_suffix(&[0]).ok_or("NUL")?)?)?;
     let absent = residual("absent")?;
     // When it is stored into before and after it is initialized, and an
     // absent cache is stored into and destroyed.
