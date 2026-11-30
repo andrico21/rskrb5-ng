@@ -9,6 +9,8 @@
 //! these assertions fail the mutant at once, in seconds, before a sibling test
 //! that waits for ever can hold the run. Each test names the function it pins.
 
+extern crate alloc;
+
 #[path = "support/context.rs"]
 mod context;
 
@@ -43,6 +45,8 @@ mod aa_hang_canaries {
     mod bounded;
     #[cfg(feature = "camellia")]
     mod camellia;
+    #[cfg(all(feature = "tokio", feature = "http"))]
+    mod http_agent;
     #[cfg(unix)]
     mod kcm;
     #[cfg(unix)]
