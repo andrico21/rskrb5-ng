@@ -1121,12 +1121,9 @@ mod tests {
 
             let response = traced(
                 guard,
-                Tokio::new().with_timeout(Duration::from_secs(2)).send_to_realm(
-                    &config,
-                    KdcProtocol::Auto,
-                    "TEST.GOKRB5",
-                    b"traced-as-req",
-                ),
+                Tokio::new()
+                    .with_timeout(Duration::from_secs(2))
+                    .send_to_realm(&config, KdcProtocol::Auto, "TEST.GOKRB5", b"traced-as-req"),
             )
             .await?;
 
@@ -1163,7 +1160,12 @@ mod tests {
             });
 
             let response = Tokio::new()
-                .send_to_realm(&config, KdcProtocol::Tcp, "TEST.GOKRB5", b"budgeted-tcp-req")
+                .send_to_realm(
+                    &config,
+                    KdcProtocol::Tcp,
+                    "TEST.GOKRB5",
+                    b"budgeted-tcp-req",
+                )
                 .await?;
 
             bounded(Duration::from_secs(10), "budgeted TCP peer", task).await???;

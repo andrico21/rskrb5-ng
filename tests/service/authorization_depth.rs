@@ -3,8 +3,7 @@
 use rasn::der;
 use rasn_kerberos::AuthorizationData;
 use rskrb5_ng::{
-    authdata::build_kdc_issued, error::Service as Error, keytab::EncryptionKey,
-    service::Validator,
+    authdata::build_kdc_issued, error::Service as Error, keytab::EncryptionKey, service::Validator,
 };
 
 use super::{
@@ -40,10 +39,7 @@ fn nested_kdc_issued_elements_stop_at_the_depth_bound() -> Result<(), TestError>
         nested = authorization_element(AD_KDC_ISSUED, der::encode(&issued)?);
     }
     let data = authorization_element(AD_IF_RELEVANT, der::encode(&nested)?);
-    assert!(matches!(
-        refusal(data)?,
-        Error::AuthorizationDataLimit
-    ));
+    assert!(matches!(refusal(data)?, Error::AuthorizationDataLimit));
     Ok(())
 }
 

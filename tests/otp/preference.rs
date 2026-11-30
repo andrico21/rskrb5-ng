@@ -12,9 +12,7 @@ use rskrb5_ng::{
     Config,
     client::{
         principal::Principal,
-        stepwise::{
-            ExchangeStep, InitCreds, InitCredsOptions, Prompt, StepInput,
-        },
+        stepwise::{ExchangeStep, InitCreds, InitCredsOptions, Prompt, StepInput},
     },
     preauth::{
         fast::{ArmorSource, Exchange, Policy as FastPolicy},
@@ -59,7 +57,10 @@ fn asks_about_otp(preferred: &[i32], offered: &[i32], profile: &str) -> Result<b
     let reply = kdc.handle(probe.message())?;
     Ok(matches!(
         exchange.step(StepInput::Reply(&reply)),
-        Ok(ExchangeStep::Prompt(Prompt::Otp { client: _, challenge: _ }))
+        Ok(ExchangeStep::Prompt(Prompt::Otp {
+            client: _,
+            challenge: _
+        }))
     ))
 }
 
@@ -70,13 +71,32 @@ fn a_preferred_offered_mechanism_precedes_otp() -> Result<(), TestError> {
     let none = "";
     for (preferred, offered, expected, what) in [
         (vec![], vec![], true, "no preference"),
-        (vec![TIMESTAMP, OTP], vec![TIMESTAMP], false, "timestamp first"),
+        (
+            vec![TIMESTAMP, OTP],
+            vec![TIMESTAMP],
+            false,
+            "timestamp first",
+        ),
         (vec![OTP, TIMESTAMP], vec![TIMESTAMP], true, "OTP first"),
-        (vec![TIMESTAMP, OTP], vec![], true, "timestamp preferred but not offered"),
-        (vec![ENCRYPTED_CHALLENGE, OTP], vec![ENCRYPTED_CHALLENGE], false, "challenge first"),
+        (
+            vec![TIMESTAMP, OTP],
+            vec![],
+            true,
+            "timestamp preferred but not offered",
+        ),
+        (
+            vec![ENCRYPTED_CHALLENGE, OTP],
+            vec![ENCRYPTED_CHALLENGE],
+            false,
+            "challenge first",
+        ),
         (vec![SPAKE, OTP], vec![SPAKE], false, "SPAKE first"),
     ] {
-        assert_eq!(asks_about_otp(&preferred, &offered, none)?, expected, "{what}");
+        assert_eq!(
+            asks_about_otp(&preferred, &offered, none)?,
+            expected,
+            "{what}"
+        );
     }
     Ok(())
 }

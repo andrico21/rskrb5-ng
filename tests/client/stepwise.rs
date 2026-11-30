@@ -627,7 +627,10 @@ mod tests {
             &Principal::new("TEST.GOKRB5", 2, ["krbtgt", first_hop.as_str()]),
         )?;
         let (hop_realm, second, _) = outbound(exchange.step(StepInput::Reply(&referral))?)?;
-        assert_eq!((hop_realm.as_str(), target_of(&second)?), (first_hop.as_str(), format!("krbtgt/{last}")));
+        assert_eq!(
+            (hop_realm.as_str(), target_of(&second)?),
+            (first_hop.as_str(), format!("krbtgt/{last}"))
+        );
         let refusal = der::encode(&rasn_kerberos::KrbError {
             pvno: Integer::from(5_i32),
             msg_type: Integer::from(30_i32),
@@ -639,7 +642,11 @@ mod tests {
             crealm: None,
             cname: None,
             realm: realm(&first_hop)?,
-            sname: rasn_principal(&Principal::new(first_hop.as_str(), 2, ["krbtgt", last.as_str()]))?,
+            sname: rasn_principal(&Principal::new(
+                first_hop.as_str(),
+                2,
+                ["krbtgt", last.as_str()],
+            ))?,
             e_text: None,
             e_data: None,
         })?;
@@ -657,9 +664,8 @@ mod tests {
         use rasn::types::Integer;
 
         let client = Principal::user("TEST.GOKRB5", "testuser1");
-        let options = InitCredsOptions::new(
-            as_options()?.with_kdc_option_bits(KDC_OPTION_CANONICALIZE),
-        );
+        let options =
+            InitCredsOptions::new(as_options()?.with_kdc_option_bits(KDC_OPTION_CANONICALIZE));
         let mut exchange =
             InitCreds::with_keytab(client.clone(), keytab_with_reply_key(3)?, options);
         drop(outbound(exchange.step(StepInput::Start)?)?);
