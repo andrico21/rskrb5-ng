@@ -21,8 +21,11 @@ mod context;
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod aa_hang_canaries {
     mod bounded;
+    #[cfg(feature = "camellia")]
+    mod camellia;
     #[cfg(unix)]
     mod kcm;
+    mod memory;
     #[cfg(feature = "messages")]
     mod replay;
     #[cfg(feature = "spnego")]
