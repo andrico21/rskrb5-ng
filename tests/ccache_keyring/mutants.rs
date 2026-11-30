@@ -2,6 +2,13 @@
 //!
 //! The store's type name, removal by server and the one-cache collection.
 
+use std::{
+    fs,
+    sync::mpsc,
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
 use rskrb5_ng::ccache::{
     file_store,
     keyring::Keyring,
@@ -57,5 +64,121 @@ fn a_single_cache_collection_switches_only_to_itself() -> Result<(), TestError> 
     );
     first.destroy()?;
     other.destroy()?;
+    Ok(())
+}
+
+/// The cache keyring's expiry column of `/proc/keys`: `None` when the keyring is
+/// not listed, else the text the kernel prints (`perm` for a key that never
+/// expires).
+fn expiry_of(description: &str) -> Result<Option<String>, TestError> {
+    Ok(fs::read_to_string("/proc/keys")?
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .find(|fields| {
+            fields
+                .get(8)
+                .is_some_and(|field| field.strip_suffix(':') == Some(description))
+        })
+        .and_then(|fields| fields.get(3).map(|column| (*column).to_owned())))
+}
+
+/// The seconds since the epoch.
+fn now_secs() -> Result<u32, TestError> {
+    Ok(u32::try_from(
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+    )?)
+}
+
+/// Initializing a cache again drops the credentials it held.
+#[test]
+fn initializing_again_clears_the_cache() -> Result<(), TestError> {
+    if !available("initializing_again_clears_the_cache")? {
+        return Ok(());
+    }
+    let cache = open("process:rskrb5ng-mutants-reinit")?;
+    cache.initialize(&principal("alice"))?;
+    cache.store(credential("host/a.example.com", b"a".to_vec()))?;
+    assert_eq!(cache.load()?.credentials().len(), 1);
+    cache.initialize(&principal("bob"))?;
+    assert!(cache.load()?.credentials().is_empty());
+    cache.destroy()?;
+    Ok(())
+}
+
+/// A stored credential that ends in the future gives its cache keyring a
+/// kernel expiry.
+#[test]
+fn a_cache_with_a_live_credential_expires_in_the_kernel() -> Result<(), TestError> {
+    if !available("a_cache_with_a_live_credential_expires_in_the_kernel")? {
+        return Ok(());
+    }
+    let subsidiary = format!("rskrb5ng-mutants-expiry-{}", std::process::id());
+    let cache = open(&format!("process:{subsidiary}"))?;
+    cache.initialize(&principal("alice"))?;
+    assert_eq!(expiry_of(&subsidiary)?.as_deref(), Some("perm"));
+    cache.store(credential("host/a.example.com", b"a".to_vec()))?;
+    let expiry = expiry_of(&subsidiary)?.ok_or("the cache keyring is listed")?;
+    assert_ne!(expiry, "perm");
+    cache.destroy()?;
+    Ok(())
+}
+
+/// A cache whose last credential ends in the current second lingers one
+/// second instead of living forever.
+#[test]
+fn a_cache_whose_credentials_ended_now_still_expires() -> Result<(), TestError> {
+    if !available("a_cache_whose_credentials_ended_now_still_expires")? {
+        return Ok(());
+    }
+    let subsidiary = format!("rskrb5ng-mutants-ended-{}", std::process::id());
+    let cache = open(&format!("process:{subsidiary}"))?;
+    for _attempt in 0..3_u8 {
+        cache.initialize(&principal("alice"))?;
+        let end = now_secs()?;
+        let mut ended = credential("host/a.example.com", b"a".to_vec());
+        ended.times_mut().end_time = end;
+        cache.store(ended)?;
+        if now_secs()? != end {
+            continue;
+        }
+        assert_ne!(expiry_of(&subsidiary)?.as_deref(), Some("perm"));
+        break;
+    }
+    cache.destroy()?;
+    Ok(())
+}
+
+/// A new unique cache is named with the prefix and eight letters or digits,
+/// and the name is found without looping.
+#[test]
+fn a_new_unique_cache_gets_eight_random_characters() -> Result<(), TestError> {
+    if !available("a_new_unique_cache_gets_eight_random_characters")? {
+        return Ok(());
+    }
+    let (sender, receiver) = mpsc::channel();
+    drop(thread::spawn(move || {
+        let named = (|| -> Result<String, TestError> {
+            let collection = file_store::collection(
+                "KEYRING:process:rskrb5ng-mutants-unique",
+                CacheVersion::V4,
+            )?;
+            let cache = collection.new_unique()?;
+            cache.initialize(&principal("alice"))?;
+            let name = cache.name();
+            cache.destroy()?;
+            Ok(name)
+        })();
+        drop(sender.send(named.map_err(|error| error.to_string())));
+    }));
+    let name = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_unfinished| "the unique name was not found within 5 s")??;
+    let random = name
+        .rsplit(':')
+        .next()
+        .and_then(|last| last.strip_prefix("krb_ccache_"))
+        .ok_or("the unique name has no krb_ccache_ prefix")?;
+    assert_eq!(random.len(), 8, "{name}");
+    assert!(random.chars().all(|letter| letter.is_ascii_alphanumeric()));
     Ok(())
 }

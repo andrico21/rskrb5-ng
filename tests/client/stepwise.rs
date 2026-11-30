@@ -487,6 +487,52 @@ mod tests {
         Ok(())
     }
 
+    /// Under `kdc_timesync` the encrypted-timestamp answer replaces the caller's own
+    /// PA-ENC-TIMESTAMP and keeps every other caller-supplied padata.
+    #[test]
+    fn the_timesync_answer_keeps_the_callers_other_padata() -> Result<(), TestError> {
+        let stale = pa_enc_timestamp_with_confounder(
+            &EncryptionKey::new(18, vec![0x11; 32]),
+            timestamp(1_893_553_000)?,
+            1,
+            &decode_hex(AS_REP_CONFOUNDER)?,
+            None,
+        )?;
+        let stale_value = stale.value.to_vec();
+        let marker = rasn_kerberos::PaData {
+            r#type: 9999,
+            value: vec![2_u8].into(),
+        };
+        let options = InitCredsOptions::new(as_options()?.with_padata(vec![stale, marker]))
+            .with_kdc_timesync(true);
+        let password = Password::from_vec(TESTUSER_PASSWORD.to_vec());
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(password),
+            options,
+        );
+        drop(outbound(exchange.step(StepInput::Start)?)?);
+
+        let (_, request, _) =
+            outbound(exchange.step(StepInput::Reply(&synthetic_preauth_required_error()?))?)?;
+
+        assert!(exchange.kdc_time_offset().is_some());
+        let decoded: rasn_kerberos::AsReq = der::decode(&request)?;
+        let padata = decoded.0.padata.unwrap_or_default();
+        let values = |kind: i32| -> Vec<Vec<u8>> {
+            padata
+                .iter()
+                .filter(|entry| entry.r#type == kind)
+                .map(|entry| entry.value.to_vec())
+                .collect()
+        };
+        let stamps = values(PA_ENC_TIMESTAMP);
+        assert_eq!(stamps.len(), 1);
+        assert_ne!(stamps.first(), Some(&stale_value));
+        assert_eq!(values(9999), [vec![2_u8]]);
+        Ok(())
+    }
+
     /// An exchange that completes at once and reports a key expiration.
     struct Expiring(Option<AsRepSession>);
 
