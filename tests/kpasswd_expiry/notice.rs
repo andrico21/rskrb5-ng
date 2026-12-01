@@ -87,6 +87,7 @@ fn the_responder_hears_the_last_req_password_expiry_before_key_expiration() -> R
         key_expiration: Some(at(2_000_000_000)?),
         last_req_password: Some(at(1_900_000_000)?),
         last_req_account: Some(at(2_100_000_000)?),
+        ..ExpiryFields::default()
     })?;
     assert_eq!(heard, [at(1_900_000_000)?]);
     Ok(())
@@ -122,6 +123,7 @@ fn the_session_reports_what_the_kdc_said_and_where_it_came_from() -> Result<(), 
         key_expiration: Some(at(2_000_000_000)?),
         last_req_password: Some(at(1_900_000_000)?),
         last_req_account: Some(at(2_100_000_000)?),
+        ..ExpiryFields::default()
     })?;
     assert_eq!(both.expiry_notice().password(), Some(at(1_900_000_000)?));
     assert_eq!(both.expiry_notice().account(), Some(at(2_100_000_000)?));
@@ -194,5 +196,53 @@ fn the_warning_follows_mit_rules_and_wording() -> Result<(), TestError> {
     );
     // No password expiry, no warning.
     assert_eq!(banner(ExpiryNotice::default()), None);
+    Ok(())
+}
+
+/// The banner changes wording exactly at one hour, two hours and two days.
+#[test]
+fn the_warning_wording_changes_at_the_exact_boundaries() -> Result<(), TestError> {
+    let now = at(1_800_000_000)?;
+    let banner = |seconds: u64| -> Result<String, TestError> {
+        let fields = ExpiryFields {
+            last_req_password: Some(at(1_800_000_000 + seconds)?),
+            ..ExpiryFields::default()
+        };
+        let notice = *login(fields)?.0.expiry_notice();
+        Ok(notice.warning(now).ok_or("a warning")?.to_string())
+    };
+    for (seconds, wording) in [
+        (3599_u64, "in less than one hour on "),
+        (3600, "in 1 hour on "),
+        (7199, "in 1 hour on "),
+        (7200, "in 2 hours on "),
+        (100_000, "in 27 hours on "),
+        (172_799, "in 47 hours on "),
+        (172_800, "in 2 days on "),
+    ] {
+        let text = banner(seconds)?;
+        assert!(
+            text.starts_with(&format!("Warning: Your password will expire {wording}")),
+            "{seconds}: {text}"
+        );
+    }
+    Ok(())
+}
+
+/// A `last-req` expiry of type -6 or -7 (known to one server) counts like 6 and 7.
+#[test]
+fn single_server_last_req_expiries_are_read() -> Result<(), TestError> {
+    let password = at(1_900_000_000)?;
+    let account = at(1_900_000_500)?;
+    let notice = *login(ExpiryFields {
+        last_req_password_one_server: Some(password),
+        last_req_account_one_server: Some(account),
+        ..ExpiryFields::default()
+    })?
+    .0
+    .expiry_notice();
+    assert_eq!(notice.password(), Some(password));
+    assert_eq!(notice.account(), Some(account));
+    assert!(notice.is_last_req());
     Ok(())
 }

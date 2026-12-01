@@ -314,6 +314,33 @@ fn a_responder_that_refuses_ends_the_flow() -> Result<(), TestError> {
     })
 }
 
+/// `KDC_ERR_PREAUTH_FAILED`.
+const PREAUTH_FAILED: i32 = 24;
+
+/// A password login that fails with a KDC error other than an expired key is that error:
+/// the responder is not asked for a new password and nothing is sent to kpasswd.
+#[test]
+fn another_kdc_error_does_not_start_the_change_flow() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        let mut fixture = fixture(true, vec![Behavior::Succeed]).await?;
+        *held(&fixture.realm.password) = b"not-the-old-password".to_vec();
+        let mut responder = Script::of(&[NEW]);
+
+        let result = fixture
+            .client
+            .login_with_expiry(&mut responder, sender())
+            .await;
+
+        let Err(Error::Kdc(error)) = &result else {
+            return Err(format!("expected the KDC's error, got {result:?}").into());
+        };
+        assert_eq!(error.error_code(), PREAUTH_FAILED);
+        assert_eq!(responder.prompts, []);
+        assert_eq!(fixture.kpasswd.load(Ordering::SeqCst), 0);
+        Ok(())
+    })
+}
+
 /// QA failure scenario: a change the client cannot authenticate does not restart the AS.
 #[test]
 fn an_unauthenticated_change_success_does_not_restart_the_as() -> Result<(), TestError> {

@@ -99,6 +99,8 @@ mod interop_paths;
 mod kdc_recorder;
 #[path = "client/login_preauth.rs"]
 mod login_preauth;
+#[path = "client/mutants.rs"]
+mod mutants;
 #[path = "client/owner_accessors.rs"]
 mod owner_accessors;
 #[path = "client/password_change.rs"]

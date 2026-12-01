@@ -13,14 +13,16 @@ mod tests {
 
     use alloc::sync::Arc;
     use core::net::{IpAddr, Ipv4Addr};
+    use std::sync::Mutex;
 
     use rasn::der;
     use rskrb5_ng::{
         client::{
             AsRepSession,
             stepwise::{
-                Answer, Exchange, ExchangeStep, InitCreds, InitCredsOptions, Prompt, Responder,
-                StepInput, TicketCreds, TicketOptions, drive,
+                Answer, ArmorRequest, ArmoredExchange, ArmoredReply, Exchange, ExchangeStep,
+                InitCreds, InitCredsOptions, Prompt, Responder, StepInput, TicketCreds,
+                TicketOptions, drive,
             },
         },
         crypto::CryptoPolicy,
@@ -29,6 +31,7 @@ mod tests {
         },
         ticket::encode as encode_ticket,
     };
+    use zeroize::Zeroizing;
 
     use super::*;
 
@@ -487,6 +490,211 @@ mod tests {
         Ok(())
     }
 
+    /// Under `kdc_timesync` the encrypted-timestamp answer replaces the caller's own
+    /// PA-ENC-TIMESTAMP and keeps every other caller-supplied padata.
+    #[test]
+    fn the_timesync_answer_keeps_the_callers_other_padata() -> Result<(), TestError> {
+        let stale = pa_enc_timestamp_with_confounder(
+            &EncryptionKey::new(18, vec![0x11; 32]),
+            timestamp(1_893_553_000)?,
+            1,
+            &decode_hex(AS_REP_CONFOUNDER)?,
+            None,
+        )?;
+        let stale_value = stale.value.to_vec();
+        let marker = rasn_kerberos::PaData {
+            r#type: 9999,
+            value: vec![2_u8].into(),
+        };
+        let options = InitCredsOptions::new(as_options()?.with_padata(vec![stale, marker]))
+            .with_kdc_timesync(true);
+        let password = Password::from_vec(TESTUSER_PASSWORD.to_vec());
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(password),
+            options,
+        );
+        drop(outbound(exchange.step(StepInput::Start)?)?);
+
+        let (_, request, _) =
+            outbound(exchange.step(StepInput::Reply(&synthetic_preauth_required_error()?))?)?;
+
+        assert!(exchange.kdc_time_offset().is_some());
+        let decoded: rasn_kerberos::AsReq = der::decode(&request)?;
+        let padata = decoded.0.padata.unwrap_or_default();
+        let values = |kind: i32| -> Vec<Vec<u8>> {
+            padata
+                .iter()
+                .filter(|entry| entry.r#type == kind)
+                .map(|entry| entry.value.to_vec())
+                .collect()
+        };
+        let stamps = values(PA_ENC_TIMESTAMP);
+        assert_eq!(stamps.len(), 1);
+        assert_ne!(stamps.first(), Some(&stale_value));
+        assert_eq!(values(9_999_i32), [vec![2_u8]]);
+        Ok(())
+    }
+
+    /// An armor that records what the engine hands it, then refuses.
+    struct Recording(Arc<Mutex<Vec<(String, usize, usize)>>>);
+
+    impl ArmoredExchange for Recording {
+        fn armor_request(
+            &mut self,
+            request: &ArmorRequest<'_>,
+        ) -> Result<Zeroizing<Vec<u8>>, ProviderError> {
+            self.0
+                .lock()
+                .map_err(|_poisoned| ProviderError::from("poisoned"))?
+                .push((
+                    format!("{request:?}"),
+                    request.request.len(),
+                    request.body.len(),
+                ));
+            Err("recorded".into())
+        }
+
+        fn unwrap_reply(&mut self, _reply: &[u8]) -> Result<ArmoredReply, ProviderError> {
+            Err("no reply expected".into())
+        }
+    }
+
+    /// The `Debug` of an armor request names its sizes and flags and carries no bytes.
+    #[test]
+    fn an_armor_request_prints_its_sizes_and_flags() -> Result<(), TestError> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),
+            InitCredsOptions::new(as_options()?),
+        )
+        .with_armor(Recording(Arc::clone(&seen)));
+        let started = exchange.step(StepInput::Start);
+        assert!(matches!(started, Err(Error::Armor(_))), "{started:?}");
+        let recorded = seen.lock().map_err(|_poisoned| "poisoned")?.clone();
+        let [(printed, request_bytes, body_bytes)] = recorded.as_slice() else {
+            return Err("the armor is asked once".into());
+        };
+        assert_eq!(
+            *printed,
+            format!(
+                "ArmorRequest {{ request_bytes: {request_bytes}, body_bytes: {body_bytes}, cookie: false, canonicalize: false }}"
+            )
+        );
+        Ok(())
+    }
+
+    /// After a referral along the configured path, a refused TGT backs off to the realm
+    /// just before the target and no further than the realm of the referral.
+    #[test]
+    fn a_refused_tgt_backs_off_from_the_realm_of_the_referral() -> Result<(), TestError> {
+        use rasn::types::Integer;
+        use rskrb5_ng::{config::Config, routing::RealmPath};
+
+        let config = Config::parse(
+            "[capaths]\nTEST.GOKRB5 = {\nFINAL.GOKRB5 = MID1.GOKRB5\nFINAL.GOKRB5 = MID2.GOKRB5\n}\n",
+        )?;
+        let path = RealmPath::client(&config.capaths, "TEST.GOKRB5", "FINAL.GOKRB5")?;
+        let [_, near, far, end] = path.realms() else {
+            return Err(format!("a path of four realms, got {:?}", path.realms()).into());
+        };
+        let (first_hop, second_hop, last) = (near.clone(), far.clone(), end.clone());
+        let tgt = sample_tgt_session()?;
+        let service = Principal::new("FINAL.GOKRB5", 2, ["HTTP", "host.final.gokrb5"]);
+        let options = TicketOptions::new(
+            TgsReq::new(timestamp(1_893_553_450)?, 0x7766_5544).with_etypes(vec![18_i32]),
+        )
+        .with_realm_path(path);
+        let mut exchange = TicketCreds::new(tgt.clone(), service, options)?;
+        let target_of = |wire: &[u8]| -> Result<String, TestError> {
+            let decoded: rasn_kerberos::TgsReq = der::decode(wire)?;
+            let name = decoded.0.req_body.sname.ok_or("sname")?;
+            Ok(name
+                .string
+                .iter()
+                .map(|part| String::from_utf8_lossy(part.as_bytes()).into_owned())
+                .collect::<Vec<_>>()
+                .join("/"))
+        };
+        let (_, first, _) = outbound(exchange.step(StepInput::Start)?)?;
+        assert_eq!(target_of(&first)?, format!("krbtgt/{last}"));
+        let decoded: rasn_kerberos::TgsReq = der::decode(&first)?;
+        let built = built_tgs_request_from_der(decoded, &first)?;
+        let referral = synthetic_tgs_rep_with_service(
+            &built,
+            built.nonce(),
+            tgt.session_key(),
+            &Principal::new("TEST.GOKRB5", 2, ["krbtgt", first_hop.as_str()]),
+        )?;
+        let (hop_realm, second, _) = outbound(exchange.step(StepInput::Reply(&referral))?)?;
+        assert_eq!(
+            (hop_realm.as_str(), target_of(&second)?),
+            (first_hop.as_str(), format!("krbtgt/{last}"))
+        );
+        let refusal = der::encode(&rasn_kerberos::KrbError {
+            pvno: Integer::from(5_i32),
+            msg_type: Integer::from(30_i32),
+            ctime: None,
+            cusec: None,
+            stime: kerberos_time(1_893_553_440)?,
+            susec: Integer::from(0_i32),
+            error_code: 7,
+            crealm: None,
+            cname: None,
+            realm: realm(&first_hop)?,
+            sname: rasn_principal(&Principal::new(
+                first_hop.as_str(),
+                2,
+                ["krbtgt", last.as_str()],
+            ))?,
+            e_text: None,
+            e_data: None,
+        })?;
+
+        let (_, third, _) = outbound(exchange.step(StepInput::Reply(&refusal))?)?;
+
+        assert_eq!(target_of(&third)?, format!("krbtgt/{second_hop}"));
+        Ok(())
+    }
+
+    /// A client referral is followed only when the KDC error was authenticated by FAST: an
+    /// unarmored exchange that asked for canonicalization gets the KDC's error instead.
+    #[test]
+    fn an_unarmored_exchange_does_not_follow_a_referral() -> Result<(), TestError> {
+        use rasn::types::Integer;
+
+        let client = Principal::user("TEST.GOKRB5", "testuser1");
+        let options =
+            InitCredsOptions::new(as_options()?.with_kdc_option_bits(KDC_OPTION_CANONICALIZE));
+        let mut exchange =
+            InitCreds::with_keytab(client.clone(), keytab_with_reply_key(3)?, options);
+        drop(outbound(exchange.step(StepInput::Start)?)?);
+        let referral = der::encode(&rasn_kerberos::KrbError {
+            pvno: Integer::from(5_i32),
+            msg_type: Integer::from(30_i32),
+            ctime: None,
+            cusec: None,
+            stime: kerberos_time(1_893_553_440)?,
+            susec: Integer::from(0_i32),
+            error_code: 68,
+            crealm: Some(realm("OTHER.GOKRB5")?),
+            cname: Some(rasn_principal(&client)?),
+            realm: realm("TEST.GOKRB5")?,
+            sname: rasn_principal(&Principal::tgt_service("TEST.GOKRB5"))?,
+            e_text: None,
+            e_data: None,
+        })?;
+
+        let result = exchange.step(StepInput::Reply(&referral));
+
+        assert!(
+            matches!(&result, Err(Error::Kdc(error)) if error.error_code() == 68_i32),
+            "{result:?}"
+        );
+        Ok(())
+    }
+
     /// An exchange that completes at once and reports a key expiration.
     struct Expiring(Option<AsRepSession>);
 
@@ -529,6 +737,60 @@ mod tests {
 
         assert_eq!(responder.0, [timestamp(1_893_600_000)?]);
         assert_eq!(kdc.calls, 0, "a finished exchange sends nothing");
+        Ok(())
+    }
+
+    /// A user-to-user request keeps an ENC-TKT-IN-SKEY bit the caller already set.
+    #[test]
+    fn user_to_user_keeps_a_preset_enc_tkt_in_skey_bit() -> Result<(), TestError> {
+        let tgt = sample_tgt_session()?;
+        let server_tgt = sample_tgt_session()?;
+        let service = Principal::user("TEST.GOKRB5", "u2u-server");
+        let options = TicketOptions::new(
+            TgsReq::new(timestamp(1_893_553_450)?, 0x7766_5544)
+                .with_etypes(vec![18_i32])
+                .with_kdc_option_bits(0x0000_0008),
+        )
+        .with_user_to_user(server_tgt.ticket())?;
+        let mut exchange = TicketCreds::new(tgt, service, options)?;
+        let (_, request, _) = outbound(exchange.step(StepInput::Start)?)?;
+        let decoded: rasn_kerberos::TgsReq = der::decode(&request)?;
+        let bits = u32::from_be_bytes(decoded.0.req_body.kdc_options.0.as_raw_slice().try_into()?);
+        assert_eq!(bits & 0x0000_0008, 0x0000_0008, "ENC-TKT-IN-SKEY");
+        Ok(())
+    }
+
+    /// A realm path is used only when it runs from the TGT's realm to the service's.
+    #[test]
+    fn a_realm_path_must_end_at_the_service_realm() -> Result<(), TestError> {
+        use rskrb5_ng::{config::Config, routing::RealmPath};
+
+        let config = Config::parse(
+            "[capaths]\nTEST.GOKRB5 = {\nOTHER.GOKRB5 = MID.GOKRB5\nFINAL.GOKRB5 = MID.GOKRB5\n}\n",
+        )?;
+        let first_target = |server: &str| -> Result<String, TestError> {
+            let tgt = sample_tgt_session()?;
+            let path = RealmPath::client(&config.capaths, "TEST.GOKRB5", server)?;
+            let service = Principal::new("FINAL.GOKRB5", 2, ["HTTP", "host.final.gokrb5"]);
+            let options = TicketOptions::new(
+                TgsReq::new(timestamp(1_893_553_450)?, 0x7766_5544).with_etypes(vec![18_i32]),
+            )
+            .with_realm_path(path);
+            let mut exchange = TicketCreds::new(tgt, service, options)?;
+            let (_, request, _) = outbound(exchange.step(StepInput::Start)?)?;
+            let decoded: rasn_kerberos::TgsReq = der::decode(&request)?;
+            let name = decoded.0.req_body.sname.ok_or("sname")?;
+            Ok(name
+                .string
+                .iter()
+                .map(|part| String::from_utf8_lossy(part.as_bytes()).into_owned())
+                .collect::<Vec<_>>()
+                .join("/"))
+        };
+        // The path ends at the service's realm: its farthest realm is asked first.
+        assert_eq!(first_target("FINAL.GOKRB5")?, "krbtgt/FINAL.GOKRB5");
+        // The path ends elsewhere: it is ignored and the service's realm is asked.
+        assert_eq!(first_target("OTHER.GOKRB5")?, "krbtgt/FINAL.GOKRB5");
         Ok(())
     }
 }

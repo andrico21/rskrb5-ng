@@ -78,9 +78,13 @@ pub(super) fn krb_error(code: i32) -> Result<Vec<u8>, TestError> {
 
 /// Start a KDC that answers with `code`.
 pub(super) async fn kdc(code: i32) -> Result<Stub, TestError> {
+    serve(krb_error(code)?).await
+}
+
+/// Start a KDC that answers every request with the bytes `reply`.
+async fn serve(reply: Vec<u8>) -> Result<Stub, TestError> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?.to_string();
-    let reply = krb_error(code)?;
     let contacts = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&contacts);
     let task = tokio::spawn(async move {
@@ -186,6 +190,36 @@ async fn a_replica_failure_is_retried_on_the_primary_when_timestamps_are_disable
     assert_eq!(code, 6_i32);
     assert_eq!(replica.contacts.load(Ordering::SeqCst), 1);
     assert_eq!(primary.contacts.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+/// A replica's reply that is no Kerberos message is not a stale view: it is not retried on the
+/// primary.
+#[tokio::test]
+async fn a_replica_reply_that_is_not_a_kerberos_message_is_not_retried() -> Result<(), TestError> {
+    // Given a replica that answers with bytes of no message and a primary that could answer.
+    let replica = serve(b"not a kerberos message".to_vec()).await?;
+    let primary = kdc(6).await?;
+    let config = profile(&[&replica.address], &[&primary.address])?;
+    // When a password login runs.
+    let result = timeout(
+        Duration::from_secs(10),
+        Tokio::new().login_tgt_with_password_config(
+            &config,
+            KdcProtocol::Tcp,
+            Principal::user(REALM, "testuser1"),
+            b"wrong",
+            AsReq::new(SystemTime::now(), 7),
+        ),
+    )
+    .await?;
+    // Then the failure is not a KDC error and the primary was never asked.
+    assert!(
+        matches!(&result, Err(error) if !matches!(error, ClientError::Kdc(_))),
+        "{result:?}"
+    );
+    assert_eq!(replica.contacts.load(Ordering::SeqCst), 1);
+    assert_eq!(primary.contacts.load(Ordering::SeqCst), 0);
     Ok(())
 }
 
