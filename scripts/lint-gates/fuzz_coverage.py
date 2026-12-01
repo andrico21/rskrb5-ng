@@ -510,81 +510,6 @@ def export_coverage(
     return 0
 
 
-def mount_cases() -> None:
-    """Rows named by source path match module-tree symbols, with no alias."""
-    sources = {
-        "src/lib.rs": '#[path = "crypto.rs"]\npub mod cryptography;\n',
-        "src/crypto.rs": '#[path = "crypto/camellia.rs"]\npub mod camellia;\npub fn decode_key() {}\n',
-        "src/crypto/camellia.rs": (
-            'pub struct CtsCmacEtype;\npub struct Other;\n#[path = "camellia/etype.rs"]\nmod etype;\n'
-        ),
-        "src/crypto/camellia/etype.rs": (
-            "impl CtsCmacEtype {\n    pub fn decrypt_message() {}\n}\n"
-            "impl core::fmt::Display for CtsCmacEtype {\n    fn fmt() {}\n}\n"
-            "impl Other {\n    pub fn decrypt_message() {}\n}\n"
-        ),
-        "src/error.rs": 'include!("error/any.rs");\n',
-        "src/error/any.rs": "pub fn decode_any() {}\n",
-    }
-    sources["src/lib.rs"] += "mod error;\n"
-    tree = build_tree(sources.get)
-    etype = "src/crypto/camellia/etype.rs"
-    rows = [
-        Row("rskrb5_ng::crypto::decode_key", "src/crypto.rs", "t", ""),
-        Row("rskrb5_ng::crypto::camellia::etype::CtsCmacEtype::decrypt_message", etype, "t", ""),
-        Row(
-            "<rskrb5_ng::crypto::camellia::etype::CtsCmacEtype as core::fmt::Display>::fmt",
-            etype,
-            "t",
-            "",
-        ),
-        Row("rskrb5_ng::error::any::decode_any", "src/error/any.rs", "t", ""),
-    ]
-
-    def index_of(symbols: list[tuple[str, str, int]]) -> dict:
-        export = {
-            "data": [
-                {
-                    "functions": [
-                        {"name": f"rskrb5_ng_{n}", "count": count, "filenames": [f"/r/{file}"]}
-                        for n, (_, file, count) in enumerate(symbols)
-                    ]
-                }
-            ]
-        }
-        return coverage_index(export, Path("/r"), [symbol for symbol, _, _ in symbols])
-
-    def proved(symbols: list[tuple[str, str, int]], names: list[Row]) -> list[str]:
-        return check_coverage(names, {"t": index_of(symbols)}, tree)[0]
-
-    reached = [
-        ("rskrb5_ng[1]::cryptography::decode_key", "src/crypto.rs", 4),
-        ("<rskrb5_ng[1]::cryptography::camellia::CtsCmacEtype>::decrypt_message", etype, 9),
-        (
-            "<rskrb5_ng[1]::cryptography::camellia::CtsCmacEtype as core[2]::fmt::Display>::fmt",
-            etype,
-            3,
-        ),
-        ("rskrb5_ng[1]::error::decode_any", "src/error/any.rs", 2),
-    ]
-    assert proved(reached, rows) == [], proved(reached, rows)
-    # Without the module tree the same symbols match no row: the old behavior.
-    assert len(check_coverage(rows, {"t": index_of(reached)})[0]) == len(rows)
-    method = rows[1]
-    other = ("<rskrb5_ng[1]::cryptography::camellia::Other>::decrypt_message", etype, 5)
-    right = ("<rskrb5_ng[1]::cryptography::camellia::CtsCmacEtype>::decrypt_message", etype, 9)
-    wrong_file = (right[0], "src/crypto/camellia/kdf.rs", 9)
-    never_run = (right[0], etype, 0)
-    for case, symbol in (
-        ("another type's method of the same name", other),
-        ("a symbol from another file", wrong_file),
-        ("an execution count of zero", never_run),
-    ):
-        assert proved([symbol], [method]) == [
-            f"t does not reach {method.function} ({method.source})"
-        ], case
-
-
 def self_test() -> int:
     table = """
 | Function | Source | Fuzz target | Reason |
@@ -768,7 +693,81 @@ def self_test() -> int:
     assert check_live(
         [Row("rskrb5_ng::gone::f", "src/gone.rs", "-", "x")], sources.get
     ) == ["stale inventory row: rskrb5_ng::gone::f is not defined in src/gone.rs"]
-    mount_cases()
+    # Rows named by source path match module-tree symbols, with no alias.
+    etype = "src/crypto/camellia/etype.rs"
+    mount_tree = build_tree(
+        {
+            "src/lib.rs": '#[path = "crypto.rs"]\npub mod cryptography;\nmod error;\n',
+            "src/crypto.rs": '#[path = "crypto/camellia.rs"]\npub mod camellia;\n',
+            "src/crypto/camellia.rs": (
+                "pub struct CtsCmacEtype;\npub struct Other;\n"
+                '#[path = "camellia/etype.rs"]\nmod etype;\n'
+            ),
+            etype: (
+                "impl CtsCmacEtype {\n    pub fn decrypt_message() {}\n}\n"
+                "impl core::fmt::Display for CtsCmacEtype {\n    fn fmt() {}\n}\n"
+                "impl Other {\n    pub fn decrypt_message() {}\n}\n"
+            ),
+            "src/error.rs": 'include!("error/any.rs");\n',
+            "src/error/any.rs": "pub fn decode_any() {}\n",
+        }.get
+    )
+    method = Row(
+        "rskrb5_ng::crypto::camellia::etype::CtsCmacEtype::decrypt_message",
+        etype,
+        "t",
+        "",
+    )
+    mounted = [
+        Row("rskrb5_ng::crypto::decode_key", "src/crypto.rs", "t", ""),
+        method,
+        Row(
+            "<rskrb5_ng::crypto::camellia::etype::CtsCmacEtype as core::fmt::Display>::fmt",
+            etype,
+            "t",
+            "",
+        ),
+        Row("rskrb5_ng::error::any::decode_any", "src/error/any.rs", "t", ""),
+    ]
+    method_symbol = (
+        "<rskrb5_ng[1]::cryptography::camellia::CtsCmacEtype>::decrypt_message"
+    )
+
+    def reached(records: list[tuple[str, str, int]]) -> dict:
+        functions = [
+            {"name": f"rskrb5_ng_{n}", "count": count, "filenames": [f"/r/{file}"]}
+            for n, (_, file, count) in enumerate(records)
+        ]
+        symbols = [symbol for symbol, _, _ in records]
+        return coverage_index({"data": [{"functions": functions}]}, Path("/r"), symbols)
+
+    everything = reached(
+        [
+            ("rskrb5_ng[1]::cryptography::decode_key", "src/crypto.rs", 4),
+            (method_symbol, etype, 9),
+            (
+                "<rskrb5_ng[1]::cryptography::camellia::CtsCmacEtype as core[2]::fmt::Display>::fmt",
+                etype,
+                3,
+            ),
+            ("rskrb5_ng[1]::error::decode_any", "src/error/any.rs", 2),
+        ]
+    )
+    errors, records = check_coverage(mounted, {"t": everything}, mount_tree)
+    assert errors == [] and len(records) == len(mounted), (errors, records)
+    # Without the module tree the same symbols match no row: the old behavior.
+    assert len(check_coverage(mounted, {"t": everything})[0]) == len(mounted)
+    for case, record in (
+        (
+            "another type's method of the same name",
+            ("<rskrb5_ng[1]::cryptography::camellia::Other>::decrypt_message", etype, 5),
+        ),
+        ("a symbol from another file", (method_symbol, "src/crypto/camellia/kdf.rs", 9)),
+        ("an execution count of zero", (method_symbol, etype, 0)),
+    ):
+        assert check_coverage([method], {"t": reached([record])}, mount_tree)[0] == [
+            f"t does not reach {method.function} ({etype})"
+        ], case
     print(
         "fuzz_coverage self-test: ok (another type's parse, another file, a missing row, "
         "an empty table and stale rows are rejected; targets from the manifest; "
