@@ -11,6 +11,22 @@ mod support;
 #[path = "names.rs"]
 mod names;
 
+/// Principal kinds, quoting, predicates and limits of names.
+#[path = "name_forms.rs"]
+mod name_forms;
+
+/// Acceptor checks of AP-REQs whose authenticator is built here.
+#[path = "forged_requests.rs"]
+mod forged_requests;
+
+/// Initiator checks of AP-REPs built here.
+#[path = "forged_replies.rs"]
+mod forged_replies;
+
+/// The values of the mechanism's plain types.
+#[path = "type_values.rs"]
+mod type_values;
+
 /// The RFC 4121 channel-binding digest and its constructors.
 #[path = "bindings.rs"]
 mod bindings;
@@ -35,6 +51,10 @@ mod delegation;
 #[path = "credentials.rs"]
 mod credentials;
 
+/// The rules a credential applies to names, stores, lifetimes and targets.
+#[path = "credential_rules.rs"]
+mod credential_rules;
+
 /// The configuration relations the mechanism consumes.
 #[path = "relations.rs"]
 mod relations;
@@ -42,6 +62,10 @@ mod relations;
 /// SPNEGO over the GSS Kerberos mechanism.
 #[path = "spnego.rs"]
 mod spnego;
+
+/// The `mechListMIC` exchange of SPNEGO over the Kerberos mechanism.
+#[path = "spnego_mics.rs"]
+mod spnego_mics;
 
 /// The mechanism, name, per-OID and status inquiries.
 #[path = "inquiry.rs"]

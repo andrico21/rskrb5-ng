@@ -14,8 +14,8 @@ mod tests {
     use md5::{Digest as _, Md5};
     use rskrb5_ng::{
         crypto::{
-            AesSha1Etype, AesSha2Etype, Des3CbcSha1KdEtype, Rc4HmacEtype, nfold,
-            s2kparams_to_iterations,
+            AesSha1Etype, AesSha2Etype, Des3CbcSha1KdEtype, Rc4HmacEtype, camellia::CtsCmacEtype,
+            nfold, s2kparams_to_iterations,
         },
         error::Crypto,
     };
@@ -302,5 +302,13 @@ mod tests {
             b"bound message"
         );
         Ok(())
+    }
+
+    /// The Camellia-CTS-CMAC sizes and default string-to-key parameters (RFC 6803) hold with and without the leaf feature.
+    #[test]
+    fn camellia_sizes_and_default_parameters_are_fixed() {
+        assert_eq!(CtsCmacEtype::confounder_len(), 16);
+        assert_eq!(CtsCmacEtype::hmac_len(), 16);
+        assert_eq!(CtsCmacEtype::default_s2kparams(), "00008000");
     }
 }

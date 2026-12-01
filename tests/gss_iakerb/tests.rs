@@ -21,6 +21,14 @@ mod forged;
 #[path = "token.rs"]
 mod token;
 
+/// The bounds of the proxy token: realm, token size and DER lengths.
+#[path = "token_bounds.rs"]
+mod token_bounds;
+
+/// The acceptor's bounds and the establishment state of both ends.
+#[path = "limits.rs"]
+mod limits;
+
 /// The relay policy: realms, requests, rounds and bytes.
 #[path = "policy.rs"]
 mod policy;

@@ -213,6 +213,96 @@ fn encoder_refuses_unrepresentable_realms() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A realm list of `count` unrelated names, `lengths[index]` bytes each (`R<index>` padded with `X`).
+fn unrelated_realms(count: usize, length: impl Fn(usize) -> usize) -> Vec<String> {
+    (0..count)
+        .map(|index| {
+            let mut name = format!("R{index}");
+            while name.len() < length(index) {
+                name.push('X');
+            }
+            name
+        })
+        .collect()
+}
+
+/// The decoder and the encoder accept the largest encoding and realm list, and refuse the next size.
+#[test]
+fn the_bounds_are_inclusive_at_the_limit() -> Result<(), TestError> {
+    // 64 realms of 63 bytes, one of 64, joined by 63 commas: exactly 4096 bytes.
+    let at_limit = unrelated_realms(
+        transited::MAX_REALMS,
+        |index| if index == 0 { 64 } else { 63 },
+    );
+    let encoded = transited::encode(&at_limit)?;
+    assert_eq!(encoded.len(), transited::MAX_ENCODED_BYTES);
+    assert_eq!(transited::decode(&encoded, "A", "B")?, at_limit);
+    // One byte more is refused by both.
+    let past = unrelated_realms(
+        transited::MAX_REALMS,
+        |index| if index == 0 { 65 } else { 63 },
+    );
+    assert!(matches!(
+        transited::encode(&past),
+        Err(Routing::TransitedTooLong {
+            max: transited::MAX_ENCODED_BYTES
+        })
+    ));
+    let mut longer = encoded;
+    longer.push(b'Z');
+    assert!(matches!(
+        transited::decode(&longer, "A", "B"),
+        Err(Routing::TransitedTooLong {
+            max: transited::MAX_ENCODED_BYTES
+        })
+    ));
+    // 65 realms are one too many, 64 are not.
+    let many = unrelated_realms(transited::MAX_REALMS + 1, |_| 0);
+    assert!(matches!(
+        transited::encode(&many),
+        Err(Routing::TransitedTooManyRealms {
+            max: transited::MAX_REALMS
+        })
+    ));
+    drop(transited::encode(
+        many.get(..transited::MAX_REALMS).ok_or("64 realms")?,
+    )?);
+    // A realm of 512 bytes is the largest.
+    let widest = "A".repeat(transited::MAX_REALM_BYTES);
+    assert_eq!(transited::encode(&[widest.as_str()])?, widest.as_bytes());
+    assert_eq!(transited::decode(widest.as_bytes(), "A", "B")?, [widest]);
+    Ok(())
+}
+
+/// An expanded X.500 component may fill the realm to 512 bytes but not past it.
+#[test]
+fn a_joined_realm_is_bounded_at_512_bytes() -> Result<(), TestError> {
+    let first = format!("/{}", "A".repeat(255));
+    let fits = format!("{first},/{}", "B".repeat(255));
+    let joined = transited::decode(fits.as_bytes(), "X", "Y")?;
+    assert_eq!(
+        joined.last().map(String::len),
+        Some(transited::MAX_REALM_BYTES)
+    );
+    let past = format!("{first},/{}", "B".repeat(256));
+    assert!(matches!(
+        transited::decode(past.as_bytes(), "X", "Y"),
+        Err(Routing::TransitedRealmTooLong {
+            max: transited::MAX_REALM_BYTES
+        })
+    ));
+    Ok(())
+}
+
+/// X.500 names compress to their trailing components only when both are X.500 names.
+#[test]
+fn the_encoder_writes_x500_tails_only_for_x500_prefixes() -> Result<(), TestError> {
+    assert_eq!(transited::encode(&["/COM", "/COM/HP"])?, b"/COM,/HP");
+    assert_eq!(transited::encode(&["A", "A/B"])?, b"A,A/B");
+    assert_eq!(transited::encode(&["/A", "/AB"])?, b"/A, /AB");
+    Ok(())
+}
+
 proptest! {
     /// Decoding an encoded realm list gives the list back.
     #[test]

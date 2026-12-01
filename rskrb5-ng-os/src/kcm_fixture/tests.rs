@@ -23,9 +23,20 @@ use rskrb5_ng::{
 use super::Fixture;
 use crate::marshal;
 
+/// The MIG framing of the Mach messages the fixture is served with on macOS.
+mod mig_frames;
+/// Each operation of the fixture with its status codes.
+mod operations;
+/// The principal text forms of CCAPI.
+mod principal_names;
+
 /// Send `call` to `fixture`: the daemon's status and its payload.
 fn send<S>(fixture: &Fixture, call: &Call<S>) -> Result<(i32, Vec<u8>), Kcm> {
-    let reply = fixture.call(call.request().as_bytes())?;
+    status(&fixture.call(call.request().as_bytes())?)
+}
+
+/// The status and the payload of a reply.
+fn status(reply: &[u8]) -> Result<(i32, Vec<u8>), Kcm> {
     let (status, payload) = reply.split_first_chunk::<4>().ok_or(Kcm::Unencodable)?;
     Ok((i32::from_be_bytes(*status), payload.to_vec()))
 }

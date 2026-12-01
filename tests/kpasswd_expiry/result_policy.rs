@@ -125,3 +125,69 @@ fn the_ad_policy_fields_are_typed_and_malformed_ones_are_not_policies() -> Resul
     assert!(result(4, b"This is a valid string.")?.ad_policy().is_none());
     Ok(())
 }
+
+/// MIT's AD policy structure with every field, `expire` included.
+fn ad_policy_fields(
+    min_length: u32,
+    history: u32,
+    properties: u32,
+    expire: u64,
+    min_age: u64,
+) -> Vec<u8> {
+    let mut bytes = vec![0_u8; 2];
+    bytes.extend_from_slice(&min_length.to_be_bytes());
+    bytes.extend_from_slice(&history.to_be_bytes());
+    bytes.extend_from_slice(&properties.to_be_bytes());
+    bytes.extend_from_slice(&expire.to_be_bytes());
+    bytes.extend_from_slice(&min_age.to_be_bytes());
+    bytes
+}
+
+/// Each accessor returns its own field (distinct values, none of them 0 or 1), and only bit 0
+/// of the properties asks for complexity.
+#[test]
+fn the_ad_policy_accessors_return_their_fields() -> Result<(), TestError> {
+    let parsed = result(
+        4,
+        &ad_policy_fields(5, 13, 6, 0x1234_5678_9abc, 864_000_000_007),
+    )?
+    .ad_policy()
+    .ok_or("a policy")?;
+    assert_eq!(parsed.min_length(), 5);
+    assert_eq!(parsed.history(), 13);
+    assert_eq!(parsed.properties(), 6);
+    assert_eq!(parsed.expire(), 0x1234_5678_9abc);
+    assert_eq!(parsed.min_age(), 864_000_000_007);
+    assert!(!parsed.requires_complexity());
+    assert!(AdPasswordPolicy::new(0, 0, 3, 0, 0).requires_complexity());
+    assert!(!AdPasswordPolicy::new(0, 0, 0, 0, 0).requires_complexity());
+    Ok(())
+}
+
+/// Only a field that asks for something gets a sentence, and sentences are joined by two spaces.
+#[test]
+fn ad_policy_sentences_are_exact_and_empty_fields_add_none() -> Result<(), TestError> {
+    const COMPLEX: &str = "The password must include numbers or symbols.  Don't include any part of your name in the password.";
+    assert_eq!(message(&ad_policy(0, 0, 1, 0))?, COMPLEX);
+    assert_eq!(
+        message(&ad_policy(1, 0, 0, 0))?,
+        "The password must contain at least 1 character."
+    );
+    assert_eq!(
+        message(&ad_policy(0, 1, 0, 0))?,
+        "The password must be different from the previous password."
+    );
+    assert_eq!(
+        message(&ad_policy(0, 0, 0, 864_000_000_000))?,
+        "The password can only be changed once a day."
+    );
+    // A policy that asks for nothing is not a message: the text is not printable.
+    assert!(message(&ad_policy(0, 0, 0, 0))?.contains("contact your administrator"));
+    assert_eq!(
+        message(&ad_policy(5, 13, 1, 1_728_000_000_000))?,
+        format!(
+            "{COMPLEX}  The password must contain at least 5 characters.  The password must be different from the previous 13 passwords.  The password can only be changed every 2 days."
+        )
+    );
+    Ok(())
+}

@@ -302,3 +302,32 @@ fn transited_realms_must_lie_on_the_path() -> Result<(), TestError> {
     );
     Ok(())
 }
+
+/// A configured path of exactly `MAX_REALMS` realms is accepted, one realm more is refused.
+#[test]
+fn a_path_of_the_largest_size_is_accepted() -> Result<(), TestError> {
+    // Given routes through 30 and through 31 intermediates (32 and 33 realms with the endpoints).
+    let route = |hops: usize| -> Result<Config, TestError> {
+        let mut lines = String::new();
+        for index in 0..hops {
+            writeln!(lines, "  B.TEST = HOP{index}.TEST")?;
+        }
+        Ok(Config::parse(&format!(
+            "[capaths]\n A.TEST = {{\n{lines} }}\n"
+        ))?)
+    };
+    let at_limit = route(RealmPath::MAX_REALMS - 2)?;
+    let over = route(RealmPath::MAX_REALMS - 1)?;
+    for walk in [RealmPath::walk, RealmPath::client] {
+        // When the paths are walked.
+        let accepted = walk(&at_limit.capaths, "A.TEST", "B.TEST")?;
+        let refused = walk(&over.capaths, "A.TEST", "B.TEST");
+        // Then the first holds the bound's realms and the second is refused.
+        assert_eq!(accepted.realms().len(), RealmPath::MAX_REALMS);
+        assert!(
+            matches!(refused, Err(Routing::PathTooLong { max }) if max == RealmPath::MAX_REALMS),
+            "{refused:?}"
+        );
+    }
+    Ok(())
+}

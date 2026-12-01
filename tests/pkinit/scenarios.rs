@@ -10,6 +10,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use rasn::der;
 use rskrb5_ng::{
     Config,
     client::{
@@ -26,6 +27,7 @@ use rskrb5_ng::{
         pkinit::{
             AnonymousArmorSource, AnonymousOptions, CertificatePolicy, DhGroup, EkuChecking,
             Exchange, Identity, IdentityProvider, KDC_OPTION_REQUEST_ANONYMOUS, KdcTrust,
+            PA_AS_FRESHNESS,
         },
     },
 };
@@ -39,14 +41,14 @@ use crate::kdc::{
 type Check = fn(&Pkinit) -> bool;
 
 /// The request template: AES256 only.
-fn request() -> AsReq {
+pub(crate) fn request() -> AsReq {
     AsReq::new(SystemTime::now(), 0x1234_5678)
         .with_etypes(vec![18_i32])
         .with_fast_negotiation(false)
 }
 
 /// The client principal.
-fn client() -> Principal {
+pub(crate) fn client() -> Principal {
     Principal::user(REALM, "pkinituser")
 }
 
@@ -60,7 +62,7 @@ fn exchange(policy: CertificatePolicy) -> Result<Exchange, TestError> {
 }
 
 /// Drive `engine` against `kdc` to its end.
-fn run(
+pub(crate) fn run(
     engine: &mut InitCreds<'_>,
     kdc: &mut Kdc,
 ) -> Result<Result<Principal, ClientError>, TestError> {
@@ -81,7 +83,7 @@ fn run(
 }
 
 /// The PKINIT error of an outcome.
-fn pkinit_error(outcome: &Result<Principal, ClientError>) -> Option<&Pkinit> {
+pub(crate) fn pkinit_error(outcome: &Result<Principal, ClientError>) -> Option<&Pkinit> {
     match outcome {
         Err(ClientError::Pkinit(error)) => Some(error),
         _ => None,
@@ -528,5 +530,31 @@ fn empty_freshness_offer_sends_no_token() -> Result<(), TestError> {
     assert!(outcome.is_ok(), "{outcome:?}");
     let pack = kdc.auth_packs().first().ok_or("no AuthPack")?;
     assert_eq!(pack.pk_authenticator.freshness_token, None, "no token");
+    Ok(())
+}
+
+/// The first request asks the KDC for a freshness token with one empty `PA-AS-FRESHNESS`.
+#[test]
+fn the_first_request_asks_for_a_freshness_token() -> Result<(), TestError> {
+    let mut engine = InitCreds::with_pkinit(
+        client(),
+        exchange(CertificatePolicy::default())?,
+        InitCredsOptions::new(request()),
+    );
+    let ExchangeStep::Outbound(first) = engine.step(StepInput::Start)? else {
+        return Err("the exchange starts with a request".into());
+    };
+    let decoded: rasn_kerberos::AsReq = der::decode(first.message())?;
+    let asked: Vec<_> = decoded
+        .0
+        .padata
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.r#type == PA_AS_FRESHNESS)
+        .collect();
+    let [entry] = asked.as_slice() else {
+        return Err(format!("one PA-AS-FRESHNESS, got {}", asked.len()).into());
+    };
+    assert!(entry.value.is_empty(), "an empty request for a token");
     Ok(())
 }

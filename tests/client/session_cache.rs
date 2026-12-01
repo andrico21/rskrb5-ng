@@ -29,7 +29,7 @@ mod tests {
     #[cfg(feature = "tokio")]
     use tokio::{
         runtime::Builder as RuntimeBuilder,
-        sync::Mutex,
+        sync::{Mutex, MutexGuard},
         task::{JoinHandle, yield_now},
         time::sleep,
     };
@@ -2291,42 +2291,84 @@ mod tests {
         Ok(())
     }
 
+    /// Release the lock and say whether the renewal task was queued for it, then take
+    /// the lock again behind that task, which runs one critical section meanwhile.
+    ///
+    /// Tokio's mutex grants the lock in the order it was requested, so a task that
+    /// is queued when the guard drops holds the lock before `try_lock` can.
+    ///
+    /// cancel-safe: dropping the future before the lock is taken leaves the client
+    /// in whatever state the renewal task last wrote.
+    #[cfg(feature = "tokio")]
+    async fn hand_over<'client>(
+        client: &'client Mutex<Tokio>,
+        held: MutexGuard<'client, Tokio>,
+    ) -> (bool, MutexGuard<'client, Tokio>) {
+        drop(held);
+        let queued = client.try_lock().is_err();
+        (queued, client.lock().await)
+    }
+
     /// Pins that auto-renewal paces a due, non-renewable TGT on a cache-only client.
+    ///
+    /// The test holds the client's lock, so the renewal task can only run the critical
+    /// section the test hands it, and a paused-clock `sleep` of the test ends exactly
+    /// when the task has nothing left to run. Every round must therefore show the task
+    /// read the delay, refresh a ticket that stays due, then sleep the whole retry
+    /// delay: no lock request before it ends, one at its end. The test counts the
+    /// task's critical sections instead of timing them, so a loaded machine changes
+    /// nothing; the 10 s of real time bound only a task that never goes idle.
     #[cfg(feature = "tokio")]
     #[test]
     fn tokio_client_auto_renewal_paces_cache_only_nonrenewable_tgt() -> Result<(), TestError> {
-        let (done, finished) = mpsc::channel();
-        drop(thread::spawn(move || -> Result<(), TestError> {
-            let runtime = RuntimeBuilder::new_current_thread()
-                .enable_all()
-                .start_paused(true)
-                .build()?;
-            runtime.block_on(async move {
-                // Due (55 min old, 5 min left) but not renewable, and cache-only:
-                // the refresh is a successful no-op that must be paced.
-                let mut tgt = current_tgt_session(55, 5)?;
-                tgt.set_renew_till(None);
-                let client = Arc::new(Mutex::new(Tokio::from_tgt_session(
-                    Config::new(),
-                    KdcProtocol::Tcp,
-                    tgt,
-                )));
-                let renewal =
-                    Tokio::spawn_auto_renewal_with_retry(client, Duration::from_millis(50));
-
-                // With auto-advanced paused time, a paced loop lets this sleep
-                // complete; a spinning loop keeps the runtime busy instead.
-                sleep(Duration::from_mins(10)).await;
-                renewal.abort();
-                done.send(())?;
-                Ok::<(), TestError>(())
-            })?;
-            Ok(())
-        }));
-
-        finished
-            .recv_timeout(Duration::from_secs(10))
-            .map_err(|error| format!("the auto-renewal loop paces instead of spinning: {error}"))?;
+        const RETRY: Duration = Duration::from_millis(50);
+        const ROUNDS: u8 = 4;
+        // Per round, from step 0: how long the test waits before it lets go of the lock,
+        // and whether the task is then queued for it. The task wakes as the retry delay
+        // ends (0), refreshes after reading the delay (1), goes to sleep after a refresh
+        // that leaves the ticket due (2) and is still asleep 1 ms before its delay ends (3).
+        const STEPS: [(Duration, bool); 4] = [
+            (Duration::ZERO, true),
+            (Duration::ZERO, true),
+            (Duration::ZERO, false),
+            (Duration::from_millis(49), false),
+        ];
+        run_on_paused_runtime(async || {
+            // Due (55 min old, 5 min left) but not renewable, and cache-only:
+            // the refresh is a successful no-op that must be paced.
+            let mut tgt = current_tgt_session(55, 5)?;
+            tgt.set_renew_till(None);
+            let client = Arc::new(Mutex::new(Tokio::from_tgt_session(
+                Config::new(),
+                KdcProtocol::Tcp,
+                tgt,
+            )));
+            let mut held = client.lock().await;
+            let renewal = Tokio::spawn_auto_renewal_with_retry(Arc::clone(&client), RETRY);
+            // The sleep ends once the task is idle, queued for the lock held here.
+            sleep(Duration::from_millis(1)).await;
+            for round in 1..=ROUNDS {
+                for (step, (wait, expect_queued)) in STEPS.into_iter().enumerate() {
+                    if !wait.is_zero() {
+                        sleep(wait).await;
+                    }
+                    let (queued, again) = hand_over(&client, held).await;
+                    held = again;
+                    if queued != expect_queued {
+                        let not = if expect_queued { "" } else { " not" };
+                        return Err(format!(
+                            "round {round}, step {step}: the task should{not} be queued for the lock"
+                        )
+                        .into());
+                    }
+                }
+                // Past the retry delay the task wakes and queues for the lock again.
+                sleep(Duration::from_millis(2)).await;
+            }
+            renewal.abort();
+            drop(held);
+            Ok::<(), TestError>(())
+        })??;
         Ok(())
     }
 

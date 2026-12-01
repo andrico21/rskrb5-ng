@@ -46,6 +46,11 @@ use crate::{
     Secret, error::Platform, kcm_fixture::Fixture, principal_text, register, tests::install_once,
 };
 
+/// The CCAPI store's own caches: lifecycle, collection and refusals.
+mod api_store;
+/// The CCAPI helpers and error mapping without a framework call.
+mod units;
+
 /// The request that stops the test service.
 const STOP: [u8; 4] = [2, 0, 0xff, 0xff];
 

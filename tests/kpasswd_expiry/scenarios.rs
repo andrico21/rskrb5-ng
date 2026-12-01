@@ -14,6 +14,9 @@ mod flow;
 /// The expiry the KDC reports in last-req and key-expiration.
 #[path = "notice.rs"]
 mod notice;
+/// A half-named target is an RFC 3244 set-password.
+#[path = "partial_target.rs"]
+mod partial_target;
 /// The same `[libdefaults]` refusal on the AS, TGS and kpasswd paths.
 #[path = "policy_kinds.rs"]
 mod policy_kinds;

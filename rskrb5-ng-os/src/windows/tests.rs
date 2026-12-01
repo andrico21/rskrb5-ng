@@ -22,6 +22,14 @@ use rskrb5_ng::{
 use super::{Lsa, MslsaStore};
 use crate::{error::Platform, lsa_wire::CacheInfo};
 
+/// The parsing of the LSA's reply buffers.
+mod replies;
+/// Initialization, replacement and the collection's name and switch.
+mod session;
+/// The LSA of the runner.
+#[cfg(windows)]
+mod system;
+
 /// The fixture realm.
 const REALM: &str = "FIXTURE.RSKRB5-NG.TEST";
 

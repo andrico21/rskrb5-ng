@@ -182,3 +182,45 @@ fn the_verify_key_needs_a_password() -> Result<(), TestError> {
     fs::remove_dir_all(&directory)?;
     Ok(())
 }
+
+/// A proxy credential starts from the evidence ticket in its cache.
+///
+/// The evidence is the ticket its cache holds for the impersonator's own
+/// service: the request gets past the evidence lookup and fails only at the
+/// KDC lookup (no KDC is configured).
+#[cfg(feature = "tokio")]
+#[test]
+fn proxy_tickets_start_from_the_evidence_ticket() -> Result<(), TestError> {
+    let directory = scratch("proxy-evidence")?;
+    let path = directory.join("service.keytab");
+    keytab().save(&path)?;
+    let file = format!("FILE:{}", path.display());
+    let store = CredStore::new()
+        .with("client_keytab", &file)?
+        .with("keytab", &file)?;
+    let both =
+        Credential::acquire_cred_from(Some(&service_name()?), CredentialUsage::Both, &store)?;
+    fs::remove_dir_all(&directory)?;
+    let client = credential(AES256_SHA1)?;
+    let mut init = Initiator::new(target()?, InitiatorOptions::new());
+    let InitStep::Continue(token) = init.init_sec_context(&client, None)? else {
+        return Err("a mutual initiator waits".into());
+    };
+    let mut context = Acceptor::new(&both, AcceptorOptions::new())?
+        .accept_sec_context(&token)?
+        .into_context();
+    let mut proxy = context
+        .take_delegated_credential()
+        .context("a composed proxy credential")?;
+    let config = Config::parse(&format!(
+        "[libdefaults]\n default_realm = {REALM}\n dns_lookup_kdc = false\n \
+         dns_lookup_realm = false\n"
+    ))?;
+    let result = Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(proxy.acquire_service_ticket(&target()?, &config));
+    assert!(result.is_err());
+    assert!(!matches!(result, Err(Gss::NoCredential(_))), "{result:?}");
+    Ok(())
+}

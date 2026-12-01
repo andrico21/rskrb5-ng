@@ -259,6 +259,12 @@ fn challenges_are_bounded() -> Result<(), TestError> {
         matches!(large, Otp::ChallengeTooLarge { limit: 512 }),
         "{large}"
     );
+    let exact = sized(vec![token(&[])])?;
+    let tight = policy.with_max_challenge_bytes(exact.len());
+    assert!(
+        Challenge::decode(&exact, &tight).is_ok(),
+        "a challenge of exactly the bound"
+    );
     Ok(())
 }
 
@@ -413,6 +419,13 @@ fn answers_are_validated_before_a_request_is_built() -> Result<(), TestError> {
     assert!(matches!(found, Otp::ValueTooLong { limit: 8 }), "{found}");
     let fine = parsed.request(&Response::new(1, b"anything".to_vec()), &armor(), &policy)?;
     assert_eq!(fine.r#type, 142_i32);
+    let separate = decode(&challenge(vec![token(&[3, 6])])?)?;
+    let longest_pin = Response::new(0, b"1".to_vec()).with_pin("12345678".to_owned());
+    assert_eq!(longest_pin.token(), 0);
+    assert!(
+        separate.request(&longest_pin, &armor(), &policy).is_ok(),
+        "a PIN of exactly the bound"
+    );
     let weak = EncryptionKey::new(1, vec![0; 8]);
     let sealed = parsed
         .request(&Response::new(1, b"1".to_vec()), &weak, &policy)
@@ -433,5 +446,83 @@ fn responses_are_redacted() -> Result<(), TestError> {
         assert!(!text.contains(secret), "{text}");
     }
     assert!(text.contains("REDACTED"), "{text}");
+    Ok(())
+}
+
+/// The policy reports the bounds it was given.
+#[test]
+fn policy_reports_its_bounds() {
+    assert_eq!(
+        {
+            let policy = Policy::default()
+                .with_max_challenge_bytes(700)
+                .with_max_tokens(7)
+                .with_max_field_bytes(70)
+                .with_max_value_bytes(17);
+            (
+                policy.max_challenge_bytes(),
+                policy.max_tokens(),
+                policy.max_field_bytes(),
+                policy.max_value_bytes(),
+            )
+        },
+        (700, 7, 70, 17)
+    );
+    assert_eq!(Response::new(3, b"1".to_vec()).token(), 3);
+}
+
+/// A challenge's `Debug` shows its service; responders pass the password
+/// expiry notice to the inner responder.
+#[test]
+fn challenge_debug_and_expiry_notice() -> Result<(), TestError> {
+    use alloc::sync::Arc;
+    use core::time::Duration;
+    use std::{
+        sync::Mutex,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+
+    use rskrb5_ng::{
+        client::stepwise::{Answer, Prompt, Responder as PromptResponder},
+        extensions::ProviderError,
+        preauth::otp::{Responder, Responders},
+    };
+
+    /// Records the expiry it is told.
+    struct Expiry(Arc<Mutex<Option<SystemTime>>>);
+
+    impl PromptResponder for Expiry {
+        fn respond(&mut self, _prompt: &Prompt) -> Result<Answer, ProviderError> {
+            Err("no prompt expected".into())
+        }
+
+        fn password_expiry(&mut self, expires: SystemTime) {
+            if let Ok(mut seen) = self.0.lock() {
+                *seen = Some(expires);
+            }
+        }
+    }
+
+    /// Answers no challenge.
+    struct NoToken;
+
+    impl Responder for NoToken {
+        fn select(&mut self, _challenge: &Challenge) -> Result<Response, ProviderError> {
+            Err("no token".into())
+        }
+    }
+
+    let mut wire = PaOtpChallenge::new(vec![0x11; 16].into(), vec![token(&[])]);
+    wire.otp_service = Some("lane-b-service".to_owned());
+    let parsed = decode(&der::encode(&wire)?)?;
+    assert!(
+        format!("{parsed:?}").contains("lane-b-service"),
+        "{parsed:?}"
+    );
+    let seen = Arc::new(Mutex::new(None));
+    let mut responders = Responders::new(Expiry(Arc::clone(&seen)), NoToken);
+    let at = UNIX_EPOCH + Duration::from_secs(1_900_000_000);
+    responders.password_expiry(at);
+    assert_eq!(*seen.lock().map_err(|_poisoned| "poisoned")?, Some(at));
     Ok(())
 }

@@ -249,3 +249,76 @@ fn from_config_refuses_malformed_and_excess_rules() -> Result<(), TestError> {
     ));
     Ok(())
 }
+
+/// A rule of exactly `MAX_RULE_BYTES` parses; one byte more is refused before it is read.
+#[test]
+fn a_rule_of_the_largest_size_parses() -> Result<(), TestError> {
+    let substitution = |replacement: usize| format!("s/a/{}/", "b".repeat(replacement));
+    let mut text = String::from("RULE:");
+    while text.len() + substitution(MAX_REPLACEMENT_BYTES).len() <= MAX_RULE_BYTES {
+        text.push_str(&substitution(MAX_REPLACEMENT_BYTES));
+    }
+    let rest = MAX_RULE_BYTES - text.len();
+    text.push_str(&substitution(rest - "s/a//".len()));
+    assert_eq!(text.len(), MAX_RULE_BYTES);
+    drop(AuthToLocalRule::parse(&text)?);
+    text.push('x');
+    assert!(matches!(
+        AuthToLocalRule::parse(&text),
+        Err(LocalAuth::LimitExceeded {
+            what: "rule",
+            limit: MAX_RULE_BYTES
+        })
+    ));
+    Ok(())
+}
+
+/// Exactly `MAX_MATCHES` replacements are made; one more is refused.
+#[test]
+fn the_replacement_count_bound_is_inclusive() -> Result<(), TestError> {
+    let mapper = only("RULE:[1:$1]s/a//g")?;
+    let at_limit = principal(&format!("{}z@R", "a".repeat(MAX_MATCHES)));
+    assert_eq!(principal_to_local_name(&mapper, &at_limit)?, "z");
+    let over = principal(&format!("{}z@R", "a".repeat(MAX_MATCHES + 1)));
+    assert!(matches!(
+        principal_to_local_name(&mapper, &over),
+        Err(LocalAuth::LimitExceeded {
+            what: "replacements",
+            limit: MAX_MATCHES
+        })
+    ));
+    Ok(())
+}
+
+/// A substitution result of exactly `MAX_SELECTION_BYTES` passes the substitution bound (and is
+/// then refused as an account name); one byte more is refused by the bound itself.
+#[test]
+fn the_substitution_result_bound_is_inclusive() -> Result<(), TestError> {
+    let global = "RULE:[1:$1]s/x/yy/g";
+    let single = "RULE:[1:$1]s/x/yy/";
+    let filler = |count: usize| "b".repeat(count);
+    let exact_global = format!("{}{}", filler(MAX_SELECTION_BYTES - 48), "x".repeat(24));
+    let over_global = format!("{}{}", filler(MAX_SELECTION_BYTES - 47), "x".repeat(24));
+    let exact_single = format!("x{}", filler(MAX_SELECTION_BYTES - 2));
+    let over_single = format!("x{}", filler(MAX_SELECTION_BYTES - 1));
+    for (rule, name, within) in [
+        (global, exact_global, true),
+        (global, over_global, false),
+        (single, exact_single, true),
+        (single, over_single, false),
+    ] {
+        let result = apply(rule, &format!("{name}@R"))?;
+        if within {
+            assert!(
+                matches!(result, Err(LocalAuth::InvalidLocalName { reason: _ })),
+                "{rule}: {result:?}"
+            );
+        } else {
+            assert!(
+                matches!(result, Err(LocalAuth::LimitExceeded { what: _, limit: _ })),
+                "{rule}: {result:?}"
+            );
+        }
+    }
+    Ok(())
+}

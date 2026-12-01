@@ -12,10 +12,7 @@ use std::{
 
 use rskrb5_ng::error::Ccache as Error;
 
-use crate::support::{TestError, available, open, principal};
-
-/// The environment variable that makes [`child`] do something.
-const CHILD: &str = "RSKRB5_KEYRING_CHILD";
+use crate::support::{CHILD, TestError, available, open, principal};
 
 /// Run this test binary again as a child that does `role`; whether it passed.
 fn run_child(role: &str) -> Result<bool, TestError> {

@@ -7,6 +7,18 @@ use super::{context, negoextest};
 #[path = "wire.rs"]
 mod wire;
 
+/// The bounds of the message parser.
+#[path = "bounds.rs"]
+mod bounds;
+
+/// The values the `NegoEx` types report.
+#[path = "values.rs"]
+mod values;
+
+/// The `VERIFY` key usages and the metadata and scheme rules of a context.
+#[path = "protocol_rules.rs"]
+mod protocol_rules;
+
 /// Tokens captured from MIT krb5 1.22.2.
 #[path = "captures.rs"]
 mod captures;

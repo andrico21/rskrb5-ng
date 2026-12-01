@@ -46,7 +46,8 @@ pub(crate) fn unparse(principal: &Principal) -> String {
 }
 
 /// Parse the text form of a principal; `None` for a malformed name (no
-/// realm, an empty component or a dangling escape).
+/// realm, an empty component, an unescaped `/` or `@` in the realm, or a
+/// dangling escape).
 pub(crate) fn parse(text: &str) -> Option<Principal> {
     let mut parts = vec![String::new()];
     let mut realm: Option<String> = None;
@@ -61,11 +62,12 @@ pub(crate) fn parse(text: &str) -> Option<Principal> {
                 'b' => '\u{8}',
                 other => other,
             }),
-            '/' if !in_realm => {
+            '/' | '@' if in_realm => return None,
+            '/' => {
                 parts.push(String::new());
                 None
             }
-            '@' if !in_realm => {
+            '@' => {
                 realm = Some(String::new());
                 None
             }

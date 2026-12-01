@@ -494,10 +494,11 @@ camellia_crypto` on the committed seeds, `llvm-cov export` of that target, then
 function by its source path, while the coverage symbols follow the module tree: this
 crate mounts `src/crypto.rs` as `pub mod cryptography` (re-exported as `crypto`), and
 the `impl CtsCmacEtype` blocks in `src/crypto/camellia/etype.rs` belong to the type
-declared in `camellia`. The proof therefore maps those two names before matching
-(`cryptography` to `crypto`, and `etype::` inserted for that file), and the unmodified
-`--coverage` mode does not match these rows; register row FU-FUZ-P01 records it. The
-other targets were not rebuilt in that lane.
+declared in `camellia`. That lane mapped those two names by hand before matching
+(register row FU-FUZ-P01); `fuzz_coverage.py --coverage` now resolves them from the
+sources (`rust_modules.py`: `#[path]` mounts, `include!` files and the module that
+declares the type of an `impl`), so these rows match with no alias. The other targets
+were not rebuilt in that lane.
 
 Plan 2 todo 12 added the `kcm_reply` target for the KCM client's reply reader
 and proved its nine rows the same way (9 of 9 mappings: `Client::read_frame`,

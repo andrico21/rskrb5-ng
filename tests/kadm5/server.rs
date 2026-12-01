@@ -85,6 +85,8 @@ pub(super) enum Init {
     AuthSysOnly(u32),
     /// Answer with an `AUTH_NONE` verifier instead of the window's MIC.
     NoneVerifier,
+    /// Accept, but answer with this GSS major status.
+    Major(u32),
 }
 
 /// How the server answers `RPCSEC_GSS_DESTROY`.
@@ -371,14 +373,19 @@ fn init(
     let mut context = accepted_context.into_context();
     let window = match script.init {
         Init::Window(window) => window,
-        Init::Accept | Init::AuthSysOnly(_) | Init::NoneVerifier => WINDOW,
+        Init::Accept | Init::AuthSysOnly(_) | Init::NoneVerifier | Init::Major(_) => WINDOW,
+    };
+    let major = if let Init::Major(major) = script.init {
+        major
+    } else {
+        0
     };
     // MIT signs the window in accept_sec_context and again in nextverf.
     drop(context.get_mic(&window.to_be_bytes())?);
     let mic = context.get_mic(&window.to_be_bytes())?;
     let results = Writer::new()
         .opaque(b"hndl")
-        .u32(0)
+        .u32(major)
         .u32(0)
         .u32(window)
         .opaque(&reply_token)

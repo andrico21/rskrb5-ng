@@ -48,3 +48,13 @@ mod controls;
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "spake/profile.rs"]
 mod profile;
+
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "spake/wire_bounds.rs"]
+mod wire_bounds;

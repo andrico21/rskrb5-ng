@@ -271,4 +271,22 @@ mod tests {
                 Ok(())
             })
     }
+
+    /// A response body of exactly 8 MiB is accepted (the bound is inclusive); this one
+    /// transfer takes a few seconds in a debug build, which is why only it is made.
+    #[test]
+    fn a_response_body_of_exactly_8_mib_is_accepted() -> Result<(), Box<dyn StdError>> {
+        const LIMIT: usize = 8 * 1024 * 1024;
+        Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                let body = vec![b'x'; LIMIT];
+                let (port, task) = server("localhost", http("200 OK", "", &body)).await?;
+                let response = trusting()?.exchange(get(port, "big")?).await?;
+                assert_eq!(response.body().len(), LIMIT);
+                drop(timeout(Duration::from_secs(20), task).await);
+                Ok(())
+            })
+    }
 }

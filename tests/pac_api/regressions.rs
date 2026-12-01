@@ -86,3 +86,21 @@ fn the_acceptor_accepts_a_pac_with_an_empty_claims_buffer() -> Result<(), Box<dy
     assert!(verified.client_claims_info().is_none(), "no claims");
     Ok(())
 }
+
+/// A zero-length `PAC_DEVICE_CLAIMS_INFO` buffer means no device claims, as for the client claims.
+#[test]
+fn a_zero_length_device_claims_buffer_is_no_claims() -> Result<(), Box<dyn Error>> {
+    // Given a PAC whose only buffer is an empty device-claims buffer (type 15) at the end.
+    let mut bytes = vec![1, 0, 0, 0, 0, 0, 0, 0];
+    bytes.extend_from_slice(&15_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&24_u64.to_le_bytes());
+    // When it is parsed and processed.
+    let pac = Pac::parse_and_process(&bytes)?;
+    // Then it parses and there are no device claims.
+    assert!(
+        pac.device_claims_info().is_none(),
+        "empty device claims buffer"
+    );
+    Ok(())
+}

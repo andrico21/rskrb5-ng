@@ -1,6 +1,7 @@
 //! Delegation, user-to-user tickets and `verify_init_creds` through the Tokio
 //! client against the in-memory KDC (`proxy_kdc.rs`).
 
+use alloc::collections::BTreeSet;
 use std::time::SystemTime;
 
 use rskrb5_ng::{
@@ -687,5 +688,163 @@ async fn s4u2self_referral_to_the_same_realm_is_a_loop() -> Result<(), TestError
         "{looped:?}"
     );
     assert_eq!(kdc.s4u_requests().len(), 1);
+    Ok(())
+}
+
+/// The `KDCOptions` bit CNAME-IN-ADDL-TKT.
+const CNAME_IN_ADDL_TKT: u32 = 0x0002_0000;
+
+/// The `S4U2Proxy` request keeps the profile's options, adds CNAME-IN-ADDL-TKT and
+/// CANONICALIZE, and carries PA-PAC-OPTIONS only for resource-based delegation
+/// (MIT `s4u_creds.c:1033-1062`).
+#[tokio::test]
+async fn s4u2proxy_requests_carry_the_options_the_delegation_asks_for() -> Result<(), TestError> {
+    for (libdefaults, resource_based) in [
+        (" proxiable = true\n canonicalize = true\n", false),
+        (" proxiable = true\n", true),
+    ] {
+        // Given a target in the service realm that trusts the service.
+        let service = Principal::user(SERVICE_REALM, "svc");
+        let (tab, key) = keytab(&service, "service-password")?;
+        let target = Principal::new(SERVICE_REALM, 2, ["HTTP", "app.svc.test"]);
+        let (_, target_key) = keytab(&target, "target-password")?;
+        let kdc = Kdc::new(&[])
+            .with_service(service.clone(), key)
+            .with_service(target.clone(), target_key)
+            .with_delegation(service.clone(), target.clone())
+            .leak();
+        let mut client = client(profile(&[SERVICE_REALM], libdefaults)?, kdc, &service, tab)?;
+        // When the service delegates alice to it.
+        drop(explained(
+            client
+                .delegate(
+                    S4uIdentity::Principal(Principal::user(SERVICE_REALM, "alice")),
+                    target,
+                    DelegationOptions::new().with_resource_based(resource_based),
+                )
+                .await,
+            kdc,
+        )?);
+        // Then the one proxy request has the options, and the PAC options only when asked.
+        let [(options, pac_options)] = kdc.s4u_proxy_requests()[..] else {
+            return Err(format!("{libdefaults:?}: one S4U2Proxy request expected").into());
+        };
+        let case = format!("{libdefaults:?} {resource_based}: {options:#010x}");
+        assert_eq!(options & CNAME_IN_ADDL_TKT, CNAME_IN_ADDL_TKT, "{case}");
+        assert_eq!(options & CANONICALIZE, CANONICALIZE, "{case}");
+        assert_eq!(pac_options, resource_based, "{case}");
+        assert_eq!(options & PROXIABLE, PROXIABLE, "{case}");
+    }
+    Ok(())
+}
+
+/// Certificate `S4U2Self` evidence whose ticket names another user than the one the KDC named in
+/// its reply is refused: the client checks the decrypted ticket, which the reply does not vouch for
+/// (MIT `s4u_creds.c:302-310`).
+#[tokio::test]
+async fn s4u2self_evidence_for_another_user_is_refused() -> Result<(), TestError> {
+    // Given a KDC that maps the certificate to carol, names carol everywhere but seals mallory in
+    // the ticket.
+    let service = Principal::user(SERVICE_REALM, "svc");
+    let (tab, key) = keytab(&service, "service-password")?;
+    let kdc = Kdc::new(&[])
+        .with_service(service.clone(), key)
+        .with_certificate_user(Principal::user(SERVICE_REALM, "carol"))
+        .with_s4u_ticket_user(Principal::user(SERVICE_REALM, "mallory"))
+        .leak();
+    let mut client = client(profile(&[SERVICE_REALM], "")?, kdc, &service, tab)?;
+    // When the service asks for the user of a certificate.
+    let identity = CertificateIdentity::new(vec![0x30, 0x03, 0x02, 0x01, 0x05], SERVICE_REALM)?;
+    let refused = client
+        .s4u2self_identity(S4uIdentity::Certificate(identity), DelegationOptions::new())
+        .await;
+    // Then the ticket is refused for naming another user.
+    assert!(
+        matches!(refused, Err(ClientError::DelegationPrincipalMismatch)),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+/// Request nonces are fresh 31-bit random numbers.
+#[tokio::test]
+async fn request_nonces_are_random_and_below_two_to_the_31st() -> Result<(), TestError> {
+    // Given a service that impersonates many times.
+    let service = Principal::user(SERVICE_REALM, "svc");
+    let (tab, key) = keytab(&service, "service-password")?;
+    let kdc = Kdc::new(&[]).with_service(service.clone(), key).leak();
+    let mut client = client(profile(&[SERVICE_REALM], "")?, kdc, &service, tab)?;
+    for _ in 0_u8..48_u8 {
+        drop(explained(
+            client
+                .s4u2self_identity(
+                    S4uIdentity::Principal(Principal::user(SERVICE_REALM, "alice")),
+                    DelegationOptions::new(),
+                )
+                .await,
+            kdc,
+        )?);
+    }
+    // Then the nonces differ from one another and none has the top bit set.
+    let nonces = kdc.nonces();
+    assert_eq!(nonces.len(), 48);
+    assert!(
+        nonces.iter().all(|nonce| *nonce <= 0x7fff_ffff),
+        "{nonces:x?}"
+    );
+    let distinct: BTreeSet<&u32> = nonces.iter().collect();
+    assert!(distinct.len() > 1, "{nonces:x?}");
+    Ok(())
+}
+
+/// An explicit server is verified against alone, and only when the keytab holds its key
+/// (MIT `vfy_increds.c:279-285`).
+#[tokio::test]
+async fn verify_init_creds_with_a_server_uses_only_that_server() -> Result<(), TestError> {
+    // Given a keytab with the host key and the HTTP key of one box, and a KDC that knows both.
+    let alice = Principal::user(USER_REALM, "alice");
+    let (tab, _) = keytab(&alice, "alice-password")?;
+    let host = Principal::new(USER_REALM, 2, ["host", "box.user.test"]);
+    let http = Principal::new(USER_REALM, 2, ["HTTP", "box.user.test"]);
+    let (mut both, host_key) = keytab(&host, "host-password")?;
+    let (_, http_key) = keytab(&http, "http-password")?;
+    both.add_entry_from_password(
+        KeytabPrincipal::new(USER_REALM, 2, ["HTTP", "box.user.test"]),
+        Zeroizing::new(b"http-password".to_vec()),
+        SystemTime::now(),
+        1,
+        18,
+    )?;
+    let kdc = Kdc::new(&[])
+        .with_service(host.clone(), host_key)
+        .with_service(http.clone(), http_key)
+        .leak();
+    let mut client = client(profile(&[USER_REALM], "")?, kdc, &alice, tab)?;
+    // When the HTTP server is named, then it, not the host, verifies.
+    assert_eq!(
+        client
+            .verify_init_creds(&both, VerifyOptions::new().with_server(http.clone()))
+            .await?,
+        Verification::Verified(http)
+    );
+    // When a server of the same realm without a key in the keytab is named, then that is a
+    // missing host key, or a skip when the failure is tolerated.
+    let other = Principal::new(USER_REALM, 2, ["HTTP", "other.user.test"]);
+    let missing = client
+        .verify_init_creds(&both, VerifyOptions::new().with_server(other.clone()))
+        .await;
+    assert!(
+        matches!(missing, Err(ClientError::VerifyInitCredsNoHostKey)),
+        "{missing:?}"
+    );
+    assert_eq!(
+        client
+            .verify_init_creds(
+                &both,
+                VerifyOptions::new().with_server(other).with_nofail(false)
+            )
+            .await?,
+        Verification::Skipped
+    );
     Ok(())
 }

@@ -189,6 +189,10 @@ fn missing_anchors_are_a_typed_error() -> Result<(), TestError> {
 #[cfg(feature = "pkinit")]
 #[test]
 fn anchors_pool_and_crls_load_from_files() -> Result<(), TestError> {
+    use std::fs;
+
+    use der::pem::decode_vec;
+
     let profile = config(&format!(
         " pkinit_anchors = FILE:{}\n pkinit_pool = FILE:{}\n pkinit_revoke = FILE:{}",
         fixture("ca-ec.pem"),
@@ -198,7 +202,8 @@ fn anchors_pool_and_crls_load_from_files() -> Result<(), TestError> {
     let trust = KdcTrust::from_config(&profile, REALM)?;
     assert_eq!(trust.anchors().len(), 1, "anchors");
     assert_eq!(trust.intermediates().len(), 1, "pool");
-    assert_eq!(trust.crls().len(), 1, "crls");
+    let (_, crl) = decode_vec(&fs::read(fixture("crl-ec.pem"))?)?;
+    assert_eq!(trust.crls(), [crl], "the CRL's DER");
     let identity = Identity::from_files(
         fixture("client.pem").as_ref(),
         Some(fixture("client-pkcs8.key").as_ref()),
@@ -268,4 +273,123 @@ fn absent_relations_give_the_default_certificate_policy() -> Result<(), TestErro
         assert!(!named.crl_checking(), "{value}: crl");
     }
     Ok(())
+}
+
+/// The software signer's signatures verify under the certificate's key, for
+/// P-256 and P-384 identities.
+#[cfg(feature = "pkinit")]
+#[test]
+fn software_signatures_verify() -> Result<(), TestError> {
+    use std::fs;
+
+    use der::Decode as _;
+    use p256::ecdsa::{
+        Signature as P256Signature, VerifyingKey as P256Key, signature::Verifier as _,
+    };
+    use p384::ecdsa::{Signature as P384Signature, VerifyingKey as P384Key};
+    use x509_cert::Certificate;
+
+    let message = b"an AuthPack";
+    for (certificate, key) in [
+        ("client.pem", "client.key"),
+        ("client-p384.pem", "client-p384-pkcs8.key"),
+    ] {
+        let identity =
+            Identity::from_pem(&fs::read(fixture(certificate))?, &fs::read(fixture(key))?)?;
+        let signature = identity
+            .signer()
+            .sign(message)
+            .map_err(|error| -> TestError { error })?;
+        let parsed = Certificate::from_der(identity.certificate())?;
+        let point = parsed
+            .tbs_certificate()
+            .subject_public_key_info()
+            .subject_public_key
+            .raw_bytes();
+        if point.len() == 65 {
+            P256Key::from_sec1_bytes(point)?
+                .verify(message, &P256Signature::from_der(&signature)?)?;
+        } else {
+            P384Key::from_sec1_bytes(point)?
+                .verify(message, &P384Signature::from_der(&signature)?)?;
+        }
+    }
+    Ok(())
+}
+
+/// The outcomes of an outgoing PA-PK-AS-REQ of exactly `MAX_MESSAGE_BYTES`
+/// and of one byte more, each checked not to reach the KDC.
+fn outgoing_outcomes() -> Vec<Option<&'static str>> {
+    use std::time::UNIX_EPOCH;
+
+    use rasn_kerberos::PaData;
+    use rskrb5_ng::{
+        client::{self, KdcTransport, build_tgt_as_req, options::AsReq, principal::Principal},
+        error::Client as ClientError,
+        keytab::EncryptionKey,
+        preauth::pkinit::{MAX_MESSAGE_BYTES, PA_PK_AS_REQ},
+    };
+
+    /// Counts the requests that reach it and answers none.
+    struct Counting(usize);
+    impl KdcTransport for Counting {
+        fn send(&mut self, _realm: &str, _request: &[u8]) -> Result<Vec<u8>, ClientError> {
+            self.0 = self.0.saturating_add(1);
+            Err(ClientError::Transport("admitted request".to_owned()))
+        }
+    }
+
+    let mut outcomes = Vec::new();
+    for length in [MAX_MESSAGE_BYTES, MAX_MESSAGE_BYTES + 1] {
+        let mut transport = Counting(0);
+        let result = build_tgt_as_req(
+            Principal::user(REALM, "pkinituser"),
+            AsReq::new(UNIX_EPOCH, 7).with_padata(vec![PaData {
+                r#type: PA_PK_AS_REQ,
+                value: vec![0x30; length].into(),
+            }]),
+        )
+        .and_then(|request| {
+            client::exchange_as_req(
+                &mut transport,
+                &request,
+                &EncryptionKey::new(18, vec![0; 32]),
+            )
+        });
+        assert_eq!(transport.0, 0, "{length}: {result:?}");
+        outcomes.push(match result {
+            Err(ClientError::Pkinit(Pkinit::Malformed {
+                structure,
+                reason: _,
+            })) => Some(structure),
+            Err(ClientError::Pkinit(Pkinit::TooLarge {
+                structure,
+                limit: _,
+            })) => Some(if structure == "PA-PK-AS-REQ" {
+                "too large"
+            } else {
+                structure
+            }),
+            Err(ClientError::Pkinit(Pkinit::Unavailable)) => Some("unavailable"),
+            _ => None,
+        });
+    }
+    outcomes
+}
+
+/// An outgoing PA-PK-AS-REQ is admitted only through the leaf.
+///
+/// With it, a value of exactly `MAX_MESSAGE_BYTES` reaches the decoder and
+/// one byte more is refused by its size; without it, every value is
+/// unavailable. Nothing reaches the KDC.
+#[test]
+fn outgoing_pk_as_req_is_bounded_and_needs_the_leaf() {
+    assert_eq!(
+        outgoing_outcomes(),
+        if cfg!(feature = "pkinit") {
+            [Some("PA-PK-AS-REQ"), Some("too large")]
+        } else {
+            [Some("unavailable"), Some("unavailable")]
+        }
+    );
 }
