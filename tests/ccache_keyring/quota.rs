@@ -19,8 +19,8 @@ use std::{
 
 use crate::support::{TestError, uid};
 
-/// The keys one run holds at its peak (about 125, measured with the sampler of the
-/// evidence log), with room to spare.
+/// The keys one run holds at its peak (130 to 140, `/proc/key-users` sampled every 2 ms
+/// during a run), with room to spare.
 const HEADROOM: u64 = 150;
 
 /// How long a run waits for the lock and for the quota before it goes on anyway: a test
