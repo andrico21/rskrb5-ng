@@ -55,9 +55,11 @@ fn alice() -> Principal {
     Principal::new("E.RSKRB5-NG.TEST", 1, vec!["alice".to_owned()])
 }
 
-/// A ticket of alice for `HTTP/host@realm` with key `key`. Its flags
-/// (forwardable, renewable, pre-authent) are in the set Apple's CCAPI keeps
-/// (`MITKerberosShim` `ccache.c`, `KRB5_CCAPI_TKT_FLG_*`).
+/// A ticket of alice for `HTTP/host@realm` with key `key`.
+///
+/// Its flags (forwardable, renewable, pre-authent) are in the set Apple's
+/// CCAPI keeps (`MITKerberosShim` `ccache.c`, `KRB5_CCAPI_TKT_FLG_*`), and
+/// its server is NT-PRINCIPAL: the CCAPI text form carries no name type.
 fn ticket(realm: &str, host: &str, key: u8) -> Credential {
     let mut times = CredentialTimes::default();
     times.auth_time = 1_000;
@@ -66,7 +68,7 @@ fn ticket(realm: &str, host: &str, key: u8) -> Credential {
     times.renew_till = 2_000_000_001;
     Credential::new(
         alice(),
-        Principal::new(realm, 2, vec!["HTTP".to_owned(), host.to_owned()]),
+        Principal::new(realm, 1, vec!["HTTP".to_owned(), host.to_owned()]),
         EncryptionKey::new(18, vec![key; 32]),
         times,
         [0x40, 0xa0, 0, 0],
