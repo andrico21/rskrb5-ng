@@ -60,6 +60,7 @@ minimal = ["http"]
 modules = ["src/http/cookies.rs"]
 tests = [
   "tests/http_client/cookies.rs",
+  "tests/http_client/cookies_mutants.rs",
   "tests/http_client_cookies.rs",
   "tests/interop_http_client.rs",
   "tests/interop_http_client/",

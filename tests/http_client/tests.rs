@@ -34,3 +34,8 @@ mod canonicalization;
 /// Survivors of the mutation campaign (todo 29).
 #[path = "mutants.rs"]
 mod mutants;
+
+/// Survivors of the mutation campaign that need the cookie jar (the
+/// `http-client` leaf).
+#[path = "cookies_mutants.rs"]
+mod cookies_mutants;
