@@ -1,4 +1,5 @@
 //! `send` of the built-in HTTPS exchange: the connection is driven while the request is sent.
+#![cfg(all(feature = "kkdcp-rustls", feature = "http", feature = "tokio"))]
 
 use alloc::sync::Arc;
 use core::time::Duration;

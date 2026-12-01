@@ -1,4 +1,5 @@
 //! `Kernel::read` and `Kernel::describe` against the real kernel keyring.
+#![cfg(all(feature = "ccache-keyring", target_os = "linux"))]
 
 use std::io::{self, Write as _};
 

@@ -39,6 +39,7 @@ features = ["http", "tower"]
 minimal = []
 modules = ["src/crypto/camellia.rs", "src/crypto/camellia/"]
 tests = [
+  "tests/aa_hang_canaries/camellia.rs",
   "tests/crypto_camellia.rs",
   "tests/crypto_camellia/",
   "tests/interop_camellia.rs",
@@ -48,7 +49,11 @@ tests = [
 [package.metadata.rskrb5-ng.leaf-features.ccache-keyring]
 minimal = []
 modules = ["src/ccache/keyring.rs", "src/ccache/keyring/"]
-tests = ["tests/ccache_keyring.rs", "tests/ccache_keyring/"]
+tests = [
+  "tests/aa_hang_canaries/keyring.rs",
+  "tests/ccache_keyring.rs",
+  "tests/ccache_keyring/",
+]
 
 [package.metadata.rskrb5-ng.leaf-features.http-client]
 minimal = ["http"]
@@ -64,6 +69,7 @@ tests = [
 minimal = ["tokio"]
 modules = ["src/transport/rustls_proxy.rs", "src/transport/rustls_proxy/"]
 tests = [
+  "tests/aa_hang_canaries/rustls_proxy.rs",
   "tests/interop_gss_samba.rs",
   "tests/interop_gss_samba/",
   "tests/interop_http_client_cbt.rs",

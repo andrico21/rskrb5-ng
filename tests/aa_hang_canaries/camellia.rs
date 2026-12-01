@@ -1,4 +1,5 @@
 //! `kdf::cmac` and `kdf::tag` of Camellia-CTS-CMAC (RFC 6803).
+#![cfg(feature = "camellia")]
 
 use rskrb5_ng::crypto::camellia::CtsCmacEtype;
 

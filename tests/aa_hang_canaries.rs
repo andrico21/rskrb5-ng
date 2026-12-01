@@ -55,7 +55,6 @@ mod referrals;
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod aa_hang_canaries {
     mod bounded;
-    #[cfg(feature = "camellia")]
     mod camellia;
     mod file_cache;
     #[cfg(all(feature = "tokio", feature = "http"))]
@@ -66,13 +65,11 @@ mod aa_hang_canaries {
     mod kcm;
     #[cfg(unix)]
     mod kcm_socket;
-    #[cfg(all(feature = "ccache-keyring", target_os = "linux"))]
     mod keyring;
     mod memory;
     #[cfg(feature = "messages")]
     mod replay;
     #[cfg(feature = "spnego")]
     mod rpcsec_record;
-    #[cfg(all(feature = "kkdcp-rustls", feature = "http", feature = "tokio"))]
     mod rustls_proxy;
 }
