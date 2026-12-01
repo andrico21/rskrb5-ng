@@ -185,3 +185,15 @@ fn indicator_attributes_survive_context_transfer() -> Result<(), TestError> {
     assert!(attribute.authenticated());
     Ok(())
 }
+
+/// The `Debug` form of an attribute names the type and its counts, never the
+/// values.
+#[test]
+fn attribute_debug_shows_counts_not_values() -> Result<(), TestError> {
+    let context = accepted_with_indicators(&["otp", "pkinit"])?;
+    let shown = format!("{:?}", context.source_attribute("auth-indicators")?);
+    assert!(shown.starts_with("NameAttribute"), "{shown}");
+    assert!(shown.contains("values: 2"), "{shown}");
+    assert!(!shown.contains("pkinit"), "{shown}");
+    Ok(())
+}

@@ -1,0 +1,308 @@
+//! Acceptor checks of AP-REQs whose authenticator is built here.
+//!
+//! The authenticator carries an RFC 4121 section 4.1.1 checksum written byte
+//! by byte (`Lgth`, `Bnd`, `Flags`, then MIT's big-endian extension records)
+//! and, where a test needs it, MS-KILE `AD-AP-OPTIONS` authorization data
+//! nested in `AD-IF-RELEVANT` (MIT `accept_sec_context.c:413-597`).
+
+use core::sync::atomic::{AtomicU32, Ordering};
+use std::time::SystemTime;
+
+use md5::{Digest as _, Md5};
+use rasn::der;
+use rskrb5_ng::{
+    ap_req,
+    error::Gss,
+    gss::{Accepted, Acceptor, AcceptorOptions, ChannelBindings, ContextFlags},
+    service::Validator,
+    spnego::Krb5MechToken,
+};
+
+use super::{
+    context::TestError,
+    support::{HOST, REALM, USER, keytab, name, text, ticket_for, time},
+};
+
+/// The GSS checksum type.
+const GSS_CHECKSUM: i32 = 0x8003;
+
+/// The context flags `CONF | INTEG`.
+const CONF_INTEG: u32 = 0x30;
+
+/// `AD-IF-RELEVANT`.
+const AD_IF_RELEVANT: i32 = 1;
+
+/// MS-KILE `AD-AP-OPTIONS`.
+const AD_AP_OPTIONS: i32 = 143;
+
+/// The AP option `mutual-required`, bit 2 of the first byte.
+const MUTUAL_REQUIRED: u8 = 0x20;
+
+/// A distinct authenticator microsecond per request, so no request replays
+/// another.
+static CUSEC: AtomicU32 = AtomicU32::new(1);
+
+/// What goes into one AP-REQ.
+struct Request {
+    /// The channel-binding digest of the checksum.
+    bindings: [u8; 16],
+    /// The checksum flags.
+    flags: u32,
+    /// Extension records after the flags: (type, value).
+    extensions: Vec<(u32, Vec<u8>)>,
+    /// Whether the AP options ask for mutual authentication.
+    mutual: bool,
+    /// The authenticator's authorization data.
+    authorization: Option<rasn_kerberos::AuthorizationData>,
+    /// The delegation option's KRB-CRED bytes.
+    delegation: Option<Vec<u8>>,
+    /// Whether the AP-REQ goes raw (DCE style) instead of framed.
+    raw: bool,
+}
+
+impl Request {
+    /// A request with zero bindings, `CONF | INTEG`, nothing else.
+    const fn plain() -> Self {
+        Self {
+            bindings: [0; 16],
+            flags: CONF_INTEG,
+            extensions: Vec::new(),
+            mutual: false,
+            authorization: None,
+            delegation: None,
+            raw: false,
+        }
+    }
+
+    /// The RFC 4121 checksum bytes.
+    fn checksum(&self) -> Result<Vec<u8>, TestError> {
+        let mut out = 16_u32.to_le_bytes().to_vec();
+        out.extend_from_slice(&self.bindings);
+        out.extend_from_slice(&self.flags.to_le_bytes());
+        if let Some(credential) = &self.delegation {
+            out.extend_from_slice(&1_u16.to_le_bytes());
+            out.extend_from_slice(&u16::try_from(credential.len())?.to_le_bytes());
+            out.extend_from_slice(credential);
+        }
+        for (kind, value) in &self.extensions {
+            out.extend_from_slice(&kind.to_be_bytes());
+            out.extend_from_slice(&u32::try_from(value.len())?.to_be_bytes());
+            out.extend_from_slice(value);
+        }
+        Ok(out)
+    }
+
+    /// The framed AP-REQ token.
+    fn token(&self) -> Result<Vec<u8>, TestError> {
+        let session = ticket_for(HOST, &[])?;
+        let ticket: rasn_kerberos::Ticket = der::decode(session.ticket())?;
+        let authenticator = rasn_kerberos::Authenticator {
+            authenticator_vno: 5_i32.into(),
+            crealm: text(REALM)?,
+            cname: name(1, &[USER])?,
+            cksum: Some(rasn_kerberos::Checksum {
+                r#type: GSS_CHECKSUM,
+                checksum: self.checksum()?.into(),
+            }),
+            cusec: CUSEC.fetch_add(1, Ordering::Relaxed).into(),
+            ctime: time(SystemTime::now())?,
+            subkey: None,
+            seq_number: Some(7),
+            authorization_data: self.authorization.clone(),
+        };
+        let options = rasn_kerberos::ApOptions(rasn_kerberos::KerberosFlags::from_slice(&[
+            if self.mutual { MUTUAL_REQUIRED } else { 0 },
+            0,
+            0,
+            0,
+        ]));
+        let request = ap_req::build_ap_req_with_confounder(
+            ticket,
+            options,
+            &authenticator,
+            session.session_key(),
+            11,
+            None,
+            &[0x21; 16],
+        )?;
+        let der = der::encode(&request)?;
+        if self.raw {
+            return Ok(der);
+        }
+        Ok(Krb5MechToken::ap_req(der).encode()?)
+    }
+}
+
+/// Accept `request` with `options`.
+fn accept(request: &Request, options: AcceptorOptions) -> Result<Accepted, Gss> {
+    let keys = keytab(&[HOST]);
+    let token = request
+        .token()
+        .map_err(|_fixture| Gss::DefectiveToken("the fixture"))?;
+    Acceptor::from_validator(Validator::new(&keys), options).accept_sec_context(&token)
+}
+
+/// The RFC 4121 digest of bindings with only application data.
+fn digest(data: &[u8]) -> Result<[u8; 16], TestError> {
+    let mut hash = Md5::new();
+    hash.update([0_u8; 16]);
+    hash.update(u32::try_from(data.len())?.to_le_bytes());
+    hash.update(data);
+    Ok(hash.finalize().into())
+}
+
+/// One authorization-data element.
+fn element(kind: i32, data: Vec<u8>) -> rasn_kerberos::AuthorizationDataValue {
+    rasn_kerberos::AuthorizationDataValue {
+        r#type: kind,
+        data: data.into(),
+    }
+}
+
+/// `inner` wrapped in `levels` `AD-IF-RELEVANT` containers.
+fn nested(
+    inner: rasn_kerberos::AuthorizationData,
+    levels: usize,
+) -> Result<rasn_kerberos::AuthorizationData, TestError> {
+    let mut data = inner;
+    for _ in 0..levels {
+        data = vec![element(AD_IF_RELEVANT, der::encode(&data)?)];
+    }
+    Ok(data)
+}
+
+/// The `mutual-required` AP option alone makes the context mutual and
+/// answers with an AP-REP, as MIT's acceptor adds `GSS_C_MUTUAL_FLAG`.
+#[test]
+fn the_mutual_required_option_makes_the_context_mutual() -> Result<(), TestError> {
+    let mut request = Request::plain();
+    let quiet = accept(&request, AcceptorOptions::new())?;
+    assert!(quiet.output_token().is_none());
+    assert!(
+        !quiet
+            .context()
+            .inquire()
+            .flags()
+            .contains(ContextFlags::MUTUAL)
+    );
+    request.mutual = true;
+    let answered = accept(&request, AcceptorOptions::new())?;
+    assert!(answered.output_token().is_some());
+    assert!(
+        answered
+            .context()
+            .inquire()
+            .flags()
+            .contains(ContextFlags::MUTUAL)
+    );
+    Ok(())
+}
+
+/// A digest that differs from the acceptor's in two bytes by the same bit is
+/// another digest; the exact digest binds the context.
+#[test]
+fn binding_digests_are_compared_whole() -> Result<(), TestError> {
+    let options =
+        || -> Result<AcceptorOptions, TestError> {
+            Ok(AcceptorOptions::new()
+                .with_channel_bindings(ChannelBindings::new(b"channel".to_vec())?))
+        };
+    let mut request = Request::plain();
+    request.bindings = digest(b"channel")?;
+    let bound = accept(&request, options()?)?;
+    assert!(
+        bound
+            .context()
+            .inquire()
+            .flags()
+            .contains(ContextFlags::CHANNEL_BOUND)
+    );
+    for index in [0, 1] {
+        if let Some(byte) = request.bindings.get_mut(index) {
+            *byte ^= 0x01;
+        }
+    }
+    assert!(matches!(
+        accept(&request, options()?),
+        Err(Gss::BadBindings)
+    ));
+    Ok(())
+}
+
+/// Sixteen extension records are read, a seventeenth is refused.
+#[test]
+fn checksums_carry_at_most_16_extensions() -> Result<(), TestError> {
+    let mut request = Request::plain();
+    request.extensions = vec![(0x7f00, vec![1]); 16];
+    let _sixteen: Accepted = accept(&request, AcceptorOptions::new())?;
+    request.extensions.push((0x7f00, vec![1]));
+    assert!(matches!(
+        accept(&request, AcceptorOptions::new()),
+        Err(Gss::DefectiveChecksum(_))
+    ));
+    Ok(())
+}
+
+/// Authorization data nested eight `AD-IF-RELEVANT` levels deep is searched
+/// and, without `AD-AP-OPTIONS`, asserts nothing; nine levels are refused.
+#[test]
+fn authorization_data_nests_at_most_eight_levels() -> Result<(), TestError> {
+    let leaf = vec![element(0x7f01, vec![1, 2, 3])];
+    let mut request = Request::plain();
+    request.authorization = Some(nested(leaf.clone(), 8)?);
+    let _eight: Accepted = accept(&request, AcceptorOptions::new())?;
+    request.authorization = Some(nested(leaf, 9)?);
+    match accept(&request, AcceptorOptions::new()) {
+        Ok(_accepted) => Err("nine levels of AD-IF-RELEVANT are refused".into()),
+        Err(_refused) => Ok(()),
+    }
+}
+
+/// `AD-AP-OPTIONS` with `KERB_AP_OPTIONS_CBT` (0x4000) makes zero bindings a
+/// refusal at an acceptor with bindings; other option bits do not.
+#[test]
+fn only_the_cbt_option_demands_bindings() -> Result<(), TestError> {
+    let options =
+        || -> Result<AcceptorOptions, TestError> {
+            Ok(AcceptorOptions::new()
+                .with_channel_bindings(ChannelBindings::new(b"channel".to_vec())?))
+        };
+    let mut request = Request::plain();
+    for (value, refused) in [(0x0000_u32, false), (0x0001, false), (0x4000, true)] {
+        request.authorization = Some(nested(
+            vec![element(AD_AP_OPTIONS, value.to_le_bytes().to_vec())],
+            1,
+        )?);
+        let result = accept(&request, options()?);
+        assert_eq!(
+            matches!(result, Err(Gss::BadBindings)),
+            refused,
+            "{value:#x}"
+        );
+        assert_eq!(result.is_ok(), !refused, "{value:#x}");
+    }
+    Ok(())
+}
+
+/// A DCE-style acceptor never takes a delegated credential, even one the
+/// checksum carries (MIT `accept_sec_context.c:349-351`): the bytes are not
+/// even decoded.
+#[test]
+fn dce_contexts_take_no_delegation() -> Result<(), TestError> {
+    let mut request = Request::plain();
+    request.flags = ContextFlags::CONF
+        .union(ContextFlags::INTEG)
+        .union(ContextFlags::MUTUAL)
+        .union(ContextFlags::DELEG)
+        .union(ContextFlags::DCE_STYLE)
+        .bits();
+    request.mutual = true;
+    request.delegation = Some(vec![0x76, 0x00]);
+    request.raw = true;
+    let accepted = accept(&request, AcceptorOptions::new())?;
+    let flags = accepted.context().inquire().flags();
+    assert!(flags.contains(ContextFlags::DCE_STYLE));
+    assert!(!flags.contains(ContextFlags::DELEG));
+    assert!(accepted.context().delegated_credential().is_none());
+    Ok(())
+}

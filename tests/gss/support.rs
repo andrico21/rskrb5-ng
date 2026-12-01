@@ -89,13 +89,16 @@ pub(super) fn keytab(hosts: &[&str]) -> Keytab {
 }
 
 /// A Kerberos string.
-fn text(value: &str) -> Result<rasn_kerberos::KerberosString, TestError> {
+pub(super) fn text(value: &str) -> Result<rasn_kerberos::KerberosString, TestError> {
     rasn_kerberos::KerberosString::from_bytes(value.as_bytes())
         .map_err(|cause| format!("Kerberos string: {cause:?}").into())
 }
 
 /// A principal name.
-fn name(kind: i32, components: &[&str]) -> Result<rasn_kerberos::PrincipalName, TestError> {
+pub(super) fn name(
+    kind: i32,
+    components: &[&str],
+) -> Result<rasn_kerberos::PrincipalName, TestError> {
     Ok(rasn_kerberos::PrincipalName {
         r#type: kind,
         string: components
@@ -106,7 +109,7 @@ fn name(kind: i32, components: &[&str]) -> Result<rasn_kerberos::PrincipalName, 
 }
 
 /// A whole-second Kerberos time.
-fn time(at: SystemTime) -> Result<rasn_kerberos::KerberosTime, TestError> {
+pub(super) fn time(at: SystemTime) -> Result<rasn_kerberos::KerberosTime, TestError> {
     let seconds = at.duration_since(UNIX_EPOCH)?.as_secs();
     let utc = DateTime::<Utc>::from_timestamp(i64::try_from(seconds)?, 0)
         .context("time is representable")?;
