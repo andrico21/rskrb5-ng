@@ -21,9 +21,16 @@ Two checks, both reading the inventory table of `docs/review/fuzz.md`
   coverage binary with its `coverage.profdata` (write them with `--export
   DIR`). A row matches a coverage record only when the demangled symbol,
   normalized (crate disambiguators, generic arguments and the inherent-impl
-  `<Type>::` brackets removed), equals the row's qualified name, the record's
-  defining file is the row's source file, and its execution count is above
-  zero. Another type's method of the same name never matches. `--record
+  `<Type>::` brackets removed), equals the row's qualified name or one of its
+  candidates, the record's defining file is the row's source file, and its
+  execution count is above zero. A row is named by its source path, a symbol
+  by the module tree, so the candidates are the row's name as the module tree
+  of `src/` spells it: the mount name of a file mounted by `#[path]` (`src/crypto.rs`
+  is `pub mod cryptography`), the module of the file an `include!` pastes into,
+  and, for an `impl` block, the module that declares the implemented type
+  (`impl CtsCmacEtype` in `camellia/etype.rs` is a method of `camellia::CtsCmacEtype`).
+  `rust_modules.py` builds the tree from the sources. Another type's method of
+  the same name never matches. `--record
   FILE` saves the matched symbol, file and count of every mapping;
   `--source-root` names the checkout the binaries were built from when it
   differs from `--root`.
@@ -45,6 +52,7 @@ from typing import Callable, Final, Iterable
 
 import common
 from rust_lex import match_bracket, strip_comments_and_strings
+from rust_modules import ModuleTree, build_tree
 
 DOC: Final = Path("docs/review/fuzz.md")
 NIGHTLY: Final = "+nightly-2026-10-03"
@@ -364,15 +372,53 @@ def coverage_index(
     return index
 
 
-def match_row(row: Row, index: dict) -> tuple[str, str, int] | None:
-    for symbol, relative, count in index.get(row.function, []):
-        if relative == row.source and count > 0:
-            return symbol, relative, count
+def candidate_names(
+    function: str, source: str, tree: ModuleTree | None
+) -> list[str]:
+    """`function` as the symbols of the module tree spell it, itself first.
+
+    The row names the function by the path of `source`; the tree names the
+    modules the file is mounted at (`#[path]`, `include!`) and the module that
+    declares the type of an `impl` block, which can differ from the file's.
+    """
+    names = [function]
+    head = ["rskrb5_ng", *module_path(source)]
+    trait = re.fullmatch(r"<(.+?) as (.+)>::(\w+)", function)
+    *path, leaf = function.split("::")
+    if trait:
+        path, leaf = trait[1].split("::"), trait[3]
+    if tree is None or path[: len(head)] != head:
+        return names
+    rest = path[len(head) :]
+    for mounted in tree.mounts.get(source, []):
+        current, depth = mounted, 0
+        while depth < len(rest) and (*current, rest[depth]) in tree.inline:
+            current = (*current, rest[depth])
+            depth += 1
+        tail = rest[depth:]
+        owners = [current]
+        if tail and tail[0] not in tree.types.get(current, set()):
+            owners = tree.declaring(tail[0]) or owners
+        for owner in owners:
+            module = "::".join(["rskrb5_ng", *owner, *tail])
+            name = f"<{module} as {trait[2]}>::{leaf}" if trait else f"{module}::{leaf}"
+            if name not in names:
+                names.append(name)
+    return names
+
+
+def match_row(
+    row: Row, index: dict, tree: ModuleTree | None = None
+) -> tuple[str, str, int] | None:
+    for name in candidate_names(row.function, row.source, tree):
+        for symbol, relative, count in index.get(name, []):
+            if relative == row.source and count > 0:
+                return symbol, relative, count
     return None
 
 
 def check_coverage(
-    rows: list[Row], indexes: dict[str, dict]
+    rows: list[Row], indexes: dict[str, dict], tree: ModuleTree | None = None
 ) -> tuple[list[str], list[str]]:
     if not rows:
         return [EMPTY], []
@@ -384,7 +430,7 @@ def check_coverage(
         if index is None:
             errors.append(f"no coverage export for target {row.target}")
             continue
-        matched = match_row(row, index)
+        matched = match_row(row, index, tree)
         if matched is None:
             errors.append(f"{row.target} does not reach {row.function} ({row.source})")
             continue
@@ -647,11 +693,95 @@ def self_test() -> int:
     assert check_live(
         [Row("rskrb5_ng::gone::f", "src/gone.rs", "-", "x")], sources.get
     ) == ["stale inventory row: rskrb5_ng::gone::f is not defined in src/gone.rs"]
+    # Rows named by source path match module-tree symbols, with no alias.
+    etype = "src/crypto/camellia/etype.rs"
+    mount_tree = build_tree(
+        {
+            "src/lib.rs": '#[path = "crypto.rs"]\npub mod cryptography;\nmod error;\n',
+            "src/crypto.rs": '#[path = "crypto/camellia.rs"]\npub mod camellia;\n',
+            "src/crypto/camellia.rs": (
+                "pub struct CtsCmacEtype;\npub struct Other;\n"
+                '#[path = "camellia/etype.rs"]\nmod etype;\n'
+            ),
+            etype: (
+                "impl CtsCmacEtype {\n    pub fn decrypt_message() {}\n}\n"
+                "impl core::fmt::Display for CtsCmacEtype {\n    fn fmt() {}\n}\n"
+                "impl Other {\n    pub fn decrypt_message() {}\n}\n"
+            ),
+            "src/error.rs": 'include!("error/any.rs");\n',
+            "src/error/any.rs": "pub fn decode_any() {}\n",
+        }.get
+    )
+    method = Row(
+        "rskrb5_ng::crypto::camellia::etype::CtsCmacEtype::decrypt_message",
+        etype,
+        "t",
+        "",
+    )
+    mounted = [
+        Row("rskrb5_ng::crypto::decode_key", "src/crypto.rs", "t", ""),
+        method,
+        Row(
+            "<rskrb5_ng::crypto::camellia::etype::CtsCmacEtype as core::fmt::Display>::fmt",
+            etype,
+            "t",
+            "",
+        ),
+        Row("rskrb5_ng::error::any::decode_any", "src/error/any.rs", "t", ""),
+    ]
+    method_symbol = (
+        "<rskrb5_ng[1]::cryptography::camellia::CtsCmacEtype>::decrypt_message"
+    )
+
+    def reached(records: list[tuple[str, str, int]]) -> dict:
+        functions = [
+            {"name": f"rskrb5_ng_{n}", "count": count, "filenames": [f"/r/{file}"]}
+            for n, (_, file, count) in enumerate(records)
+        ]
+        symbols = [symbol for symbol, _, _ in records]
+        return coverage_index({"data": [{"functions": functions}]}, Path("/r"), symbols)
+
+    everything = reached(
+        [
+            ("rskrb5_ng[1]::cryptography::decode_key", "src/crypto.rs", 4),
+            (method_symbol, etype, 9),
+            (
+                "<rskrb5_ng[1]::cryptography::camellia::CtsCmacEtype as core[2]::fmt::Display>::fmt",
+                etype,
+                3,
+            ),
+            ("rskrb5_ng[1]::error::decode_any", "src/error/any.rs", 2),
+        ]
+    )
+    errors, records = check_coverage(mounted, {"t": everything}, mount_tree)
+    assert errors == [] and len(records) == len(mounted), (errors, records)
+    # Without the module tree the same symbols match no row: the old behavior.
+    assert len(check_coverage(mounted, {"t": everything})[0]) == len(mounted)
+    for case, record in (
+        (
+            "another type's method of the same name",
+            ("<rskrb5_ng[1]::cryptography::camellia::Other>::decrypt_message", etype, 5),
+        ),
+        ("a symbol from another file", (method_symbol, "src/crypto/camellia/kdf.rs", 9)),
+        ("an execution count of zero", (method_symbol, etype, 0)),
+    ):
+        assert check_coverage([method], {"t": reached([record])}, mount_tree)[0] == [
+            f"t does not reach {method.function} ({etype})"
+        ], case
     print(
         "fuzz_coverage self-test: ok (another type's parse, another file, a missing row, "
-        "an empty table and stale rows are rejected; targets from the manifest)"
+        "an empty table and stale rows are rejected; targets from the manifest; "
+        "#[path] mounts, include! files and impl files match with no alias)"
     )
     return 0
+
+
+def source_reader(root: Path) -> Callable[[str], str | None]:
+    def read(relative: str) -> str | None:
+        path = root / relative
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+
+    return read
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -684,14 +814,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.inventory or args.enforce:
         keys = inventory_keys(root)
         errors += check_rows(rows, keys, fuzz_targets(root))
-        errors += check_live(
-            rows,
-            lambda relative: (
-                (root / relative).read_text(encoding="utf-8")
-                if (root / relative).is_file()
-                else None
-            ),
-        )
+        errors += check_live(rows, source_reader(root))
         print(f"inventory: {len(keys)} searched functions, {len(rows)} rows")
     if args.coverage:
         indexes = {}
@@ -703,7 +826,9 @@ def main(argv: list[str] | None = None) -> int:
                 indexes[target] = coverage_index(
                     json.loads(path.read_text()), args.source_root or root
                 )
-        coverage_errors, records = check_coverage(rows, indexes)
+        coverage_errors, records = check_coverage(
+            rows, indexes, build_tree(source_reader(root))
+        )
         errors += coverage_errors
         print(f"coverage: {len(records)} mappings proved")
         if args.record:
