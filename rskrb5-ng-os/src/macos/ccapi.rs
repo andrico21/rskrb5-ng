@@ -26,7 +26,7 @@ pub(crate) const CREDENTIALS_V5: u32 = 2;
 /// `ccIteratorEnd`.
 const ITERATOR_END: Code = 201;
 /// `ccErrCCacheNotFound`.
-pub(crate) const CACHE_NOT_FOUND: Code = 224;
+pub(crate) const CACHE_NOT_FOUND: Code = 221;
 /// The most entries of an address or authorization-data list.
 const MAX_LIST: usize = 1024;
 
