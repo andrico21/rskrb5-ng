@@ -12,7 +12,7 @@ use crate::{
     error::Platform,
     macos::{
         ApiStore, api_error,
-        ccapi::{CACHE_NOT_FOUND, Release, StringObject, check, take_string},
+        ccapi::{Release, StringObject, check, take_string},
     },
 };
 
@@ -74,14 +74,9 @@ fn strings_are_taken_and_released() -> Result<(), Platform> {
 fn codes_and_missing_caches() -> Result<(), Error> {
     // Given success, a missing cache and another failure.
     // When they are checked and mapped.
-    let missing = api_error(
-        "API:gone",
-        Platform::Ccapi {
-            code: CACHE_NOT_FOUND,
-        },
-    );
+    let missing = api_error("API:gone", Platform::Ccapi { code: 221_i32 });
     let other = api_error("API:gone", Platform::Ccapi { code: 5_i32 });
-    // Then only the nonzero codes fail and only 224 is CacheNotFound.
+    // Then only the nonzero codes fail and only 221 is CacheNotFound.
     check(0_i32)?;
     assert_eq!(check(5_i32), Err(Platform::Ccapi { code: 5_i32 }));
     assert!(

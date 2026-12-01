@@ -55,7 +55,9 @@ fn alice() -> Principal {
     Principal::new("E.RSKRB5-NG.TEST", 1, vec!["alice".to_owned()])
 }
 
-/// A ticket of alice for `HTTP/host@realm` with key `key`.
+/// A ticket of alice for `HTTP/host@realm` with key `key`. Its flags
+/// (forwardable, renewable, pre-authent) are in the set Apple's CCAPI keeps
+/// (`MITKerberosShim` `ccache.c`, `KRB5_CCAPI_TKT_FLG_*`).
 fn ticket(realm: &str, host: &str, key: u8) -> Credential {
     let mut times = CredentialTimes::default();
     times.auth_time = 1_000;
@@ -67,7 +69,7 @@ fn ticket(realm: &str, host: &str, key: u8) -> Credential {
         Principal::new(realm, 2, vec!["HTTP".to_owned(), host.to_owned()]),
         EncryptionKey::new(18, vec![key; 32]),
         times,
-        [0x40, 0x81, 0, 0],
+        [0x40, 0xa0, 0, 0],
         vec![0x61, 0x03, 0x02, 0x01, key].into(),
     )
 }
@@ -95,8 +97,11 @@ fn servers(credentials: &[Credential]) -> Vec<String> {
     names
 }
 
-/// Tickets with every field round-trip, and a removal takes exactly the
-/// tickets of the server's realm and name.
+/// Tickets round-trip with every field Apple's CCAPI returns, and a removal
+/// takes exactly the tickets of the server's realm and name.
+///
+/// The framework reads back neither `is_skey` nor authorization data
+/// (`MITKerberosShim` `ccache.c`, `make_ccred_from_cred`).
 #[test]
 #[ignore = "needs the macOS CI session's CCAPI and switches its default cache"]
 fn tickets_round_trip_and_removal_is_exact() -> Result<(), Box<dyn StdError>> {
@@ -121,12 +126,17 @@ fn tickets_round_trip_and_removal_is_exact() -> Result<(), Box<dyn StdError>> {
     let removed = handle.remove(full.server())?;
     let left = handle.load()?;
     handle.destroy()?;
-    // Then every ticket came back whole, and the removal took one ticket:
-    // the one with both the realm and the name.
+    // Then every ticket came back with the fields the framework keeps, and
+    // the removal took one ticket: the one with both the realm and the name.
+    let returned = full.with_is_skey(false).with_auth_data(Vec::new());
     assert_eq!(loaded.default_principal(), &alice());
     assert_eq!(loaded.credentials().len(), 3);
-    for credential in [&full, &other_realm, &other_name] {
-        assert!(loaded.credentials().contains(credential), "{credential:?}");
+    for credential in [&returned, &other_realm, &other_name] {
+        assert!(
+            loaded.credentials().contains(credential),
+            "{credential:?} not in {:?}",
+            loaded.credentials()
+        );
     }
     assert_eq!(removed, 1);
     assert_eq!(
@@ -238,5 +248,49 @@ fn refusals_are_typed() -> Result<(), Box<dyn StdError>> {
     ] {
         assert_eq!(platform(error), minus_one, "{label}: {error}");
     }
+    Ok(())
+}
+
+/// A ticket with `count` addresses.
+fn addressed(count: usize) -> Result<Credential, Box<dyn StdError>> {
+    let addresses = (0..count)
+        .map(|index| {
+            Ok(HostAddress::new(
+                2,
+                u32::try_from(index)?.to_be_bytes().to_vec(),
+            ))
+        })
+        .collect::<Result<Vec<_>, Box<dyn StdError>>>()?;
+    Ok(ticket("E.RSKRB5-NG.TEST", "listed", 6).with_addresses(addresses))
+}
+
+/// A read takes at most 1023 list entries and their NULL terminator; a
+/// list of 1024 entries is the CCAPI failure -1.
+#[test]
+#[ignore = "needs the macOS CI session's CCAPI and switches its default cache"]
+fn address_lists_are_bounded() -> Result<(), Box<dyn StdError>> {
+    // Given a cache holding a ticket with 1023 addresses, and one holding a
+    // ticket with 1024.
+    let (within_name, beyond_name) = (fresh()?, fresh()?);
+    let (within, beyond) = (cache(&within_name)?, cache(&beyond_name)?);
+    within.store(addressed(1023)?)?;
+    beyond.store(addressed(1024)?)?;
+    // When both are read.
+    let read = within.load()?;
+    let refused = beyond.load().err().ok_or("read 1024 addresses")?;
+    within.destroy()?;
+    beyond.destroy()?;
+    // Then the bounded list is read whole and the longer one is refused.
+    let counts: Vec<usize> = read
+        .credentials()
+        .iter()
+        .map(|credential| credential.addresses().len())
+        .collect();
+    assert_eq!(counts, [1023]);
+    assert_eq!(
+        platform(&refused),
+        Some(Platform::Ccapi { code: -1_i32 }),
+        "{refused}"
+    );
     Ok(())
 }
