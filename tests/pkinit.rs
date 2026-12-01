@@ -46,6 +46,60 @@ mod scenarios;
 #[path = "pkinit/matching.rs"]
 mod matching;
 
+/// KDC certificate path validation.
+#[cfg(test)]
+#[cfg(feature = "pkinit")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "pkinit/chain.rs"]
+mod chain;
+
+/// Runs one test in a child test process with a changed environment.
+#[cfg(test)]
+#[cfg(feature = "pkinit")]
+#[path = "support/env.rs"]
+mod child_env;
+
+/// The `pkinit_*` file locations at their bounds.
+#[cfg(test)]
+#[cfg(feature = "pkinit")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "pkinit/locations.rs"]
+mod locations;
+
+/// MODP key agreement.
+#[cfg(test)]
+#[cfg(feature = "pkinit")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "pkinit/modp.rs"]
+mod modp;
+
+/// `pkinit_cert_match` at its bounds.
+#[cfg(test)]
+#[cfg(feature = "pkinit")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "pkinit/matching_bounds.rs"]
+mod matching_bounds;
+
 /// `pkinit_cert_match` rejections.
 #[cfg(test)]
 #[cfg(feature = "pkinit")]

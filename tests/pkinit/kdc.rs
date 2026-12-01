@@ -18,7 +18,9 @@ use cms::{
 };
 use der::{
     Decode as _, Encode as _,
-    asn1::{Any as DerAny, ObjectIdentifier, OctetString as DerOctetString, SetOfVec},
+    asn1::{
+        Any as DerAny, ObjectIdentifier, OctetString as DerOctetString, SetOfVec, Uint as DerUint,
+    },
     pem,
 };
 use p256::{
@@ -43,7 +45,7 @@ use rskrb5_ng::{
     },
 };
 use sha2::{Digest as _, Sha256};
-use x509_cert::{Certificate, attr::Attribute};
+use x509_cert::{Certificate, attr::Attribute, ext::pkix::SubjectKeyIdentifier};
 
 /// A boxed test failure.
 pub(crate) type TestError = Box<dyn Error>;
@@ -105,6 +107,71 @@ pub(crate) enum Behaviour {
     Ahead,
     /// An empty PA-AS-FRESHNESS offer, which offers no token.
     EmptyFreshness,
+    /// Sign with this PEM certificate and SEC1 or PKCS#8 P-256 key.
+    Signer(&'static [u8], &'static [u8]),
+    /// Answer a MODP key agreement with this public value.
+    Modp(ModpValue),
+    /// As `Signer`, naming the signer by its subject key identifier.
+    SignerByKeyId(&'static [u8], &'static [u8]),
+    /// As `Signer`, with the PEM certificate `decoy` in the certificate set too.
+    SignerWithDecoy(&'static [u8], &'static [u8], &'static [u8]),
+    /// A PA-PK-AS-REP of this many `0x30` bytes instead of the real one.
+    ReplyBytes(usize),
+}
+
+/// The KDC's MODP public value. Its private exponent is 1, so its honest
+/// value is the generator 2 and the shared secret is the client's value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ModpValue {
+    /// The generator 2.
+    Generator,
+    /// `p + 2`: 2 modulo `p`, but outside `[2, p - 2]`.
+    PrimePlusTwo,
+    /// `2^(8 * len(p)) + 2`: one byte longer than the prime.
+    Wide,
+}
+
+/// `dhpublicnumber` (RFC 3279 section 2.3.3).
+const DH_PUBLIC_NUMBER: &str = "1.2.840.10046.2.1";
+
+/// The shared secret and the KDC's DER public value for a MODP client key.
+///
+/// # Errors
+/// Returns the decoding and encoding errors.
+fn modp(
+    spki: &spki::SubjectPublicKeyInfoOwned,
+    value: ModpValue,
+) -> Result<(Vec<u8>, Vec<u8>), TestError> {
+    let domain: Vec<DerUint> = spki
+        .algorithm
+        .parameters
+        .as_ref()
+        .ok_or("no DomainParameters")?
+        .decode_as()?;
+    let prime = domain.first().ok_or("no prime")?.as_bytes();
+    let client = DerUint::from_der(spki.subject_public_key.raw_bytes())?;
+    let mut shared = vec![0_u8; prime.len().saturating_sub(client.as_bytes().len())];
+    shared.extend_from_slice(client.as_bytes());
+    let public = match value {
+        ModpValue::Generator => vec![2],
+        ModpValue::PrimePlusTwo => {
+            let mut sum = prime.to_vec();
+            let mut carry = 2_u16;
+            for byte in sum.iter_mut().rev() {
+                let [high, low] = u16::from(*byte).saturating_add(carry).to_be_bytes();
+                *byte = low;
+                carry = u16::from(high);
+            }
+            sum
+        }
+        ModpValue::Wide => {
+            let mut wide = vec![0_u8; prime.len().saturating_add(1)];
+            *wide.first_mut().ok_or("empty")? = 1;
+            *wide.last_mut().ok_or("empty")? = 2;
+            wide
+        }
+    };
+    Ok((shared, DerUint::new(&public)?.to_der()?))
 }
 
 /// `KDC_ERR_CLIENT_NOT_TRUSTED`.
@@ -388,16 +455,25 @@ impl Kdc {
         nonce: u32,
     ) -> Result<Vec<u8>, TestError> {
         let spki = spki::SubjectPublicKeyInfoOwned::from_der(spki_der)?;
-        let client_point = p256::PublicKey::from_sec1_bytes(spki.subject_public_key.raw_bytes())?;
-        let kdc_secret = p256::NonZeroScalar::from_repr([0x42_u8; 32].into())
-            .into_option()
-            .ok_or("scalar")?;
-        let kdc_public = p256::PublicKey::from_secret_scalar(&kdc_secret);
-        let shared = client_point.to_projective().mul(*kdc_secret).to_affine();
-        let shared_bytes = shared.to_sec1_point(false);
-        let z = shared_bytes.as_bytes().get(1..33).ok_or("x")?.to_vec();
+        let (z, kdc_value) = if let Behaviour::Modp(value) = self.behaviour {
+            if spki.algorithm.oid.to_string() != DH_PUBLIC_NUMBER {
+                return Err("the client value is not a dhpublicnumber".into());
+            }
+            modp(&spki, value)?
+        } else {
+            let client_point =
+                p256::PublicKey::from_sec1_bytes(spki.subject_public_key.raw_bytes())?;
+            let kdc_secret = p256::NonZeroScalar::from_repr([0x42_u8; 32].into())
+                .into_option()
+                .ok_or("scalar")?;
+            let kdc_public = p256::PublicKey::from_secret_scalar(&kdc_secret);
+            let shared = client_point.to_projective().mul(*kdc_secret).to_affine();
+            let shared_bytes = shared.to_sec1_point(false);
+            let z = shared_bytes.as_bytes().get(1..33).ok_or("x")?.to_vec();
+            (z, kdc_public.to_sec1_point(false).as_bytes().to_vec())
+        };
         let key_info = KdcDhKeyInfo {
-            subject_public_key: BitString::from_slice(kdc_public.to_sec1_point(false).as_bytes()),
+            subject_public_key: BitString::from_slice(&kdc_value),
             nonce: if self.behaviour == Behaviour::WrongNonce {
                 nonce.wrapping_add(1)
             } else {
@@ -420,7 +496,11 @@ impl Kdc {
                 }),
             })
         };
-        let rep_der = rasn_der::encode(&rep)?;
+        let rep_der = if let Behaviour::ReplyBytes(length) = self.behaviour {
+            vec![0x30; length]
+        } else {
+            rasn_der::encode(&rep)?
+        };
         let anonymous = request.0.req_body.cname.as_ref().is_some_and(|name| {
             name.string
                 .iter()
@@ -462,6 +542,12 @@ impl Kdc {
     /// The DER `ContentInfo` of a `SignedData` of `content`.
     fn sign(&self, content: &[u8]) -> Result<Vec<u8>, TestError> {
         let (pem, key): (&[u8], &[u8]) = match self.behaviour {
+            Behaviour::Signer(pem, key)
+            | Behaviour::SignerByKeyId(pem, key)
+            | Behaviour::SignerWithDecoy(pem, key, _) => (pem, key),
+            Behaviour::Modp(_) | Behaviour::ReplyBytes(_) => {
+                (fixture!("kdc.pem"), fixture!("kdc.key"))
+            }
             Behaviour::NoEku => (fixture!("kdc-noeku.pem"), fixture!("kdc-noeku.key")),
             Behaviour::WrongSan => (fixture!("kdc-wrongsan.pem"), fixture!("kdc-wrongsan.key")),
             Behaviour::Untrusted => (fixture!("kdc-untrusted.pem"), fixture!("kdc-untrusted.key")),
@@ -501,12 +587,34 @@ impl Kdc {
             oid: ObjectIdentifier::new("2.16.840.1.101.3.4.2.1")?,
             parameters: None,
         };
+        let (version, sid) = if let Behaviour::SignerByKeyId(..) = self.behaviour {
+            let (_, key_id) = certificate
+                .tbs_certificate()
+                .get_extension::<SubjectKeyIdentifier>()?
+                .ok_or("no subject key identifier")?;
+            (
+                CmsVersion::V3,
+                SignerIdentifier::SubjectKeyIdentifier(key_id),
+            )
+        } else {
+            (
+                CmsVersion::V1,
+                SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
+                    issuer: certificate.tbs_certificate().issuer().clone(),
+                    serial_number: certificate.tbs_certificate().serial_number().clone(),
+                }),
+            )
+        };
+        let mut set = vec![CertificateChoices::Certificate(certificate)];
+        if let Behaviour::SignerWithDecoy(_, _, decoy) = self.behaviour {
+            let (_, decoy_der) = pem::decode_vec(decoy)?;
+            set.push(CertificateChoices::Certificate(Certificate::from_der(
+                &decoy_der,
+            )?));
+        }
         let signer = SignerInfo {
-            version: CmsVersion::V1,
-            sid: SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
-                issuer: certificate.tbs_certificate().issuer().clone(),
-                serial_number: certificate.tbs_certificate().serial_number().clone(),
-            }),
+            version,
+            sid,
             digest_alg: sha256.clone(),
             signed_attrs: Some(attributes),
             signature_algorithm: spki::AlgorithmIdentifierOwned {
@@ -523,9 +631,7 @@ impl Kdc {
                 econtent_type: content_type,
                 econtent: Some(DerAny::encode_from(&DerOctetString::new(content)?)?),
             },
-            certificates: Some(CertificateSet(SetOfVec::try_from(vec![
-                CertificateChoices::Certificate(certificate),
-            ])?)),
+            certificates: Some(CertificateSet(SetOfVec::try_from(set)?)),
             crls: None,
             signer_infos: SignerInfos(SetOfVec::try_from(vec![signer])?),
         };

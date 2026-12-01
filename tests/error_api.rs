@@ -20,6 +20,16 @@
 )]
 mod sources;
 
+/// The GSS major status of NegoEx errors.
+#[cfg(test)]
+#[cfg(feature = "spnego")]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[path = "error_api/negoex_status.rs"]
+mod negoex_status;
+
 /// Domain failures retain their concrete cause through the crate-wide result alias.
 #[cfg(test)]
 #[expect(
