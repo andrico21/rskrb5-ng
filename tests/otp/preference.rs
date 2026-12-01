@@ -2,7 +2,8 @@
 //!
 //! The caller's choice comes first: a preferred mechanism that is offered and usable
 //! ahead of `PA-OTP-CHALLENGE` is answered instead, and OTP is put to the caller
-//! only when none is.
+//! only when none is. A preferred `PA-SPAKE` is answered only with the `spake` leaf, so
+//! its case lives in `tests/spake/otp_preference.rs`, which that leaf declares.
 
 use std::time::SystemTime;
 
@@ -23,17 +24,19 @@ use rskrb5_ng::{
 use super::kdc::{CLIENT, Kdc, Offer, REALM, TestError};
 
 /// `PA-OTP-CHALLENGE`.
-const OTP: i32 = 141;
+pub(crate) const OTP: i32 = 141;
 /// `PA-ENC-TIMESTAMP`.
 const TIMESTAMP: i32 = 2;
 /// `PA-ENCRYPTED-CHALLENGE`.
 const ENCRYPTED_CHALLENGE: i32 = 138;
-/// `PA-SPAKE`.
-const SPAKE: i32 = 151;
 
 /// Whether the engine puts the OTP challenge to the caller when the KDC offers OTP and
 /// also `offered`, the caller prefers `preferred` and the profile is `profile`.
-fn asks_about_otp(preferred: &[i32], offered: &[i32], profile: &str) -> Result<bool, TestError> {
+pub(crate) fn asks_about_otp(
+    preferred: &[i32],
+    offered: &[i32],
+    profile: &str,
+) -> Result<bool, TestError> {
     let mut kdc = Kdc::new(
         Offer::Of(PaOtpChallenge::new(
             Vec::new().into(),
@@ -90,7 +93,6 @@ fn a_preferred_offered_mechanism_precedes_otp() -> Result<(), TestError> {
             false,
             "challenge first",
         ),
-        (vec![SPAKE, OTP], vec![SPAKE], false, "SPAKE first"),
     ] {
         assert_eq!(
             asks_about_otp(&preferred, &offered, none)?,
