@@ -88,6 +88,10 @@ fn expiry_of(description: &str) -> Result<Option<String>, TestError> {
         .and_then(|fields| fields.get(3).map(|column| (*column).to_owned())))
 }
 
+/// The most attempts the test makes to store a credential within one clock second; an
+/// attempt takes milliseconds, so one second change per attempt is already rare.
+const ATTEMPTS: u8 = 10;
+
 /// The seconds since the epoch.
 fn now_secs() -> Result<u32, TestError> {
     Ok(u32::try_from(
@@ -129,26 +133,30 @@ fn a_cache_with_a_live_credential_expires_in_the_kernel() -> Result<(), TestErro
 
 /// A cache whose last credential ends in the current second lingers one
 /// second instead of living forever.
+///
+/// The credential's end must be the second the store reads the clock in, so an attempt
+/// counts only when the clock shows that second again after the store; the kernel
+/// reads its own clock between the two. Each attempt has a cache of its own: a cache
+/// that already lingers can expire between its initialization and the store into it.
 #[test]
 fn a_cache_whose_credentials_ended_now_still_expires() -> Result<(), TestError> {
     if !available("a_cache_whose_credentials_ended_now_still_expires")? {
         return Ok(());
     }
-    let subsidiary = format!("rskrb5ng-mutants-ended-{}", process::id());
-    let cache = Scratch::new(open(&format!("process:{subsidiary}"))?);
-    for _attempt in 0..3_u8 {
+    for attempt in 0..ATTEMPTS {
+        let subsidiary = format!("rskrb5ng-mutants-ended-{}-{attempt}", process::id());
+        let cache = Scratch::new(open(&format!("process:{subsidiary}"))?);
         cache.initialize(&principal("alice"))?;
         let end = now_secs()?;
         let mut ended = credential("host/a.example.com", b"a".to_vec());
         ended.times_mut().end_time = end;
         cache.store(ended)?;
-        if now_secs()? != end {
-            continue;
+        if now_secs()? == end {
+            assert_ne!(expiry_of(&subsidiary)?.as_deref(), Some("perm"));
+            return Ok(());
         }
-        assert_ne!(expiry_of(&subsidiary)?.as_deref(), Some("perm"));
-        break;
     }
-    Ok(())
+    Err(format!("the clock second changed during each of {ATTEMPTS} attempts").into())
 }
 
 /// New unique caches are named with the prefix and eight letters or digits, drawn from

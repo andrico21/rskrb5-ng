@@ -130,7 +130,15 @@ impl Deref for Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         match self.0.destroy() {
-            Ok(()) | Err(Error::CacheNotFound { name: _ }) => {}
+            // A cache that expired by itself, before or while it is destroyed, is gone.
+            Ok(())
+            | Err(
+                Error::CacheNotFound { name: _ }
+                | Error::Keyring(Fault::Kernel {
+                    error: KernelError::KeyExpired,
+                    operation: _,
+                }),
+            ) => {}
             Err(error) => assert!(thread::panicking(), "destroying {}: {error}", self.0.name()),
         }
     }
