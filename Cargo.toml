@@ -42,6 +42,7 @@ tests = [
   "tests/aa_hang_canaries/camellia.rs",
   "tests/crypto_camellia.rs",
   "tests/crypto_camellia/",
+  "tests/gss_ext/iov_camellia.rs",
   "tests/interop_camellia.rs",
   "tests/interop_camellia/",
 ]

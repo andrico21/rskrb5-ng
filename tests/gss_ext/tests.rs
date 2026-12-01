@@ -19,6 +19,10 @@ mod iov;
 #[path = "iov_limits.rs"]
 mod iov_limits;
 
+/// The Camellia refusal of `SIGN_ONLY` bytes in a sealed token (the `camellia` leaf).
+#[path = "iov_camellia.rs"]
+mod iov_camellia;
+
 /// Per-message tokens checked against an independent computation.
 #[path = "token_keys.rs"]
 mod token_keys;
