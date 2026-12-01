@@ -2,10 +2,13 @@
 
 use core::error::Error;
 
+use rasn::der;
 use rskrb5_ng::{
     error::Pac as PacError,
+    keytab::EncryptionKey,
     pac::{
-        Builder, INFO_TYPE_PAC_ATTRIBUTES_INFO, INFO_TYPE_PAC_CLIENT_INFO,
+        AD_IF_RELEVANT, AD_WIN2K_PAC, Builder, CHECKSUM_HMAC_MD5_UNSIGNED,
+        INFO_TYPE_PAC_ATTRIBUTES_INFO, INFO_TYPE_PAC_CLIENT_INFO,
         INFO_TYPE_PAC_FULL_SIGNATURE_DATA, INFO_TYPE_PAC_REQUESTOR,
         INFO_TYPE_PAC_TICKET_SIGNATURE_DATA, Pac, Signing, TicketKind, Verification,
         VerificationPolicy, find_pac_in_authorization_data, ticket_signature_input,
@@ -283,6 +286,94 @@ fn a_ticket_without_a_pac_has_no_signature_input() -> Result<(), Box<dyn Error>>
     assert!(matches!(
         ticket_signature_input(&ticket),
         Err(PacError::RequiredPacAbsent)
+    ));
+    Ok(())
+}
+
+/// The debug forms of a builder, a signing request and a verification request name their parts
+/// and show no key.
+#[test]
+fn debug_forms_redact_the_keys() -> Result<(), Box<dyn Error>> {
+    let (server, kdc, input) = (
+        server_key()?,
+        kdc_key()?,
+        vector(pac_vectors::TICKET_INPUT)?,
+    );
+    let building = format!("{:?}", builder()?);
+    assert!(building.starts_with("Builder"), "{building}");
+    assert!(building.contains("buffer_types: [17, 18]"), "{building}");
+    let signing = Signing::new(&server, &kdc)
+        .with_client(client()?)
+        .with_ticket_signature_input(&input);
+    let signing_text = format!("{signing:?}");
+    assert!(signing_text.starts_with("Signing"), "{signing_text}");
+    assert!(
+        signing_text.contains("server_key: \"[REDACTED]\""),
+        "{signing_text}"
+    );
+    assert!(
+        signing_text.contains(&format!(
+            "ticket_signature_input_len: Some({})",
+            input.len()
+        )),
+        "{signing_text}"
+    );
+    let request = Verification::new(VerificationPolicy::kdc())
+        .with_server_key(&server)
+        .with_ticket_signature_input(&input);
+    let request_text = format!("{request:?}");
+    assert!(request_text.starts_with("Verification"), "{request_text}");
+    assert!(
+        request_text.contains("server_key: Some(\"[REDACTED]\")"),
+        "{request_text}"
+    );
+    assert!(request_text.contains("kdc_key: None"), "{request_text}");
+    Ok(())
+}
+
+/// RC4-HMAC keys sign with the unsigned HMAC-MD5 checksum type of MS-PAC 2.8.
+#[test]
+fn rc4_keys_sign_with_the_unsigned_hmac_md5_checksum_type() -> Result<(), Box<dyn Error>> {
+    let key = EncryptionKey::new(23, vec![0x11; 16]);
+    let signed = builder()?.sign(
+        &Signing::new(&key, &key)
+            .with_client(client()?)
+            .with_ticket_kind(TicketKind::NoTicketSignature),
+    )?;
+    let server = signed.server_checksum().ok_or("server signature")?;
+    let kdc = signed.kdc_checksum().ok_or("kdc signature")?;
+    assert_eq!(server.signature_type, CHECKSUM_HMAC_MD5_UNSIGNED);
+    assert_eq!(kdc.signature_type, CHECKSUM_HMAC_MD5_UNSIGNED);
+    Ok(())
+}
+
+/// The authorization data of a ticket is searched through eight wrappers, not nine, when the
+/// ticket signature input is computed.
+#[test]
+fn the_ticket_signature_input_walks_eight_wrappers_not_nine() -> Result<(), Box<dyn Error>> {
+    let wrapped = |levels: usize| -> Result<_, Box<dyn Error>> {
+        let mut data =
+            rasn_kerberos::AuthorizationData::from(vec![rasn_kerberos::AuthorizationDataValue {
+                r#type: AD_WIN2K_PAC,
+                data: vec![1, 2, 3].into(),
+            }]);
+        for _ in 0..levels {
+            data = rasn_kerberos::AuthorizationData::from(vec![
+                rasn_kerberos::AuthorizationDataValue {
+                    r#type: AD_IF_RELEVANT,
+                    data: der::encode(&data)?.into(),
+                },
+            ]);
+        }
+        Ok(data)
+    };
+    let ticket = |levels: usize| {
+        pac_ticket::enc_ticket("pacuser", pac_ticket::AUTH_TIME, Some(wrapped(levels)?))
+    };
+    drop(ticket_signature_input(&ticket(8)?)?);
+    assert!(matches!(
+        ticket_signature_input(&ticket(9)?),
+        Err(PacError::AuthorizationDataDepthLimit)
     ));
     Ok(())
 }

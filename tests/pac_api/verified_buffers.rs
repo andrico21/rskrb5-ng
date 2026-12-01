@@ -5,9 +5,10 @@
 use core::error::Error;
 
 use rskrb5_ng::pac::{
-    Builder, INFO_TYPE_PAC_ATTRIBUTES_INFO, INFO_TYPE_PAC_CLIENT_CLAIMS_INFO,
-    INFO_TYPE_PAC_REQUESTOR, IdentityAttributes, Signing, Verification, VerificationPolicy,
-    Verified,
+    Builder, INFO_TYPE_CREDENTIALS, INFO_TYPE_PAC_ATTRIBUTES_INFO,
+    INFO_TYPE_PAC_CLIENT_CLAIMS_INFO, INFO_TYPE_PAC_DEVICE_CLAIMS_INFO, INFO_TYPE_PAC_DEVICE_INFO,
+    INFO_TYPE_PAC_REQUESTOR, INFO_TYPE_S4U_DELEGATION_INFO, IdentityAttributes,
+    SignatureRequirement, Signing, Verification, VerificationPolicy, Verified,
 };
 
 use super::{client, kdc_key, pac_vectors, server_key, vector};
@@ -92,5 +93,106 @@ fn identity_attributes_hold_the_client_claims() -> Result<(), Box<dyn Error>> {
         Some(["pacuser".to_owned()].as_slice())
     );
     assert_eq!(attributes.get("pac:verified").map(<[String]>::len), Some(5));
+    Ok(())
+}
+
+/// A minimal NDR `S4U_DELEGATION_INFO`: no target and no transited services.
+const S4U_DELEGATION_INFO: [u8; 40] = [
+    0x01, 0x10, 0x08, 0x00, 0xcc, 0xcc, 0xcc, 0xcc, 0x18, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+];
+
+/// A minimal NDR `DEVICE_INFO`: user 1201, primary group 515, no domain, no groups.
+const DEVICE_INFO: [u8; 56] = [
+    0x01, 0x10, 0x08, 0x00, 0xcc, 0xcc, 0xcc, 0xcc, 0x28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0, 0xb1,
+    0x04, 0, 0, 0x03, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0,
+];
+
+/// A PAC of `pacuser` with every optional buffer type of the verified view, signed and verified.
+fn verified_with_every_buffer() -> Result<Verified, Box<dyn Error>> {
+    let (server, kdc, input) = (
+        server_key()?,
+        kdc_key()?,
+        vector(pac_vectors::TICKET_INPUT)?,
+    );
+    let mut builder = Builder::new();
+    builder.add_buffer(INFO_TYPE_S4U_DELEGATION_INFO, &S4U_DELEGATION_INFO)?;
+    builder.add_buffer(INFO_TYPE_PAC_DEVICE_INFO, &DEVICE_INFO)?;
+    builder.add_buffer(
+        INFO_TYPE_PAC_DEVICE_CLAIMS_INFO,
+        &vector(CLIENT_CLAIMS_MULTI)?,
+    )?;
+    builder.add_buffer(
+        INFO_TYPE_CREDENTIALS,
+        &[0, 0, 0, 0, 18, 0, 0, 0, 0xde, 0xad],
+    )?;
+    let signed = builder.sign(
+        &Signing::new(&server, &kdc)
+            .with_client(client()?)
+            .with_ticket_signature_input(&input),
+    )?;
+    let request = Verification::new(VerificationPolicy::kdc())
+        .with_server_key(&server)
+        .with_kdc_key(&kdc)
+        .with_ticket_signature_input(&input)
+        .with_client(client()?);
+    Ok(signed.verify_ext(&request)?)
+}
+
+/// The verified view hands out every buffer the PAC carries, its version and its buffer types.
+#[test]
+fn a_verified_pac_hands_out_every_buffer_it_carries() -> Result<(), Box<dyn Error>> {
+    // Given a verified PAC with delegation, device, device claims and credentials buffers.
+    let pac = verified_with_every_buffer()?;
+    // When they are read, then each is present.
+    assert!(pac.s4u_delegation_info().is_some());
+    assert!(pac.device_info().is_some());
+    assert!(pac.device_claims_info().is_some());
+    assert_eq!(
+        pac.credentials_info()
+            .ok_or("credentials")?
+            .encryption_type(),
+        18
+    );
+    // And the view reports the format version and the types in table order.
+    assert_eq!(pac.version(), 0);
+    let types = pac.buffer_types();
+    assert_eq!(u32::try_from(types.len())?, pac.c_buffers());
+    for expected in [
+        INFO_TYPE_S4U_DELEGATION_INFO,
+        INFO_TYPE_PAC_DEVICE_INFO,
+        INFO_TYPE_PAC_DEVICE_CLAIMS_INFO,
+        INFO_TYPE_CREDENTIALS,
+    ] {
+        assert!(types.contains(&expected), "{types:?}");
+    }
+    Ok(())
+}
+
+/// A signature whose key was not supplied (and is not required) is reported as unverified.
+#[test]
+fn an_unverified_signature_is_reported_as_unverified() -> Result<(), Box<dyn Error>> {
+    // Given a signed PAC and a verification without the server key, which tolerates that.
+    let (server, kdc, input) = (
+        server_key()?,
+        kdc_key()?,
+        vector(pac_vectors::TICKET_INPUT)?,
+    );
+    let signed = Builder::new().sign(
+        &Signing::new(&server, &kdc)
+            .with_client(client()?)
+            .with_ticket_signature_input(&input),
+    )?;
+    let request =
+        Verification::new(VerificationPolicy::kdc().with_server(SignatureRequirement::IfPresent))
+            .with_kdc_key(&kdc)
+            .with_ticket_signature_input(&input)
+            .with_client(client()?);
+    // When it is verified.
+    let checks = signed.verify_ext(&request)?.checks();
+    // Then the server signature is the one not checked.
+    assert!(!checks.server());
+    assert!(checks.kdc() && checks.ticket() && checks.full() && checks.client());
     Ok(())
 }

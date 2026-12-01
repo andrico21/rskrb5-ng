@@ -8,7 +8,7 @@
 use rskrb5_ng::{
     config::Config,
     error::LocalAuth,
-    localauth::{AuthToLocalRule, LocalNameMapper, principal_to_local_name},
+    localauth::{AuthToLocalRule, LocalNameMapper, MAX_LOCAL_NAME_BYTES, principal_to_local_name},
 };
 
 use crate::support::{TestError, mapper, principal};
@@ -181,6 +181,20 @@ fn no_default_realm_means_no_translation() -> Result<(), TestError> {
     assert!(matches!(
         principal_to_local_name(&mapper, &principal("user@")),
         Err(LocalAuth::NoTranslation)
+    ));
+    Ok(())
+}
+
+/// An explicit mapping to a name of exactly `MAX_LOCAL_NAME_BYTES` is usable; one byte more is not.
+#[test]
+fn a_mapped_name_is_bounded_at_the_account_name_limit() -> Result<(), TestError> {
+    let names = |name: &str| format!(" auth_to_local_names = {{\n  user = {name}\n }}");
+    let at_limit = "a".repeat(MAX_LOCAL_NAME_BYTES);
+    assert_eq!(local(&names(&at_limit), "user@KRBTEST.COM")?, at_limit);
+    let over = "a".repeat(MAX_LOCAL_NAME_BYTES + 1);
+    assert!(matches!(
+        translate(&names(&over), "user@KRBTEST.COM")?,
+        Err(LocalAuth::InvalidLocalName { reason: _ })
     ));
     Ok(())
 }

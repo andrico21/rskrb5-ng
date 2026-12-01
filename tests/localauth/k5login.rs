@@ -32,6 +32,22 @@ mod unix {
         principal, resolver,
     };
 
+    /// A home that cannot be examined at all (a component longer than any name) is a fault, not an absent file.
+    #[test]
+    fn an_unexaminable_home_is_a_fault_not_an_absent_file() -> Result<(), TestError> {
+        let scratch = Scratch::new("long-name")?;
+        let home = scratch.path().join("n".repeat(300));
+        let decision = decide(0, &home)?;
+        assert!(
+            matches!(
+                decision,
+                Authorization::Denied(Denial::K5login(Fault::Unreadable(_)))
+            ),
+            "{decision:?}"
+        );
+        Ok(())
+    }
+
     /// A listed principal is authorized from `<home>/.k5login`.
     #[test]
     fn listed_principal_is_authorized() -> Result<(), TestError> {

@@ -19,7 +19,7 @@ use std::{
 use chrono::{DateTime, FixedOffset, Utc};
 use rasn::der;
 use rskrb5_ng::{
-    client::{AsRepSession, principal::Principal},
+    client::{AsRepSession, PA_PAC_OPTIONS, principal::Principal},
     config::Config,
     crypto::AesSha1Etype,
     error::KdcProxy,
@@ -83,6 +83,14 @@ struct State {
     s4u_renamed: Option<(String, Principal)>,
     /// The KDC realm that refers an enterprise `S4U2Self` request to itself.
     s4u_self_referral: Option<String>,
+    /// The client the ticket of every `S4U2Self` reply names, whoever the reply and the answer name.
+    s4u_ticket_user: Option<Principal>,
+    /// The client the next ticket issued names, in place of the reply's.
+    pending_ticket_user: Option<Principal>,
+    /// Every `S4U2Proxy` request: its `KDCOptions` and whether it carried PA-PAC-OPTIONS.
+    s4u_proxy_requests: Vec<(u32, bool)>,
+    /// The nonce of every request.
+    nonces: Vec<u32>,
     /// Every request: KDC realm and requested principal.
     log: Vec<(String, Principal)>,
     /// Requests the KDC could not answer, with the reason.
@@ -175,6 +183,24 @@ impl Kdc {
     pub(crate) fn with_s4u_self_referral(self, realm: &str) -> Self {
         self.state().s4u_self_referral = Some(realm.to_owned());
         self
+    }
+
+    /// Let the ticket of every `S4U2Self` reply name `user`, while the reply and the answer still
+    /// name the requested user.
+    pub(crate) fn with_s4u_ticket_user(self, user: Principal) -> Self {
+        self.state().s4u_ticket_user = Some(user);
+        self
+    }
+
+    /// The `KDCOptions` of every `S4U2Proxy` request so far, and whether it
+    /// carried PA-PAC-OPTIONS.
+    pub(crate) fn s4u_proxy_requests(&self) -> Vec<(u32, bool)> {
+        self.state().s4u_proxy_requests.clone()
+    }
+
+    /// The nonce of every request so far.
+    pub(crate) fn nonces(&self) -> Vec<u32> {
+        self.state().nonces.clone()
     }
 
     /// The `KDCOptions` of every `S4U2Self` request so far, and whether it
@@ -291,6 +317,7 @@ impl Kdc {
         let body = &message.0.req_body;
         let requested = principal(&body.realm, body.sname.as_ref().ok_or("sname")?)?;
         self.state().log.push((realm.to_owned(), requested.clone()));
+        self.state().nonces.push(body.nonce);
         let padata = message.0.padata.as_deref().unwrap_or_default();
         let header: rasn_kerberos::ApReq = der::decode(
             &padata
@@ -318,6 +345,10 @@ impl Kdc {
             self.state().s4u_requests.push((options, certified));
             self.s4u2self(realm, requested.clone(), (&element.value, &header_key))?
         } else if options & 0x0002_0000 != 0 {
+            let resource_based = padata.iter().any(|entry| entry.r#type == PA_PAC_OPTIONS);
+            self.state()
+                .s4u_proxy_requests
+                .push((options, resource_based));
             self.s4u2proxy(
                 realm,
                 requested.clone(),
@@ -394,6 +425,8 @@ impl Kdc {
             r#type: PA_S4U_X509_USER,
             value: der::encode(&answer)?.into(),
         }]);
+        let ticket_user = self.state().s4u_ticket_user.clone();
+        self.state().pending_ticket_user = ticket_user;
         Ok(Ok((issued_for, user, None, padata)))
     }
 
@@ -442,7 +475,12 @@ impl Kdc {
     ) -> Result<Vec<u8>, TestError> {
         let (issued_for, client, seal, reply_padata) = issue;
         let (options, header_key) = header;
-        let (ticket, key) = self.issue(&issued_for, &client, seal.as_ref())?;
+        let ticket_client = self
+            .state()
+            .pending_ticket_user
+            .take()
+            .unwrap_or_else(|| client.clone());
+        let (ticket, key) = self.issue(&issued_for, &ticket_client, seal.as_ref())?;
         let now = time(SystemTime::now())?;
         let part = rasn_kerberos::EncTgsRepPart(rasn_kerberos::EncKdcRepPart {
             key: rasn_key(&key),

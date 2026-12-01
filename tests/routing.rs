@@ -110,3 +110,15 @@ mod proxy_kdc;
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "routing/delegation.rs"]
 mod delegation;
+
+/// The `KERB-S4U-OPTIONS` of an `S4UUserID`.
+#[cfg(test)]
+#[cfg(feature = "messages")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "routing/s4u_user_id.rs"]
+mod s4u_user_id;

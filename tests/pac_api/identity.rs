@@ -21,6 +21,22 @@ fn verified_gokrb5_pac() -> Result<IdentityAttributes, Box<dyn Error>> {
     ))
 }
 
+/// The attribute names are listed in order and counted.
+#[test]
+fn attributes_list_their_names_and_count() -> Result<(), Box<dyn Error>> {
+    let mut attributes = IdentityAttributes::new();
+    assert!(attributes.is_empty(), "a new set holds nothing");
+    assert_eq!(attributes.len(), 0);
+    assert_eq!(attributes.names().count(), 0);
+    attributes.add("b", "1");
+    attributes.add("a", "2");
+    attributes.add("a", "3");
+    assert!(!attributes.is_empty(), "two attributes were added");
+    assert_eq!(u32::try_from(attributes.len())?, 2);
+    assert_eq!(attributes.names().collect::<Vec<_>>(), ["a", "b"]);
+    Ok(())
+}
+
 /// A verified AD PAC yields its AD identity, and what was verified is recorded with it.
 #[test]
 fn a_verified_pac_yields_its_ad_identity_attributes() -> Result<(), Box<dyn Error>> {

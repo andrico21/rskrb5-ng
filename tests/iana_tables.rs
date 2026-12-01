@@ -230,4 +230,23 @@ mod iana_tables {
         }
         Ok(())
     }
+
+    /// An entry reports its reference and its deprecation flag.
+    #[test]
+    fn entries_report_their_reference_and_deprecation() -> Result<(), TestError> {
+        let current = Entry::new(7_i32, "NAME", "RFC 4120", false);
+        let retired = Entry::new(8_i32, "OLD", "RFC 3961", true);
+        assert_eq!(
+            (current.reference(), current.is_deprecated()),
+            ("RFC 4120", false)
+        );
+        assert_eq!(
+            (retired.reference(), retired.is_deprecated()),
+            ("RFC 3961", true)
+        );
+        let inet = address_type::REGISTRY.get(2_i32).context("INET")?;
+        assert_eq!(inet.reference(), "MIT krb5.hin 1.22.2");
+        assert!(!inet.is_deprecated());
+        Ok(())
+    }
 }
