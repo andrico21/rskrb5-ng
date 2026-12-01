@@ -1,10 +1,13 @@
 //! Probing the kernel keyring, required mode and shared helpers.
 
-use core::error;
+use core::{error, ops::Deref};
 use std::{
-    env, fs,
+    env,
+    fs::{self, File},
     io::{self, Write as _},
     process,
+    sync::OnceLock,
+    thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -18,11 +21,20 @@ use rskrb5_ng::{
 };
 use zeroize::Zeroizing;
 
+use crate::quota::admit;
+
 /// Error type of the `Result`-returning tests.
 pub(crate) type TestError = Box<dyn error::Error>;
 
 /// The environment variable that turns an unusable keyring into a failure.
 const REQUIRED: &str = "RSKRB5_KEYRING_REQUIRED";
+
+/// The environment variable that makes the namespace child do something; a child is this
+/// binary started again by a test, which already holds the admission of the run.
+pub(crate) const CHILD: &str = "RSKRB5_KEYRING_CHILD";
+
+/// The lock of the run, held until the process ends ([`crate::quota`]).
+static ADMISSION: OnceLock<Option<File>> = OnceLock::new();
 
 /// Whether an unavailable keyring must fail the test instead of skipping it:
 /// the hosted `ccache-keyring` job runs on a VM where keyctl works.
@@ -35,6 +47,47 @@ pub(crate) fn open(name: &str) -> Result<Box<dyn CacheHandle>, Error> {
     file_store::resolve(&format!("KEYRING:{name}"), CacheVersion::V4)
 }
 
+/// What the one probe of the kernel keyring found.
+enum Probe {
+    /// The keyring works.
+    Usable,
+    /// The kernel filters the key calls: `operation` was refused with `error`.
+    Filtered {
+        /// The refused call.
+        operation: &'static str,
+        /// The kernel's refusal.
+        error: KernelError,
+    },
+    /// Any other failure, with its message.
+    Failed(String),
+}
+
+/// The probe, made once by the first test that asks.
+///
+/// A probe per test would open a process keyring, a collection and its primary key for
+/// each test thread, and the user's key quota (200 keys) is shared by all the tests and by
+/// every other run of this binary.
+static PROBE: OnceLock<Probe> = OnceLock::new();
+
+/// Get the run admitted to the user's key quota, then open a cache to see whether the
+/// kernel keyring answers.
+fn probe() -> Probe {
+    if env::var_os(CHILD).is_none() {
+        match admit() {
+            Ok(lock) => drop(ADMISSION.set(lock)),
+            Err(error) => return Probe::Failed(error.to_string()),
+        }
+    }
+    match open(&format!("process:probe{}", process::id())) {
+        Ok(_) => Probe::Usable,
+        Err(Error::Keyring(Fault::Kernel {
+            error: error @ (KernelError::Unavailable | KernelError::PermissionDenied),
+            operation,
+        })) => Probe::Filtered { operation, error },
+        Err(other) => Probe::Failed(other.to_string()),
+    }
+}
+
 /// Whether the kernel keyring works here. When it does not (a sandbox that
 /// filters keyctl answers `ENOSYS` or `EPERM`), the test prints why it skips,
 /// or fails in required mode.
@@ -44,16 +97,42 @@ pub(crate) fn open(name: &str) -> Result<Box<dyn CacheHandle>, Error> {
 /// In required mode, the typed failure; any error other than the kernel's
 /// refusal; a failed write of the skip notice.
 pub(crate) fn available(test: &str) -> Result<bool, TestError> {
-    match open(&format!("process:probe{}", process::id())) {
-        Ok(_) => Ok(true),
-        Err(Error::Keyring(Fault::Kernel {
-            error: error @ (KernelError::Unavailable | KernelError::PermissionDenied),
-            operation,
-        })) if !required() => {
+    match PROBE.get_or_init(probe) {
+        Probe::Usable => Ok(true),
+        Probe::Filtered { operation, error } if !required() => {
             writeln!(io::stderr(), "keyring: SKIP {test}: {operation}: {error}")?;
             Ok(false)
         }
-        Err(other) => Err(other.into()),
+        Probe::Filtered { operation, error } => Err(format!("{operation}: {error}").into()),
+        Probe::Failed(message) => Err(message.clone().into()),
+    }
+}
+
+/// A cache that its test created, destroyed when the guard goes out of scope, by a panic
+/// too, so that a test leaves none of its keys in the user's quota.
+pub(crate) struct Scratch(Box<dyn CacheHandle>);
+
+impl Scratch {
+    /// Guard `cache`.
+    pub(crate) fn new(cache: Box<dyn CacheHandle>) -> Self {
+        Self(cache)
+    }
+}
+
+impl Deref for Scratch {
+    type Target = dyn CacheHandle;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        match self.0.destroy() {
+            Ok(()) | Err(Error::CacheNotFound { name: _ }) => {}
+            Err(error) => assert!(thread::panicking(), "destroying {}: {error}", self.0.name()),
+        }
     }
 }
 

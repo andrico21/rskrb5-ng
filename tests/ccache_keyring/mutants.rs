@@ -1,6 +1,11 @@
 //! Survivor-driven keyring tests (todo 29).
 //!
 //! The store's type name, removal by server and the one-cache collection.
+//!
+//! Every cache goes through [`Scratch`], which destroys it when its test ends, by a panic
+//! too: the user's key quota (200 keys, `/proc/sys/kernel/keys/maxkeys`) is shared by all
+//! the tests of this binary and by every other run of it, and the kernel frees the keys of
+//! a process only a moment after it exits.
 
 extern crate alloc;
 
@@ -19,7 +24,7 @@ use rskrb5_ng::ccache::{
     stores::{CacheVersion, CredentialStore as _},
 };
 
-use crate::support::{TestError, available, credential, open, principal};
+use crate::support::{Scratch, TestError, available, credential, open, principal};
 
 /// The built-in store reports the MIT type name.
 #[test]
@@ -33,7 +38,7 @@ fn removal_keeps_the_other_servers() -> Result<(), TestError> {
     if !available("removal_keeps_the_other_servers")? {
         return Ok(());
     }
-    let cache = open("process:rskrb5ng-mutants-remove")?;
+    let cache = Scratch::new(open("process:rskrb5ng-mutants-remove")?);
     cache.initialize(&principal("alice"))?;
     cache.store(credential("krbtgt/EXAMPLE.COM", b"tgt".to_vec()))?;
     cache.store(credential("host/a.example.com", b"a".to_vec()))?;
@@ -44,7 +49,6 @@ fn removal_keeps_the_other_servers() -> Result<(), TestError> {
     assert!(left.get_entry(&["krbtgt", "EXAMPLE.COM"]).is_some());
     assert!(left.get_entry(&["host", "b.example.com"]).is_some());
     assert!(left.get_entry(&["host", "a.example.com"]).is_none());
-    cache.destroy()?;
     Ok(())
 }
 
@@ -57,17 +61,15 @@ fn a_single_cache_collection_switches_only_to_itself() -> Result<(), TestError> 
     }
     let name = "KEYRING:process:rskrb5ng-mutants-single:first";
     let collection = file_store::collection(name, CacheVersion::V4)?;
-    let first = collection.primary()?;
+    let first = Scratch::new(collection.primary()?);
     first.initialize(&principal("alice"))?;
-    let other = open("process:rskrb5ng-mutants-single:second")?;
+    let other = Scratch::new(open("process:rskrb5ng-mutants-single:second")?);
     other.initialize(&principal("bob"))?;
-    collection.switch(first.as_ref())?;
+    collection.switch(&*first)?;
     assert!(
-        collection.switch(other.as_ref()).is_err(),
+        collection.switch(&*other).is_err(),
         "a cache of another name is outside the collection"
     );
-    first.destroy()?;
-    other.destroy()?;
     Ok(())
 }
 
@@ -99,13 +101,12 @@ fn initializing_again_clears_the_cache() -> Result<(), TestError> {
     if !available("initializing_again_clears_the_cache")? {
         return Ok(());
     }
-    let cache = open("process:rskrb5ng-mutants-reinit")?;
+    let cache = Scratch::new(open("process:rskrb5ng-mutants-reinit")?);
     cache.initialize(&principal("alice"))?;
     cache.store(credential("host/a.example.com", b"a".to_vec()))?;
     assert_eq!(cache.load()?.credentials().len(), 1);
     cache.initialize(&principal("bob"))?;
     assert_eq!(cache.load()?.credentials(), []);
-    cache.destroy()?;
     Ok(())
 }
 
@@ -117,13 +118,12 @@ fn a_cache_with_a_live_credential_expires_in_the_kernel() -> Result<(), TestErro
         return Ok(());
     }
     let subsidiary = format!("rskrb5ng-mutants-expiry-{}", process::id());
-    let cache = open(&format!("process:{subsidiary}"))?;
+    let cache = Scratch::new(open(&format!("process:{subsidiary}"))?);
     cache.initialize(&principal("alice"))?;
     assert_eq!(expiry_of(&subsidiary)?.as_deref(), Some("perm"));
     cache.store(credential("host/a.example.com", b"a".to_vec()))?;
     let expiry = expiry_of(&subsidiary)?.ok_or("the cache keyring is listed")?;
     assert_ne!(expiry, "perm");
-    cache.destroy()?;
     Ok(())
 }
 
@@ -135,7 +135,7 @@ fn a_cache_whose_credentials_ended_now_still_expires() -> Result<(), TestError> 
         return Ok(());
     }
     let subsidiary = format!("rskrb5ng-mutants-ended-{}", process::id());
-    let cache = open(&format!("process:{subsidiary}"))?;
+    let cache = Scratch::new(open(&format!("process:{subsidiary}"))?);
     for _attempt in 0..3_u8 {
         cache.initialize(&principal("alice"))?;
         let end = now_secs()?;
@@ -148,12 +148,15 @@ fn a_cache_whose_credentials_ended_now_still_expires() -> Result<(), TestError> 
         assert_ne!(expiry_of(&subsidiary)?.as_deref(), Some("perm"));
         break;
     }
-    cache.destroy()?;
     Ok(())
 }
 
 /// New unique caches are named with the prefix and eight letters or digits, drawn from
 /// the whole alphabet, and the names are found without looping.
+///
+/// Keeping the wrong side of the byte rejection leaves 7 byte values, so at most 7
+/// distinct letters; 48 draws from 62 characters show 7 or fewer with a probability
+/// below 1e-30.
 #[test]
 fn a_new_unique_cache_gets_eight_random_characters() -> Result<(), TestError> {
     if !available("a_new_unique_cache_gets_eight_random_characters")? {
@@ -167,10 +170,11 @@ fn a_new_unique_cache_gets_eight_random_characters() -> Result<(), TestError> {
                 CacheVersion::V4,
             )?;
             let mut names = Vec::new();
-            // Each name reserves one key of the process keyring until the process ends; the
-            // user's key quota is 200 and the other tests of this binary share it.
-            for _draw in 0..24_u8 {
-                names.push(collection.new_unique()?.name());
+            // Each name reserves a keyring until it is destroyed, so every draw is destroyed
+            // at once, and six names are enough: each key counts against the user's quota of
+            // 200 until the kernel reclaims it.
+            for _draw in 0..6_u8 {
+                names.push(Scratch::new(collection.new_unique()?).name());
             }
             Ok(names)
         })();
@@ -192,7 +196,7 @@ fn a_new_unique_cache_gets_eight_random_characters() -> Result<(), TestError> {
     }
     assert!(
         letters.len() > 7,
-        "192 draws from 62 characters used only {letters:?}"
+        "48 draws from 62 characters used only {letters:?}"
     );
     Ok(())
 }

@@ -18,6 +18,12 @@
 #[path = "ccache_keyring/support.rs"]
 mod support;
 
+/// Admission to the user's key quota.
+#[cfg(all(feature = "ccache-keyring", target_os = "linux"))]
+#[cfg(test)]
+#[path = "ccache_keyring/quota.rs"]
+mod quota;
+
 /// Lifecycle, collections and failures against the real kernel.
 #[cfg(all(feature = "ccache-keyring", target_os = "linux"))]
 #[cfg(test)]
