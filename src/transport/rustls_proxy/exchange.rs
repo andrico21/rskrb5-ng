@@ -30,6 +30,11 @@ use tokio_rustls::client::TlsStream;
 
 use crate::{error::KdcProxy as Error, transport::proxy::Request};
 
+/// Flushing the TLS stream.
+#[cfg(test)]
+#[path = "exchange_tests.rs"]
+mod io_tests;
+
 /// The bytes read from the TLS stream per poll.
 const READ_CHUNK: usize = 8192;
 
