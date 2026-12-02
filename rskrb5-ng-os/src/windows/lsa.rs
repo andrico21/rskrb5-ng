@@ -70,6 +70,10 @@ unsafe extern "system" {
 
 /// The owners of LSA handles and buffers against fake release calls.
 #[cfg(test)]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
 mod tests;
 
 /// `MICROSOFT_KERBEROS_NAME_A`.
