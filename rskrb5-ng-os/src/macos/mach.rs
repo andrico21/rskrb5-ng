@@ -19,8 +19,14 @@ use rskrb5_ng::{
 
 use crate::{Secret, error::Platform, mig};
 
-/// The hook of test builds, and the tests of the Mach client.
+/// The Mach client against test services: its bounds, rights and failure paths.
 #[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 pub(crate) mod tests;
 
 /// A Mach port name.
@@ -63,6 +69,8 @@ unsafe extern "C" {
     #[cfg(test)]
     fn bootstrap_check_in(bp: Port, service_name: *const c_char, sp: *mut Port) -> Kern;
     fn mach_port_allocate(task: Port, right: u32, name: *mut Port) -> Kern;
+    #[cfg(test)]
+    fn mach_port_get_refs(task: Port, name: Port, right: u32, refs: *mut u32) -> Kern;
     safe fn mach_port_mod_refs(task: Port, name: Port, right: u32, delta: i32) -> Kern;
     safe fn mach_port_deallocate(task: Port, name: Port) -> Kern;
     fn mach_msg(
@@ -393,6 +401,17 @@ impl Service {
     where
         F: FnOnce(&[u8]) -> Secret,
     {
+        self.serve_with_status(0, handler)
+    }
+
+    /// [`Self::serve_one`] with `returnvalue` `status`: a nonzero one is how
+    /// a KCM daemon refuses a request.
+    /// # Errors
+    /// Returns the Mach and MIG failures.
+    pub(crate) fn serve_with_status<F>(&self, status: i32, handler: F) -> Result<(), Platform>
+    where
+        F: FnOnce(&[u8]) -> Secret,
+    {
         let mut buffer = vec![0_u32; WORDS];
         message(&mut buffer, None, Some(&self.0))?;
         let received = bytes(&buffer);
@@ -404,7 +423,7 @@ impl Service {
         };
         let answer = handler(&request);
         let address = u64::try_from(answer.as_ptr().expose_provenance()).unwrap_or_default();
-        let encoded = mig::reply(reply_port, 0, &answer, address)?;
+        let encoded = mig::reply(reply_port, status, &answer, address)?;
         let mut out = words(&encoded);
         message(&mut out, Some(encoded.len()), None)
     }

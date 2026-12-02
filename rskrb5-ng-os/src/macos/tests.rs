@@ -19,11 +19,12 @@
 //!   realm, and the client password, for MIT writing into the test service.
 
 use alloc::sync::Arc;
-use core::{error::Error as StdError, slice};
+use core::{error::Error as StdError, slice, time::Duration};
 use std::{
     env, fs,
     io::Write as _,
-    process::{self, Command, Stdio},
+    process::{self, Child, Command, ExitStatus, Stdio},
+    sync::mpsc,
     thread,
 };
 
@@ -40,7 +41,10 @@ use rskrb5_ng::{
 
 use super::{
     ApiStore,
-    mach::{MachTransport, Service},
+    mach::{
+        MachTransport, Service,
+        tests::{BOUND_MS, shorten},
+    },
 };
 use crate::{
     Secret, error::Platform, kcm_fixture::Fixture, principal_text, register, tests::install_once,
@@ -105,11 +109,32 @@ fn test_name(label: &str) -> String {
     format!("org.rskrb5-ng.test.kcm.{}.{label}", process::id())
 }
 
+/// How long MIT `kinit` may run against a test service: it waits for ever on
+/// a service that stops answering, and then the test fails instead of hanging.
+const KINIT_BOUND: Duration = Duration::from_secs(6);
+
+/// Wait for `child` and give its status, killing it after [`KINIT_BOUND`].
+fn finish(mut child: Child) -> Result<ExitStatus, Box<dyn StdError>> {
+    let id = child.id().to_string();
+    let (done, finished) = mpsc::channel::<()>();
+    let watchdog = thread::spawn(move || {
+        if finished.recv_timeout(KINIT_BOUND) == Err(mpsc::RecvTimeoutError::Timeout) {
+            drop(Command::new("kill").args(["-KILL", &id]).status());
+        }
+    });
+    let status = child.wait()?;
+    let _sent: Result<(), mpsc::SendError<()>> = done.send(());
+    watchdog.join().map_err(|_panic| "the watchdog panicked")?;
+    Ok(status)
+}
+
 /// The `KCM:` names of a configuration read and write through Mach RPC to a
 /// service checked in under a test name, set through `kcm_mach_service`.
 #[test]
 fn configured_kcm_names_use_mach_service() -> Result<(), Box<dyn StdError>> {
-    // Given the in-memory KCM server under a test Mach name, configured.
+    // Given the in-memory KCM server under a test Mach name, configured, and
+    // a short bound for the calls of this thread.
+    let _bound = shorten(BOUND_MS);
     let name = test_name("roundtrip");
     let server = serve(&name)?;
     let config = mach_config(&name)?;
@@ -213,6 +238,7 @@ fn api_reads_writes_and_destroys_the_seeded_cache() -> Result<(), Box<dyn StdErr
 fn kcm_reads_the_system_service_cache() -> Result<(), Box<dyn StdError>> {
     // Given the system service, named by the default `kcm_mach_service`, and
     // the seeded cache name.
+    let _bound = shorten(BOUND_MS);
     let config = mach_config(DEFAULT_MACH_SERVICE)?;
     let principal = principal_text::parse(&var("RSKRB5_NG_OS_PRINCIPAL")?).ok_or("principal")?;
     // When the cache is read through the configured name route.
@@ -237,6 +263,7 @@ fn kcm_reads_the_system_service_cache() -> Result<(), Box<dyn StdError>> {
 #[ignore = "needs the macOS CI fixture: MIT kinit and a throwaway KDC"]
 fn mit_kinit_writes_to_the_test_service() -> Result<(), Box<dyn StdError>> {
     // Given the test service and a profile naming it.
+    let _bound = shorten(BOUND_MS);
     let name = test_name("mit");
     let server = serve(&name)?;
     let profile = env::temp_dir().join(format!("rskrb5-ng-os-{}.conf", process::id()));
@@ -256,13 +283,14 @@ fn mit_kinit_writes_to_the_test_service() -> Result<(), Box<dyn StdError>> {
         .take()
         .ok_or("stdin")?
         .write_all(format!("{}\n", var("RSKRB5_NG_OS_PASSWORD")?).as_bytes())?;
-    let status = kinit.wait()?;
+    let status = finish(kinit)?;
+    // Then kinit succeeded (a service that broke is not asked again) and the
+    // store reads its TGT.
+    assert!(status.success(), "kinit: {status}");
     let config = mach_config(&name)?;
     let loaded = configured::load_name(&config, "KCM:mit-seed");
     stop(&name, server)?;
     fs::remove_file(&profile)?;
-    // Then kinit succeeded and the store reads its TGT.
-    assert!(status.success(), "kinit: {status}");
     let cache = loaded?;
     assert!(
         cache.entries().iter().any(|credential| credential
