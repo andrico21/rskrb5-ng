@@ -27,10 +27,9 @@ extern "system" fn free(_buffer: *mut c_void) -> Status {
     0
 }
 
-/// A connection is deregistered once, when it is dropped.
-#[test]
-fn a_connection_is_deregistered_once_when_dropped() -> Result<(), Platform> {
-    // Given a connection over a fake handle.
+/// How often a fake connection was deregistered while it was held, and how
+/// often by the moment after it was dropped.
+fn deregistrations_around_a_drop() -> (usize, usize) {
     let before = DEREGISTERED.load(Ordering::SeqCst);
     let mut handle = 0_u8;
     let held = Connection {
@@ -38,22 +37,15 @@ fn a_connection_is_deregistered_once_when_dropped() -> Result<(), Platform> {
         package: 0,
         release: deregister,
     };
-    // When it is dropped.
-    let while_held = DEREGISTERED.load(Ordering::SeqCst);
+    let while_held = DEREGISTERED.load(Ordering::SeqCst).saturating_sub(before);
     drop(held);
-    // Then the deregistration ran once, and only at the drop.
-    assert_eq!(while_held, before, "deregistered while held");
-    assert_eq!(
-        DEREGISTERED.load(Ordering::SeqCst).saturating_sub(before),
-        1
-    );
-    Ok(())
+    let after = DEREGISTERED.load(Ordering::SeqCst).saturating_sub(before);
+    (while_held, after)
 }
 
-/// A returned buffer is freed once, when it is dropped.
-#[test]
-fn a_returned_buffer_is_freed_once_when_dropped() -> Result<(), Platform> {
-    // Given a returned buffer over fake memory.
+/// How often a fake buffer was freed while it was held, and how often by the
+/// moment after it was dropped.
+fn frees_around_a_drop() -> (usize, usize) {
     let before = FREED.load(Ordering::SeqCst);
     let mut memory = 0_u8;
     let held = Returned {
@@ -61,13 +53,26 @@ fn a_returned_buffer_is_freed_once_when_dropped() -> Result<(), Platform> {
         length: 1,
         release: free,
     };
-    // When it is dropped.
-    let while_held = FREED.load(Ordering::SeqCst);
+    let while_held = FREED.load(Ordering::SeqCst).saturating_sub(before);
     drop(held);
-    // Then the free ran once, and only at the drop.
-    assert_eq!(while_held, before, "freed while held");
-    assert_eq!(FREED.load(Ordering::SeqCst).saturating_sub(before), 1);
-    Ok(())
+    let after = FREED.load(Ordering::SeqCst).saturating_sub(before);
+    (while_held, after)
+}
+
+/// A connection is deregistered once, when it is dropped, not before.
+#[test]
+fn a_connection_is_deregistered_once_when_dropped() {
+    assert_eq!(
+        deregistrations_around_a_drop(),
+        (0, 1),
+        "deregistrations while held, then"
+    );
+}
+
+/// A returned buffer is freed once, when it is dropped, not before.
+#[test]
+fn a_returned_buffer_is_freed_once_when_dropped() {
+    assert_eq!(frees_around_a_drop(), (0, 1), "frees while held, then");
 }
 
 /// A negative `NTSTATUS`, of the call or of the package, is a failure; zero

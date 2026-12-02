@@ -56,47 +56,52 @@ fn credentials(key_type: u32, addresses: *mut *mut Data) -> CredentialsV5 {
 /// The CCAPI failure -1 that every refusal of this module is.
 const REFUSED: Platform = Platform::Ccapi { code: -1_i32 };
 
-/// A credentials object is released once, when it is dropped.
-#[test]
-fn a_credentials_object_is_released_once_when_dropped() -> Result<(), Platform> {
-    // Given a fake credentials object with a counting release.
+/// How often the release ran while a fake credentials object was held, and
+/// how often by the moment after it was dropped.
+fn releases_around_a_drop() -> (usize, usize) {
     let before = RELEASED.load(Ordering::SeqCst);
     let mut object = CredentialsObject {
         data: ptr::null(),
         functions: ptr::from_ref(&TABLE),
     };
-    // When it is held, and then dropped.
     let held = Credentials(NonNull::from(&mut object));
-    let while_held = RELEASED.load(Ordering::SeqCst);
+    let while_held = RELEASED.load(Ordering::SeqCst).saturating_sub(before);
     drop(held);
-    // Then the release ran once, and only at the drop.
-    assert_eq!(while_held, before, "released while held");
-    assert_eq!(RELEASED.load(Ordering::SeqCst).saturating_sub(before), 1);
-    Ok(())
+    let after = RELEASED.load(Ordering::SeqCst).saturating_sub(before);
+    (while_held, after)
+}
+
+/// The failure of converting credentials whose address list holds one entry
+/// of type `kind`.
+fn refusal_of_address_type(kind: u32) -> Option<Platform> {
+    let mut entry = Data { kind, ..EMPTY };
+    let mut list = [ptr::from_mut(&mut entry), ptr::null_mut()];
+    convert(credentials(0, list.as_mut_ptr())).err()
+}
+
+/// A credentials object is released once, when it is dropped, not before.
+#[test]
+fn a_credentials_object_is_released_once_when_dropped() {
+    assert_eq!(
+        releases_around_a_drop(),
+        (0, 1),
+        "releases while held, then"
+    );
 }
 
 /// A key type that does not fit an `i32` is the failure -1, not another code.
 #[test]
-fn a_key_type_above_i32_max_is_refused() -> Result<(), Platform> {
-    let refused = convert(credentials(0x8000_0000, ptr::null_mut()));
-    assert_eq!(refused.err(), Some(REFUSED));
-    Ok(())
+fn a_key_type_above_i32_max_is_refused() {
+    assert_eq!(
+        convert(credentials(0x8000_0000, ptr::null_mut())).err(),
+        Some(REFUSED)
+    );
 }
 
 /// An address type that does not fit an `i16` is the failure -1, not another code.
 #[test]
-fn an_address_type_above_i16_max_is_refused() -> Result<(), Platform> {
-    // Given an address list with one entry of type 0x8000.
-    let mut entry = Data {
-        kind: 0x8000,
-        ..EMPTY
-    };
-    let mut list = [ptr::from_mut(&mut entry), ptr::null_mut()];
-    // When the credentials are converted.
-    let refused = convert(credentials(0, list.as_mut_ptr()));
-    // Then the address type is refused.
-    assert_eq!(refused.err(), Some(REFUSED));
-    Ok(())
+fn an_address_type_above_i16_max_is_refused() {
+    assert_eq!(refusal_of_address_type(0x8000), Some(REFUSED));
 }
 
 /// A field of 4 GiB or more cannot be described to CCAPI: the failure -1.
