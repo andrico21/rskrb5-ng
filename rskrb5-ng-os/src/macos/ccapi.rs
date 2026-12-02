@@ -441,3 +441,6 @@ pub(crate) fn next<T>(iterator: &Owned<IteratorFunctions<T>>) -> Result<Option<*
 
 /// Caches and their credentials.
 pub(crate) mod cache;
+/// The owners against fake objects.
+#[cfg(test)]
+mod tests;

@@ -21,6 +21,10 @@ use super::{
 };
 use crate::{Secret, error::Platform, principal_text};
 
+/// The conversion and release of credentials against fake CCAPI memory.
+#[cfg(test)]
+mod tests;
+
 /// The bytes of a `cc_data`.
 /// # Errors
 /// Returns [`Platform::Ccapi`] for a null pointer with a length.
