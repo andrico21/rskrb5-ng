@@ -14,6 +14,11 @@ use crate::ccache::{
     stores::{CacheCollection, CacheCursor, CacheHandle},
 };
 
+/// The draw of the random part of a unique name.
+#[cfg(test)]
+#[path = "collection_tests.rs"]
+mod unique_name_tests;
+
 /// How often a unique name is drawn before giving up (`cc_keyring.c:600`).
 const UNIQUE_ATTEMPTS: usize = 100;
 /// The characters of the random part of a unique name.
