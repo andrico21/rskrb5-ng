@@ -48,3 +48,12 @@ impl AcceptorName {
         format!("{}@{}", self.components.join("/"), self.realm)
     }
 }
+
+/// The matching rule on names no public constructor builds.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+mod acceptor_name_tests;
