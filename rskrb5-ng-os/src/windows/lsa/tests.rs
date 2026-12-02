@@ -29,7 +29,7 @@ extern "system" fn free(_buffer: *mut c_void) -> Status {
 
 /// A connection is deregistered once, when it is dropped.
 #[test]
-fn a_connection_is_deregistered_once_when_dropped() {
+fn a_connection_is_deregistered_once_when_dropped() -> Result<(), Platform> {
     // Given a connection over a fake handle.
     let before = DEREGISTERED.load(Ordering::SeqCst);
     let mut handle = 0_u8;
@@ -44,11 +44,12 @@ fn a_connection_is_deregistered_once_when_dropped() {
     // Then the deregistration ran once, and only at the drop.
     assert_eq!(while_held, before, "deregistered while held");
     assert_eq!(DEREGISTERED.load(Ordering::SeqCst).saturating_sub(before), 1);
+    Ok(())
 }
 
 /// A returned buffer is freed once, when it is dropped.
 #[test]
-fn a_returned_buffer_is_freed_once_when_dropped() {
+fn a_returned_buffer_is_freed_once_when_dropped() -> Result<(), Platform> {
     // Given a returned buffer over fake memory.
     let before = FREED.load(Ordering::SeqCst);
     let mut memory = 0_u8;
@@ -63,6 +64,7 @@ fn a_returned_buffer_is_freed_once_when_dropped() {
     // Then the free ran once, and only at the drop.
     assert_eq!(while_held, before, "freed while held");
     assert_eq!(FREED.load(Ordering::SeqCst).saturating_sub(before), 1);
+    Ok(())
 }
 
 /// A negative `NTSTATUS`, of the call or of the package, is a failure; zero
