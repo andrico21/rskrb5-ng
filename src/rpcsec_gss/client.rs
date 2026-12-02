@@ -296,6 +296,23 @@ fn established(client: &mut RpcClient) -> Result<&mut EstablishedContext, Error>
     }
 }
 
+/// The sequence number of the call after the one numbered `current`.
+///
+/// # Errors
+///
+/// Returns [`Error::SequenceExhausted`] when the next number would reach `MAXSEQ`.
+fn next_sequence(current: u32) -> Result<u32, Error> {
+    current
+        .checked_add(1)
+        .filter(|next| *next < MAXSEQ)
+        .ok_or(Error::SequenceExhausted)
+}
+
+/// The sequence number of the next call.
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod sequence_tests;
+
 /// A data or destroy call under the context.
 ///
 /// # Errors
@@ -313,11 +330,7 @@ fn protected_call(
     if client.outstanding.is_some() {
         return Err(Error::UnexpectedStep("a call is outstanding"));
     }
-    let sequence = client
-        .sequence
-        .checked_add(1)
-        .filter(|next| *next < MAXSEQ)
-        .ok_or(Error::SequenceExhausted)?;
+    let sequence = next_sequence(client.sequence)?;
     let xid = next_xid(client);
     let gss_procedure = if kind == CallKind::Destroy {
         DESTROY

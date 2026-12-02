@@ -20,6 +20,9 @@ use crate::ccache::{
 mod collections;
 /// Kernel failures and malformed keys.
 mod failures;
+/// The numbers of the keyring operands.
+#[cfg(all(feature = "ccache-keyring", target_os = "linux"))]
+mod kernel_numbers;
 /// The legacy anchor, an old kernel and time offsets.
 mod legacy;
 /// Residual names, descriptions and payloads.

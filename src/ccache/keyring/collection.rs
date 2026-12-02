@@ -14,6 +14,11 @@ use crate::ccache::{
     stores::{CacheCollection, CacheCursor, CacheHandle},
 };
 
+/// The draw of the random part of a unique name.
+#[cfg(test)]
+#[path = "collection_tests.rs"]
+mod unique_name_tests;
+
 /// How often a unique name is drawn before giving up (`cc_keyring.c:600`).
 const UNIQUE_ATTEMPTS: usize = 100;
 /// The characters of the random part of a unique name.
@@ -69,10 +74,21 @@ impl Collection {
 ///
 /// The error of the system random source.
 fn unique_name() -> Result<String, Error> {
+    unique_name_from(getrandom::fill)
+}
+
+/// [`unique_name`] over the random source `fill`.
+///
+/// # Errors
+///
+/// The error of `fill`.
+fn unique_name_from(
+    mut fill: impl FnMut(&mut [u8]) -> Result<(), getrandom::Error>,
+) -> Result<String, Error> {
     let mut random = String::with_capacity(NAME_RANDOM_CHARS);
     while random.len() < NAME_RANDOM_CHARS {
         let mut bytes = [0_u8; 16];
-        getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+        fill(&mut bytes).map_err(io::Error::other)?;
         // 248 is the largest multiple of 62 below 256: reject the rest so
         // that every character is equally likely.
         let wanted = NAME_RANDOM_CHARS.saturating_sub(random.len());

@@ -41,6 +41,17 @@ mod vectors;
 #[path = "fast/exchange.rs"]
 mod exchange;
 
+/// The reply key of an armored AS-REP that needed no preauthentication.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "fast/unauthenticated.rs"]
+mod unauthenticated;
+
 /// The fake TGS KDC.
 #[cfg(test)]
 #[expect(
