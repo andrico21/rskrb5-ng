@@ -308,6 +308,11 @@ fn next_sequence(current: u32) -> Result<u32, Error> {
         .ok_or(Error::SequenceExhausted)
 }
 
+/// The sequence number of the next call.
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod sequence_tests;
+
 /// A data or destroy call under the context.
 ///
 /// # Errors
