@@ -99,6 +99,8 @@ pub(crate) struct Kdc {
     challenge_offered: bool,
     /// The padata types of every inner request.
     inner_padata: Vec<Vec<i32>>,
+    /// The salt of the password key when the KDC answers a request without preauthentication.
+    unauthenticated_salt: Option<String>,
 }
 
 impl Kdc {
@@ -117,7 +119,21 @@ impl Kdc {
             challenge_time: None,
             challenge_offered: true,
             inner_padata: Vec::new(),
+            unauthenticated_salt: None,
         }
+    }
+
+    /// A KDC that answers the first armored request without preauthentication, for the
+    /// password `password` salted with `salt`, which its reply announces in an ETYPE-INFO2.
+    pub(crate) fn without_preauthentication(password: &[u8], salt: &str) -> Result<Self, TestError> {
+        let key = KerberosEtype::from_etype_id(18)
+            .ok_or("enctype")?
+            .string_to_key(password, salt.as_bytes(), "00001000")?;
+        Ok(Self {
+            client_key: EncryptionKey::new(18, key),
+            unauthenticated_salt: Some(salt.to_owned()),
+            ..Self::new()
+        })
     }
 
     /// A KDC whose armored errors carry `cookie`.
@@ -286,6 +302,7 @@ impl Kdc {
                 self.challenge_verified = true;
                 self.as_rep(&context, &inner)
             }
+            None if self.unauthenticated_salt.is_some() => self.as_rep(&context, &inner),
             None => self.preauth_required(&context, &inner),
         }
     }
@@ -414,7 +431,7 @@ impl Kdc {
             | Tamper::ReplyCiphertext => Some(strengthen.value().to_vec()),
         };
         let response = KrbFastResponse {
-            padata: self.kdc_challenge(context)?,
+            padata: self.reply_padata(context)?,
             strengthen_key: reported.map(|value| rasn_kerberos::EncryptionKey {
                 r#type: 18,
                 value: value.into(),
@@ -483,6 +500,20 @@ impl Kdc {
                 checksum: value.into(),
             },
         })
+    }
+
+    /// The padata of the armored AS-REP: the key information of a reply that needed no
+    /// preauthentication, else the KDC's encrypted challenge.
+    fn reply_padata(&self, context: &Context) -> Result<Vec<PaData>, TestError> {
+        let Some(salt) = &self.unauthenticated_salt else {
+            return self.kdc_challenge(context);
+        };
+        let info = vec![EtypeInfo2Entry {
+            etype: 18,
+            salt: Some(KerberosString::try_from(salt.clone())?),
+            s2kparams: None,
+        }];
+        Ok(vec![pa(19, der::encode(&info)?)])
     }
 
     /// The reply padata: the KDC's encrypted challenge.
