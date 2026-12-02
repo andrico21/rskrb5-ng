@@ -225,6 +225,11 @@ fn open_unchanged(path: &Path, before: &Metadata) -> Result<(File, Metadata), Fa
     Ok((file, opened))
 }
 
+/// The file that is opened against the file that was inspected.
+#[cfg(all(test, unix))]
+#[path = "k5login_tests.rs"]
+mod open_tests;
+
 /// The module's answer for `principal` acting as `name`
 /// (`userok_k5login`, `localauth_k5login.c:83-161`).
 #[cfg(unix)]
