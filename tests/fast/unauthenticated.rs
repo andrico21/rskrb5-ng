@@ -27,7 +27,11 @@ fn the_reply_key_is_salted_as_the_etype_info_announces() -> Result<(), TestError
     )
     .with_armor(&mut fast);
     let session = drive(&mut kdc, &mut exchange)?;
-    assert_eq!(session.client(), &Principal::user(REALM, CLIENT), "the client");
+    assert_eq!(
+        session.client(),
+        &Principal::user(REALM, CLIENT),
+        "the client"
+    );
     assert_eq!(kdc.requests().len(), 1, "one round: no preauthentication");
     Ok(())
 }

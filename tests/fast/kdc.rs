@@ -125,7 +125,10 @@ impl Kdc {
 
     /// A KDC that answers the first armored request without preauthentication, for the
     /// password `password` salted with `salt`, which its reply announces in an ETYPE-INFO2.
-    pub(crate) fn without_preauthentication(password: &[u8], salt: &str) -> Result<Self, TestError> {
+    pub(crate) fn without_preauthentication(
+        password: &[u8],
+        salt: &str,
+    ) -> Result<Self, TestError> {
         let key = KerberosEtype::from_etype_id(18)
             .ok_or("enctype")?
             .string_to_key(password, salt.as_bytes(), "00001000")?;

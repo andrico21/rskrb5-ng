@@ -110,7 +110,10 @@ fn login_under(
 }
 
 /// Step `exchange` against `kdc` to its end.
-pub(crate) fn drive(kdc: &mut Kdc, exchange: &mut InitCreds<'_>) -> Result<AsRepSession, ClientError> {
+pub(crate) fn drive(
+    kdc: &mut Kdc,
+    exchange: &mut InitCreds<'_>,
+) -> Result<AsRepSession, ClientError> {
     let mut step = exchange.step(StepInput::Start)?;
     loop {
         match step {
