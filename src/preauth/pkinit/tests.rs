@@ -59,6 +59,10 @@ fn loaded(pems: &[&[u8]]) -> Result<Vec<Parsed>, TestError> {
     Ok(out)
 }
 
+/// The closed validity period of a certificate.
+#[path = "validity_tests.rs"]
+mod validity;
+
 /// Bytes of a hex fixture.
 fn hex(text: &[u8]) -> Result<Vec<u8>, TestError> {
     let digits = str::from_utf8(text)?.trim();
