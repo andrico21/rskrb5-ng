@@ -72,7 +72,8 @@ fn var(name: &str) -> Result<String, Box<dyn StdError>> {
     env::var(name).map_err(|error| format!("{name}: {error}").into())
 }
 
-/// How long the test service waits for the next request, in milliseconds:
+/// How long the test service waits for the next request, in milliseconds.
+///
 /// MIT `kinit` needs a moment before its first, and a client that has gone
 /// must end the service, and the test that joins it, before the mutation
 /// harness gives up on the run.
