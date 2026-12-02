@@ -23,7 +23,7 @@ use hyper::{
     rt::{Read, ReadBufCursor, Write},
 };
 use tokio::{
-    io::{AsyncRead as _, AsyncWrite as _, ReadBuf},
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
 };
 use tokio_rustls::client::TlsStream;
@@ -33,18 +33,19 @@ use crate::{error::KdcProxy as Error, transport::proxy::Request};
 /// The bytes read from the TLS stream per poll.
 const READ_CHUNK: usize = 8192;
 
-/// The TLS stream seen through hyper's I/O traits, without `unsafe`: a read goes
-/// through an initialised stack buffer and is copied into hyper's cursor.
-pub(super) struct Io(TlsStream<TcpStream>);
+/// The TLS stream over `S` (a TCP stream; a test uses an in-memory pipe) seen through
+/// hyper's I/O traits, without `unsafe`: a read goes through an initialised stack buffer
+/// and is copied into hyper's cursor.
+pub(super) struct Io<S>(TlsStream<S>);
 
-impl Io {
+impl<S> Io<S> {
     /// The TLS stream `tls` as hyper I/O.
-    pub(super) const fn new(tls: TlsStream<TcpStream>) -> Self {
+    pub(super) const fn new(tls: TlsStream<S>) -> Self {
         Self(tls)
     }
 }
 
-impl Read for Io {
+impl<S: AsyncRead + AsyncWrite + Unpin> Read for Io<S> {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -64,7 +65,7 @@ impl Read for Io {
     }
 }
 
-impl Write for Io {
+impl<S: AsyncRead + AsyncWrite + Unpin> Write for Io<S> {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
