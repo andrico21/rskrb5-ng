@@ -77,7 +77,7 @@ fn var(name: &str) -> Result<String, Box<dyn StdError>> {
 /// MIT `kinit` needs a moment before its first, and a client that has gone
 /// must end the service, and the test that joins it, before the mutation
 /// harness gives up on the run.
-const IDLE_MS: u32 = 4_000;
+const IDLE_MS: u32 = 3_000;
 
 /// Serve the in-memory KCM server under `name` until [`STOP`] arrives.
 fn serve(name: &str) -> Result<thread::JoinHandle<Result<(), Platform>>, Platform> {
@@ -119,7 +119,7 @@ fn test_name(label: &str) -> String {
 
 /// How long MIT `kinit` may run against a test service: it waits for ever on
 /// a service that stops answering, and then the test fails instead of hanging.
-const KINIT_BOUND: Duration = Duration::from_secs(6);
+const KINIT_BOUND: Duration = Duration::from_secs(5);
 
 /// Wait for `child` and give its status, killing it after [`KINIT_BOUND`].
 fn finish(mut child: Child) -> Result<ExitStatus, Box<dyn StdError>> {
