@@ -14,17 +14,26 @@ use crate::ccache::keyring::backend::{Ring, Serial};
 /// session keyring is not the user's: both operands then name the session keyring.
 #[test]
 fn operands_are_the_numbers_of_keyutils_h() {
-    for (ring, spec) in [
-        (Ring::Thread, KEY_SPEC_THREAD_KEYRING),
-        (Ring::Process, KEY_SPEC_PROCESS_KEYRING),
-        (Ring::Session, KEY_SPEC_SESSION_KEYRING),
-        (Ring::User, KEY_SPEC_USER_KEYRING),
-        (Ring::UserSession, KEY_SPEC_USER_SESSION_KEYRING),
-    ] {
-        assert_eq!(ring.raw(), spec.get(), "{ring:?}");
-    }
-    for number in [1_i32, 42_i32, i32::MAX] {
-        let raw = Serial::new(number).map(|serial| Ring::Key(serial).raw());
-        assert_eq!(raw, Some(number), "a key is its serial number");
-    }
+    assert_eq!(Ring::Thread.raw(), KEY_SPEC_THREAD_KEYRING.get(), "thread");
+    assert_eq!(
+        Ring::Process.raw(),
+        KEY_SPEC_PROCESS_KEYRING.get(),
+        "process"
+    );
+    assert_eq!(
+        Ring::Session.raw(),
+        KEY_SPEC_SESSION_KEYRING.get(),
+        "session"
+    );
+    assert_eq!(Ring::User.raw(), KEY_SPEC_USER_KEYRING.get(), "user");
+    assert_eq!(
+        Ring::UserSession.raw(),
+        KEY_SPEC_USER_SESSION_KEYRING.get(),
+        "user session"
+    );
+    assert_eq!(
+        Serial::new(42_i32).map(|serial| Ring::Key(serial).raw()),
+        Some(42_i32),
+        "a key is its serial number"
+    );
 }

@@ -16,64 +16,67 @@ fn total_of(transport: &Tokio) -> Option<Duration> {
     transport.budget.map(|budget| budget.total)
 }
 
+/// The totals of a running 60 s budget, then of the budget under a nested 5 s, a nested 600 s
+/// and a zero budget.
+fn nested_totals() -> [Option<Duration>; 4] {
+    let running = Tokio::new().with_request_budget(secs(60));
+    [
+        total_of(&running),
+        total_of(&running.with_request_budget(secs(5))),
+        total_of(&running.with_request_budget(secs(600))),
+        total_of(&running.with_request_budget(Duration::ZERO)),
+    ]
+}
+
 /// Under a running budget a nested one narrows it and never extends it: the earlier
 /// deadline stays.
 #[test]
 fn a_nested_budget_keeps_the_earlier_deadline() {
-    let running = Tokio::new().with_request_budget(secs(60));
-    assert_eq!(total_of(&running), Some(secs(60)), "the first budget");
     assert_eq!(
-        total_of(&running.with_request_budget(secs(5))),
-        Some(secs(5)),
-        "a shorter nested budget"
+        nested_totals(),
+        [
+            Some(secs(60)),
+            Some(secs(5)),
+            Some(secs(60)),
+            Some(secs(60))
+        ],
+        "the first budget, a shorter, a longer and no nested budget"
     );
-    assert_eq!(
-        total_of(&running.with_request_budget(secs(600))),
-        Some(secs(60)),
-        "a longer nested budget"
+}
+
+/// The timeout that ended an attempt of `transport` that never finishes.
+async fn expired_after(transport: &Tokio) -> Option<Duration> {
+    match transport
+        .with_transport_timeout(future::pending::<Result<(), Error>>())
+        .await
+    {
+        Err(Error::TransportTimeout(expired)) => Some(expired),
+        Ok(()) | Err(_) => None,
+    }
+}
+
+/// The timeouts that end three attempts of a 10 s transport timeout.
+///
+/// The attempts run under a 3 s budget, under a 60 s budget and under a 15 s budget begun 5 s
+/// before the attempt, which ends at the instant the attempt's own timeout does.
+async fn expiries() -> [Option<Duration>; 3] {
+    let transport = Tokio::new().with_timeout(secs(10));
+    let (short, long) = (
+        expired_after(&transport.with_request_budget(secs(3))).await,
+        expired_after(&transport.with_request_budget(secs(60))).await,
     );
-    assert_eq!(
-        total_of(&running.with_request_budget(Duration::ZERO)),
-        Some(secs(60)),
-        "no nested budget"
-    );
+    let begun = transport.with_request_budget(secs(15));
+    advance(secs(5)).await;
+    [short, long, expired_after(&begun).await]
 }
 
 /// An attempt ends at the earlier of the transport timeout and the budget, and reports
 /// the timeout that ended it: the configured total only when the budget ended it first.
 #[tokio::test(start_paused = true)]
 async fn an_attempt_reports_the_timeout_that_ended_it() {
-    let attempt = |base: &Tokio| {
-        let attempting = base.clone();
-        async move {
-            attempting
-                .with_transport_timeout(future::pending::<Result<(), Error>>())
-                .await
-        }
-    };
-    let transport = Tokio::new().with_timeout(secs(10));
-    assert!(
-        matches!(
-            attempt(&transport.with_request_budget(secs(3))).await,
-            Err(Error::TransportTimeout(expired)) if expired == secs(3)
-        ),
-        "the budget ends the attempt first"
-    );
-    assert!(
-        matches!(
-            attempt(&transport.with_request_budget(secs(60))).await,
-            Err(Error::TransportTimeout(expired)) if expired == secs(10)
-        ),
-        "the transport timeout ends the attempt first"
-    );
-    // A budget of 15 s begun 5 s ago and a timeout of 10 s that begins now end at one instant.
-    let budgeted = transport.with_request_budget(secs(15));
-    advance(secs(5)).await;
-    assert!(
-        matches!(
-            attempt(&budgeted).await,
-            Err(Error::TransportTimeout(expired)) if expired == secs(10)
-        ),
-        "both end the attempt at the same instant"
+    assert_eq!(
+        expiries().await,
+        [Some(secs(3)), Some(secs(10)), Some(secs(10))],
+        "the budget first, the timeout first, both at the same instant"
     );
 }
