@@ -44,6 +44,11 @@ const SECP256R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.
 const SECP384R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.34");
 /// `secp521r1`.
 const SECP521R1: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.132.0.35");
+/// What the draw of a MODP exponent keeps of the random bytes.
+#[cfg(test)]
+#[path = "dh_tests.rs"]
+mod exponent_tests;
+
 /// Most candidates a private-key rejection sampling draws.
 const MAX_DRAWS: usize = 64;
 
