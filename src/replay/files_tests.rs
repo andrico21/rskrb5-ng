@@ -1,7 +1,8 @@
 //! The ownership and identity checks of an opened replay cache file ([`super::check_private`]).
 
 /// The file an open descriptor holds against the file its path names.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 #[expect(
     clippy::missing_errors_doc,
     clippy::missing_panics_doc,

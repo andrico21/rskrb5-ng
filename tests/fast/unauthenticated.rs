@@ -10,10 +10,11 @@ use super::{
     kdc::{CLIENT, Kdc, REALM, TestError},
 };
 
-/// The password key of a reply that needed no preauthentication is derived with the salt that
-/// the ETYPE-INFO2 of the armored reply announces for the reply's enctype, not with the default
-/// salt of the principal: with it the KDC's reply decrypts and the exchange completes in one
-/// round.
+/// The reply key of a reply that needed no preauthentication is salted as its ETYPE-INFO2 says.
+///
+/// The password key is derived with the salt that the ETYPE-INFO2 of the armored reply announces
+/// for the reply's enctype, not with the default salt of the principal: with it the KDC's reply
+/// decrypts and the exchange completes in one round.
 #[test]
 fn the_reply_key_is_salted_as_the_etype_info_announces() -> Result<(), TestError> {
     let password = b"correct horse battery staple";

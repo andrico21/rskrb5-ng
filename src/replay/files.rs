@@ -13,7 +13,7 @@ use super::{FileSystem, OpenFile, OsFileSystem};
 /// The identity checks of an opened cache file.
 #[cfg(test)]
 #[path = "files_tests.rs"]
-mod tests;
+mod identity_tests;
 
 /// An open cache file; dropping it closes the descriptor and releases the lock.
 struct LockedFile {

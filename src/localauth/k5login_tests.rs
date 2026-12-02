@@ -1,7 +1,8 @@
 //! The check after the open of a `.k5login` file ([`super::open_unchanged`]).
 
 /// The file that is opened against the file that was inspected.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 #[expect(
     clippy::missing_errors_doc,
     clippy::missing_panics_doc,

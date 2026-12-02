@@ -23,12 +23,8 @@ fn operands_are_the_numbers_of_keyutils_h() {
     ] {
         assert_eq!(ring.raw(), spec.get(), "{ring:?}");
     }
-    for number in [1, 42, i32::MAX] {
-        let serial = Serial::new(number);
-        assert_eq!(
-            serial.map(|serial| Ring::Key(serial).raw()),
-            Some(number),
-            "a key is its serial number"
-        );
+    for number in [1_i32, 42_i32, i32::MAX] {
+        let raw = Serial::new(number).map(|serial| Ring::Key(serial).raw());
+        assert_eq!(raw, Some(number), "a key is its serial number");
     }
 }

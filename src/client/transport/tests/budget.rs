@@ -43,10 +43,10 @@ fn a_nested_budget_keeps_the_earlier_deadline() {
 /// the timeout that ended it: the configured total only when the budget ended it first.
 #[tokio::test(start_paused = true)]
 async fn an_attempt_reports_the_timeout_that_ended_it() {
-    let attempt = |transport: &Tokio| {
-        let transport = transport.clone();
+    let attempt = |base: &Tokio| {
+        let attempting = base.clone();
         async move {
-            transport
+            attempting
                 .with_transport_timeout(future::pending::<Result<(), Error>>())
                 .await
         }

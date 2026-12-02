@@ -14,9 +14,11 @@ mod tests {
     use super::super::unique_name_from;
     use crate::ccache::keyring::residual::UNIQUE_PREFIX;
 
+    /// The bytes 248 to 255 are drawn again.
+    ///
     /// A byte picks a character as its remainder modulo 62, so only the bytes below 248, the
-    /// largest multiple of 62 below 256, are used: 248 to 255 are drawn again, and the first
-    /// accepted byte (1, the letter `B`) starts the name.
+    /// largest multiple of 62 below 256, are used; the first accepted byte (1, the letter `B`)
+    /// starts the name.
     #[test]
     fn bytes_of_the_biased_tail_are_drawn_again() -> Result<(), Box<dyn Error>> {
         let mut draws = [

@@ -58,6 +58,8 @@ mod tests {
         Ok(TlsAcceptor::from(Arc::new(config)))
     }
 
+    /// `poll_flush` sends the TLS records that a write left in the stream.
+    ///
     /// Over a pipe that holds 1 KiB, the TLS records of a 32 KiB write cannot all leave in it:
     /// what the stream still holds when the write returns is sent by `poll_flush`, which returns
     /// only when the stream holds nothing, so the peer reads everything that was written. (The
@@ -66,12 +68,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_flush_sends_the_records_the_stream_still_holds() -> Result<(), Box<dyn Error>> {
         let (near, far) = duplex(1024);
-        let (client, server) = tokio::join!(
+        let (client, accepted) = tokio::join!(
             connector()?.connect(ServerName::try_from("localhost")?, near),
             acceptor()?.accept(far),
         );
         let mut io = Io::new(client?);
-        let mut server = server?;
+        let mut server = accepted?;
         let payload = vec![0x5a_u8; 32 * 1024];
         let write = async {
             let mut sent = 0_usize;

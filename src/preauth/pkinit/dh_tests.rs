@@ -15,10 +15,11 @@ mod tests {
 
     use super::super::{MODP_2048, modp};
 
-    /// The exponent is the random draw with its top bit cleared, and nothing else of it
-    /// changes: a draw whose top byte is `0xab` gives an exponent whose top byte is `0x2b`
-    /// and whose other bytes are the draw's. The sampler never turns the top byte into
-    /// `0x7f`, which would leave 7 bits of a 2048-bit exponent constant.
+    /// The exponent is the random draw with its top bit cleared.
+    ///
+    /// Nothing else of the draw changes: a draw whose top byte is `0xab` gives an exponent whose
+    /// top byte is `0x2b` and whose other bytes are the draw's. The sampler never turns the top
+    /// byte into `0x7f`, which would leave 7 bits of a 2048-bit exponent constant.
     #[test]
     fn the_exponent_keeps_the_random_bytes_below_the_top_bit() -> Result<(), Box<dyn Error>> {
         let (secret, _public) = modp::<{ U2048::LIMBS }>(&MODP_2048, |draw| {

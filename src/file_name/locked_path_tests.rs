@@ -1,7 +1,8 @@
 //! A locked file is kept only while its path still names it ([`super::lock_current`]).
 
 /// What [`super::lock_current`] answers for the path of a file it was given.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 #[expect(
     clippy::missing_errors_doc,
     clippy::missing_panics_doc,

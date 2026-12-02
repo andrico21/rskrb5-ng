@@ -3,11 +3,9 @@
 /// The last sequence number a context uses.
 #[cfg(test)]
 #[expect(
-    clippy::missing_errors_doc,
     clippy::missing_panics_doc,
     reason = "test code is not rendered API documentation"
 )]
-#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
     use super::super::{MAXSEQ, next_sequence};
     use crate::error::Rpc as Error;
