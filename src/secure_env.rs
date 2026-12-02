@@ -108,7 +108,7 @@ fn os_decision() -> Decision {
 
 /// Whether the real and effective user ids differ, or the real and effective
 /// group ids do; each pair is `(real, effective)`.
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+#[cfg(any(all(unix, not(any(target_os = "linux", target_os = "android"))), test))]
 const fn ids_differ(user: (u32, u32), group: (u32, u32)) -> bool {
     user.0 != user.1 || group.0 != group.1
 }

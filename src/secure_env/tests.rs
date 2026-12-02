@@ -40,7 +40,9 @@ mod tests {
     };
 
     use super::INJECTED;
-    use crate::secure_env::{AT_NULL, AT_SECURE, Decision, ambient, os_decision, parse_auxv};
+    use crate::secure_env::{
+        AT_NULL, AT_SECURE, Decision, ambient, ids_differ, os_decision, parse_auxv,
+    };
 
     /// Run `read` with `decision` injected on this thread.
     fn with_decision<T>(decision: Decision, read: impl FnOnce() -> T) -> T {
@@ -146,6 +148,16 @@ mod tests {
             parse_auxv(&auxv(&[(AT_SECURE, 2), (AT_NULL, 0)])),
             Decision::Restricted
         );
+    }
+
+    /// A process is set-id when its real and effective user ids, or its real and
+    /// effective group ids, differ; equal pairs are not.
+    #[test]
+    fn differing_ids_make_a_set_id_process() {
+        assert!(!ids_differ((1000, 1000), (100, 100)), "equal ids");
+        assert!(ids_differ((1000, 0), (100, 100)), "user ids differ");
+        assert!(ids_differ((1000, 1000), (100, 0)), "group ids differ");
+        assert!(ids_differ((1000, 0), (100, 0)), "both differ");
     }
 
     /// The real OS decision of this test process. A normal run is unrestricted;
