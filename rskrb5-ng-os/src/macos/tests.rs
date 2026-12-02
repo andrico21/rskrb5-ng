@@ -72,11 +72,18 @@ fn var(name: &str) -> Result<String, Box<dyn StdError>> {
     env::var(name).map_err(|error| format!("{name}: {error}").into())
 }
 
+/// How long the test service waits for the next request, in milliseconds:
+/// MIT `kinit` needs a moment before its first, and a client that has gone
+/// must end the service, and the test that joins it, before the mutation
+/// harness gives up on the run.
+const IDLE_MS: u32 = 4_000;
+
 /// Serve the in-memory KCM server under `name` until [`STOP`] arrives.
 fn serve(name: &str) -> Result<thread::JoinHandle<Result<(), Platform>>, Platform> {
     let service = Service::check_in(name)?;
     let fixture = Arc::new(Fixture::default());
     Ok(thread::spawn(move || {
+        let _idle = shorten(IDLE_MS);
         loop {
             let mut stop = false;
             service.serve_one(|request| {
