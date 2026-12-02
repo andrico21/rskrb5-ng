@@ -208,7 +208,10 @@ fn named_acceptors_take_only_their_own_tickets() -> Result<(), TestError> {
     );
     // then a ticket for the default host is the wrong principal, and the error names
     // the acceptor's own name.
-    let Some(Gss::Service(Service::WrongPrincipal { expected, actual: _ })) = refused
+    let Some(Gss::Service(Service::WrongPrincipal {
+        expected,
+        actual: _,
+    })) = refused
         .as_ref()
         .err()
         .and_then(|error| error.downcast_ref::<Gss>())

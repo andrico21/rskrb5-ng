@@ -52,7 +52,6 @@ impl AcceptorName {
 /// The matching rule on names no public constructor builds.
 #[cfg(test)]
 #[expect(
-    clippy::missing_errors_doc,
     clippy::missing_panics_doc,
     reason = "test code is not rendered API documentation"
 )]

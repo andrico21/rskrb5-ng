@@ -43,7 +43,10 @@ fn a_connection_is_deregistered_once_when_dropped() -> Result<(), Platform> {
     drop(held);
     // Then the deregistration ran once, and only at the drop.
     assert_eq!(while_held, before, "deregistered while held");
-    assert_eq!(DEREGISTERED.load(Ordering::SeqCst).saturating_sub(before), 1);
+    assert_eq!(
+        DEREGISTERED.load(Ordering::SeqCst).saturating_sub(before),
+        1
+    );
     Ok(())
 }
 

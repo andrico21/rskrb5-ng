@@ -172,8 +172,9 @@ fn a_refusal_names_the_opcode_of_its_request() -> Result<(), Box<dyn StdError>> 
     // Given a service that answers with a nonzero status.
     let name = unique("refuse");
     let service = Service::check_in(&name)?;
-    let _server: thread::JoinHandle<Result<(), Platform>> =
-        thread::spawn(move || service.serve_with_status(5_i32, |_request| Secret::from(Vec::new())));
+    let _server: thread::JoinHandle<Result<(), Platform>> = thread::spawn(move || {
+        service.serve_with_status(5_i32, |_request| Secret::from(Vec::new()))
+    });
     let _bound = shorten(BOUND_MS);
     // When a request of opcode 0x1234 is sent.
     let refused = MachTransport::new(name).call(&REQUEST);

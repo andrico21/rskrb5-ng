@@ -13,14 +13,14 @@ mod tests {
     use core::error::Error;
     #[cfg(windows)]
     use std::fs::Metadata;
+    #[cfg(windows)]
+    use std::path::Path;
     use std::{
         env,
         fs::{self, File, TryLockError},
         io,
         path::PathBuf,
     };
-    #[cfg(windows)]
-    use std::path::Path;
 
     #[cfg(windows)]
     use super::super::same_file;
