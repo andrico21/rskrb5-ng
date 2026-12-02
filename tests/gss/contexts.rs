@@ -206,20 +206,19 @@ fn named_acceptors_take_only_their_own_tickets() -> Result<(), TestError> {
             Some(other),
         ),
     );
-    // then a ticket for the default host is the wrong principal.
-    assert!(
-        matches!(
-            refused
-                .as_ref()
-                .err()
-                .and_then(|error| error.downcast_ref::<Gss>()),
-            Some(Gss::Service(Service::WrongPrincipal {
-                expected: _,
-                actual: _
-            }))
-        ),
-        "{refused:?}"
-    );
+    // then a ticket for the default host is the wrong principal, and the error names
+    // the acceptor's own name.
+    let Some(Gss::Service(Service::WrongPrincipal {
+        expected,
+        actual: _,
+    })) = refused
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<Gss>())
+    else {
+        return Err(format!("not the wrong principal: {refused:?}").into());
+    };
+    assert_eq!(expected, "HTTP/other.example.com@");
     // Given an acceptor named for the service on any host, the ticket is accepted.
     let any = Name::import(b"HTTP", NameType::HostbasedService)?;
     drop(establish(

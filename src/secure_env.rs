@@ -100,7 +100,17 @@ fn os_decision() -> Decision {
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 fn os_decision() -> Decision {
     use rustix::process::{getegid, geteuid, getgid, getuid};
-    Decision::from_elevated(getuid() != geteuid() || getgid() != getegid())
+    Decision::from_elevated(ids_differ(
+        (getuid().as_raw(), geteuid().as_raw()),
+        (getgid().as_raw(), getegid().as_raw()),
+    ))
+}
+
+/// Whether the real and effective user ids differ, or the real and effective
+/// group ids do; each pair is `(real, effective)`.
+#[cfg(any(all(unix, not(any(target_os = "linux", target_os = "android"))), test))]
+const fn ids_differ(user: (u32, u32), group: (u32, u32)) -> bool {
+    user.0 != user.1 || group.0 != group.1
 }
 
 /// Platforms without set-id processes are never restricted.

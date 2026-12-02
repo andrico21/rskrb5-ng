@@ -29,6 +29,8 @@ use crate::{
 
 /// `NTSTATUS`.
 type Status = i32;
+/// An LSA call that releases a handle or a buffer.
+type Release = unsafe extern "system" fn(*mut c_void) -> Status;
 
 /// `LSA_STRING`.
 #[repr(C)]
@@ -66,6 +68,14 @@ unsafe extern "system" {
     fn LsaDeregisterLogonProcess(handle: *mut c_void) -> Status;
 }
 
+/// The owners of LSA handles and buffers against fake release calls.
+#[cfg(test)]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+mod tests;
+
 /// `MICROSOFT_KERBEROS_NAME_A`.
 const KERBEROS: &[u8] = b"Kerberos\0";
 
@@ -90,6 +100,8 @@ struct Connection {
     handle: NonNull<c_void>,
     /// The Kerberos package.
     package: u32,
+    /// The call that releases the handle: `LsaDeregisterLogonProcess`.
+    release: Release,
 }
 
 // Drop audit: one LSA handle release; it does not wait on the network.
@@ -98,7 +110,7 @@ impl Drop for Connection {
         // SAFETY: the handle came from `LsaConnectUntrusted` and is released
         // exactly once here.
         #[expect(unsafe_code, reason = "FFI call")]
-        let _ignored: Status = unsafe { LsaDeregisterLogonProcess(self.handle.as_ptr()) };
+        let _ignored: Status = unsafe { (self.release)(self.handle.as_ptr()) };
     }
 }
 
@@ -109,6 +121,8 @@ struct Returned {
     buffer: NonNull<c_void>,
     /// Its length in bytes.
     length: usize,
+    /// The call that frees the buffer: `LsaFreeReturnBuffer`.
+    release: Release,
 }
 
 impl Returned {
@@ -130,7 +144,7 @@ impl Drop for Returned {
         // SAFETY: the buffer came from `LsaCallAuthenticationPackage` and is
         // freed exactly once here.
         #[expect(unsafe_code, reason = "FFI call")]
-        let _ignored: Status = unsafe { LsaFreeReturnBuffer(self.buffer.as_ptr()) };
+        let _ignored: Status = unsafe { (self.release)(self.buffer.as_ptr()) };
     }
 }
 
@@ -150,6 +164,7 @@ impl Connection {
                 sub_status: 0,
             })?,
             package: 0,
+            release: LsaDeregisterLogonProcess,
         };
         let name = LsaString {
             length: 8,
@@ -218,6 +233,7 @@ impl Connection {
         let reply = NonNull::new(returned).map(|buffer| Returned {
             buffer,
             length: usize::try_from(returned_length).unwrap_or_default(),
+            release: LsaFreeReturnBuffer,
         });
         check(status, sub_status)?;
         Ok(reply)

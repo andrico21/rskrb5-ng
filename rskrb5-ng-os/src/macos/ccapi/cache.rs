@@ -21,6 +21,16 @@ use super::{
 };
 use crate::{Secret, error::Platform, principal_text};
 
+/// The conversion and release of credentials against fake CCAPI memory.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+mod tests;
+
 /// The bytes of a `cc_data`.
 /// # Errors
 /// Returns [`Platform::Ccapi`] for a null pointer with a length.
