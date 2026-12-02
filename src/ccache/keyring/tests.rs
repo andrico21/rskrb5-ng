@@ -22,6 +22,9 @@ mod collections;
 mod failures;
 /// The legacy anchor, an old kernel and time offsets.
 mod legacy;
+/// The numbers of the keyring operands.
+#[cfg(all(feature = "ccache-keyring", target_os = "linux"))]
+mod kernel_numbers;
 /// Residual names, descriptions and payloads.
 mod names;
 /// Cache operations.
