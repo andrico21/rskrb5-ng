@@ -9,7 +9,7 @@
 //! send and the receive are bounded by [`TIMEOUT_MS`] (MIT waits forever).
 
 use alloc::ffi::CString;
-use core::{ffi::c_char, ptr, slice};
+use core::{cell::Cell, ffi::c_char, ptr, slice};
 use std::io;
 
 use rskrb5_ng::{
@@ -18,6 +18,10 @@ use rskrb5_ng::{
 };
 
 use crate::{Secret, error::Platform, mig};
+
+/// The hook of test builds, and the tests of the Mach client.
+#[cfg(test)]
+pub(crate) mod tests;
 
 /// A Mach port name.
 type Port = u32;
@@ -154,6 +158,17 @@ fn bytes(buffer: &[u32]) -> Secret {
     )
 }
 
+std::thread_local! {
+    /// A bound that replaces [`TIMEOUT_MS`] for the calls of this thread; only
+    /// a test sets it, so that a broken exchange fails promptly.
+    static SHORTENED: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+/// The bound of a send or receive on this thread, in milliseconds.
+fn timeout_ms() -> u32 {
+    SHORTENED.with(Cell::get).unwrap_or(TIMEOUT_MS)
+}
+
 /// Send `message` and, when `receive` is set, wait for a message on it.
 /// # Errors
 /// Returns [`Platform::MachRpc`] with the `mach_msg` result.
@@ -187,7 +202,7 @@ fn message(
             send_size,
             receive_size,
             name,
-            TIMEOUT_MS,
+            timeout_ms(),
             0,
         )
     };
@@ -234,6 +249,8 @@ fn take_region(region: mig::Region) -> Result<Secret, Platform> {
 
 /// Release the rights and memory of a received message that failed checks.
 fn destroy(buffer: &mut [u32]) {
+    #[cfg(test)]
+    tests::count_destroyed();
     // SAFETY: `buffer` holds a message the kernel delivered; destroying it
     // releases the rights and out-of-line memory it carries exactly once.
     #[expect(unsafe_code, reason = "FFI call")]
