@@ -86,9 +86,9 @@ pub(super) fn generate(group: DhGroup) -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), 
     let wide_bytes =
         |secret: Zeroizing<U4096>| Zeroizing::new(secret.to_be_bytes().as_ref().to_vec());
     match group {
-        DhGroup::Modp2048 => modp::<{ U2048::LIMBS }>(&MODP_2048)
+        DhGroup::Modp2048 => modp::<{ U2048::LIMBS }>(&MODP_2048, random)
             .map(|(secret, public)| (modp_bytes(secret), public)),
-        DhGroup::Modp4096 => modp::<{ U4096::LIMBS }>(&MODP_4096)
+        DhGroup::Modp4096 => modp::<{ U4096::LIMBS }>(&MODP_4096, random)
             .map(|(secret, public)| (wide_bytes(secret), public)),
         DhGroup::P256 => curve::<p256::NistP256>(SECP256R1, 0xff),
         DhGroup::P384 => curve::<p384::NistP384>(SECP384R1, 0xff),
@@ -139,13 +139,16 @@ fn modulus<const LIMBS: usize>(
 ///
 /// # Errors
 /// As [`generate`].
-fn modp<const LIMBS: usize>(prime: &[u8]) -> Result<(Zeroizing<Uint<LIMBS>>, Vec<u8>), Error> {
+fn modp<const LIMBS: usize>(
+    prime: &[u8],
+    fill: fn(&mut [u8]) -> Result<(), Error>,
+) -> Result<(Zeroizing<Uint<LIMBS>>, Vec<u8>), Error> {
     let (modulus_value, params, order) = modulus::<LIMBS>(prime)?;
     let two = Uint::<LIMBS>::from_u8(2);
     let upper = order.wrapping_sub(&two);
     let mut draw = Zeroizing::new(vec![0_u8; prime.len()]);
     for _ in 0..MAX_DRAWS {
-        random(&mut draw)?;
+        fill(&mut draw)?;
         if let Some(top) = draw.first_mut() {
             *top &= 0x7f;
         }
