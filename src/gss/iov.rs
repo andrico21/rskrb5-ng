@@ -1038,3 +1038,8 @@ pub(super) fn unwrap_aead(
         confidential,
     })
 }
+
+/// The integrity tag of IOV tokens.
+#[cfg(test)]
+#[path = "iov_tests.rs"]
+mod tests;
