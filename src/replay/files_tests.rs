@@ -19,6 +19,8 @@ mod tests {
     };
 
     use super::super::check_private;
+    #[cfg(target_os = "linux")]
+    use super::super::{FileSystem as _, OsFileSystem};
 
     /// A fresh fixture directory.
     fn fixture() -> Result<PathBuf, Box<dyn Error>> {
@@ -66,6 +68,19 @@ mod tests {
             Some(io::ErrorKind::InvalidInput)
         );
         fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    /// A sync that the kernel refuses is reported, not swallowed: a character device has
+    /// nothing to synchronise and answers `EINVAL`.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_refused_sync_is_reported() -> Result<(), Box<dyn Error>> {
+        let mut device = OsFileSystem.open_locked(Path::new("/dev/null"), false)?;
+        assert_eq!(
+            device.sync().err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput)
+        );
         Ok(())
     }
 }
