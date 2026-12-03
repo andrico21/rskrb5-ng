@@ -110,6 +110,39 @@ fn safe_pruning_preserves_replay_after_future_clock_sample() -> Result<(), Error
     Ok(())
 }
 
+/// The time 10,000 s after the epoch.
+fn ten_thousand_seconds_on() -> SystemTime {
+    SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(10_000))
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+/// A cache with one pair admitted at the epoch, whose watermark has moved 10,000 s on without
+/// another admission, a state that leaves the pair outside its 900 s retention.
+fn cache_with_a_stale_pair() -> Result<ReplayCache, Error> {
+    let skew = Duration::from_secs(300);
+    let mut cache = ReplayCache::with_limits(skew, 8);
+    assert!(cache.insert(key(1), [1; 32], SystemTime::UNIX_EPOCH, skew)?);
+    cache.watermark = Some(ten_thousand_seconds_on());
+    Ok(cache)
+}
+
+/// Maintenance removes the pairs outside retention at the lesser of `now` and the watermark
+/// and reports how many.
+#[test]
+fn maintenance_reports_the_pairs_it_expires() -> Result<(), Error> {
+    // Given two caches whose only pair is outside retention at the watermark.
+    let mut at = cache_with_a_stale_pair()?;
+    let mut now = cache_with_a_stale_pair()?;
+    // When maintenance runs, at the watermark and at the clock (far past it).
+    let expired_at = at.prune_expired_at(ten_thousand_seconds_on());
+    let expired_now = now.prune_expired();
+    // Then each removed the pair and said so.
+    assert_eq!((expired_at, expired_now), (1, 1));
+    assert!(at.is_empty() && now.is_empty());
+    Ok(())
+}
+
 /// Admission before expiry must not scan live digest records.
 #[test]
 fn admission_has_bounded_digest_visits() -> Result<(), Error> {
