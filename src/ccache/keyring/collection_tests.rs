@@ -28,8 +28,10 @@ mod tests {
             [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
         ]
         .into_iter();
+        // A draw past the script fails: a mutant that never accepts a byte errors out at once
+        // instead of drawing for ever.
         let name = unique_name_from(|bytes| {
-            bytes.copy_from_slice(&draws.next().unwrap_or([0; 16]));
+            bytes.copy_from_slice(&draws.next().ok_or(getrandom::Error::UNSUPPORTED)?);
             Ok(())
         })?;
         assert_eq!(name, format!("{UNIQUE_PREFIX}BCDEFGHI"));
