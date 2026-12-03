@@ -109,13 +109,19 @@ fn login_under(
     drive(kdc, &mut exchange)
 }
 
+/// The most round trips an exchange against the test KDC may take.
+const MAX_ROUND_TRIPS: usize = 16;
+
 /// Step `exchange` against `kdc` to its end.
+///
+/// An exchange that is still asking after [`MAX_ROUND_TRIPS`] round trips is an error, so that
+/// an engine that never completes fails the test instead of looping for ever.
 pub(crate) fn drive(
     kdc: &mut Kdc,
     exchange: &mut InitCreds<'_>,
 ) -> Result<AsRepSession, ClientError> {
     let mut step = exchange.step(StepInput::Start)?;
-    loop {
+    for _ in 0..MAX_ROUND_TRIPS {
         match step {
             ExchangeStep::Outbound(outbound) => {
                 let reply = kdc
@@ -129,6 +135,9 @@ pub(crate) fn drive(
             }
         }
     }
+    Err(ClientError::Transport(
+        "the exchange did not complete".to_owned(),
+    ))
 }
 
 /// An exchange under `policy` armored with the KDC's armor TGT.
