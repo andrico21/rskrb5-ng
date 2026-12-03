@@ -57,3 +57,8 @@ pub(super) fn without_realm(principal: &Principal) -> Option<String> {
     name(principal, false, &mut out);
     Some(out)
 }
+
+/// MIT principal-name quoting.
+#[cfg(test)]
+#[path = "unparse_tests.rs"]
+mod tests;
