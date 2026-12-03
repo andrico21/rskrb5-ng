@@ -174,3 +174,8 @@ where
         other => other,
     }
 }
+
+/// The watch of a login's answers.
+#[cfg(test)]
+#[path = "primary_tests.rs"]
+mod tests;
