@@ -652,3 +652,8 @@ fn rasn_name(principal: &Principal) -> Result<rasn_kerberos::PrincipalName, Erro
             .collect::<Result<_, _>>()?,
     })
 }
+
+/// The `S4U2Proxy` request and the realm of a TGT.
+#[cfg(test)]
+#[path = "impersonation_tests.rs"]
+mod tests;
