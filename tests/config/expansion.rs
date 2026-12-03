@@ -83,6 +83,22 @@ mod tests {
         Ok(())
     }
 
+    /// A platform that is neither Linux nor Windows has no `USERID` fact, even when
+    /// both a numeric identity and a SID are supplied.
+    #[cfg(not(any(target_os = "linux", windows)))]
+    #[test]
+    fn userid_fails_when_platform_has_no_identity_fact() -> Result<(), Box<dyn StdError>> {
+        // Given every identity fact on a platform that uses none of them for USERID.
+        let facts = context();
+        // When expanding USERID.
+        let result = expand("%{USERID}", &facts)
+            .err()
+            .ok_or("USERID expanded without a platform identity")?;
+        // Then the token stays unavailable.
+        assert_eq!(result, Error::Unavailable("USERID"));
+        Ok(())
+    }
+
     /// Windows USERID uses the supplied SID without enabling uid/euid.
     #[cfg(windows)]
     #[test]

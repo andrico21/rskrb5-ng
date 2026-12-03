@@ -32,6 +32,7 @@ mod tests {
             dir_store::DirStore,
             file_store::{self, FileStore},
             in_memory::MemoryStore,
+            keyring::Keyring,
             selection,
             stores::{CacheCollection as _, CacheVersion, CredentialStore as _},
         },
@@ -104,6 +105,7 @@ mod tests {
         assert_eq!(FileStore::default().cache_type(), "FILE");
         assert_eq!(DirStore::default().cache_type(), "DIR");
         assert_eq!(MemoryStore::new().cache_type(), "MEMORY");
+        assert_eq!(Keyring::new().cache_type(), "KEYRING");
     }
 
     /// Switching to version 4 keeps the header; every older version clears it.

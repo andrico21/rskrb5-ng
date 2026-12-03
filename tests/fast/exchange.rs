@@ -73,7 +73,7 @@ fn request_realms(kdc: &Kdc) -> Result<Vec<String>, TestError> {
 }
 
 /// Exchange options; `canonicalize` sets the KDC option.
-fn options(canonicalize: bool) -> InitCredsOptions {
+pub(crate) fn options(canonicalize: bool) -> InitCredsOptions {
     let request = AsReq::new(SystemTime::now(), 0x2a2a_2a2a).with_etypes(vec![18_i32]);
     InitCredsOptions::new(if canonicalize {
         request.with_kdc_option_bits(KDC_OPTION_CANONICALIZE)
@@ -110,7 +110,10 @@ fn login_under(
 }
 
 /// Step `exchange` against `kdc` to its end.
-fn drive(kdc: &mut Kdc, exchange: &mut InitCreds<'_>) -> Result<AsRepSession, ClientError> {
+pub(crate) fn drive(
+    kdc: &mut Kdc,
+    exchange: &mut InitCreds<'_>,
+) -> Result<AsRepSession, ClientError> {
     let mut step = exchange.step(StepInput::Start)?;
     loop {
         match step {
@@ -129,7 +132,7 @@ fn drive(kdc: &mut Kdc, exchange: &mut InitCreds<'_>) -> Result<AsRepSession, Cl
 }
 
 /// An exchange under `policy` armored with the KDC's armor TGT.
-fn armored(kdc: &Kdc, policy: Policy) -> Result<Exchange, TestError> {
+pub(crate) fn armored(kdc: &Kdc, policy: Policy) -> Result<Exchange, TestError> {
     Ok(Exchange::new(
         policy,
         ArmorSource::Ticket(Box::new(kdc.armor_ticket()?)),

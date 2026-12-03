@@ -10,7 +10,7 @@
 use std::io;
 #[cfg(unix)]
 use std::{
-    fs::{self, File},
+    fs::{self, File, Metadata},
     io::Read as _,
     os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
@@ -189,11 +189,7 @@ fn inspect_file(path: &Path, account: &Account, principal: &Principal) -> Result
     if !before.is_file() {
         return Err(Fault::NotRegular);
     }
-    let file = File::open(path).map_err(unreadable)?;
-    let opened = file.metadata().map_err(unreadable)?;
-    if !opened.is_file() || opened.dev() != before.dev() || opened.ino() != before.ino() {
-        return Err(Fault::Changed);
-    }
+    let (file, opened) = open_unchanged(path, &before)?;
     if opened.uid() != account.uid && opened.uid() != 0 {
         return Err(Fault::WrongOwner);
     }
@@ -211,6 +207,28 @@ fn inspect_file(path: &Path, account: &Account, principal: &Principal) -> Result
         .map_err(unreadable)?;
     judge(Some(&contents), principal)
 }
+
+/// Open `path` and check that it is the regular file `before` described: a file that was
+/// replaced between the inspection and the open is another file.
+///
+/// # Errors
+///
+/// [`Fault::Unreadable`] and [`Fault::Changed`].
+#[cfg(unix)]
+fn open_unchanged(path: &Path, before: &Metadata) -> Result<(File, Metadata), Fault> {
+    let unreadable = |error: io::Error| Fault::Unreadable(error.kind());
+    let file = File::open(path).map_err(unreadable)?;
+    let opened = file.metadata().map_err(unreadable)?;
+    if !opened.is_file() || opened.dev() != before.dev() || opened.ino() != before.ino() {
+        return Err(Fault::Changed);
+    }
+    Ok((file, opened))
+}
+
+/// The file that is opened against the file that was inspected.
+#[cfg(all(test, unix))]
+#[path = "k5login_tests.rs"]
+mod open_tests;
 
 /// The module's answer for `principal` acting as `name`
 /// (`userok_k5login`, `localauth_k5login.c:83-161`).

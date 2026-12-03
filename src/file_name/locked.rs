@@ -30,6 +30,11 @@ use super::{SecretBytes, write_private};
 #[path = "locked_tests.rs"]
 mod creation_tests;
 
+/// What a locked file keeps while its path names it.
+#[cfg(test)]
+#[path = "locked_path_tests.rs"]
+mod path_tests;
+
 /// How often a lock is retaken when the path was replaced while waiting.
 const ATTEMPTS: usize = 16;
 

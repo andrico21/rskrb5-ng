@@ -441,3 +441,12 @@ pub(crate) fn next<T>(iterator: &Owned<IteratorFunctions<T>>) -> Result<Option<*
 
 /// Caches and their credentials.
 pub(crate) mod cache;
+/// The owners against fake objects.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+mod tests;

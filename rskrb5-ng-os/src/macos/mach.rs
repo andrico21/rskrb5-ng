@@ -9,7 +9,7 @@
 //! send and the receive are bounded by [`TIMEOUT_MS`] (MIT waits forever).
 
 use alloc::ffi::CString;
-use core::{ffi::c_char, ptr, slice};
+use core::{cell::Cell, ffi::c_char, ptr, slice};
 use std::io;
 
 use rskrb5_ng::{
@@ -18,6 +18,16 @@ use rskrb5_ng::{
 };
 
 use crate::{Secret, error::Platform, mig};
+
+/// The Mach client against test services: its bounds, rights and failure paths.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+pub(crate) mod tests;
 
 /// A Mach port name.
 type Port = u32;
@@ -59,6 +69,8 @@ unsafe extern "C" {
     #[cfg(test)]
     fn bootstrap_check_in(bp: Port, service_name: *const c_char, sp: *mut Port) -> Kern;
     fn mach_port_allocate(task: Port, right: u32, name: *mut Port) -> Kern;
+    #[cfg(test)]
+    fn mach_port_get_refs(task: Port, name: Port, right: u32, refs: *mut u32) -> Kern;
     safe fn mach_port_mod_refs(task: Port, name: Port, right: u32, delta: i32) -> Kern;
     safe fn mach_port_deallocate(task: Port, name: Port) -> Kern;
     fn mach_msg(
@@ -154,6 +166,17 @@ fn bytes(buffer: &[u32]) -> Secret {
     )
 }
 
+std::thread_local! {
+    /// A bound that replaces [`TIMEOUT_MS`] for the calls of this thread; only
+    /// a test sets it, so that a broken exchange fails promptly.
+    static SHORTENED: Cell<Option<u32>> = const { Cell::new(None) };
+}
+
+/// The bound of a send or receive on this thread, in milliseconds.
+fn timeout_ms() -> u32 {
+    SHORTENED.with(Cell::get).unwrap_or(TIMEOUT_MS)
+}
+
 /// Send `message` and, when `receive` is set, wait for a message on it.
 /// # Errors
 /// Returns [`Platform::MachRpc`] with the `mach_msg` result.
@@ -187,7 +210,7 @@ fn message(
             send_size,
             receive_size,
             name,
-            TIMEOUT_MS,
+            timeout_ms(),
             0,
         )
     };
@@ -234,6 +257,8 @@ fn take_region(region: mig::Region) -> Result<Secret, Platform> {
 
 /// Release the rights and memory of a received message that failed checks.
 fn destroy(buffer: &mut [u32]) {
+    #[cfg(test)]
+    tests::count_destroyed();
     // SAFETY: `buffer` holds a message the kernel delivered; destroying it
     // releases the rights and out-of-line memory it carries exactly once.
     #[expect(unsafe_code, reason = "FFI call")]
@@ -376,6 +401,17 @@ impl Service {
     where
         F: FnOnce(&[u8]) -> Secret,
     {
+        self.serve_with_status(0, handler)
+    }
+
+    /// [`Self::serve_one`] with `returnvalue` `status`: a nonzero one is how
+    /// a KCM daemon refuses a request.
+    /// # Errors
+    /// Returns the Mach and MIG failures.
+    pub(crate) fn serve_with_status<F>(&self, status: i32, handler: F) -> Result<(), Platform>
+    where
+        F: FnOnce(&[u8]) -> Secret,
+    {
         let mut buffer = vec![0_u32; WORDS];
         message(&mut buffer, None, Some(&self.0))?;
         let received = bytes(&buffer);
@@ -387,7 +423,7 @@ impl Service {
         };
         let answer = handler(&request);
         let address = u64::try_from(answer.as_ptr().expose_provenance()).unwrap_or_default();
-        let encoded = mig::reply(reply_port, 0, &answer, address)?;
+        let encoded = mig::reply(reply_port, status, &answer, address)?;
         let mut out = words(&encoded);
         message(&mut out, Some(encoded.len()), None)
     }

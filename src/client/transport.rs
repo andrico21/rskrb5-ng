@@ -22,6 +22,14 @@ mod framing;
 pub fn kdc_tcp_record_length(header: [u8; 4], max: usize) -> Result<usize, Error> {
     framing::kdc_record_length(header, max)
 }
+/// The request budget and the transport timeout of one attempt.
+#[cfg(test)]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[path = "transport/tests/budget.rs"]
+mod budget_tests;
 /// Loopback port numbers that the in-crate tests need refused.
 #[cfg(test)]
 #[expect(
