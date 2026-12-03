@@ -21,6 +21,7 @@ mod tests {
     use tokio::{
         io::{AsyncReadExt as _, duplex},
         time::timeout,
+        try_join,
     };
     use tokio_rustls::{TlsAcceptor, TlsConnector};
 
@@ -93,10 +94,11 @@ mod tests {
             let _read: usize = server.read_exact(&mut received).await?;
             Ok::<_, io::Error>(received)
         };
-        let (written, received) =
-            timeout(Duration::from_secs(30), async { tokio::join!(write, read) }).await?;
-        written?;
-        assert_eq!(received?, payload);
+        // `try_join!` ends at the first error, so a write that fails is the error of the test
+        // and not a read that waits for the bytes that were never sent.
+        let ((), received) =
+            timeout(Duration::from_secs(30), async { try_join!(write, read) }).await??;
+        assert_eq!(received, payload);
         Ok(())
     }
 }
