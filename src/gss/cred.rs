@@ -701,3 +701,8 @@ pub(super) async fn acquire_host_service_ticket(
     keep_ticket(credential, &client, (&kerberos, &ticket));
     Ok(Name::from_principal(ticket.service()))
 }
+
+/// The ccache entry to ticket session mapping.
+#[cfg(test)]
+#[path = "cred_tests.rs"]
+mod tests;

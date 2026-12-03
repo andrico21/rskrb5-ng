@@ -1,0 +1,61 @@
+//! The ccache entry to ticket session mapping ([`super::session_of`], [`super::live`]).
+
+use std::time::{Duration, UNIX_EPOCH};
+
+use zeroize::Zeroizing;
+
+use super::{live, session_of, time_of};
+use crate::ccache::{Credential, CredentialTimes, EncryptionKey, Principal};
+
+/// An entry of a cache with `times`.
+fn entry(times: CredentialTimes) -> Credential {
+    Credential::new(
+        Principal::new("EXAMPLE.COM", 1, vec!["alice".to_owned()]),
+        Principal::new(
+            "EXAMPLE.COM",
+            2,
+            vec!["krbtgt".to_owned(), "EXAMPLE.COM".to_owned()],
+        ),
+        EncryptionKey::new(18, vec![0; 32]),
+        times,
+        [0; 4],
+        Zeroizing::new(vec![1, 2, 3]),
+    )
+}
+
+/// An entry with no start time starts at its authentication time, as MIT reads a cache.
+#[test]
+fn an_entry_without_a_start_time_starts_at_its_auth_time() {
+    let mut times = CredentialTimes::default();
+    times.auth_time = 1_000;
+    times.end_time = 9_000;
+    assert_eq!(session_of(&entry(times)).start_time(), time_of(1_000));
+    times.start_time = 2_000;
+    assert_eq!(session_of(&entry(times)).start_time(), time_of(2_000));
+}
+
+/// An entry with no renew-till time is not renewable.
+#[test]
+fn an_entry_without_a_renew_till_time_is_not_renewable() {
+    let mut times = CredentialTimes::default();
+    times.auth_time = 1_000;
+    times.end_time = 9_000;
+    assert_eq!(session_of(&entry(times)).renew_till(), None);
+    times.renew_till = 20_000;
+    assert_eq!(
+        session_of(&entry(times)).renew_till(),
+        Some(time_of(20_000))
+    );
+}
+
+/// An entry is live before its end time and not at or after it.
+#[test]
+fn an_entry_is_live_only_before_its_end_time() {
+    let mut times = CredentialTimes::default();
+    times.end_time = 9_000;
+    let ticket = entry(times);
+    let at = |seconds: u64| UNIX_EPOCH + Duration::from_secs(seconds);
+    assert!(live(&ticket, at(8_999)), "live a second before its end");
+    assert!(!live(&ticket, at(9_000)), "live at its end time");
+    assert!(!live(&ticket, at(9_001)), "live after its end");
+}
