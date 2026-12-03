@@ -272,3 +272,18 @@ fn armored_replies_thread_cookies_and_erase_replaced_strengthen_keys() -> Result
     });
     Ok(())
 }
+
+/// Without the `pkinit` leaf nothing can vouch for an anonymous reply: the
+/// check reports the missing leaf for any key-exchange value instead of
+/// accepting the reply.
+#[cfg(not(feature = "pkinit"))]
+#[test]
+fn anonymous_reply_check_is_unavailable_without_the_leaf() {
+    let key = EncryptionKey::new(18, vec![7_u8; 32]);
+    let outcome =
+        crate::preauth::pkinit::exchange::verify_anonymous(Some(&[1_u8, 2][..]), &key, &key);
+    assert!(
+        matches!(outcome, Err(crate::error::Pkinit::Unavailable)),
+        "{outcome:?}"
+    );
+}
