@@ -106,6 +106,8 @@ struct State {
     bytes: Vec<u8>,
     /// The pending fault.
     fault: Option<Fault>,
+    /// How often the file was read.
+    reads: usize,
 }
 
 /// An in-memory [`FileSystem`] with fault injection; clones share one file.
@@ -122,6 +124,7 @@ impl MemoryFs {
             state: Arc::new(Mutex::new(State {
                 bytes: bytes.to_vec(),
                 fault: None,
+                reads: 0,
             })),
         }
     }
@@ -130,6 +133,11 @@ impl MemoryFs {
     pub(super) fn inject(&self, fault: Fault) -> Result<(), TestError> {
         self.state.lock().map_err(|_poisoned| "state lock")?.fault = Some(fault);
         Ok(())
+    }
+
+    /// How often the file was read.
+    pub(super) fn reads(&self) -> Result<usize, TestError> {
+        Ok(self.state.lock().map_err(|_poisoned| "state lock")?.reads)
     }
 
     /// A copy of the file contents.
@@ -178,6 +186,7 @@ impl OpenFile for Handle {
 
     fn read_at(&mut self, offset: u64, buffer: &mut [u8]) -> io::Result<usize> {
         let mut state = locked(&self.state)?;
+        state.reads = state.reads.saturating_add(1);
         if let Some(Fault::Read(kind)) =
             state.fault.take_if(|fault| matches!(fault, Fault::Read(_)))
         {
