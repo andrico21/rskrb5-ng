@@ -79,6 +79,11 @@ mod tests {
             let mut sent = 0_usize;
             while let Some(rest) = payload.get(sent..).filter(|rest| !rest.is_empty()) {
                 let count = poll_fn(|cx| Pin::new(&mut io).poll_write(cx, rest)).await?;
+                // A write of no bytes is an error: a stream that accepts nothing fails the test
+                // at once instead of looping for ever.
+                if count == 0 {
+                    return Err(io::Error::from(io::ErrorKind::WriteZero));
+                }
                 sent = sent.saturating_add(count);
             }
             poll_fn(|cx| Pin::new(&mut io).poll_flush(cx)).await
