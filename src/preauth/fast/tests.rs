@@ -10,7 +10,7 @@ use rasn::der;
 
 use super::{
     ArmorSource, Exchange, MAX_ROUNDS, Policy,
-    asn1::{KrbFastResponse, PaFxFastReply},
+    asn1::{KrbFastArmor, KrbFastReq, KrbFastResponse, PaFxFastReply},
 };
 use crate::{
     client::stepwise::{ArmorRequest, ArmoredExchange as _},
@@ -91,6 +91,84 @@ fn malformed_fast_encodings_are_refused() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// A KDC-REQ-BODY of the realm `FAST.TEST` with the nonce 1.
+fn request_body() -> Result<rasn_kerberos::KdcReqBody, Box<dyn Error>> {
+    Ok(rasn_kerberos::KdcReqBody {
+        kdc_options: rasn_kerberos::KdcOptions(rasn_kerberos::KerberosFlags::from_slice(&[0; 4])),
+        cname: None,
+        realm: rasn_kerberos::KerberosString::try_from("FAST.TEST".to_owned())?,
+        sname: None,
+        from: None,
+        till: rasn_kerberos::KerberosTime(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH.into()),
+        rtime: None,
+        nonce: 1,
+        etype: vec![18_i32],
+        addresses: None,
+        enc_authorization_data: None,
+        additional_tickets: None,
+    })
+}
+
+/// The `Debug` output of the FAST messages that hold secrets names the message and its sizes,
+/// types and nonce, and shows none of the armor, the cookie, the inner request or the
+/// strengthen key.
+#[test]
+fn fast_messages_debug_without_their_secrets() -> Result<(), Box<dyn Error>> {
+    // Given an armor, an inner request and a response with recognisable contents.
+    let armor = KrbFastArmor {
+        armor_type: 1,
+        armor_value: b"armor-ap-req".to_vec().into(),
+    };
+    let cookie = rasn_kerberos::PaData {
+        r#type: 133,
+        value: b"cookie-bytes".to_vec().into(),
+    };
+    let inner = KrbFastReq {
+        fast_options: rasn_kerberos::KerberosFlags::from_slice(&[0; 4]),
+        padata: vec![cookie.clone()],
+        req_body: request_body()?,
+    };
+    let response: KrbFastResponse = der::decode(&hex(MIT_FAST_RESPONSE)?)?;
+    let key = response.strengthen_key.as_ref().ok_or("strengthen key")?;
+    // When each is formatted.
+    let [armor_text, inner_text, response_text] = [
+        format!("{armor:?}"),
+        format!("{inner:?}"),
+        format!("{response:?}"),
+    ];
+    // Then each shows its summary.
+    assert!(armor_text.contains("KrbFastArmor"), "{armor_text}");
+    assert!(armor_text.contains("armor_value_bytes: 12"), "{armor_text}");
+    assert!(inner_text.contains("KrbFastReq"), "{inner_text}");
+    assert!(inner_text.contains("padata_types: [133]"), "{inner_text}");
+    assert!(inner_text.contains("nonce: 1"), "{inner_text}");
+    assert!(response_text.contains("KrbFastResponse"), "{response_text}");
+    assert!(
+        response_text.contains("padata_types: [13, 13]"),
+        "{response_text}"
+    );
+    assert!(
+        response_text.contains("strengthen_key: true"),
+        "{response_text}"
+    );
+    assert!(response_text.contains("nonce: 42"), "{response_text}");
+    // And none shows a secret.
+    assert!(
+        !armor_text.contains(&format!("{:?}", armor.armor_value)),
+        "{armor_text}"
+    );
+    assert!(
+        !inner_text.contains(&format!("{:?}", cookie.value)),
+        "{inner_text}"
+    );
+    assert!(!inner_text.contains("FAST.TEST"), "{inner_text}");
+    assert!(
+        !response_text.contains(&format!("{:?}", key.value)),
+        "{response_text}"
+    );
+    Ok(())
+}
+
 /// The armored-round bound holds whatever drives the exchange.
 #[test]
 fn armored_rounds_are_bounded() -> Result<(), Box<dyn Error>> {
@@ -99,22 +177,7 @@ fn armored_rounds_are_bounded() -> Result<(), Box<dyn Error>> {
         pvno: 5_i32.into(),
         msg_type: 10_i32.into(),
         padata: None,
-        req_body: rasn_kerberos::KdcReqBody {
-            kdc_options: rasn_kerberos::KdcOptions(rasn_kerberos::KerberosFlags::from_slice(
-                &[0; 4],
-            )),
-            cname: None,
-            realm: rasn_kerberos::KerberosString::try_from("FAST.TEST".to_owned())?,
-            sname: None,
-            from: None,
-            till: rasn_kerberos::KerberosTime(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH.into()),
-            rtime: None,
-            nonce: 1,
-            etype: vec![18_i32],
-            addresses: None,
-            enc_authorization_data: None,
-            additional_tickets: None,
-        },
+        req_body: request_body()?,
     }))?;
     let armor_request = ArmorRequest {
         request: &request,
