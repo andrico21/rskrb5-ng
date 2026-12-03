@@ -1,6 +1,7 @@
 //! The ccache entry to ticket session mapping ([`super::session_of`], [`super::live`]).
 
-use std::time::{Duration, UNIX_EPOCH};
+use core::time::Duration;
+use std::time::UNIX_EPOCH;
 
 use zeroize::Zeroizing;
 
@@ -26,9 +27,11 @@ fn entry(times: CredentialTimes) -> Credential {
 /// An entry with no start time starts at its authentication time, as MIT reads a cache.
 #[test]
 fn an_entry_without_a_start_time_starts_at_its_auth_time() {
-    let mut times = CredentialTimes::default();
-    times.auth_time = 1_000;
-    times.end_time = 9_000;
+    let mut times = CredentialTimes {
+        auth_time: 1_000,
+        end_time: 9_000,
+        ..CredentialTimes::default()
+    };
     assert_eq!(session_of(&entry(times)).start_time(), time_of(1_000));
     times.start_time = 2_000;
     assert_eq!(session_of(&entry(times)).start_time(), time_of(2_000));
@@ -37,9 +40,11 @@ fn an_entry_without_a_start_time_starts_at_its_auth_time() {
 /// An entry with no renew-till time is not renewable.
 #[test]
 fn an_entry_without_a_renew_till_time_is_not_renewable() {
-    let mut times = CredentialTimes::default();
-    times.auth_time = 1_000;
-    times.end_time = 9_000;
+    let mut times = CredentialTimes {
+        auth_time: 1_000,
+        end_time: 9_000,
+        ..CredentialTimes::default()
+    };
     assert_eq!(session_of(&entry(times)).renew_till(), None);
     times.renew_till = 20_000;
     assert_eq!(
@@ -51,9 +56,10 @@ fn an_entry_without_a_renew_till_time_is_not_renewable() {
 /// An entry is live before its end time and not at or after it.
 #[test]
 fn an_entry_is_live_only_before_its_end_time() {
-    let mut times = CredentialTimes::default();
-    times.end_time = 9_000;
-    let ticket = entry(times);
+    let ticket = entry(CredentialTimes {
+        end_time: 9_000,
+        ..CredentialTimes::default()
+    });
     let at = |seconds: u64| UNIX_EPOCH + Duration::from_secs(seconds);
     assert!(live(&ticket, at(8_999)), "live a second before its end");
     assert!(!live(&ticket, at(9_000)), "live at its end time");

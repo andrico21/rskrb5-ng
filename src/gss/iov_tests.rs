@@ -9,7 +9,8 @@ fn a_truncated_tag_is_refused() -> Result<(), Error> {
     let parts: [&[u8]; 1] = [b"message"];
     let tag = keyed::<Hmac<Sha1>>(&key, &parts, 12, None)?;
     assert_eq!(tag.len(), 12);
-    assert!(keyed::<Hmac<Sha1>>(&key, &parts, 12, Some(&tag)).is_ok());
+    let whole = keyed::<Hmac<Sha1>>(&key, &parts, 12, Some(&tag))?;
+    assert!(whole.is_empty(), "a verification returns no tag");
     for cut in 1..tag.len() {
         let prefix = tag.get(..cut).ok_or(Error::BadSignature)?;
         let verified = keyed::<Hmac<Sha1>>(&key, &parts, 12, Some(prefix));

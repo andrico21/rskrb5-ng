@@ -655,5 +655,11 @@ fn rasn_name(principal: &Principal) -> Result<rasn_kerberos::PrincipalName, Erro
 
 /// The `S4U2Proxy` request and the realm of a TGT.
 #[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "impersonation_tests.rs"]
 mod tests;

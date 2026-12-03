@@ -704,5 +704,9 @@ pub(super) async fn acquire_host_service_ticket(
 
 /// The ccache entry to ticket session mapping.
 #[cfg(test)]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
 #[path = "cred_tests.rs"]
 mod tests;
