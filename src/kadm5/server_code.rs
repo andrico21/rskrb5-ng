@@ -350,9 +350,9 @@ impl ServerCode {
 impl fmt::Display for ServerCode {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Other(code) => write!(f, "unknown kadm5 error {code}"),
-            known => f.write_str(known.description().unwrap_or_default()),
-        }
+        f.write_str(
+            self.description()
+                .unwrap_or("kadm5 error outside MIT's kadm_err.et table"),
+        )
     }
 }

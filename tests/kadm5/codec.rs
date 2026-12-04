@@ -427,8 +427,9 @@ fn random_keys_decode_redacted() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Every `kadm_err.et` code is named, in order from the ovk table base; the
-/// codes around the table are not, and a refusal reports its code and its name.
+/// Every `kadm_err.et` code is named, in order from the ovk table base.
+///
+/// The codes around the table are not, and a refusal reports its code and its name.
 #[test]
 fn server_codes_are_named() -> Result<(), TestError> {
     const BASE: u32 = 43_787_520;

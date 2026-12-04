@@ -1,6 +1,9 @@
 #[cfg(feature = "spnego")]
 use core::mem::discriminant;
 
+#[cfg(all(feature = "spnego", feature = "tokio"))]
+use crate::kadm5::ServerCode;
+
 /// ONC RPC over TCP and `RPCSEC_GSS` error ([`crate::rpcsec_gss`]).
 ///
 /// Every failure after a call was written leaves its connection closed; the
@@ -118,7 +121,7 @@ pub enum Kadm5 {
     #[error("kadm5 request refused by policy: {0}")]
     Policy(#[from] Policy),
     /// kadmind answered with a kadm5 error code (`kadm_err.et`).
-    #[error("kadmind refused {procedure}: {} (kadm5 error {code})", crate::kadm5::ServerCode::from_wire(*.code))]
+    #[error("kadmind refused {procedure}: {} (kadm5 error {code})", ServerCode::from_wire(*.code))]
     Server {
         /// The operation.
         procedure: &'static str,
@@ -189,9 +192,9 @@ impl Kadm5 {
     /// `kadm_err.et` table; `None` for every other variant.
     #[inline]
     #[must_use]
-    pub fn server_code(&self) -> Option<crate::kadm5::ServerCode> {
+    pub fn server_code(&self) -> Option<ServerCode> {
         if let Self::Server { procedure: _, code } = self {
-            Some(crate::kadm5::ServerCode::from_wire(*code))
+            Some(ServerCode::from_wire(*code))
         } else {
             None
         }
