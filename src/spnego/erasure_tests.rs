@@ -70,6 +70,32 @@ fn gss_replacements_erase_live_credentials() -> Result<(), hex::FromHexError> {
     Ok(())
 }
 
+/// Dropping a MIC token, an unsealed Wrap token and a sealed Wrap token erases their checksums
+/// and encrypted body before release.
+#[test]
+fn dropped_tokens_erase_their_checksums_and_bodies() -> Result<(), Error> {
+    let key = EncryptionKey::new(17, vec![0x42; 16]);
+    let mic = MicToken::new_initiator(vec![0x77; 5], &key)?;
+    let signed = WrapToken::new_initiator(vec![0x77; 5], &key)?;
+    let mut sealed = WrapToken::new_initiator(vec![0x77; 5], &key)?;
+    sealed.encrypt_payload_with_confounder(&key, GSSAPI_INITIATOR_SEAL_USAGE, &[0x11; 16])?;
+    DROPS.with_borrow_mut(Vec::clear);
+    drop(mic);
+    drop(signed);
+    drop(sealed);
+    DROPS.with_borrow(|events| {
+        assert_eq!(
+            events.as_slice(),
+            [
+                ("mic-checksum-drop", 12, true),
+                ("wrap-checksum-drop", 12, true),
+                ("wrap-body-drop", 61, true),
+            ]
+        );
+    });
+    Ok(())
+}
+
 /// Sealing and decrypting into an existing token erase replaced checksum and plaintext.
 #[test]
 fn sealed_wrap_replacements_erase_live_credentials() -> Result<(), Box<dyn StdError>> {
