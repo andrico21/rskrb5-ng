@@ -402,6 +402,35 @@ mod tests {
         Ok(())
     }
 
+    /// A service ticket exchange that asked for `canonicalize` completes with the canonical
+    /// service name the KDC answers with (MIT `gc_via_tkt.c` `check_reply_server`).
+    #[test]
+    fn a_canonicalized_service_name_completes_the_ticket_exchange() -> Result<(), TestError> {
+        let tgt = sample_tgt_session()?;
+        let requested = Principal::new("TEST.GOKRB5", 2, ["HTTP", "web"]);
+        let canonical = Principal::new("TEST.GOKRB5", 2, ["HTTP", "web.test.gokrb5"]);
+        let options = TicketOptions::new(
+            TgsReq::new(timestamp(1_893_553_450)?, 0x7766_5544)
+                .with_etypes(vec![18_i32])
+                .with_kdc_option_bits(KDC_OPTION_CANONICALIZE),
+        );
+        let mut exchange = TicketCreds::new(tgt.clone(), requested, options)?;
+        let (_, wire, _) = outbound(exchange.step(StepInput::Start)?)?;
+        let decoded: rasn_kerberos::TgsReq = der::decode(&wire)?;
+        let mut built = built_tgs_request_from_der(decoded, &wire)?;
+        built.set_client(tgt.client().clone());
+        let reply =
+            synthetic_tgs_rep_with_service(&built, built.nonce(), tgt.session_key(), &canonical)?;
+        let step = exchange
+            .step(StepInput::Reply(&reply))
+            .map_err(|error| error.to_string())?;
+        let ExchangeStep::Complete(ticket) = step else {
+            return Err(format!("expected the ticket, got {step:?}").into());
+        };
+        assert_eq!(ticket.service(), &canonical);
+        Ok(())
+    }
+
     /// A referral chain is followed within its bound and stops beyond it.
     #[test]
     fn referrals_are_followed_within_their_bound() -> Result<(), TestError> {

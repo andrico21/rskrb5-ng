@@ -4991,6 +4991,10 @@ fn ticket_flags_contain_bits(flags: &rasn_kerberos::TicketFlags, bits: u32) -> b
 /// [`TgsFastRequestParts::authenticator_subkey`] as the reply key. The request
 /// retains usage 9 for that key; ordinary requests use the TGT key and usage 8
 /// (RFC 4120 sections 3.3 and 5.4.2).
+///
+/// A request that asked for `canonicalize` accepts the canonical server name an
+/// authenticated reply carries in both its ticket and its encrypted part; one that
+/// did not accepts only the requested name.
 /// # Errors
 ///
 /// Returns [`Error::Kdc`] for a KRB-ERROR reply, decode and decryption errors,
@@ -5015,6 +5019,16 @@ pub fn process_tgs_rep_with_referral(
     tgs_session_key: &EncryptionKey,
 ) -> Result<TgsRepSession, Error> {
     process_tgs_rep_inner(request, bytes, tgs_session_key, true)
+}
+
+/// Whether the request asked the KDC to canonicalize the server name (`canonicalize`): the
+/// authenticated reply may then name another server than the one requested (MIT
+/// `gc_via_tkt.c` `check_reply_server`, `KDC_OPT_CANONICALIZE`).
+fn canonicalize_requested(request: &BuiltTgsReq) -> bool {
+    ticket_flags_contain_bits(
+        &rasn_kerberos::TicketFlags(request.message.0.req_body.kdc_options.0.clone()),
+        KDC_OPTION_CANONICALIZE,
+    )
 }
 
 /// Decrypt and validate a TGS-REP; `allow_referral` accepts a `krbtgt`
@@ -5087,7 +5101,10 @@ fn process_tgs_rep_inner(
     let referral = allow_referral
         && is_tgt_principal(&enc_part_service)
         && !principal_matches(&enc_part_service, &request.service);
-    if !principal_matches(&enc_part_service, &request.service) && !referral {
+    if !principal_matches(&enc_part_service, &request.service)
+        && !referral
+        && !canonicalize_requested(request)
+    {
         return Err(Error::ServicePrincipalMismatch {
             expected: request.service.name(),
             actual: enc_part_service.name(),
