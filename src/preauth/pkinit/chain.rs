@@ -9,7 +9,9 @@
 //! - a path has at most [`MAX_CHAIN_LENGTH`] certificates and ends at a
 //!   configured anchor; at most [`MAX_CERTIFICATES`] candidates and a bounded
 //!   number of signature checks are spent on building it;
-//! - every certificate is valid at the time of the check;
+//! - every certificate is valid at the time of the check; an issuer that is not
+//!   valid is passed over for the next candidate, and the refusal names the
+//!   first one passed over when no path remains;
 //! - every issuer below the anchor is a CA (`basicConstraints cA`), allows
 //!   `keyCertSign` when it carries a key usage, and honours its path length;
 //! - the issuer name of each certificate is the subject of the next, byte for
@@ -162,22 +164,17 @@ struct Search<'input> {
     now: SystemTime,
     /// Signature checks left.
     budget: usize,
+    /// The first refusal of an issuer that was passed over.
+    refused: Option<Error>,
 }
 
 impl Search<'_> {
     /// A path from `certificate` (at `depth`, with `below` CA levels under its
-    /// issuer) to an anchor, issuers first-found.
-    ///
-    /// # Errors
-    /// Returns the first hard failure; `Ok(None)` means no path.
-    fn path(
-        &mut self,
-        certificate: &Certificate,
-        depth: usize,
-    ) -> Result<Option<Vec<Certificate>>, Error> {
-        usable(certificate, self.now)?;
+    /// issuer) to an anchor, issuers first-found; an issuer that is not usable
+    /// is passed over.
+    fn path(&mut self, certificate: &Certificate, depth: usize) -> Option<Vec<Certificate>> {
         if depth >= MAX_CHAIN_LENGTH {
-            return Ok(None);
+            return None;
         }
         let issuer = certificate.tbs_certificate().issuer();
         let below = depth.saturating_sub(1);
@@ -185,9 +182,9 @@ impl Search<'_> {
             if anchor.certificate.tbs_certificate().subject() == issuer
                 && self.spend()
                 && signed_by(certificate, &anchor.certificate).is_ok()
+                && self.passes(&anchor.certificate)
             {
-                usable(&anchor.certificate, self.now)?;
-                return Ok(Some(vec![anchor.certificate.clone()]));
+                return Some(vec![anchor.certificate.clone()]);
             }
         }
         for candidate in self.candidates {
@@ -197,15 +194,29 @@ impl Search<'_> {
                 || !may_issue(parent, below)
                 || !self.spend()
                 || signed_by(certificate, parent).is_err()
+                || !self.passes(parent)
             {
                 continue;
             }
-            if let Some(mut rest) = self.path(parent, depth.saturating_add(1))? {
+            if let Some(mut rest) = self.path(parent, depth.saturating_add(1)) {
                 rest.insert(0, parent.clone());
-                return Ok(Some(rest));
+                return Some(rest);
             }
         }
-        Ok(None)
+        None
+    }
+
+    /// Whether `issuer` is usable now; the first refusal is kept for the error.
+    fn passes(&mut self, issuer: &Certificate) -> bool {
+        match usable(issuer, self.now) {
+            Ok(()) => true,
+            Err(error) => {
+                if self.refused.is_none() {
+                    self.refused = Some(error);
+                }
+                false
+            }
+        }
     }
 
     /// Take one signature check from the budget.
@@ -219,7 +230,8 @@ impl Search<'_> {
 /// Validate `leaf` against `anchors` through `candidates`, then apply `crls`.
 ///
 /// # Errors
-/// Returns [`Error::Certificate`] without a path, [`Error::Revoked`] and
+/// Returns [`Error::Certificate`] without a path (naming the first issuer that
+/// was not valid, if one was passed over), [`Error::Revoked`] and
 /// [`Error::RevocationUnknown`].
 pub(super) fn validate(
     leaf: &Certificate,
@@ -232,17 +244,21 @@ pub(super) fn validate(
             reason: "too many candidate certificates",
         });
     }
+    usable(leaf, now)?;
     if anchors.iter().any(|anchor| anchor.certificate == *leaf) {
-        return usable(leaf, now);
+        return Ok(());
     }
     let mut search = Search {
         candidates,
         anchors,
         now,
         budget: MAX_SIGNATURE_CHECKS,
+        refused: None,
     };
-    let issuers = search.path(leaf, 1)?.ok_or(Error::Certificate {
-        reason: "no path to a configured anchor",
+    let issuers = search.path(leaf, 1).ok_or_else(|| {
+        search.refused.take().unwrap_or(Error::Certificate {
+            reason: "no path to a configured anchor",
+        })
     })?;
     let mut subject = leaf;
     for issuer in &issuers {

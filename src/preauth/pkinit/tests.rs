@@ -66,6 +66,10 @@ fn loaded(pems: &[&[u8]]) -> Result<Vec<Parsed>, TestError> {
 #[path = "validity_tests.rs"]
 mod validity;
 
+/// The path search tries every issuer candidate.
+#[path = "path_tests.rs"]
+mod path;
+
 /// Bytes of a hex fixture.
 fn hex(text: &[u8]) -> Result<Vec<u8>, TestError> {
     let digits = str::from_utf8(text)?.trim();
