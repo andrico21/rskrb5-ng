@@ -16,7 +16,7 @@ impl RealmPath {
     pub const MAX_REALMS: usize = 32;
 
     /// The path MIT 1.22.2 checks a transited list against
-    /// (`walk_rtree.c:65-91`): the `[capaths]` entry for the pair when the
+    /// (`walk_rtree.c:95-121`): the `[capaths]` entry for the pair when the
     /// profile has one, otherwise the hierarchical path.
     ///
     /// # Errors
@@ -31,7 +31,7 @@ impl RealmPath {
             .map_or_else(|| Self::hierarchical(client, server), Ok)
     }
 
-    /// The path a client crosses to reach `server` (`walk_rtree.c:93-142`): the
+    /// The path a client crosses to reach `server` (`walk_rtree.c:123-172`): the
     /// `[capaths]` entry for the pair, otherwise the direct path. A client never
     /// guesses the hierarchy; a KDC refers it off a direct path instead.
     ///
