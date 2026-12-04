@@ -15,12 +15,11 @@ mod tests {
         env,
         fs::{self, File},
         io,
+        os::unix::fs::symlink,
         path::{Path, PathBuf},
     };
 
-    use super::super::check_private;
-    #[cfg(target_os = "linux")]
-    use super::super::{FileSystem as _, OsFileSystem};
+    use super::super::{FileSystem as _, OsFileSystem, check_private};
 
     /// A fresh fixture directory.
     fn fixture() -> Result<PathBuf, Box<dyn Error>> {
@@ -67,6 +66,22 @@ mod tests {
             refusal(&File::open(&opened)?, &replacement),
             Some(io::ErrorKind::InvalidInput)
         );
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    /// A private open of a symlink to a file that does not exist refuses it and creates nothing
+    /// (MIT `rc_dfl.c:open_file` opens with `O_NOFOLLOW`).
+    #[test]
+    fn a_private_open_does_not_create_the_target_of_a_dangling_symlink()
+    -> Result<(), Box<dyn Error>> {
+        let directory = fixture()?;
+        let missing = directory.join("missing");
+        let link = directory.join("link");
+        symlink(&missing, &link)?;
+        let refusal = OsFileSystem.open_locked(&link, true).err().map(|error| error.kind());
+        assert_eq!(refusal, Some(io::ErrorKind::InvalidInput));
+        assert!(!missing.exists(), "the refused open created the symlink target");
         fs::remove_dir_all(directory)?;
         Ok(())
     }
