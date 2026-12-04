@@ -79,6 +79,7 @@ mod name;
 mod wire;
 
 include!("kadm5/types.rs");
+include!("kadm5/server_code.rs");
 include!("kadm5/records.rs");
 include!("kadm5/response.rs");
 include!("kadm5/client.rs");

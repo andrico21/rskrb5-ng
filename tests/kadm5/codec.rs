@@ -5,7 +5,7 @@
 
 use rskrb5_ng::{
     error::{Kadm5, Rpc},
-    kadm5::{ApiVersion, PolicyMask, PrincipalMask, Procedure, Response},
+    kadm5::{ApiVersion, PolicyMask, PrincipalMask, Procedure, Response, ServerCode},
     rpcsec_gss::{self, Outcome, Reply},
 };
 
@@ -424,5 +424,52 @@ fn random_keys_decode_redacted() -> Result<(), TestError> {
     assert_eq!((first.etype(), first.value().as_ref()), (18_i32, &key[..]));
     let shown = format!("{keys:?}");
     assert!(!shown.contains("a5") && !shown.contains("165"), "{shown}");
+    Ok(())
+}
+
+/// Every `kadm_err.et` code is named, in order from the ovk table base; the
+/// codes around the table are not, and a refusal reports its code and its name.
+#[test]
+fn server_codes_are_named() -> Result<(), TestError> {
+    const BASE: u32 = 43_787_520;
+    // Given the 64 codes of MIT's table, each has a distinct name and a message.
+    let mut seen = Vec::new();
+    for offset in 0..64 {
+        let kind = ServerCode::from_wire(BASE + offset);
+        assert!(
+            kind.description().is_some(),
+            "offset {offset} is unnamed: {kind:?}"
+        );
+        assert!(!seen.contains(&kind), "offset {offset} repeats {kind:?}");
+        seen.push(kind);
+    }
+    // and the codes just outside it are not named.
+    for code in [0, 1, BASE - 1, BASE + 64, u32::MAX] {
+        assert_eq!(ServerCode::from_wire(code), ServerCode::Other(code));
+        assert_eq!(ServerCode::from_wire(code).description(), None);
+    }
+    // MIT's numbering: KADM5_AUTH_ADD 2, KADM5_UNK_PRINC 12, KADM5_NEW_SERVER_API_VERSION 39.
+    assert_eq!(ServerCode::from_wire(BASE + 2), ServerCode::AuthAdd);
+    assert_eq!(ServerCode::from_wire(BASE + 12), ServerCode::UnkPrinc);
+    assert_eq!(
+        ServerCode::from_wire(BASE + 39),
+        ServerCode::NewServerApiVersion
+    );
+    // When a refused call is decoded,
+    let bytes = Writer::new()
+        .u32(ApiVersion::V4.wire())
+        .u32(43_787_532)
+        .finish();
+    let error = Response::decode(Procedure::GetPrincipal, ApiVersion::V4, &bytes)
+        .err()
+        .context("the server's refusal")?;
+    // then the error names the code and keeps the number.
+    assert_eq!(error.server_code(), Some(ServerCode::UnkPrinc));
+    let text = error.to_string();
+    assert!(
+        text.contains(ServerCode::UnkPrinc.description().context("a message")?),
+        "{text}"
+    );
+    assert!(text.contains("43787532"), "{text}");
     Ok(())
 }

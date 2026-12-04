@@ -118,11 +118,11 @@ pub enum Kadm5 {
     #[error("kadm5 request refused by policy: {0}")]
     Policy(#[from] Policy),
     /// kadmind answered with a kadm5 error code (`kadm_err.et`).
-    #[error("kadmind refused {procedure}: kadm5 error {code}")]
+    #[error("kadmind refused {procedure}: {} (kadm5 error {code})", crate::kadm5::ServerCode::from_wire(*.code))]
     Server {
         /// The operation.
         procedure: &'static str,
-        /// The `kadm5_ret_t` code.
+        /// The `kadm5_ret_t` code; [`Self::server_code`] names it.
         code: u32,
     },
     /// A mutation may have reached kadmind and has no authenticated answer;
@@ -180,6 +180,21 @@ impl fmt::Debug for Rpc {
         f.debug_tuple("Rpc")
             .field(&discriminant(self))
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(all(feature = "spnego", feature = "tokio"))]
+impl Kadm5 {
+    /// The kadmind refusal a [`Self::Server`] error carries, named by MIT's
+    /// `kadm_err.et` table; `None` for every other variant.
+    #[inline]
+    #[must_use]
+    pub fn server_code(&self) -> Option<crate::kadm5::ServerCode> {
+        if let Self::Server { procedure: _, code } = self {
+            Some(crate::kadm5::ServerCode::from_wire(*code))
+        } else {
+            None
+        }
     }
 }
 
