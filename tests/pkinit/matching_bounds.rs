@@ -68,7 +68,7 @@ fn candidate_count_is_bounded() -> Result<(), TestError> {
     assert!(
         matches!(
             over,
-            Err(Pkinit::TooLarge {
+            Err(Pkinit::TooMany {
                 structure: "pkinit_identities",
                 limit: 20
             })

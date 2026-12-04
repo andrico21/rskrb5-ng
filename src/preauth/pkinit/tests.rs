@@ -11,7 +11,7 @@ use der::{Decode as _, Encode, asn1::Uint as DerUint, pem};
 use x509_cert::{Certificate, crl::CertificateList};
 
 use super::{
-    MAX_MESSAGE_BYTES,
+    MAX_CERTIFICATES, MAX_MESSAGE_BYTES,
     chain::{self, Parsed},
     cms, dh,
     exchange::{ReplyInput, RequestInput},
@@ -44,7 +44,7 @@ fn now() -> SystemTime {
 
 /// The DER certificate of a PEM fixture.
 fn certificate(pem: &[u8]) -> Result<Certificate, TestError> {
-    let der = keys::pem_certificates(pem)?
+    let der = keys::pem_certificates(pem, MAX_CERTIFICATES)?
         .into_iter()
         .next()
         .ok_or("no certificate")?;
@@ -55,7 +55,7 @@ fn certificate(pem: &[u8]) -> Result<Certificate, TestError> {
 fn loaded(pems: &[&[u8]]) -> Result<Vec<Parsed>, TestError> {
     let mut out = Vec::new();
     for pem in pems {
-        for der in keys::pem_certificates(pem)? {
+        for der in keys::pem_certificates(pem, MAX_CERTIFICATES)? {
             out.push(chain::parse(&der)?);
         }
     }
@@ -336,7 +336,10 @@ fn exchange_inputs_debug_as_sizes_not_bytes() -> Result<(), TestError> {
 #[test]
 fn openssl_cms_signed_data_verifies() -> Result<(), TestError> {
     // Given OpenSSL's `cms -sign` of id-pkinit-DHKeyData by the KDC key.
-    let trust = KdcTrust::new(keys::pem_certificates(fixture!("ca-ec.pem"))?);
+    let trust = KdcTrust::new(keys::pem_certificates(
+        fixture!("ca-ec.pem"),
+        MAX_CERTIFICATES,
+    )?);
     let policy = CertificatePolicy::default();
     let context = cms::Context {
         trust: &trust,
@@ -380,7 +383,10 @@ fn openssl_cms_signed_data_verifies() -> Result<(), TestError> {
             reason: _
         })
     ));
-    let other = KdcTrust::new(keys::pem_certificates(fixture!("ca-other.pem"))?);
+    let other = KdcTrust::new(keys::pem_certificates(
+        fixture!("ca-other.pem"),
+        MAX_CERTIFICATES,
+    )?);
     let untrusted = cms::Context {
         trust: &other,
         policy: &policy,
@@ -492,14 +498,14 @@ fn kdc_identity_rules() -> Result<(), TestError> {
 #[test]
 fn software_identities_and_outgoing_requests() -> Result<(), TestError> {
     // SEC1 and PKCS#8 keys load; a key that is not the certificate's is refused.
-    let certificates = keys::pem_certificates(fixture!("client.pem"))?;
+    let certificates = keys::pem_certificates(fixture!("client.pem"), MAX_CERTIFICATES)?;
     for key in [
         fixture!("client.key").as_slice(),
         fixture!("client-pkcs8.key"),
     ] {
         drop(keys::software_signer(key, certificates.first())?);
     }
-    let p384 = keys::pem_certificates(fixture!("client-p384.pem"))?;
+    let p384 = keys::pem_certificates(fixture!("client-p384.pem"), MAX_CERTIFICATES)?;
     drop(keys::software_signer(
         fixture!("client-p384-pkcs8.key"),
         p384.first(),
@@ -536,7 +542,8 @@ fn anonymous_key_exchange_must_match_the_session_key() -> Result<(), TestError> 
 /// Files of key material are read into zeroizing owners from the first read.
 #[test]
 fn pem_files_are_read_into_zeroizing_owners() -> Result<(), TestError> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pkinit/fixtures/client.key");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pkinit/fixtures/client.key");
     let bytes: zeroize::Zeroizing<Vec<u8>> = super::config::read(&path, 4096)?;
     assert_eq!(bytes.as_slice(), fixture!("client.key"));
     Ok(())

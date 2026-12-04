@@ -113,7 +113,7 @@ pub(crate) const REALM_RELATIONS: [(&str, &str, &str, &str, &str, &str); 28] = [
         "location list",
         "unset",
         "KdcTrust::from_config; Exchange::from_config (leaf pkinit)",
-        "Effective: FILE, DIR and ENV anchors the KDC chain must reach; none configured is NoAnchors; without the pkinit leaf FeatureUnavailable and no PKINIT",
+        "Effective: FILE, DIR and ENV anchors (a CA bundle of up to 1,024 certificates and files) the KDC chain must reach; none configured is NoAnchors; without the pkinit leaf FeatureUnavailable and no PKINIT",
         "pkinit_anchors",
     ),
     (
@@ -161,7 +161,7 @@ pub(crate) const REALM_RELATIONS: [(&str, &str, &str, &str, &str, &str); 28] = [
         "location list",
         "unset",
         "KdcTrust::from_config (leaf pkinit)",
-        "Effective: FILE, DIR and ENV intermediates for chain building, bounded by MAX_CERTIFICATES",
+        "Effective: FILE, DIR and ENV intermediates for chain building, at most 1,024 certificates",
         "pkinit_pool",
     ),
     (

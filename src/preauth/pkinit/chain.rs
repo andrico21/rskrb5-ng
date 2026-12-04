@@ -7,8 +7,8 @@
 //!
 //! Rules, each a refusal:
 //! - a path has at most [`MAX_CHAIN_LENGTH`] certificates and ends at a
-//!   configured anchor; at most [`MAX_CERTIFICATES`] candidates and a bounded
-//!   number of signature checks are spent on building it;
+//!   configured anchor; a bounded number of signature checks is spent on
+//!   building it (the caller bounds the certificate sets);
 //! - every certificate is valid at the time of the check; an issuer that is not
 //!   valid is passed over for the next candidate, and the refusal names the
 //!   first one passed over when no path remains;
@@ -37,7 +37,7 @@ use x509_cert::{
 };
 
 use super::{
-    CertificatePolicy, EkuChecking, MAX_CERTIFICATES, MAX_CHAIN_LENGTH,
+    CertificatePolicy, EkuChecking, MAX_CHAIN_LENGTH,
     asn1::Krb5PrincipalName,
     crl,
     keys::{self, Hash, Kind},
@@ -241,11 +241,6 @@ pub(super) fn validate(
     require_crl: bool,
     now: SystemTime,
 ) -> Result<(), Error> {
-    if candidates.len().saturating_add(anchors.len()) > MAX_CERTIFICATES {
-        return Err(Error::Certificate {
-            reason: "too many candidate certificates",
-        });
-    }
     usable(leaf, now)?;
     if anchors.iter().any(|anchor| anchor.certificate == *leaf) {
         return Ok(());

@@ -25,7 +25,8 @@ use x509_cert::{
 };
 
 use super::{
-    CertificatePolicy, Identity, KdcTrust, MAX_CERTIFICATES, MAX_MESSAGE_BYTES, SignatureAlgorithm,
+    CertificatePolicy, Identity, KdcTrust, MAX_CERTIFICATES, MAX_MESSAGE_BYTES, MAX_TRUSTED,
+    SignatureAlgorithm,
     chain::{self, Parsed},
     keys::{self, Hash},
 };
@@ -184,8 +185,8 @@ pub(super) struct Context<'input> {
 /// signer certificate that chains to the anchors.
 ///
 /// # Errors
-/// Returns [`Error::TooLarge`], [`Error::Malformed`], [`Error::Signature`] and
-/// the chain errors.
+/// Returns [`Error::TooLarge`], [`Error::TooMany`], [`Error::Malformed`],
+/// [`Error::Signature`] and the chain errors.
 pub(super) fn verify(
     bytes: &[u8],
     content_type: ObjectIdentifier,
@@ -232,25 +233,15 @@ pub(super) fn verify(
         })
         .map(|der: Vec<u8>| chain::parse(&der))
         .collect::<Result<_, _>>()?;
-    let pool = context
-        .trust
-        .intermediates()
-        .iter()
-        .map(|der| chain::parse(der))
-        .collect::<Result<Vec<_>, _>>()?;
-    let anchors = context
-        .trust
-        .anchors()
-        .iter()
-        .map(|der| chain::parse(der))
-        .collect::<Result<Vec<_>, _>>()?;
-    let candidates: Vec<Parsed> = received.into_iter().chain(pool).collect();
-    if candidates.len() > MAX_CERTIFICATES {
-        return Err(Error::TooLarge {
+    if received.len() > MAX_CERTIFICATES {
+        return Err(Error::TooMany {
             structure: "certificate set",
             limit: MAX_CERTIFICATES,
         });
     }
+    let pool = trusted("intermediates", context.trust.intermediates())?;
+    let anchors = trusted("anchors", context.trust.anchors())?;
+    let candidates: Vec<Parsed> = received.into_iter().chain(pool).collect();
     let certificate = signer_certificate(&signer.sid, &candidates, &anchors)?;
     check_signature(signer, &certificate, (content_type, &encapsulated))?;
     let mut crls = chain::parse_crls(context.trust.crls())?;
@@ -275,6 +266,20 @@ pub(super) fn verify(
         content: encapsulated,
         signer: certificate,
     })
+}
+
+/// The parsed DER certificates of the administrator's set `name`, at most [`MAX_TRUSTED`].
+///
+/// # Errors
+/// Returns [`Error::TooMany`] for a larger set and the errors of [`chain::parse`].
+fn trusted(name: &'static str, set: &[Vec<u8>]) -> Result<Vec<Parsed>, Error> {
+    if set.len() > MAX_TRUSTED {
+        return Err(Error::TooMany {
+            structure: name,
+            limit: MAX_TRUSTED,
+        });
+    }
+    set.iter().map(|der| chain::parse(der)).collect()
 }
 
 /// The certificate `sid` names, from the received set, the pool or the anchors.

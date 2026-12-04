@@ -68,10 +68,6 @@ mod asn1;
 #[cfg(feature = "pkinit")]
 #[path = "pkinit/chain.rs"]
 mod chain;
-/// The revocation checks of the path validator.
-#[cfg(feature = "pkinit")]
-#[path = "pkinit/crl.rs"]
-mod crl;
 /// CMS `SignedData`.
 #[cfg(feature = "pkinit")]
 #[path = "pkinit/cms.rs"]
@@ -79,6 +75,10 @@ mod cms;
 /// Configuration of the client half from `[realms]` and `[libdefaults]`.
 #[path = "pkinit/config.rs"]
 mod config;
+/// The revocation checks of the path validator.
+#[cfg(feature = "pkinit")]
+#[path = "pkinit/crl.rs"]
+mod crl;
 /// Key agreement.
 #[cfg(feature = "pkinit")]
 #[path = "pkinit/dh.rs"]
@@ -164,6 +164,10 @@ pub const MAX_CHAIN_LENGTH: usize = 8;
 /// The most certificates a chain is built from (pool, anchors and the
 /// KDC's `SignedData` together).
 pub const MAX_CERTIFICATES: usize = 64;
+/// The most certificates `pkinit_anchors` and `pkinit_pool` (the administrator's trust store, a
+/// system CA bundle among them) each contribute, and the most files a `DIR:` location of them
+/// lists.
+const MAX_TRUSTED: usize = 1024;
 /// The most identities one `pkinit_identities` list names (MIT
 /// `MAX_CREDS_ALLOWED`, `pkinit_crypto_openssl.c:60`).
 pub const MAX_IDENTITIES: usize = 20;
@@ -252,7 +256,7 @@ impl Identity {
     /// the certificate.
     #[inline]
     pub fn from_pem(certificate: &[u8], key: &[u8]) -> Result<Self, Error> {
-        let certificates = ops::pem_certificates(certificate)?;
+        let certificates = ops::pem_certificates(certificate, MAX_CERTIFICATES)?;
         let signer = ops::software_signer(key, certificates.first())?;
         Self::new(certificates, signer)
     }
@@ -346,7 +350,7 @@ impl ConfiguredIdentities {
     /// Returns [`Error::UnsupportedLocation`](crate::error::Pkinit::UnsupportedLocation)
     /// for `PKCS11:` (D8) and `PKCS12:` locations and for an `ENV:` variable
     /// that names one, [`Error::Io`](crate::error::Pkinit::Io) for an unreadable
-    /// `DIR:` location, [`Error::TooLarge`](crate::error::Pkinit::TooLarge)
+    /// `DIR:` location, [`Error::TooMany`](crate::error::Pkinit::TooMany)
     /// for more than [`MAX_IDENTITIES`] identities or `matching::MAX_RULES`
     /// rules, [`Error::CertificateRule`](crate::error::Pkinit::CertificateRule)
     /// for a rule that is malformed or not honoured, and
@@ -385,11 +389,14 @@ impl ConfiguredIdentities {
         let mut certificates = Vec::new();
         for (certificate, _key) in &self.files {
             let pem = config::read(certificate, MAX_CRL_BYTES)?;
-            certificates.push(ops::pem_certificates(&pem)?.into_iter().next().ok_or(
-                Error::Identity {
-                    reason: "a candidate file holds no certificate",
-                },
-            )?);
+            certificates.push(
+                ops::pem_certificates(&pem, MAX_CERTIFICATES)?
+                    .into_iter()
+                    .next()
+                    .ok_or(Error::Identity {
+                        reason: "a candidate file holds no certificate",
+                    })?,
+            );
         }
         Ok(certificates)
     }
@@ -453,16 +460,17 @@ impl KdcTrust {
         }
     }
 
-    /// Trust in the PEM certificates of `anchors`.
+    /// Trust in the PEM certificates of `anchors`, at most 1,024 of them.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Unavailable`](crate::error::Pkinit::Unavailable)
-    /// without the leaf and [`Error::Malformed`](crate::error::Pkinit::Malformed)
-    /// for unreadable PEM.
+    /// without the leaf, [`Error::Malformed`](crate::error::Pkinit::Malformed)
+    /// for unreadable PEM and [`Error::TooMany`](crate::error::Pkinit::TooMany)
+    /// for more certificates.
     #[inline]
     pub fn from_pem(anchors: &[u8]) -> Result<Self, Error> {
-        ops::pem_certificates(anchors).map(Self::new)
+        ops::pem_certificates(anchors, MAX_TRUSTED).map(Self::new)
     }
 
     /// The trust of `realm` in `config` (`pkinit_anchors`, `pkinit_pool`,

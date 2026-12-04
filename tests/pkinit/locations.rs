@@ -98,28 +98,69 @@ fn anchor_files_are_bounded() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A `DIR:` location contributes its regular files, at most 64.
+/// A `DIR:` anchor location contributes its regular files, at most 1,024.
 #[test]
 fn anchor_directories_list_regular_files_up_to_the_bound() -> Result<(), TestError> {
     let scratch = Scratch::new("directory-bound")?;
-    for index in 0_u8..64 {
-        fs::write(scratch.file(&format!("{index:02}.pem")), CA_EC)?;
+    for index in 0_u16..1024 {
+        fs::write(scratch.file(&format!("{index:04}.pem")), CA_EC)?;
     }
     fs::create_dir_all(scratch.file("zz.pem"))?;
     let profile = config(&format!(" pkinit_anchors = DIR:{}", scratch.text()))?;
-    assert_eq!(KdcTrust::from_config(&profile, REALM)?.anchors().len(), 64);
-    fs::write(scratch.file("64.pem"), CA_EC)?;
+    assert_eq!(
+        KdcTrust::from_config(&profile, REALM)?.anchors().len(),
+        1024
+    );
+    fs::write(scratch.file("1024.pem"), CA_EC)?;
     let result = KdcTrust::from_config(&profile, REALM);
     assert!(
         matches!(
             result,
-            Err(Pkinit::TooLarge {
+            Err(Pkinit::TooMany {
                 structure: "directory",
-                limit: 64
+                limit: 1024
             })
         ),
         "{result:?}"
     );
+    Ok(())
+}
+
+/// The certificates of one relation, over all its files, are at most 1,024.
+#[test]
+fn anchors_are_bounded_over_all_their_files() -> Result<(), TestError> {
+    let scratch = Scratch::new("anchors-total")?;
+    fs::write(scratch.file("a.pem"), CA_EC.repeat(512))?;
+    fs::write(scratch.file("b.pem"), CA_EC.repeat(512))?;
+    let profile = config(&format!(" pkinit_anchors = DIR:{}", scratch.text()))?;
+    assert_eq!(
+        KdcTrust::from_config(&profile, REALM)?.anchors().len(),
+        1024
+    );
+    fs::write(scratch.file("b.pem"), CA_EC.repeat(513))?;
+    let result = KdcTrust::from_config(&profile, REALM);
+    assert!(
+        matches!(
+            result,
+            Err(Pkinit::TooMany {
+                structure: "pkinit_anchors",
+                limit: 1024
+            })
+        ),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+/// An anchor directory is a trust store: more than 64 files are read.
+#[test]
+fn an_anchor_directory_of_more_than_64_files_loads() -> Result<(), TestError> {
+    let scratch = Scratch::new("directory-trust-store")?;
+    for index in 0_u8..100 {
+        fs::write(scratch.file(&format!("{index:03}.pem")), CA_EC)?;
+    }
+    let profile = config(&format!(" pkinit_anchors = DIR:{}", scratch.text()))?;
+    assert_eq!(KdcTrust::from_config(&profile, REALM)?.anchors().len(), 100);
     Ok(())
 }
 
@@ -144,7 +185,7 @@ fn identity_directories_are_bounded() -> Result<(), TestError> {
     assert!(
         matches!(
             result,
-            Err(Pkinit::TooLarge {
+            Err(Pkinit::TooMany {
                 structure: "pkinit_identities",
                 limit: 20
             })
