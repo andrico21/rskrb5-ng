@@ -30,6 +30,7 @@ use crate::{
     config::Config,
     crypto::{KerberosEtype, Use, prf},
     error::Fast,
+    iana::error_code::KDC_ERR_PREAUTH_EXPIRED,
     keytab::{EncryptionKey, Keytab},
     preauth::{
         encrypted_challenge::EncryptedChallenge, fast::PA_ENCRYPTED_CHALLENGE,
@@ -89,6 +90,8 @@ pub(super) fn new(
         held_reply: None,
         reply_key: None,
         started: (options.request.now(), Instant::now()),
+        initial_padata: options.request.padata().to_vec(),
+        restarted: false,
         options,
         state: State::Start,
         rounds: 0,
@@ -192,6 +195,13 @@ fn advance(engine: &mut InitCreds<'_>, input: StepInput<'_>) -> Result<ExchangeS
     let effective = unwrapped
         .as_ref()
         .map_or(input, |reply| StepInput::Reply(&reply.reply));
+    if let StepInput::Reply(reply) = &effective
+        && expects_reply(&state)
+        && !engine.restarted
+        && process_kdc_error(reply).is_ok_and(|error| error.error_code() == KDC_ERR_PREAUTH_EXPIRED)
+    {
+        return restart(engine);
+    }
     refresh_request(engine, &state)?;
     match (state, effective) {
         (State::Start, StepInput::Start) => start(engine),
@@ -235,6 +245,38 @@ fn advance(engine: &mut InitCreds<'_>, input: StepInput<'_>) -> Result<ExchangeS
     }
 }
 
+/// Whether `state` waits for the KDC's reply.
+const fn expects_reply(state: &State) -> bool {
+    matches!(
+        state,
+        State::Initial(_) | State::Discovery | State::Final(_) | State::Spake(_) | State::Pkinit(_)
+    )
+}
+
+/// Start the exchange over after `KDC_ERR_PREAUTH_EXPIRED`, once: the KDC refused a cookie or
+/// freshness token that outlived its lifetime, so the first request is sent again with a new
+/// nonce and none of the state the failed try built (MIT `get_in_tkt.c` restarts the
+/// init-creds loop on it). A second one is an error of the exchange.
+///
+/// # Errors
+/// Returns the typed failure of the new first request.
+fn restart(engine: &mut InitCreds<'_>) -> Result<ExchangeStep, Error> {
+    engine.restarted = true;
+    engine.held_reply = None;
+    engine.reply_key = None;
+    engine.cookie = None;
+    engine.strengthen_key = None;
+    engine.pkinit_pending = None;
+    engine
+        .options
+        .request
+        .padata_mut()
+        .clone_from(&engine.initial_padata);
+    engine.options.request.set_nonce(random_nonce()?);
+    date_request(engine)?;
+    start(engine)
+}
+
 /// Date and number the request the step that follows `state` may build.
 ///
 /// A request is dated by the monotonic time elapsed since the exchange was created, in whole
@@ -258,14 +300,23 @@ fn refresh_request(engine: &mut InitCreds<'_>, state: &State) -> Result<(), Erro
             | State::Pkinit(_)
     );
     if first || follow_up {
-        let (origin, instant) = engine.started;
-        let elapsed = Duration::from_secs(instant.elapsed().as_secs());
-        let now = origin.checked_add(elapsed).ok_or(Error::TimeOverflow)?;
-        engine.options.request.set_now(now);
+        date_request(engine)?;
     }
     if follow_up {
         engine.options.request.set_nonce(random_nonce()?);
     }
+    Ok(())
+}
+
+/// Date the request template by the whole seconds elapsed since the exchange was created.
+///
+/// # Errors
+/// Returns [`Error::TimeOverflow`].
+fn date_request(engine: &mut InitCreds<'_>) -> Result<(), Error> {
+    let (origin, instant) = engine.started;
+    let elapsed = Duration::from_secs(instant.elapsed().as_secs());
+    let now = origin.checked_add(elapsed).ok_or(Error::TimeOverflow)?;
+    engine.options.request.set_now(now);
     Ok(())
 }
 

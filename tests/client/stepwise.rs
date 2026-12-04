@@ -154,6 +154,60 @@ mod tests {
         Ok(())
     }
 
+    /// A `KDC_ERR_PREAUTH_EXPIRED` (a cookie or freshness token that outlived its lifetime)
+    /// starts the exchange over once with a new first request; a second one ends it with the
+    /// KDC's error (MIT `get_in_tkt.c` restarts the init-creds loop on it).
+    #[test]
+    fn an_expired_preauthentication_restarts_the_exchange_once() -> Result<(), TestError> {
+        let mut expired: rasn_kerberos::KrbError =
+            der::decode(&synthetic_preauth_required_error()?)?;
+        expired.error_code = 90;
+        let expired = der::encode(&expired)?;
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),
+            InitCredsOptions::new(as_options()?),
+        );
+        let (_, first, _) = outbound(exchange.step(StepInput::Start)?)?;
+        let (_, retry, _) =
+            outbound(exchange.step(StepInput::Reply(&synthetic_preauth_required_error()?))?)?;
+        let request = |bytes: &[u8]| -> Result<rasn_kerberos::KdcReqBody, TestError> {
+            let rasn_kerberos::AsReq(message) = der::decode(bytes)?;
+            Ok(message.req_body)
+        };
+        // When the KDC answers the preauthenticated retry with PREAUTH_EXPIRED.
+        let (_, restarted, _) = outbound(
+            exchange
+                .step(StepInput::Reply(&expired))
+                .map_err(|error| error.to_string())?,
+        )?;
+        // Then the exchange starts over: a new first request, with a nonce of its own.
+        let nonces =
+            [&first, &retry, &restarted].map(|bytes| request(bytes).map(|body| body.nonce));
+        assert_eq!(nonces[0].as_ref().ok(), Some(&0x1122_3344));
+        assert_ne!(nonces[2].as_ref().ok(), nonces[1].as_ref().ok());
+        assert_ne!(nonces[2].as_ref().ok(), nonces[0].as_ref().ok());
+        let padata = |bytes: &[u8]| -> Result<Vec<i32>, TestError> {
+            let rasn_kerberos::AsReq(message) = der::decode(bytes)?;
+            Ok(message
+                .padata
+                .unwrap_or_default()
+                .iter()
+                .map(|entry| entry.r#type)
+                .collect())
+        };
+        assert!(padata(&retry)?.contains(&PA_ENC_TIMESTAMP));
+        assert!(!padata(&restarted)?.contains(&PA_ENC_TIMESTAMP));
+        // And a second PREAUTH_EXPIRED ends it with the KDC's error.
+        let refusal = exchange.step(StepInput::Reply(&expired));
+        assert!(
+            matches!(&refusal, Err(Error::Kdc(error)) if error.error_code() == 90_i32),
+            "{:?}",
+            refusal.map(|_step| ())
+        );
+        Ok(())
+    }
+
     /// Multi-round password exchange: probe, prompt, preauthenticated request, AS-REP.
     #[test]
     fn password_exchange_prompts_once_and_completes() -> Result<(), TestError> {

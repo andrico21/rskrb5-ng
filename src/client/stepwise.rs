@@ -561,6 +561,10 @@ pub struct InitCreds<'registry> {
     preauth: Option<PreauthSession<'registry>>,
     /// The FAST seam, when an armor is installed.
     armor: Option<Box<dyn ArmoredExchange + 'registry>>,
+    /// The PA-DATA of the request template as the caller gave it; a restart returns to it.
+    initial_padata: Vec<rasn_kerberos::PaData>,
+    /// Whether the exchange already started over after `KDC_ERR_PREAUTH_EXPIRED`.
+    restarted: bool,
     /// The finished credential's key expiration.
     key_expiration: Option<SystemTime>,
     /// The KDC's newest cookie from an armored reply.
