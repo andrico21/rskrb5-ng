@@ -24,11 +24,12 @@ mod iana_tables {
     /// The registry snapshot the tables were generated from (Last Updated 2024-12-06).
     const SNAPSHOT: &str = include_str!("fixtures/iana/kerberos-parameters-2024-12-06.txt");
 
-    /// The `(number, name, reference)` rows of the snapshot section that starts at `title` and
-    /// ends at `stop`: the name is the first word after the number plus a parenthetical marker
-    /// that follows it directly (except `(deprecated)`, which the tables flag instead) and the
-    /// reference is the first `[...]` group after the name, with the one diacritic of the
-    /// snapshot (r with caron, in two contact names) folded to ASCII as the tables fold it.
+    /// The `(number, name, reference)` rows of the snapshot section from `title` to `stop`.
+    ///
+    /// The name is the first word after the number plus a parenthetical marker that follows it
+    /// directly (except `(deprecated)`, which the tables flag instead) and the reference is the
+    /// first `[...]` group after the name, with the one diacritic of the snapshot (r with caron,
+    /// in two contact names) folded to ASCII as the tables fold it.
     fn snapshot_rows(title: &str, stop: &str) -> Result<Vec<(i32, String, String)>, TestError> {
         let lines: Vec<&str> = SNAPSHOT.lines().collect();
         let start = lines
@@ -145,7 +146,7 @@ mod iana_tables {
     /// Pins that the registered names of the legacy types resolve, and that no name of an
     /// IANA-hosted table carries a reference, a size or a blank before its parenthetical marker.
     #[test]
-    fn registered_names_resolve() -> Result<(), TestError> {
+    fn registered_names_resolve() {
         assert_eq!(
             encryption_type::REGISTRY.number("des3-cbc-sha1-kd"),
             Some(16_i32)
@@ -174,14 +175,15 @@ mod iana_tables {
                         .split(" (")
                         .next()
                         .unwrap_or_default()
-                        .contains(|c: char| c.is_whitespace() || c == '[' || c == ']'),
+                        .contains(|character: char| {
+                            character.is_whitespace() || character == '[' || character == ']'
+                        }),
                     "{} names {:?}",
                     registry.title(),
                     entry.name()
                 );
             }
         }
-        Ok(())
     }
 
     /// Pins well-known numbers in both directions, one per registry.

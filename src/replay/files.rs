@@ -40,9 +40,11 @@ impl FileSystem for OsFileSystem {
     }
 }
 
-/// Whether `path` names a symlink, which MIT's `O_NOFOLLOW` open (`rc_dfl.c:open_file`)
-/// refuses without creating the symlink's target. Checked before the open; the checks
-/// after it still catch a symlink swapped in between.
+/// Whether `path` names a symlink.
+///
+/// MIT's `O_NOFOLLOW` open (`rc_dfl.c:open_file`) refuses a symlink without creating its
+/// target. Checked before the open; the checks after it still catch a symlink swapped in
+/// between.
 fn names_symlink(path: &Path) -> bool {
     symlink_metadata(path).is_ok_and(|named| named.file_type().is_symlink())
 }

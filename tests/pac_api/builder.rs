@@ -353,7 +353,9 @@ fn rc4_keys_sign_with_the_unsigned_hmac_md5_checksum_type() -> Result<(), Box<dy
 #[test]
 fn a_pac_signed_with_every_implemented_key_parses_back() -> Result<(), Box<dyn Error>> {
     // 25 and 26 are implemented only with the `camellia` leaf.
-    for etype in [16_i32, 17, 18, 19, 20, 23, 25, 26] {
+    for etype in [
+        16_i32, 17_i32, 18_i32, 19_i32, 20_i32, 23_i32, 25_i32, 26_i32,
+    ] {
         let Some(implemented) = KerberosEtype::from_etype_id(etype) else {
             continue;
         };
