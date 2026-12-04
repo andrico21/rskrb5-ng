@@ -253,10 +253,12 @@ const fn expects_reply(state: &State) -> bool {
     )
 }
 
-/// Start the exchange over after `KDC_ERR_PREAUTH_EXPIRED`, once: the KDC refused a cookie or
-/// freshness token that outlived its lifetime, so the first request is sent again with a new
-/// nonce and none of the state the failed try built (MIT `get_in_tkt.c` restarts the
-/// init-creds loop on it). A second one is an error of the exchange.
+/// Start the exchange over after `KDC_ERR_PREAUTH_EXPIRED`, once.
+///
+/// The KDC refused a cookie or freshness token that outlived its lifetime, so the first
+/// request is sent again with a new nonce and none of the state the failed try built (MIT
+/// `get_in_tkt.c` restarts the init-creds loop on it). A second one is an error of the
+/// exchange.
 ///
 /// # Errors
 /// Returns the typed failure of the new first request.

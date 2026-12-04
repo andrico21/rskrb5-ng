@@ -288,8 +288,10 @@ fn split_unescaped(value: &str, separator: char) -> Vec<&str> {
 }
 
 /// Remove the `\` escapes from one principal component; `value` is the full
-/// input, quoted in errors. `\n`, `\t`, `\b` and `\0` are the control characters, any
-/// other escaped character stands for itself (MIT `krb5_parse_name`, `parse.c`).
+/// input, quoted in errors.
+///
+/// `\n`, `\t`, `\b` and `\0` are the control characters, any other escaped character stands
+/// for itself (MIT `krb5_parse_name`, `parse.c`).
 ///
 /// # Errors
 ///

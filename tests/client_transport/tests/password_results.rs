@@ -326,9 +326,11 @@ fn checked_reply_fixtures_are_valid() -> Result<(), TestError> {
     })
 }
 
-/// The reply freshness window is the profile's `clockskew`, as in MIT (`krb5_rd_priv` checks the
-/// KRB-PRIV timestamp with `krb5_check_clockskew`): a wider profile accepts a reply the default
-/// window refuses, a narrower one refuses a reply the default window accepts.
+/// The reply freshness window is the profile's `clockskew`, as in MIT.
+///
+/// `krb5_rd_priv` checks the KRB-PRIV timestamp with `krb5_check_clockskew`: a wider profile
+/// accepts a reply the default window refuses, a narrower one refuses a reply the default
+/// window accepts.
 #[test]
 fn kpasswd_reply_freshness_follows_clockskew() -> Result<(), TestError> {
     use super::kpasswd_context::{self, ReplyCase};

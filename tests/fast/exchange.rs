@@ -662,8 +662,10 @@ fn unoffered_encrypted_challenge_is_not_answered() -> Result<(), TestError> {
 }
 
 /// An armored `PREAUTH_REQUIRED` that does not offer the encrypted timestamp is not answered
-/// with one: the exchange ends with the KDC's error and sends nothing more (MIT
-/// `preauth2.c` `process_pa_data` runs a module only for an offered PA type and fails with
+/// with one.
+///
+/// The exchange ends with the KDC's error and sends nothing more (MIT `preauth2.c`
+/// `process_pa_data` runs a module only for an offered PA type and fails with
 /// `KRB5_PREAUTH_FAILED` when none answered).
 #[test]
 fn unoffered_encrypted_timestamp_is_not_answered() -> Result<(), TestError> {

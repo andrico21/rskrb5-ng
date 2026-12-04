@@ -5,7 +5,9 @@ use std::time::UNIX_EPOCH;
 
 use rasn::types::Integer;
 
-use super::{RequestOptions, build_kpasswd_request_with_confounders, validated_result};
+use super::{
+    DEFAULT_CLOCK_SKEW, RequestOptions, build_kpasswd_request_with_confounders, validated_result,
+};
 use crate::{
     client::{Password, TgsRepSession, kerberos_time_from_system_time, principal::Principal},
     error::{Client, Kadmin},
@@ -82,7 +84,12 @@ fn unsigned_rejection(framed: bool) -> Result<(), Box<dyn StdError>> {
     let (reply, built, options) =
         unsigned_reply(framed, 60, Some(b"\x00\x04policy refused\xff".to_vec()))?;
     // When the checked validator consumes an unauthenticated nonzero result.
-    let result = validated_result(&reply, &built, &options, &built.crypto_policy);
+    let result = validated_result(
+        &reply,
+        &built,
+        (&options, DEFAULT_CLOCK_SKEW),
+        &built.crypto_policy,
+    );
     // Then it cannot produce a definitive password-change result.
     assert!(matches!(
         result,
@@ -112,14 +119,21 @@ fn framed_unsigned_rejection_is_not_definitive() -> Result<(), Box<dyn StdError>
 fn krb_error_without_edata_keeps_its_code() -> Result<(), Box<dyn StdError>> {
     for framed in [false, true] {
         // Given a KRB-ERROR (KRB_AP_ERR_SKEW) with no e-data.
-        let (reply, built, options) = unsigned_reply(framed, 37, None)?;
+        let (reply, built, options) = unsigned_reply(framed, 37_i32, None)?;
         // When the checked validator consumes it.
-        let result = validated_result(&reply, &built, &options, &built.crypto_policy);
+        let result = validated_result(
+            &reply,
+            &built,
+            (&options, DEFAULT_CLOCK_SKEW),
+            &built.crypto_policy,
+        );
         // Then the error names the KRB-ERROR code.
         assert!(
             matches!(
                 result,
-                Err(Client::Kadmin(Kadmin::KrbErrorWithoutResult { code: 37 }))
+                Err(Client::Kadmin(Kadmin::KrbErrorWithoutResult {
+                    code: 37_i32
+                }))
             ),
             "framed {framed}: {:?}",
             result.map(|_result| ())

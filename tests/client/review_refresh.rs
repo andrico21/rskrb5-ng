@@ -124,17 +124,25 @@ mod tests {
 
     impl Sink for NoteFailure {
         fn write(&self, event: &Event<'_>, _text: &str) -> Result<(), TraceError> {
-            if matches!(event, Event::Failed { .. }) {
+            if matches!(
+                event,
+                Event::Failed {
+                    kind: _,
+                    kdc_error: _,
+                    reason: _
+                }
+            ) {
                 self.0.store(true, Ordering::SeqCst);
             }
             Ok(())
         }
     }
 
-    /// A refresh that fails is reported through the client's trace guard, so that an operator
-    /// can observe a renewal that never succeeds; the task keeps retrying. The refresh of a
-    /// cache-only client whose primary TGT is unusable fails with no credential to log in with,
-    /// an error no exchange of the client traces.
+    /// A refresh that fails is reported through the client's trace guard.
+    ///
+    /// An operator can then observe a renewal that never succeeds; the task keeps retrying. The
+    /// refresh of a cache-only client whose primary TGT is unusable fails with no credential to
+    /// log in with, an error no exchange of the client traces.
     #[test]
     fn a_failing_renewal_is_traced() -> Result<(), TestError> {
         Builder::new_current_thread()

@@ -3328,7 +3328,6 @@ impl Tokio {
             )?
         };
         options.crypto_policy = Some(crypto_policy::configured(&self.config.libdefaults)?);
-        options.clock_skew = self.config.libdefaults.clockskew;
         let request = build_kpasswd_request(&ticket, &change_data, &options)?;
         // From here the request may reach the server. Dropping this future before a
         // result is classified leaves the flag set: the change is never replayed
@@ -3353,8 +3352,13 @@ impl Tokio {
         };
         // Delivery has occurred: unsigned refusals are unauthenticated diagnostics,
         // not proof of rollback. Wrap validator failures once, before ensure_success.
-        let result = validated_result(&reply, &request, &options, request.crypto_policy())
-            .map_err(|source| Error::KpasswdOutcomeUnknown(Box::new(source)))?;
+        let result = validated_result(
+            &reply,
+            &request,
+            (&options, self.config.libdefaults.clockskew),
+            request.crypto_policy(),
+        )
+        .map_err(|source| Error::KpasswdOutcomeUnknown(Box::new(source)))?;
         // An authenticated result, success or rejection, is a confirmed outcome.
         self.unresolved_password_change = false;
         result.ensure_success()?;
@@ -5028,8 +5032,9 @@ pub fn process_tgs_rep_with_referral(
     process_tgs_rep_inner(request, bytes, tgs_session_key, true)
 }
 
-/// Whether the request asked the KDC to canonicalize the server name (`canonicalize`): the
-/// authenticated reply may then name another server than the one requested (MIT
+/// Whether the request asked the KDC to canonicalize the server name (`canonicalize`).
+///
+/// The authenticated reply may then name another server than the one requested (MIT
 /// `gc_via_tkt.c` `check_reply_server`, `KDC_OPT_CANONICALIZE`).
 fn canonicalize_requested(request: &BuiltTgsReq) -> bool {
     ticket_flags_contain_bits(
@@ -6620,7 +6625,7 @@ mod tests {
     /// half the time without the mask, so 64 are drawn.
     #[test]
     fn random_nonce_keeps_the_sign_bit_clear() -> Result<(), Error> {
-        for _ in 0..64 {
+        for _ in 0_u8..64 {
             let nonce = random_nonce()?;
             assert_eq!(nonce & 0x8000_0000, 0, "the nonce's top bit must be clear");
         }

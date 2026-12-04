@@ -13,7 +13,7 @@ mod tests {
 
     use alloc::sync::Arc;
     use core::net::{IpAddr, Ipv4Addr};
-    use std::sync::Mutex;
+    use std::{sync::Mutex, thread::sleep};
 
     use rasn::der;
     use rskrb5_ng::{
@@ -67,9 +67,10 @@ mod tests {
         Err(format!("expected an outbound request, got {step:?}").into())
     }
 
-    /// Every request of an exchange carries a new nonce, so a reply to one request cannot be
-    /// replayed to another of the conversation (RFC 6113 section 5.4.3; MIT draws one per try,
-    /// `get_in_tkt.c` `init_creds_step_request`).
+    /// Every request of an exchange carries a new nonce.
+    ///
+    /// A reply to one request then cannot be replayed to another of the conversation (RFC 6113
+    /// section 5.4.3; MIT draws one per try, `get_in_tkt.c` `init_creds_step_request`).
     #[test]
     fn each_request_of_an_exchange_carries_a_fresh_nonce() -> Result<(), TestError> {
         // Given an exchange whose first request met a PREAUTH_REQUIRED.
@@ -123,11 +124,12 @@ mod tests {
         Ok(message.req_body.till.0.timestamp())
     }
 
-    /// A password prompt that takes time does not age the request: its clock follows the
-    /// monotonic time elapsed since the exchange was created, so the lifetime asked for and
-    /// the reply start-time check count from the request, not from the options (MIT
-    /// `set_request_times` runs at the top of every `init_creds_step_request`). Time is under
-    /// test here, hence the one bounded wait.
+    /// A password prompt that takes time does not age the request.
+    ///
+    /// The request clock follows the monotonic time elapsed since the exchange was created, so
+    /// the lifetime asked for and the reply start-time check count from the request, not from
+    /// the options (MIT `set_request_times` runs at the top of every `init_creds_step_request`).
+    /// Time is under test here, hence the one bounded wait.
     #[test]
     fn a_slow_prompt_does_not_age_the_request() -> Result<(), TestError> {
         let origin = UNIX_EPOCH
@@ -142,7 +144,7 @@ mod tests {
             waiting.push(at_password_prompt(assume, origin)?);
         }
         // When the prompts are answered after more than a second.
-        std::thread::sleep(Duration::from_millis(1_100));
+        sleep(Duration::from_millis(1_100));
         // Then each request asks for an end time at least a second later than the control's.
         for (exchange, baseline) in waiting.iter_mut().zip(control) {
             let till = till_after_the_answer(exchange)?;
@@ -154,15 +156,16 @@ mod tests {
         Ok(())
     }
 
-    /// A `KDC_ERR_PREAUTH_EXPIRED` (a cookie or freshness token that outlived its lifetime)
-    /// starts the exchange over once with a new first request; a second one ends it with the
-    /// KDC's error (MIT `get_in_tkt.c` restarts the init-creds loop on it).
+    /// A `KDC_ERR_PREAUTH_EXPIRED` starts the exchange over once with a new first request.
+    ///
+    /// The error means a cookie or freshness token outlived its lifetime; a second one ends the
+    /// exchange with the KDC's error (MIT `get_in_tkt.c` restarts the init-creds loop on it).
     #[test]
     fn an_expired_preauthentication_restarts_the_exchange_once() -> Result<(), TestError> {
-        let mut expired: rasn_kerberos::KrbError =
+        let mut template: rasn_kerberos::KrbError =
             der::decode(&synthetic_preauth_required_error()?)?;
-        expired.error_code = 90;
-        let expired = der::encode(&expired)?;
+        template.error_code = 90_i32;
+        let expired = der::encode(&template)?;
         let mut exchange = InitCreds::with_password(
             Principal::user("TEST.GOKRB5", "testuser1"),
             Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),

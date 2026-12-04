@@ -68,10 +68,11 @@ pub struct RequestOptions {
     pub sender_address: rasn_kerberos::HostAddress,
     /// Optional recipient address used in the KRB-PRIV encrypted part.
     pub recipient_address: Option<rasn_kerberos::HostAddress>,
-    /// How far the reply's KRB-PRIV timestamp may be from the request's: the default of
-    /// 300 s, or the profile's `clockskew` for an exchange that has a configuration.
-    pub(crate) clock_skew: Duration,
 }
+
+/// How far a kpasswd reply's KRB-PRIV timestamp may be from the request's when no profile
+/// gives a `clockskew` (the MIT default).
+pub(crate) const DEFAULT_CLOCK_SKEW: Duration = Duration::from_secs(300);
 
 impl RequestOptions {
     /// Construct options with the required timestamp, sequence number, and sender address.
@@ -89,7 +90,6 @@ impl RequestOptions {
             sequence_number,
             sender_address,
             recipient_address: None,
-            clock_skew: Duration::from_secs(300),
         }
     }
 
@@ -413,12 +413,13 @@ pub fn verify_kpasswd_ap_rep(
 ///
 /// Returns protocol/decryption errors or [`Error::KpasswdReplyControl`] for an
 /// invalid sequence, time pair or address. A configured request recipient pins
-/// the response sender; otherwise only IPv4/IPv6 address shape is enforced.
+/// the response sender; otherwise only IPv4/IPv6 address shape is enforced. The reply
+/// timestamp may differ from the request's by at most `clock_skew`.
 #[cfg(feature = "tokio")]
 pub(super) fn validated_result(
     reply: &kadmin::Reply,
     request: &BuiltKpasswdRequest,
-    options: &RequestOptions,
+    (options, clock_skew): (&RequestOptions, Duration),
     policy: &CryptoPolicy,
 ) -> Result<kadmin::ChangePasswordResult, Error> {
     policy.check_use(request.ap_req().session_key().etype(), Use::SessionKey)?;
@@ -471,7 +472,7 @@ pub(super) fn validated_result(
             let skew = actual
                 .duration_since(expected)
                 .unwrap_or_else(|error| error.duration());
-            if skew > options.clock_skew {
+            if skew > clock_skew {
                 return Err(Error::KpasswdReplyControl("stale timestamp"));
             }
         }

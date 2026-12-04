@@ -640,7 +640,13 @@ mod tests {
                 );
             } else {
                 assert!(
-                    matches!(outcome, Err(Error::ServicePrincipalMismatch { .. })),
+                    matches!(
+                        outcome,
+                        Err(Error::ServicePrincipalMismatch {
+                            expected: _,
+                            actual: _
+                        })
+                    ),
                     "{outcome:?}"
                 );
             }

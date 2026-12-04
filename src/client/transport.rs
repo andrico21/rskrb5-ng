@@ -126,7 +126,7 @@ use super::{
     tgt_realm,
 };
 use crate::{
-    client::kpasswd::{BuiltKpasswdRequest, RequestOptions},
+    client::kpasswd::{BuiltKpasswdRequest, DEFAULT_CLOCK_SKEW, RequestOptions},
     config::{Config, restrictions},
     discovery::{
         locate::{EndpointRole, ServerLocator},
@@ -1381,7 +1381,12 @@ impl Tokio {
         let reply = self
             .exchange_kpasswd_request(protocol, addr, request.request())
             .await?;
-        password_result::checked(&reply, request, options, request.crypto_policy())
+        password_result::checked(
+            &reply,
+            request,
+            (options, DEFAULT_CLOCK_SKEW),
+            request.crypto_policy(),
+        )
     }
 
     /// Send a framed kpasswd request to a kpasswd server discovered for `realm`
@@ -1424,9 +1429,12 @@ impl Tokio {
         let reply = self
             .exchange_kpasswd_request_with_config(config, protocol, realm, request.request())
             .await?;
-        let mut options = options.clone();
-        options.clock_skew = config.libdefaults.clockskew;
-        password_result::checked(&reply, request, &options, &policy)
+        password_result::checked(
+            &reply,
+            request,
+            (options, config.libdefaults.clockskew),
+            &policy,
+        )
     }
 
     /// Send an AS-REQ through Tokio transport and process the returned AS-REP.

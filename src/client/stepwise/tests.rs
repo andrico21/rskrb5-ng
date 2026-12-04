@@ -63,7 +63,7 @@ fn preauth_required_offering(offered: &[i32]) -> Result<Vec<u8>, Box<dyn Error>>
             })
         })
         .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
-    let offers = rasn_kerberos::MethodData::from(offers);
+    let method_data = rasn_kerberos::MethodData::from(offers);
     let realm = rasn_kerberos::KerberosString::try_from("TEST.GOKRB5".to_owned())?;
     let tgs = rasn_kerberos::PrincipalName {
         r#type: 2,
@@ -85,7 +85,7 @@ fn preauth_required_offering(offered: &[i32]) -> Result<Vec<u8>, Box<dyn Error>>
         realm,
         sname: tgs,
         e_text: None,
-        e_data: Some(der::encode(&offers)?.into()),
+        e_data: Some(der::encode(&method_data)?.into()),
     })?)
 }
 
@@ -177,8 +177,9 @@ fn a_password_answer_is_refused_when_none_is_awaited() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// A `PREAUTH_REQUIRED` that does not offer the encrypted timestamp is not answered with one,
-/// whether the password is known or still to be prompted: the exchange ends with the KDC's
+/// A `PREAUTH_REQUIRED` that does not offer the encrypted timestamp is not answered with one.
+///
+/// Whether the password is known or still to be prompted, the exchange ends with the KDC's
 /// error and neither a request nor a prompt follows (MIT `preauth2.c` `process_pa_data`).
 #[test]
 fn an_unoffered_encrypted_timestamp_is_not_answered() -> Result<(), Box<dyn Error>> {
