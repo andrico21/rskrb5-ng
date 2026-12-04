@@ -16,8 +16,13 @@ use crate::{
     ticket,
 };
 
-/// Build an unsigned refusal in either accepted wire profile and classify it.
-fn unsigned_rejection(framed: bool) -> Result<(), Box<dyn StdError>> {
+/// A KRB-ERROR reply with `error_code` and `e_data`, in either accepted wire profile, to the
+/// request built for it.
+fn unsigned_reply(
+    framed: bool,
+    error_code: i32,
+    e_data: Option<Vec<u8>>,
+) -> Result<(Reply, super::BuiltKpasswdRequest, RequestOptions), Box<dyn StdError>> {
     let fixture = Request::parse(&hex::decode(
         include_str!("../../../tests/fixtures/kpasswd-request.hex").trim(),
     )?)?;
@@ -49,13 +54,13 @@ fn unsigned_rejection(framed: bool) -> Result<(), Box<dyn StdError>> {
         cusec: None,
         stime: kerberos_time_from_system_time(time)?,
         susec: Integer::from(0_i32),
-        error_code: 60,
+        error_code,
         crealm: None,
         cname: None,
         realm: fixture.ap_req().ticket.realm.clone(),
         sname: fixture.ap_req().ticket.sname.clone(),
         e_text: None,
-        e_data: Some(b"\x00\x04policy refused\xff".to_vec().into()),
+        e_data: e_data.map(Into::into),
     };
     let bare = krb_error::encode(&error)?;
     let bytes = if framed {
@@ -69,7 +74,13 @@ fn unsigned_rejection(framed: bool) -> Result<(), Box<dyn StdError>> {
     } else {
         bare
     };
-    let reply = Reply::parse(&bytes)?;
+    Ok((Reply::parse(&bytes)?, built, options))
+}
+
+/// Build an unsigned refusal in either accepted wire profile and classify it.
+fn unsigned_rejection(framed: bool) -> Result<(), Box<dyn StdError>> {
+    let (reply, built, options) =
+        unsigned_reply(framed, 60, Some(b"\x00\x04policy refused\xff".to_vec()))?;
     // When the checked validator consumes an unauthenticated nonzero result.
     let result = validated_result(&reply, &built, &options, &built.crypto_policy);
     // Then it cannot produce a definitive password-change result.
@@ -93,4 +104,26 @@ fn bare_unsigned_rejection_is_not_definitive() -> Result<(), Box<dyn StdError>> 
 fn framed_unsigned_rejection_is_not_definitive() -> Result<(), Box<dyn StdError>> {
     // Given a framed application-30 reply.
     unsigned_rejection(true)
+}
+
+/// A KRB-ERROR without e-data keeps its error code (MIT `chpw.c` `get_error_edata` returns the
+/// KRB-ERROR number as the error when there is no e-data), whichever wire profile carried it.
+#[test]
+fn krb_error_without_edata_keeps_its_code() -> Result<(), Box<dyn StdError>> {
+    for framed in [false, true] {
+        // Given a KRB-ERROR (KRB_AP_ERR_SKEW) with no e-data.
+        let (reply, built, options) = unsigned_reply(framed, 37, None)?;
+        // When the checked validator consumes it.
+        let result = validated_result(&reply, &built, &options, &built.crypto_policy);
+        // Then the error names the KRB-ERROR code.
+        assert!(
+            matches!(
+                result,
+                Err(Client::Kadmin(Kadmin::KrbErrorWithoutResult { code: 37 }))
+            ),
+            "framed {framed}: {:?}",
+            result.map(|_result| ())
+        );
+    }
+    Ok(())
 }
