@@ -127,6 +127,11 @@ mod tests {
     use rasn_kerberos::KerberosTime;
 
     use super::{change_data, private_part};
+    use crate::{
+        client::Password,
+        kadmin::ChangePasswdData,
+        krb_priv::{self, EncKrbPrivPartOptions, ipv4_host_address},
+    };
 
     /// Secret DER reserves the exact final allocation before any body bytes are appended.
     #[test]
@@ -138,12 +143,6 @@ mod tests {
         }
         Ok(())
     }
-    use crate::{
-        client::Password,
-        kadmin::ChangePasswdData,
-        krb_priv::{self, EncKrbPrivPartOptions, ipv4_host_address},
-    };
-
     /// Short and long-form DER lengths match the independent ASN.1 encoder.
     #[test]
     fn password_der_matches_rasn() -> Result<(), Box<dyn StdError>> {
