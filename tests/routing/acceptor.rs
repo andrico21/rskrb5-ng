@@ -188,9 +188,10 @@ fn capaths_transit_hierarchy_fallback_is_restrictable() -> Result<(), TestError>
     Ok(())
 }
 
-/// An empty transited path (a direct cross-realm ticket) is admitted only for a
-/// pair that has a path to check against: the configured-only validator refuses
-/// it for a pair without a `[capaths]` row, which MIT would admit.
+/// An empty transited path is admitted only for a pair with a path to check.
+///
+/// A direct cross-realm ticket from a pair without a `[capaths]` row is refused
+/// by the configured-only validator, which MIT would admit.
 #[test]
 fn capaths_transit_empty_path_needs_a_path_to_check_against() -> Result<(), TestError> {
     // Given an empty transited path and the configured-only validator.
