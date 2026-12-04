@@ -205,10 +205,10 @@ fn legacy_contexts_have_no_iov_tokens() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A DES3 token whose ciphertext was damaged is refused as a bad signature
-/// whatever the damaged padding byte decrypts to: the checksum is checked before
-/// the padding, as MIT does (`k5unsealiov.c:216-243`), so the padding is no
-/// oracle.
+/// A damaged DES3 token is refused as a bad signature whatever its padding says.
+///
+/// The checksum is checked before the padding, as MIT does
+/// (`k5unsealiov.c:216-243`), so the padding is no oracle.
 #[test]
 fn bad_padding_is_not_told_apart_from_a_bad_checksum() -> Result<(), TestError> {
     let mut ends = establish_with(DES3, sequenced(), &legacy_policy()?)?;
