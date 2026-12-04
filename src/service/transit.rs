@@ -144,9 +144,12 @@ impl TransitValidator for TransitPolicy {
 /// realm it names must lie on [`RealmPath::walk`] between the endpoint realms
 /// before the service realm: the `[capaths]` path of the pair when the profile
 /// has one, else (unless [`Self::configured_only`] is set) the hierarchical
-/// path. An empty path (a direct cross-realm ticket) is admitted, as MIT does
-/// (`rd_req_dec.c:606-610`). Other encodings, malformed or oversized paths and
-/// same-realm tickets with a nonempty path are rejected.
+/// path. An empty path (a direct cross-realm ticket) is admitted when the pair
+/// has a path to check it against (the `[capaths]` entry or, unless
+/// [`Self::configured_only`] is set, the hierarchy); MIT admits it
+/// unconditionally (`chk_trans.c:326-327`, `rd_req_dec.c:606-610`). Other
+/// encodings, malformed or oversized paths and same-realm tickets with a
+/// nonempty path are rejected.
 ///
 /// [`Validator::from_default_keytab_name`] and [`Validator::from_default_keytab`]
 /// attach the configured-only form when the profile has a `[capaths]` section.
@@ -155,7 +158,11 @@ impl TransitValidator for TransitPolicy {
 ///
 /// The hierarchical fallback trusts every realm a hierarchy names between the
 /// endpoints, as MIT does; [`Self::configured_only`] trusts only the pairs the
-/// profile lists. The decoded path is bounded (see [`transited`]).
+/// profile lists. This is stricter than MIT, which never walks a path for an
+/// empty transited field: a ticket whose pair has no walkable path (a pair not
+/// in `[capaths]` under `configured_only`, a looping `[capaths]` path, a
+/// hierarchy longer than 32 realms) is refused even when its path is empty.
+/// The decoded path is bounded (see [`transited`]).
 #[derive(Clone, Debug)]
 pub struct CapathsTransit {
     /// The profile's `[capaths]` section.
