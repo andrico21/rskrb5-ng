@@ -51,8 +51,9 @@ fn shared_cache_rejects_wider_skew_in_reverse_builder_order() -> Result<(), Test
     Ok(())
 }
 
-/// Widening the window past an attached replay store's retention fails at
-/// configuration, not at the first AP-REQ.
+/// Widening the window past an attached replay store's retention fails early.
+///
+/// It fails at configuration, not at the first AP-REQ.
 #[test]
 fn replay_store_rejects_wider_skew_in_forward_builder_order() -> Result<(), TestError> {
     let keytab = http_keytab()?;
