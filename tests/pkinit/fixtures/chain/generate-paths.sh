@@ -13,6 +13,7 @@
 # rr-crl-scoped   a CRL of the root with a critical issuingDistributionPoint onlyContainsCACerts
 # rr-crl-delta    a CRL of the root with a critical deltaCRLIndicator
 # rr-crl-unknown  a CRL of the root with an unknown critical extension
+# rr-crl-noncrit  a CRL of the root with an unknown extension that is not critical
 # rr-nosign-root  a self-signed root whose key usage lacks cRLSign; rr-nosign-kdc is a KDC under it
 # rr-nosign-crl   a full CRL signed by that root
 set -euo pipefail
@@ -51,6 +52,8 @@ onlyCA = TRUE
 2.5.29.27 = critical, ASN1:INTEGER:1
 [crl_unknown]
 1.3.6.1.4.1.99999.1 = critical, ASN1:NULL
+[crl_noncrit]
+1.3.6.1.4.1.99999.2 = ASN1:NULL
 EXT
 
 ec() { openssl ecparam -name prime256v1 -genkey -noout -out "$1"; }
@@ -96,6 +99,7 @@ crl rr-crl-full.pem rr-root-new.pem rr-root.key
 crl rr-crl-scoped.pem rr-root-new.pem rr-root.key crl_scoped
 crl rr-crl-delta.pem rr-root-new.pem rr-root.key crl_delta
 crl rr-crl-unknown.pem rr-root-new.pem rr-root.key crl_unknown
+crl rr-crl-noncrit.pem rr-root-new.pem rr-root.key crl_noncrit
 
 ec rr-inter.key
 issue_ca rr-inter-new 20260101000000Z 20990101000000Z

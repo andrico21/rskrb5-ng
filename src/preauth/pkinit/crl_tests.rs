@@ -21,6 +21,8 @@ const SCOPED: &[u8] = fixture!("chain/rr-crl-scoped.pem");
 const DELTA: &[u8] = fixture!("chain/rr-crl-delta.pem");
 /// A CRL of `rr-root` with a critical extension nothing here processes.
 const UNKNOWN: &[u8] = fixture!("chain/rr-crl-unknown.pem");
+/// A CRL of `rr-root` with an extension nothing here processes, which is not critical.
+const NON_CRITICAL: &[u8] = fixture!("chain/rr-crl-noncrit.pem");
 
 /// The outcome of validating the certificate `leaf` under the root `anchor` and the CRL `crl`,
 /// which `required` makes mandatory.
@@ -37,10 +39,13 @@ fn validate(
     ))
 }
 
-/// A full CRL of the issuer is its current CRL.
+/// A full CRL of the issuer is its current CRL, also with an unknown extension that is not
+/// critical (RFC 5280 section 5.2: only a critical one makes the CRL unusable).
 #[test]
 fn a_full_crl_counts_as_coverage() -> Result<(), TestError> {
-    assert!(matches!(validate((KDC, ROOT, FULL), true)?, Ok(())));
+    for crl in [FULL, NON_CRITICAL] {
+        assert!(matches!(validate((KDC, ROOT, crl), true)?, Ok(())));
+    }
     Ok(())
 }
 
