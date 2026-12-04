@@ -187,6 +187,18 @@ mod tests {
             })
     }
 
+    /// The transport's `Debug` reports its roots and its phase bound, no key material.
+    #[test]
+    fn debug_reports_the_roots_and_the_timeout() -> Result<(), Box<dyn StdError>> {
+        let shown = format!(
+            "{:?}",
+            trusting()?.with_timeout(Duration::from_millis(1500))
+        );
+        assert!(shown.contains("roots: 1"), "{shown}");
+        assert!(shown.contains("timeout: 1.5s"), "{shown}");
+        Ok(())
+    }
+
     /// A redirect is a response, never followed: the server is asked once.
     #[test]
     fn a_redirect_is_returned_not_followed() -> Result<(), Box<dyn StdError>> {
