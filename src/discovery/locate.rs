@@ -12,7 +12,7 @@ use crate::{
     config::{Config, restrictions},
     discovery::{records, uri},
     error::{Client as Error, Config as ConfigError},
-    extensions::{LocateRequest, LocateService, LocateTransport, Registry},
+    extensions::{LocateRequest, LocateService, LocateTransport, Registry, ServerAddress},
     transport::proxy::Url,
 };
 
@@ -105,6 +105,24 @@ pub struct ServerLocator<'config> {
     config: &'config Config,
 }
 
+/// The endpoints a registered locator named for `transport`.
+fn endpoints(addresses: Vec<ServerAddress>, transport: LocateTransport) -> Vec<KdcEndpoint> {
+    let protocol = match transport {
+        LocateTransport::Udp => KdcProtocol::Udp,
+        LocateTransport::Tcp => KdcProtocol::Tcp,
+    };
+    addresses
+        .into_iter()
+        .map(|address| KdcEndpoint {
+            protocol,
+            host: address.host,
+            port: address.port,
+            source: KdcEndpointSource::Provider,
+            proxy: None,
+        })
+        .collect()
+}
+
 impl<'config> ServerLocator<'config> {
     /// A locator over `config` that asks DNS through `transport`.
     pub(crate) const fn new(transport: Tokio, config: &'config Config) -> Self {
@@ -163,7 +181,8 @@ impl<'config> ServerLocator<'config> {
     }
 
     /// The first registered locator's servers: for [`KdcProtocol::Auto`] its UDP
-    /// servers, then its TCP servers.
+    /// servers, then the TCP servers of that same locator (MIT `module_locate_server`:
+    /// a locator that declined UDP is not asked for TCP).
     ///
     /// # Errors
     ///
@@ -177,31 +196,24 @@ impl<'config> ServerLocator<'config> {
         let Some(providers) = registry else {
             return Ok(None);
         };
-        let transports: &[(LocateTransport, KdcProtocol)] = match protocol {
-            KdcProtocol::Udp => &[(LocateTransport::Udp, KdcProtocol::Udp)],
-            KdcProtocol::Tcp => &[(LocateTransport::Tcp, KdcProtocol::Tcp)],
-            KdcProtocol::Auto => &[
-                (LocateTransport::Udp, KdcProtocol::Udp),
-                (LocateTransport::Tcp, KdcProtocol::Tcp),
-            ],
+        let ask = |transport| LocateRequest::new(realm, role.locate_service(), transport);
+        let located = |source| Error::Locate(Box::new(source));
+        let first = match protocol {
+            KdcProtocol::Tcp => LocateTransport::Tcp,
+            KdcProtocol::Udp | KdcProtocol::Auto => LocateTransport::Udp,
         };
-        let mut found = Vec::new();
-        for (transport, wire) in transports {
-            let request = LocateRequest::new(realm, role.locate_service(), *transport);
-            if let Some(addresses) = providers
-                .locate(&request)
-                .map_err(|source| Error::Locate(Box::new(source)))?
-            {
-                found.extend(addresses.into_iter().map(|address| KdcEndpoint {
-                    protocol: *wire,
-                    host: address.host,
-                    port: address.port,
-                    source: KdcEndpointSource::Provider,
-                    proxy: None,
-                }));
-            }
+        let Some((id, addresses)) = providers.locate_first(&ask(first)).map_err(located)? else {
+            return Ok(None);
+        };
+        let mut found = endpoints(addresses, first);
+        if protocol == KdcProtocol::Auto
+            && let Some(addresses) = providers
+                .locate_from(id, &ask(LocateTransport::Tcp))
+                .map_err(located)?
+        {
+            found.extend(endpoints(addresses, LocateTransport::Tcp));
         }
-        Ok((!found.is_empty()).then_some(found))
+        Ok(Some(found))
     }
 
     /// The profile's servers of `role`, `None` when the realm lists none.
