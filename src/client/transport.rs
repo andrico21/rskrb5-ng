@@ -148,6 +148,10 @@ use crate::{
 /// Default timeout applied to each KDC exchange.
 #[cfg(feature = "tokio")]
 const DEFAULT_KDC_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest span a deadline is set ahead (tokio's own bound for a timer, about 30 years):
+/// a timeout beyond it is no deadline.
+#[cfg(feature = "tokio")]
+const FAR_FUTURE: Duration = Duration::from_hours(24 * 365 * 30);
 /// Default maximum accepted TCP response body size, 16 MiB.
 #[cfg(feature = "tokio")]
 const DEFAULT_TCP_RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
@@ -474,7 +478,7 @@ impl Tokio {
             return this;
         }
         let begun = Instant::now();
-        let deadline = begun.checked_add(total).unwrap_or(begun);
+        let deadline = deadline_after(begun, total);
         if self
             .budget
             .is_none_or(|running| deadline < running.deadline)
@@ -567,6 +571,8 @@ impl Tokio {
     /// used it up, whatever this timeout says. Zero (the default) is no budget.
     /// A kpasswd request whose budget ends after it was sent is
     /// [`Error::KpasswdOutcomeUnknown`], as for this timeout.
+    ///
+    /// A timeout of about 30 years or more, [`Duration::MAX`] included, is no timeout.
     #[inline]
     pub const fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
@@ -2830,9 +2836,7 @@ impl Tokio {
     where
         F: Future<Output = Result<T, Error>>,
     {
-        let attempt = Instant::now()
-            .checked_add(self.timeout)
-            .unwrap_or_else(Instant::now);
+        let attempt = deadline_after(Instant::now(), self.timeout);
         let (deadline, expiry) = match self.budget {
             Some(budget) if budget.deadline < attempt => (budget.deadline, budget.total),
             Some(_) | None => (attempt, self.timeout),
@@ -2842,6 +2846,13 @@ impl Tokio {
             Err(_elapsed) => Err(Error::TransportTimeout(expiry)),
         }
     }
+}
+
+/// The instant `span` after `from`, at most [`FAR_FUTURE`] after it: a span that does not fit
+/// an `Instant` is no deadline, never an elapsed one.
+#[cfg(feature = "tokio")]
+fn deadline_after(from: Instant, span: Duration) -> Instant {
+    from.checked_add(span.min(FAR_FUTURE)).unwrap_or(from)
 }
 
 /// Run `future` with `guard` receiving the transport's trace events.

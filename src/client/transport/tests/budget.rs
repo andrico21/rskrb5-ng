@@ -2,7 +2,7 @@
 
 use core::{future, time::Duration};
 
-use tokio::time::advance;
+use tokio::time::{advance, sleep};
 
 use super::{Error, Tokio};
 
@@ -97,4 +97,29 @@ async fn an_attempt_reports_the_timeout_that_ended_it() {
         [Some(secs(3)), Some(secs(10)), Some(secs(10))],
         "the budget first, the timeout first, both at the same instant"
     );
+}
+
+/// Whether `transport` lets an attempt that needs one second of the clock finish.
+async fn lets_an_attempt_finish(transport: &Tokio) -> bool {
+    transport
+        .with_transport_timeout(async {
+            sleep(secs(1)).await;
+            Ok::<(), Error>(())
+        })
+        .await
+        .is_ok()
+}
+
+/// A transport timeout that does not fit an `Instant` is no deadline: the longest timeout
+/// does not end an attempt at once.
+#[tokio::test(start_paused = true)]
+async fn the_longest_timeout_is_no_deadline() {
+    assert!(lets_an_attempt_finish(&Tokio::new().with_timeout(Duration::MAX)).await);
+}
+
+/// A request budget that does not fit an `Instant` is no deadline either.
+#[tokio::test(start_paused = true)]
+async fn the_longest_budget_is_no_deadline() {
+    let transport = Tokio::new().with_request_budget(Duration::MAX);
+    assert!(lets_an_attempt_finish(&transport).await);
 }
