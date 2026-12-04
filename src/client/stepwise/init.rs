@@ -18,7 +18,7 @@ use super::{
         enforce_requested_enctypes, keytab_initial_as_rep_session, keytab_initial_as_req,
         padata_contains, password_derivation, password_initial_as_rep_session,
         password_initial_as_req, preauth, preauth_key_info_from_method_data, preauth_retry_options,
-        process_as_rep, process_kdc_error, select_keytab_reply_key_for_etype,
+        process_as_rep, process_kdc_error, random_nonce, select_keytab_reply_key_for_etype,
         select_preauth_key_info,
     },
     Answer, ArmorRequest, ArmoredReply, Exchange, ExchangeStep, InitCreds, InitCredsOptions,
@@ -191,6 +191,9 @@ fn advance(engine: &mut InitCreds<'_>, input: StepInput<'_>) -> Result<ExchangeS
     let effective = unwrapped
         .as_ref()
         .map_or(input, |reply| StepInput::Reply(&reply.reply));
+    if builds_follow_up(&state) {
+        engine.options.request.set_nonce(random_nonce()?);
+    }
     match (state, effective) {
         (State::Start, StepInput::Start) => start(engine),
         (State::PasswordForInitial, StepInput::Answer(answer)) => {
@@ -231,6 +234,23 @@ fn advance(engine: &mut InitCreds<'_>, input: StepInput<'_>) -> Result<ExchangeS
             Err(Error::UnexpectedStepInput { expected })
         }
     }
+}
+
+/// Whether the step that follows `state` may build another request of the conversation.
+///
+/// Each such request carries a new nonce, so that a reply to one request cannot be replayed to
+/// another (RFC 6113 section 5.4.3; MIT `init_creds_step_request`, `get_in_tkt.c`). The first
+/// request keeps the caller's nonce, and the steps that only read the final reply build none.
+const fn builds_follow_up(state: &State) -> bool {
+    matches!(
+        state,
+        State::Initial(_)
+            | State::Discovery
+            | State::PasswordForChallenge
+            | State::Otp(_)
+            | State::Spake(_)
+            | State::Pkinit(_)
+    )
 }
 
 /// Refuse an exchange that the caller built for a mechanism `[plugins] clpreauth`

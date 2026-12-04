@@ -67,6 +67,31 @@ mod tests {
         Err(format!("expected an outbound request, got {step:?}").into())
     }
 
+    /// Every request of an exchange carries a new nonce, so a reply to one request cannot be
+    /// replayed to another of the conversation (RFC 6113 section 5.4.3; MIT draws one per try,
+    /// `get_in_tkt.c` `init_creds_step_request`).
+    #[test]
+    fn each_request_of_an_exchange_carries_a_fresh_nonce() -> Result<(), TestError> {
+        // Given an exchange whose first request met a PREAUTH_REQUIRED.
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),
+            InitCredsOptions::new(as_options()?),
+        );
+        let (_, first, _) = outbound(exchange.step(StepInput::Start)?)?;
+        // When the preauthenticated retry is built.
+        let (_, retry, _) =
+            outbound(exchange.step(StepInput::Reply(&synthetic_preauth_required_error()?))?)?;
+        // Then the first request keeps the caller's nonce and the retry has another.
+        let nonce = |bytes: &[u8]| -> Result<u32, TestError> {
+            let rasn_kerberos::AsReq(message) = der::decode(bytes)?;
+            Ok(message.req_body.nonce)
+        };
+        assert_eq!(nonce(&first)?, 0x1122_3344);
+        assert_ne!(nonce(&retry)?, nonce(&first)?);
+        Ok(())
+    }
+
     /// Multi-round password exchange: probe, prompt, preauthenticated request, AS-REP.
     #[test]
     fn password_exchange_prompts_once_and_completes() -> Result<(), TestError> {

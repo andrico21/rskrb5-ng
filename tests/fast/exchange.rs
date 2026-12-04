@@ -689,6 +689,22 @@ fn unoffered_encrypted_timestamp_is_not_answered() -> Result<(), TestError> {
     Ok(())
 }
 
+/// Every inner request of an armored conversation carries a new nonce (RFC 6113 section
+/// 5.4.3): the KDC's authenticated reply to one round cannot answer another.
+#[test]
+fn armored_requests_carry_a_fresh_nonce_each_round() -> Result<(), TestError> {
+    // Given an armored login that needs the PREAUTH_REQUIRED round and the encrypted challenge.
+    let mut kdc = Kdc::new();
+    let mut fast = armored(&kdc, Policy::Required)?;
+    drop(login(&mut kdc, &mut fast, false)?);
+    // Then the two inner requests have different nonces, the first the caller's.
+    let nonces = kdc.inner_nonces();
+    assert_eq!(nonces.len(), 2);
+    assert_eq!(nonces.first(), Some(&0x2a2a_2a2a));
+    assert_ne!(nonces.first(), nonces.get(1));
+    Ok(())
+}
+
 /// The armor ticket must be the realm's TGT: another service of the realm is refused.
 #[test]
 fn armor_ticket_for_another_service_is_refused() -> Result<(), TestError> {

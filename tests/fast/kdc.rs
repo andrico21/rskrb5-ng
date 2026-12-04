@@ -101,6 +101,8 @@ pub(crate) struct Kdc {
     timestamp_offered: bool,
     /// The padata types of every inner request.
     inner_padata: Vec<Vec<i32>>,
+    /// The nonce of every inner request.
+    inner_nonces: Vec<u32>,
     /// The salt of the password key when the KDC answers a request without preauthentication.
     unauthenticated_salt: Option<String>,
 }
@@ -122,6 +124,7 @@ impl Kdc {
             challenge_offered: true,
             timestamp_offered: true,
             inner_padata: Vec::new(),
+            inner_nonces: Vec::new(),
             unauthenticated_salt: None,
         }
     }
@@ -171,6 +174,11 @@ impl Kdc {
     /// The padata types of every inner request received.
     pub(crate) fn inner_padata(&self) -> &[Vec<i32>] {
         &self.inner_padata
+    }
+
+    /// The nonce of every inner request received.
+    pub(crate) fn inner_nonces(&self) -> &[u32] {
+        &self.inner_nonces
     }
 
     /// A KDC whose clock runs `seconds` ahead of the client's.
@@ -284,6 +292,7 @@ impl Kdc {
         }
         self.inner_padata
             .push(inner.padata.iter().map(|entry| entry.r#type).collect());
+        self.inner_nonces.push(inner.req_body.nonce);
         let context = Context {
             armor_key,
             nonce: inner.req_body.nonce,
