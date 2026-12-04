@@ -68,6 +68,9 @@ pub struct RequestOptions {
     pub sender_address: rasn_kerberos::HostAddress,
     /// Optional recipient address used in the KRB-PRIV encrypted part.
     pub recipient_address: Option<rasn_kerberos::HostAddress>,
+    /// How far the reply's KRB-PRIV timestamp may be from the request's: the default of
+    /// 300 s, or the profile's `clockskew` for an exchange that has a configuration.
+    pub(crate) clock_skew: Duration,
 }
 
 impl RequestOptions {
@@ -86,6 +89,7 @@ impl RequestOptions {
             sequence_number,
             sender_address,
             recipient_address: None,
+            clock_skew: Duration::from_secs(300),
         }
     }
 
@@ -467,7 +471,7 @@ pub(super) fn validated_result(
             let skew = actual
                 .duration_since(expected)
                 .unwrap_or_else(|error| error.duration());
-            if skew > Duration::from_secs(300) {
+            if skew > options.clock_skew {
                 return Err(Error::KpasswdReplyControl("stale timestamp"));
             }
         }

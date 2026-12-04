@@ -3328,6 +3328,7 @@ impl Tokio {
             )?
         };
         options.crypto_policy = Some(crypto_policy::configured(&self.config.libdefaults)?);
+        options.clock_skew = self.config.libdefaults.clockskew;
         let request = build_kpasswd_request(&ticket, &change_data, &options)?;
         // From here the request may reach the server. Dropping this future before a
         // result is classified leaves the flag set: the change is never replayed

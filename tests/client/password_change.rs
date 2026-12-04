@@ -517,6 +517,79 @@ TEST.GOKRB5 = {{
         })
     }
 
+    /// The Tokio client accepts a reply whose KRB-PRIV timestamp is inside the profile's
+    /// `clockskew` and refuses one outside it (MIT `krb5_rd_priv` with `krb5_check_clockskew`).
+    #[cfg(feature = "tokio")]
+    #[test]
+    fn kpasswd_client_reply_freshness_follows_clockskew() -> Result<(), TestError> {
+        runtime()?.block_on(async {
+            for (clockskew, offset, accepted) in [(900_u64, 400_u64, true), (60, 100, false)] {
+                // Given a profile with `clockskew` and an authenticated reply `offset` s late.
+                let tgt = sample_tgt_session()?;
+                let ticket = current_changepw_ticket(&tgt)?;
+                let key = ticket.session_key().clone();
+                let listener = TcpListener::bind("127.0.0.1:0").await?;
+                let addr = listener.local_addr()?;
+                let mut config = config_with_kpasswd_server(&addr.to_string())?;
+                config.libdefaults.clockskew = Duration::from_secs(clockskew);
+                let mut client = Tokio::from_tgt_session(config, KdcProtocol::Tcp, tgt);
+                client.cache_service_ticket(ticket)?;
+                let task = tokio::spawn(async move {
+                    let (request, mut socket) = read_tcp_kdc_request(&listener).await?;
+                    let parsed = KpasswdRequest::parse(&request)?;
+                    let (authenticator, _data) = decrypt_change_data(&parsed, &key)?;
+                    let response = kpasswd_success_reply_with_ap_rep_subkey(
+                        &authenticator,
+                        &key,
+                        &key,
+                        KPASSWD_SUCCESS,
+                        "changed",
+                    )?;
+                    let mut reply = KpasswdReply::parse(&response)?;
+                    let mut part = decrypt_krb_priv_enc_part(
+                        reply.krb_priv().as_ref().context("priv")?,
+                        &key,
+                    )?;
+                    part.timestamp = Some(kerberos_time(1_893_553_452 + offset)?);
+                    part.usec = Some(Integer::from(456_789_i32));
+                    let cipher = AesSha1Etype::Aes256.encrypt_message_with_confounder(
+                        key.value(),
+                        &der::encode(&part)?,
+                        KRB_PRIV_ENCPART_USAGE,
+                        &decode_hex(PREAUTH_CONFOUNDER)?,
+                    )?;
+                    let mut modified = reply.krb_priv().cloned();
+                    if let Some(ref mut krb_priv) = modified {
+                        krb_priv.enc_part.cipher = cipher.into();
+                    }
+                    reply.set_krb_priv(modified);
+                    write_tcp_kdc_response(&mut socket, &reply.encode()?).await?;
+                    Ok::<(), TestError>(())
+                });
+                // When the high-level mutation consumes the response.
+                let result = client
+                    .change_password_with_options(
+                        Password::copy_from_str("newpassword"),
+                        RequestOptions::new(
+                            timestamp(1_893_553_452)?,
+                            456_789,
+                            42,
+                            ipv4_host_address([127, 0, 0, 1]),
+                        ),
+                    )
+                    .await;
+                task.await??;
+                // Then the window is the profile's.
+                assert_eq!(
+                    result.is_ok(),
+                    accepted,
+                    "clockskew {clockskew} s: {result:?}"
+                );
+            }
+            Ok(())
+        })
+    }
+
     /// Connection refusal cannot have delivered a password mutation.
     #[cfg(feature = "tokio")]
     #[test]

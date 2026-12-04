@@ -1424,7 +1424,9 @@ impl Tokio {
         let reply = self
             .exchange_kpasswd_request_with_config(config, protocol, realm, request.request())
             .await?;
-        password_result::checked(&reply, request, options, &policy)
+        let mut options = options.clone();
+        options.clock_skew = config.libdefaults.clockskew;
+        password_result::checked(&reply, request, &options, &policy)
     }
 
     /// Send an AS-REQ through Tokio transport and process the returned AS-REP.

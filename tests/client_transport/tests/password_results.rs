@@ -312,6 +312,7 @@ fn checked_reply_fixtures_are_valid() -> Result<(), TestError> {
                     | ReplyCase::WrongSequence
                     | ReplyCase::WrongAddress
                     | ReplyCase::StaleTime
+                    | ReplyCase::Offset(_)
                     | ReplyCase::ExcessiveUsec
                     | ReplyCase::WrongKey
                     | ReplyCase::Reflection => return Err("invalid success fixture".into()),
@@ -319,6 +320,56 @@ fn checked_reply_fixtures_are_valid() -> Result<(), TestError> {
                         return Err("legacy fixture needs explicit policy".into());
                     }
                 }
+            }
+        }
+        Ok(())
+    })
+}
+
+/// The reply freshness window is the profile's `clockskew`, as in MIT (`krb5_rd_priv` checks the
+/// KRB-PRIV timestamp with `krb5_check_clockskew`): a wider profile accepts a reply the default
+/// window refuses, a narrower one refuses a reply the default window accepts.
+#[test]
+fn kpasswd_reply_freshness_follows_clockskew() -> Result<(), TestError> {
+    use super::kpasswd_context::{self, ReplyCase};
+    runtime()?.block_on(async {
+        for (clockskew, offset, accepted) in [(900_u64, 400_u32, true), (60, 100, false)] {
+            // Given a profile with `clockskew` and a reply `offset` seconds off the request.
+            let (built, options) = kpasswd_context::request()?;
+            let response = kpasswd_context::reply(&built, ReplyCase::Offset(offset))?;
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let addr = listener.local_addr()?;
+            let mut config = config_with_kpasswd_servers([addr.to_string()], 1)?;
+            config.libdefaults.clockskew = Duration::from_secs(clockskew);
+            let server = async {
+                let (_request, mut stream) = read_tcp_request(&listener).await?;
+                write_tcp_response(&mut stream, &response).await
+            };
+            // When the checked helper receives the reply.
+            let transport = Tokio::new().with_timeout(Duration::from_secs(1));
+            let client = transport.exchange_kpasswd_result_with_config(
+                &config,
+                KdcProtocol::Tcp,
+                "TEST.GOKRB5",
+                &built,
+                &options,
+            );
+            let (delivery, result) = tokio::join!(server, client);
+            delivery?;
+            // Then the window is the profile's: inside it the result is the success, outside it
+            // the outcome is unknown.
+            if accepted {
+                assert_eq!(
+                    result.map_err(|error| error.to_string())?.code,
+                    KPASSWD_SUCCESS,
+                    "clockskew {clockskew} s"
+                );
+            } else {
+                assert!(
+                    matches!(&result, Err(ClientError::KpasswdOutcomeUnknown(_))),
+                    "clockskew {clockskew} s: {:?}",
+                    result.map(|reply| reply.code)
+                );
             }
         }
         Ok(())
