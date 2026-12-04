@@ -92,6 +92,68 @@ mod tests {
         Ok(())
     }
 
+    /// An exchange of the password-less client that has reached its password prompt: with
+    /// `assume` the first request waits for the password, else the challenge's retry does.
+    fn at_password_prompt(
+        assume: bool,
+        origin: SystemTime,
+    ) -> Result<InitCreds<'static>, TestError> {
+        let request = AsReq::new(origin, 0x1122_3344)
+            .with_etypes(vec![18_i32])
+            .with_assume_preauthentication(assume);
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            None,
+            InitCredsOptions::new(request),
+        );
+        let mut step = exchange.step(StepInput::Start)?;
+        if !assume {
+            drop(outbound(step)?);
+            step = exchange.step(StepInput::Reply(&synthetic_preauth_required_error()?))?;
+        }
+        assert!(matches!(step, ExchangeStep::Prompt(_)), "{step:?}");
+        Ok(exchange)
+    }
+
+    /// The requested end time (`till`) of the request built from the password answer.
+    fn till_after_the_answer(exchange: &mut InitCreds<'static>) -> Result<i64, TestError> {
+        let answer = Answer::Password(Password::from_vec(TESTUSER_PASSWORD.to_vec()));
+        let (_, request, _) = outbound(exchange.step(StepInput::Answer(answer))?)?;
+        let rasn_kerberos::AsReq(message) = der::decode(&request)?;
+        Ok(message.req_body.till.0.timestamp())
+    }
+
+    /// A password prompt that takes time does not age the request: its clock follows the
+    /// monotonic time elapsed since the exchange was created, so the lifetime asked for and
+    /// the reply start-time check count from the request, not from the options (MIT
+    /// `set_request_times` runs at the top of every `init_creds_step_request`). Time is under
+    /// test here, hence the one bounded wait.
+    #[test]
+    fn a_slow_prompt_does_not_age_the_request() -> Result<(), TestError> {
+        let origin = UNIX_EPOCH
+            + Duration::from_secs(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
+        // Given exchanges that answer at once (the control) and exchanges still at the prompt.
+        let mut control = Vec::new();
+        let mut waiting = Vec::new();
+        for assume in [false, true] {
+            control.push(till_after_the_answer(&mut at_password_prompt(
+                assume, origin,
+            )?)?);
+            waiting.push(at_password_prompt(assume, origin)?);
+        }
+        // When the prompts are answered after more than a second.
+        std::thread::sleep(Duration::from_millis(1_100));
+        // Then each request asks for an end time at least a second later than the control's.
+        for (exchange, baseline) in waiting.iter_mut().zip(control) {
+            let till = till_after_the_answer(exchange)?;
+            assert!(
+                (baseline + 1..baseline + 5).contains(&till),
+                "till {till} against the control {baseline}"
+            );
+        }
+        Ok(())
+    }
+
     /// Multi-round password exchange: probe, prompt, preauthenticated request, AS-REP.
     #[test]
     fn password_exchange_prompts_once_and_completes() -> Result<(), TestError> {

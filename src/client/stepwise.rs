@@ -24,7 +24,7 @@
 //! requests.
 
 use core::{fmt, net::IpAddr, time::Duration};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use zeroize::Zeroizing;
 
@@ -548,6 +548,9 @@ pub struct InitCreds<'registry> {
     reply_key: Option<EncryptionKey>,
     /// Request options.
     options: InitCredsOptions,
+    /// The request clock the exchange was created with and the monotonic instant it was
+    /// created at: each request is dated by the time elapsed since.
+    started: (SystemTime, Instant),
     /// Where the exchange stands.
     state: init::State,
     /// Requests sent so far.

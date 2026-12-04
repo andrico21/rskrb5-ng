@@ -4,7 +4,7 @@
 //! prompts, registered mechanisms, clock adoption and the FAST seam.
 
 use core::{fmt, mem, time::Duration};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use zeroize::Zeroizing;
 
@@ -88,6 +88,7 @@ pub(super) fn new(
         keytab,
         held_reply: None,
         reply_key: None,
+        started: (options.request.now(), Instant::now()),
         options,
         state: State::Start,
         rounds: 0,
@@ -191,9 +192,7 @@ fn advance(engine: &mut InitCreds<'_>, input: StepInput<'_>) -> Result<ExchangeS
     let effective = unwrapped
         .as_ref()
         .map_or(input, |reply| StepInput::Reply(&reply.reply));
-    if builds_follow_up(&state) {
-        engine.options.request.set_nonce(random_nonce()?);
-    }
+    refresh_request(engine, &state)?;
     match (state, effective) {
         (State::Start, StepInput::Start) => start(engine),
         (State::PasswordForInitial, StepInput::Answer(answer)) => {
@@ -236,13 +235,20 @@ fn advance(engine: &mut InitCreds<'_>, input: StepInput<'_>) -> Result<ExchangeS
     }
 }
 
-/// Whether the step that follows `state` may build another request of the conversation.
+/// Date and number the request the step that follows `state` may build.
 ///
-/// Each such request carries a new nonce, so that a reply to one request cannot be replayed to
-/// another (RFC 6113 section 5.4.3; MIT `init_creds_step_request`, `get_in_tkt.c`). The first
-/// request keeps the caller's nonce, and the steps that only read the final reply build none.
-const fn builds_follow_up(state: &State) -> bool {
-    matches!(
+/// A request is dated by the monotonic time elapsed since the exchange was created, in whole
+/// seconds, so that a slow prompt neither shortens the ticket lifetime asked for nor ages the
+/// clock the reply start time is checked against (MIT `set_request_times` at the top of every
+/// `init_creds_step_request`, `get_in_tkt.c`). Each follow-up request also carries a new
+/// nonce, so that a reply to one request cannot be replayed to another (RFC 6113 section 5.4.3;
+/// MIT `init_creds_step_request`); the first request keeps the caller's.
+///
+/// # Errors
+/// Returns [`Error::TimeOverflow`] or [`Error::Random`].
+fn refresh_request(engine: &mut InitCreds<'_>, state: &State) -> Result<(), Error> {
+    let first = matches!(state, State::Start | State::PasswordForInitial);
+    let follow_up = matches!(
         state,
         State::Initial(_)
             | State::Discovery
@@ -250,7 +256,17 @@ const fn builds_follow_up(state: &State) -> bool {
             | State::Otp(_)
             | State::Spake(_)
             | State::Pkinit(_)
-    )
+    );
+    if first || follow_up {
+        let (origin, instant) = engine.started;
+        let elapsed = Duration::from_secs(instant.elapsed().as_secs());
+        let now = origin.checked_add(elapsed).ok_or(Error::TimeOverflow)?;
+        engine.options.request.set_now(now);
+    }
+    if follow_up {
+        engine.options.request.set_nonce(random_nonce()?);
+    }
+    Ok(())
 }
 
 /// Refuse an exchange that the caller built for a mechanism `[plugins] clpreauth`
