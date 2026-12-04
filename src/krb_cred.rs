@@ -23,7 +23,6 @@ use crate::{
     ccache,
     crypto::selection,
     der::{decode_complete, encrypted_der},
-    error::Ticket as TicketError,
     keytab::EncryptionKey,
     messages::secret_der::SecretDer,
     ticket::{decode as decode_ticket, encode as encode_ticket},
@@ -160,7 +159,7 @@ pub fn ccache_credentials_to_krb_cred_parts(
             return Err(Error::UnsupportedSecondTicket);
         }
 
-        let ticket = decode_ticket(credential.ticket()).map_err(ticket_error)?;
+        let ticket = decode_ticket(credential.ticket())?;
         tickets.push(ticket);
         ticket_info.push(ccache_credential_to_krb_cred_info(credential)?);
     }
@@ -335,34 +334,6 @@ where
         target,
         message: source.to_string(),
     })
-}
-
-/// Map a Ticket module error to the KRB-CRED error; a key mismatch becomes
-/// [`Error::TicketKeyEtypeMismatch`].
-fn ticket_error(error: TicketError) -> Error {
-    match error {
-        TicketError::Decode { target, message } => Error::Decode { target, message },
-        TicketError::Encode { target, message } => Error::Encode { target, message },
-        TicketError::InvalidMessage {
-            field,
-            expected,
-            actual,
-        } => Error::InvalidMessage {
-            field,
-            expected,
-            actual,
-        },
-        TicketError::UnsupportedEtype(etype) => Error::UnsupportedEtype(etype),
-        TicketError::KeyEtypeMismatch {
-            key_etype,
-            encrypted_data_etype,
-        } => Error::TicketKeyEtypeMismatch {
-            key_etype,
-            encrypted_data_etype,
-        },
-        TicketError::Random(source) => Error::Random(source),
-        TicketError::Crypto(source) => Error::Crypto(source),
-    }
 }
 
 /// Check that a decoded protocol integer such as `pvno` equals `expected`.

@@ -2,10 +2,7 @@
 
 use rasn::{der, types::Integer};
 
-use crate::{
-    crypto::selection, der::decode_complete, error::Ticket as TicketError,
-    ticket::validate as validate_ticket,
-};
+use crate::{crypto::selection, der::decode_complete, ticket::validate as validate_ticket};
 
 /// Kerberos protocol version number carried in every message (RFC 4120).
 const KRB5_PVNO: i32 = 5;
@@ -39,7 +36,7 @@ pub fn decode_kdc_req_body(bytes: &[u8]) -> Result<rasn_kerberos::KdcReqBody, Er
 pub fn validate_kdc_req_body(req_body: &rasn_kerberos::KdcReqBody) -> Result<(), Error> {
     if let Some(tickets) = &req_body.additional_tickets {
         for ticket in tickets {
-            validate_ticket(ticket).map_err(ticket_error)?;
+            validate_ticket(ticket)?;
         }
     }
     Ok(())
@@ -258,34 +255,6 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
         });
     }
     Ok(())
-}
-
-/// Map a Ticket module error to the KDC request error; a key mismatch becomes
-/// [`Error::TicketKeyEtypeMismatch`].
-fn ticket_error(error: TicketError) -> Error {
-    match error {
-        TicketError::Decode { target, message } => Error::Decode { target, message },
-        TicketError::Encode { target, message } => Error::Encode { target, message },
-        TicketError::InvalidMessage {
-            field,
-            expected,
-            actual,
-        } => Error::InvalidMessage {
-            field,
-            expected,
-            actual,
-        },
-        TicketError::UnsupportedEtype(etype) => Error::UnsupportedEtype(etype),
-        TicketError::KeyEtypeMismatch {
-            key_etype,
-            encrypted_data_etype,
-        } => Error::TicketKeyEtypeMismatch {
-            key_etype,
-            encrypted_data_etype,
-        },
-        TicketError::Random(source) => Error::Random(source),
-        TicketError::Crypto(source) => Error::Crypto(source),
-    }
 }
 
 use crate::error::KdcReq as Error;

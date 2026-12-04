@@ -2,7 +2,7 @@
 
 use alloc::str;
 
-use super::{Error, ccache, encode_ticket, ticket_error};
+use super::{Error, ccache, encode_ticket};
 
 /// Build the `KrbCredInfo` entry that describes one ccache credential.
 ///
@@ -78,7 +78,7 @@ pub(super) fn krb_cred_info_to_ccache_credential(
             renew_till: optional_kerberos_time_to_u32(info.renew_till.as_ref())?,
         },
         info.flags.as_ref().map_or_default(ticket_flags_to_bytes),
-        encode_ticket(ticket).map_err(ticket_error)?.into(),
+        encode_ticket(ticket)?.into(),
     )
     .with_addresses(info.caddr.as_ref().map_or_default(|addresses| {
         addresses

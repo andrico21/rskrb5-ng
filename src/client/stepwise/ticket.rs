@@ -10,7 +10,7 @@ use super::{
         AsRepSession, BuiltTgsReq, Error, KRB_NT_SRV_INST, Principal, TgsFastRequestParts,
         TgsRepSession, build_tgs_req_for_realm, build_tgs_req_for_realm_with_subkey,
         canonicalize_requested, crypto_policy, options::TgsReq, principal_matches,
-        process_tgs_rep_with_referral, tgt_realm, ticket_error,
+        process_tgs_rep_with_referral, tgt_realm,
     },
     ExchangeStep, FastOutcome, FastPolicy, Outbound, StepInput, TicketCreds, TicketOptions,
 };
@@ -142,7 +142,7 @@ pub(super) fn with_user_to_user(
     mut options: TicketOptions,
     second_ticket: &[u8],
 ) -> Result<TicketOptions, Error> {
-    let ticket = decode_ticket(second_ticket).map_err(ticket_error)?;
+    let ticket = decode_ticket(second_ticket)?;
     options.second_ticket = Some(ticket);
     Ok(options)
 }

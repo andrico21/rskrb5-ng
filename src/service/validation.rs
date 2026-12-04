@@ -7,8 +7,8 @@ use sha2::{Digest as _, Sha256};
 use super::{
     AuthorizationContext, EncryptionKey, Error, PacCheck, Principal, ReplayKey, ValidatedApReq,
     Validator, abs_duration, ap_req_error, encryption_key_from_rasn, kerberos_string_to_string,
-    microseconds_to_u32, principal_from_parts, system_time_from_kerberos_time, ticket_error,
-    ticket_start_time, validate_authorization_data, verified_ticket_pac,
+    microseconds_to_u32, principal_from_parts, system_time_from_kerberos_time, ticket_start_time,
+    validate_authorization_data, verified_ticket_pac,
 };
 use crate::{
     ap_req,
@@ -211,7 +211,7 @@ impl Validator<'_> {
         self.check_expected_service(&ticket_service.realm, &keytab_components)?;
 
         let enc_ticket =
-            ticket::decrypt_ticket_enc_part(&ap_req.ticket, service_key).map_err(ticket_error)?;
+            ticket::decrypt_ticket_enc_part(&ap_req.ticket, service_key).map_err(Error::from)?;
         self.crypto_policy
             .check_use(enc_ticket.key.r#type, Use::AcceptorTicket)
             .map_err(Error::from)?;
