@@ -54,22 +54,23 @@ fn extent(crl: &CertificateList) -> Extent {
         .as_deref()
         .unwrap_or_default()
     {
-        if extension.extn_id == ISSUING_DISTRIBUTION_POINT {
-            let Ok(scope) = IssuingDistributionPoint::from_der(extension.extn_value.as_bytes())
-            else {
+        if extension.extn_id != ISSUING_DISTRIBUTION_POINT {
+            if extension.critical && !processed.contains(&extension.extn_id) {
                 return Extent::Unusable;
-            };
-            let unlimited = scope.distribution_point.is_none()
-                && !scope.only_contains_user_certs
-                && !scope.only_contains_ca_certs
-                && !scope.only_contains_attribute_certs
-                && scope.only_some_reasons.is_none()
-                && !scope.indirect_crl;
-            if !unlimited {
-                extent = Extent::Listed;
             }
-        } else if extension.critical && !processed.contains(&extension.extn_id) {
+            continue;
+        }
+        let Ok(scope) = IssuingDistributionPoint::from_der(extension.extn_value.as_bytes()) else {
             return Extent::Unusable;
+        };
+        let unlimited = scope.distribution_point.is_none()
+            && !scope.only_contains_user_certs
+            && !scope.only_contains_ca_certs
+            && !scope.only_contains_attribute_certs
+            && scope.only_some_reasons.is_none()
+            && !scope.indirect_crl;
+        if !unlimited {
+            extent = Extent::Listed;
         }
     }
     extent

@@ -190,7 +190,9 @@ fn missing_anchors_are_a_typed_error() -> Result<(), TestError> {
 #[cfg(feature = "pkinit")]
 #[test]
 fn pem_documents_are_bounded_by_what_they_hold() -> Result<(), TestError> {
-    let ca = std::fs::read(fixture("ca-ec.pem"))?;
+    use std::fs;
+
+    let ca = fs::read(fixture("ca-ec.pem"))?;
     assert_eq!(KdcTrust::from_pem(&ca.repeat(1024))?.anchors().len(), 1024);
     let bundle = KdcTrust::from_pem(&ca.repeat(1025));
     assert!(
@@ -203,8 +205,8 @@ fn pem_documents_are_bounded_by_what_they_hold() -> Result<(), TestError> {
         ),
         "{bundle:?}"
     );
-    let client = std::fs::read(fixture("client.pem"))?;
-    let key = std::fs::read(fixture("client.key"))?;
+    let client = fs::read(fixture("client.pem"))?;
+    let key = fs::read(fixture("client.key"))?;
     let identity = Identity::from_pem(&client.repeat(65), &key);
     assert!(
         matches!(

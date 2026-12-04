@@ -608,11 +608,8 @@ impl Kdc {
         let mut set = vec![CertificateChoices::Certificate(certificate)];
         if let Behaviour::SignerWithDecoys(_, _, decoy, count) = self.behaviour {
             let (_, decoy_der) = pem::decode_vec(decoy)?;
-            for _ in 0..count {
-                set.push(CertificateChoices::Certificate(Certificate::from_der(
-                    &decoy_der,
-                )?));
-            }
+            let copy = CertificateChoices::Certificate(Certificate::from_der(&decoy_der)?);
+            set.extend(vec![copy; count]);
         }
         let signer = SignerInfo {
             version,

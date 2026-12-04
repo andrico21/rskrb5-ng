@@ -202,16 +202,16 @@ impl<'config> ServerLocator<'config> {
             KdcProtocol::Tcp => LocateTransport::Tcp,
             KdcProtocol::Udp | KdcProtocol::Auto => LocateTransport::Udp,
         };
-        let Some((id, addresses)) = providers.locate_first(&ask(first)).map_err(located)? else {
+        let Some((id, answered)) = providers.locate_first(&ask(first)).map_err(located)? else {
             return Ok(None);
         };
-        let mut found = endpoints(addresses, first);
+        let mut found = endpoints(answered, first);
         if protocol == KdcProtocol::Auto
-            && let Some(addresses) = providers
+            && let Some(tcp) = providers
                 .locate_from(id, &ask(LocateTransport::Tcp))
                 .map_err(located)?
         {
-            found.extend(endpoints(addresses, LocateTransport::Tcp));
+            found.extend(endpoints(tcp, LocateTransport::Tcp));
         }
         Ok(Some(found))
     }

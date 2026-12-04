@@ -5,7 +5,10 @@
 //! `tests/pkinit/fixtures/generate.sh` (independent of this crate).
 
 use core::{error::Error as StdError, fmt::Write as _, slice, str, time::Duration};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use der::{Decode as _, Encode, asn1::Uint as DerUint, pem};
 use x509_cert::{Certificate, crl::CertificateList};
@@ -542,8 +545,7 @@ fn anonymous_key_exchange_must_match_the_session_key() -> Result<(), TestError> 
 /// Files of key material are read into zeroizing owners from the first read.
 #[test]
 fn pem_files_are_read_into_zeroizing_owners() -> Result<(), TestError> {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pkinit/fixtures/client.key");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pkinit/fixtures/client.key");
     let bytes: zeroize::Zeroizing<Vec<u8>> = super::config::read(&path, 4096)?;
     assert_eq!(bytes.as_slice(), fixture!("client.key"));
     Ok(())

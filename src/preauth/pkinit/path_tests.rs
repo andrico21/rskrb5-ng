@@ -1,5 +1,7 @@
-//! The path search tries every issuer candidate before it gives up (RFC 5280 section 6.1): an
-//! issuer that is not valid is not a path, and a later one with the same subject and key can be.
+//! The path search tries every issuer candidate before it gives up.
+//!
+//! An issuer that is not valid is not a path (RFC 5280 section 6.1); a later one with the same
+//! subject and key can be.
 
 use super::{TestError, certificate, chain, loaded, now};
 use crate::error::Pkinit as Error;
@@ -44,7 +46,7 @@ fn reason(outcome: Result<Result<(), Error>, TestError>) -> Result<&'static str,
 #[test]
 fn an_expired_root_before_its_renewal_does_not_block_the_path() -> Result<(), TestError> {
     for anchors in [[ROOT_OLD, ROOT_NEW], [ROOT_NEW, ROOT_OLD]] {
-        assert!(validate(KDC, &[], &anchors)?.is_ok());
+        assert!(matches!(validate(KDC, &[], &anchors)?, Ok(())));
     }
     Ok(())
 }
@@ -53,7 +55,7 @@ fn an_expired_root_before_its_renewal_does_not_block_the_path() -> Result<(), Te
 #[test]
 fn an_expired_intermediate_before_its_renewal_does_not_block_the_path() -> Result<(), TestError> {
     for pool in [[INTER_OLD, INTER_NEW], [INTER_NEW, INTER_OLD]] {
-        assert!(validate(KDC_INTER, &pool, &[ROOT_NEW])?.is_ok());
+        assert!(matches!(validate(KDC_INTER, &pool, &[ROOT_NEW])?, Ok(())));
     }
     Ok(())
 }

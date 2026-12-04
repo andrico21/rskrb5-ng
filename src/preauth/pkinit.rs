@@ -274,7 +274,10 @@ impl Identity {
     pub fn from_files(certificate: &Path, key: Option<&Path>) -> Result<Self, Error> {
         let certificates = config::read(certificate, MAX_CRL_BYTES)?;
         match key {
-            Some(key) => Self::from_pem(&certificates, &config::read(key, MAX_CERTIFICATE_BYTES)?),
+            Some(path) => {
+                let keys = config::read(path, MAX_CERTIFICATE_BYTES)?;
+                Self::from_pem(&certificates, &keys)
+            }
             None => Self::from_pem(&certificates, &certificates),
         }
     }

@@ -179,7 +179,7 @@ fn kadmin_locator_is_asked_when_no_kpasswd_server_is_known() -> Result<(), TestE
             )
             .await;
         assert!(
-            matches!(&result, Err(ClientError::KdcEndpointFailures { failures, .. })
+            matches!(&result, Err(ClientError::KdcEndpointFailures { realm: _, protocol: _, failures })
                 if failures.iter().any(|failure| failure.contains("127.0.0.1:464"))),
             "expected an attempt at 127.0.0.1:464, got {}",
             describe(&result)

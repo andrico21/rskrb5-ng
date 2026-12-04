@@ -1,6 +1,7 @@
-//! Which CRLs may stand for an issuer (RFC 5280 sections 5.2 and 6.3.3): one signed under
-//! `cRLSign`, without a critical extension this client cannot process, and not limited in scope
-//! counts as the issuer's current CRL.
+//! Which CRLs may stand for an issuer.
+//!
+//! One that is signed under `cRLSign`, has no critical extension this client cannot process and
+//! is not limited in scope counts as the issuer's current CRL (RFC 5280 sections 5.2 and 6.3.3).
 
 use der::{Decode as _, pem};
 use x509_cert::crl::CertificateList;
@@ -24,10 +25,10 @@ const UNKNOWN: &[u8] = fixture!("chain/rr-crl-unknown.pem");
 /// The outcome of validating the certificate `leaf` under the root `anchor` and the CRL `crl`,
 /// which `required` makes mandatory.
 fn validate(
-    (leaf, anchor, crl): (&[u8], &[u8], &[u8]),
+    (leaf, anchor, list): (&[u8], &[u8], &[u8]),
     required: bool,
 ) -> Result<Result<(), Error>, TestError> {
-    let crl = CertificateList::from_der(&pem::decode_vec(crl)?.1)?;
+    let crl = CertificateList::from_der(&pem::decode_vec(list)?.1)?;
     Ok(chain::validate(
         &certificate(leaf)?,
         (&[], &loaded(&[anchor])?, &[crl]),
@@ -39,7 +40,7 @@ fn validate(
 /// A full CRL of the issuer is its current CRL.
 #[test]
 fn a_full_crl_counts_as_coverage() -> Result<(), TestError> {
-    assert!(validate((KDC, ROOT, FULL), true)?.is_ok());
+    assert!(matches!(validate((KDC, ROOT, FULL), true)?, Ok(())));
     Ok(())
 }
 
@@ -61,7 +62,7 @@ fn a_scoped_delta_or_unprocessable_crl_is_no_coverage() -> Result<(), TestError>
 #[test]
 fn an_unusable_crl_is_ignored_when_checking_is_not_required() -> Result<(), TestError> {
     for crl in [SCOPED, DELTA, UNKNOWN] {
-        assert!(validate((KDC, ROOT, crl), false)?.is_ok());
+        assert!(matches!(validate((KDC, ROOT, crl), false)?, Ok(())));
     }
     Ok(())
 }

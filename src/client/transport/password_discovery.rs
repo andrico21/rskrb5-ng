@@ -64,9 +64,10 @@ pub(super) async fn discover_auto(
     administrative(transport, config, realm, &BOTH).await
 }
 
-/// The administrative stage, which MIT runs when no password server was found: the
-/// registered `kadmin` locators, the realm's `admin_server` and DNS `_kerberos-adm`, each
-/// host on the password port over each of `protocols`.
+/// The administrative stage, which MIT runs when no password server was found.
+///
+/// It asks the registered `kadmin` locators, the realm's `admin_server` and DNS
+/// `_kerberos-adm`, each host on the password port over each of `protocols`.
 ///
 /// # Errors
 /// Returns configuration, endpoint parsing, locator or DNS discovery errors, and the
