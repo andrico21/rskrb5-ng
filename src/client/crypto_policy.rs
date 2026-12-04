@@ -53,12 +53,12 @@ pub(super) fn padata(policy: &CryptoPolicy, data: &[rasn_kerberos::PaData]) -> R
                     policy.check_use(etype, Use::ReplyKey)?;
                 }
             }
-            // MS-SFU and MS-KILE (todo 17): the S4U and RBCD elements a client sends, each its own
+            // MS-SFU and MS-KILE: the S4U and RBCD elements a client sends, each its own
             // DER element; PA-S4U-X509-USER's checksum is keyed with a permitted enctype.
             super::PA_FOR_USER => drop(messages::PaForUser::decode_der(&entry.value)?),
             s4u::PA_S4U_X509_USER => s4u::PaS4uX509User::admit(policy, &entry.value)?,
             super::PA_PAC_OPTIONS => drop(messages::PaPacOptions::decode_der(&entry.value)?),
-            // MS-KILE PA-PAC-REQUEST (todo 22): only its own element leaves the client.
+            // MS-KILE PA-PAC-REQUEST: only its own element leaves the client.
             pac::PA_PAC_REQUEST => pac::Request::decode_der(&entry.value)
                 .map(|_admitted| ())
                 .map_err(|source| Error::Encode {
