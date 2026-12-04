@@ -146,19 +146,19 @@ mod iana_tables {
     /// Pins that the registered names of the legacy types resolve, and that no name of an
     /// IANA-hosted table carries a reference, a size or a blank before its parenthetical marker.
     #[test]
-    fn registered_names_resolve() {
-        assert_eq!(
-            encryption_type::REGISTRY.number("des3-cbc-sha1-kd"),
-            Some(16_i32)
+    fn registered_names_resolve() -> Result<(), TestError> {
+        let triple = (
+            encryption_type::REGISTRY
+                .number("des3-cbc-sha1-kd")
+                .context("des3-cbc-sha1-kd resolves")?,
+            checksum_type::REGISTRY
+                .number("hmac-sha1-des3-kd")
+                .context("hmac-sha1-des3-kd resolves")?,
+            padata_type::REGISTRY
+                .number("PA-ENC-UNIX-TIME")
+                .context("PA-ENC-UNIX-TIME resolves")?,
         );
-        assert_eq!(
-            checksum_type::REGISTRY.number("hmac-sha1-des3-kd"),
-            Some(12_i32)
-        );
-        assert_eq!(
-            padata_type::REGISTRY.number("PA-ENC-UNIX-TIME"),
-            Some(5_i32)
-        );
+        assert_eq!(triple, (16_i32, 12_i32, 5_i32));
         for registry in [
             encryption_type::REGISTRY,
             checksum_type::REGISTRY,
@@ -184,6 +184,7 @@ mod iana_tables {
                 );
             }
         }
+        Ok(())
     }
 
     /// Pins well-known numbers in both directions, one per registry.
