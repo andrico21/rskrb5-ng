@@ -789,6 +789,9 @@ impl<'keytab> Validator<'keytab> {
         if let Some(cache) = &self.shared_replay_cache {
             cache.check_skew(requested)?;
         }
+        if let Some(store) = &self.replay_store {
+            store.ensure_skew(requested).map_err(store::legacy)?;
+        }
         self.replay_cache
             .configure_owned_skew(requested)
             .map_err(store::legacy)?;
