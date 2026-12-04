@@ -12,8 +12,7 @@ use tokio::{
 };
 
 use super::{
-    AdminServer, DEFAULT_PORT, Options, PROGRAM, Procedure, RemoteAdminClient, Response, call,
-    service_principal, wire,
+    AdminServer, DEFAULT_PORT, Options, PROGRAM, Procedure, RemoteAdminClient, Response, call, wire,
 };
 use crate::{
     config::Config,
@@ -128,7 +127,7 @@ async fn establish<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let target = Name::from_principal(&service_principal(&options.realm));
+    let target = Name::from_principal(&options.service);
     let initiator_options = options
         .initiator
         .clone()

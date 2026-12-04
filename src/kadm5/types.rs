@@ -763,6 +763,8 @@ impl KeyInfo {
 pub struct Options {
     /// The realm administered.
     realm: String,
+    /// The service the `RPCSEC_GSS` context is for.
+    service: Principal,
     /// The `RPCSEC_GSS` service.
     protection: Protection,
     /// The newest API version offered.
@@ -778,14 +780,15 @@ pub struct Options {
 impl Options {
     /// Administer `realm` with the defaults.
     ///
-    /// They are privacy, API v4 first, MIT's one-hour call timeout
-    /// (`client_init.c` `CLSET_TIMEOUT`) and the secure default encryption
-    /// policy.
+    /// They are the service `kadmin/admin`, privacy, API v4 first, MIT's one-hour
+    /// call timeout (`client_init.c` `CLSET_TIMEOUT`) and the secure default
+    /// encryption policy.
     #[inline]
     #[must_use]
     pub fn new(realm: &str) -> Self {
         Self {
             realm: realm.to_owned(),
+            service: service_principal(realm),
             protection: Protection::Privacy,
             api_version: ApiVersion::V4,
             timeout: Duration::from_hours(1),
@@ -806,6 +809,21 @@ impl Options {
         Ok(Self::new(realm)
             .with_crypto_policy(policy)
             .with_initiator_options(InitiatorOptions::from_config(config)))
+    }
+
+    /// Create the context for `service` instead of `kadmin/admin@<realm>`.
+    ///
+    /// MIT tries `kadmin/admin` first and, when the KDC does not know it
+    /// (`KRB5KDC_ERR_S_PRINCIPAL_UNKNOWN`) or the cache holds no ticket for it,
+    /// `kadmin/<canonical admin_server host>` (`client_init.c:412-421`,
+    /// `alt_prof.c:766-802`). This client makes one attempt with one service:
+    /// a caller that needs the fallback obtains the ticket of
+    /// [`host_service_principal`] and connects with it here.
+    #[inline]
+    #[must_use]
+    pub fn with_service_principal(mut self, service: Principal) -> Self {
+        self.service = service;
+        self
     }
 
     /// Use `protection`.
@@ -854,6 +872,13 @@ impl Options {
     #[must_use]
     pub fn realm(&self) -> &str {
         &self.realm
+    }
+
+    /// The service the context is for.
+    #[inline]
+    #[must_use]
+    pub const fn service(&self) -> &Principal {
+        &self.service
     }
 
     /// The `RPCSEC_GSS` service.
@@ -920,4 +945,23 @@ pub fn admin_server(config: &Config, realm: &str) -> Result<AdminServer, Error> 
 #[must_use]
 pub fn service_principal(realm: &str) -> Principal {
     Principal::new(realm, 1, ADMIN_SERVICE)
+}
+
+/// The host-named admin service principal of `realm`,
+/// `kadmin/<canonical host>@<realm>`: MIT's fallback when `kadmin/admin` is
+/// unknown (`kadm5_get_admin_service_name`, `alt_prof.c:766-802`).
+///
+/// `canonical_host` is the canonical name of the admin server (see
+/// [`admin_server`]; the caller resolves it, as this module makes no DNS
+/// lookup): it is lowercased and loses one trailing dot, as MIT's
+/// `krb5_expand_hostname` returns it. Pass the result to
+/// [`Options::with_service_principal`].
+#[inline]
+#[must_use]
+pub fn host_service_principal(realm: &str, canonical_host: &str) -> Principal {
+    let host = canonical_host
+        .strip_suffix('.')
+        .unwrap_or(canonical_host)
+        .to_ascii_lowercase();
+    Principal::new(realm, 1, [ADMIN_SERVICE[0], host.as_str()])
 }
