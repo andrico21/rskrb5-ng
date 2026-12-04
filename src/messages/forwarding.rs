@@ -168,8 +168,8 @@ pub(super) fn read_cred(
     if !unencrypted {
         let tag = Tag::from_authenticator(message.enc_part.etype, message.enc_part.cipher.as_ref());
         super::private_safe::check_replay(context, timestamp, tag.as_bytes())?;
-        super::private_safe::check_sequence(context, part.nonce)?;
     }
+    super::private_safe::check_sequence(context, part.nonce)?;
     let credentials = import::decrypted(&context.policy.crypto, &message, &part)?;
     check_owner(context, &credentials)?;
     Ok(Received::new(credentials, timestamp, part.nonce))
