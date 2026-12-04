@@ -1,10 +1,14 @@
 //! The expected-service and PAC-extraction settings of the validator (gokrb5
 //! `service.SName` and `service.DecodePAC`, GO-service-1).
 
+use alloc::sync::Arc;
+
+use rskrb5_ng::replay::MemoryReplayStore;
+
 use super::{
-    Error, PacError, Principal, TestError, VALID_AP_REQ, Validator, alias_ap_req, ap_req_with_pac,
-    ap_req_with_pac_bytes, authdata_ap_req, authorization_element, decode_hex, http_keytab,
-    http_keytab_with_alias, pac, pac_ad_win2k, syshttp_keytab, timestamp,
+    Error, PacError, Principal, SharedReplayCache, TestError, VALID_AP_REQ, Validator,
+    alias_ap_req, ap_req_with_pac, ap_req_with_pac_bytes, authdata_ap_req, authorization_element,
+    decode_hex, http_keytab, http_keytab_with_alias, pac, pac_ad_win2k, syshttp_keytab, timestamp,
 };
 use crate::context::Context as _;
 
@@ -170,5 +174,38 @@ fn pac_disable_cannot_bypass_required_policy() -> Result<(), TestError> {
             .validate_ap_req(&critical),
         Err(Error::UnsupportedAuthorizationData { kind: -233_i32 })
     ));
+    Ok(())
+}
+
+/// Formatting a validator, a shared replay cache or a replay store lists none of
+/// the clients that authenticated.
+#[test]
+fn replay_debug_output_lists_no_replay_records() -> Result<(), TestError> {
+    // Given a validator over each kind of replay state, each after one admission.
+    let keytab = http_keytab()?;
+    let now = timestamp(NOW)?;
+    let shared = SharedReplayCache::new();
+    let store = MemoryReplayStore::new();
+    let mut owned = Validator::new(&keytab).with_now(now);
+    let mut sharing = Validator::new(&keytab)
+        .with_now(now)
+        .with_shared_replay_cache(shared.clone())?;
+    let mut storing = Validator::new(&keytab)
+        .with_now(now)
+        .with_replay_store(Arc::new(store.clone()))?;
+    for validator in [&mut owned, &mut sharing, &mut storing] {
+        drop(validator.validate_ap_req(&decode_hex(VALID_AP_REQ)?)?);
+    }
+    // When they are formatted,
+    for shown in [
+        format!("{owned:?}"),
+        format!("{sharing:?}"),
+        format!("{storing:?}"),
+        format!("{shared:?}"),
+        format!("{store:?}"),
+    ] {
+        // then no client name appears.
+        assert!(!shown.contains("testuser1"), "{shown}");
+    }
     Ok(())
 }

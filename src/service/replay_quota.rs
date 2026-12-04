@@ -4,7 +4,6 @@ use super::{HashMap, Principal};
 use crate::error::Replay as Error;
 
 /// Counts use realm and components only: name types are advisory.
-#[derive(Debug)]
 pub(super) struct PrincipalQuota {
     /// Maximum records for one client.
     limit: usize,
