@@ -244,6 +244,9 @@ thread_local! {
     static CAPACITIES: RefCell<Vec<(&'static str, usize, usize)>> = const { RefCell::new(Vec::new()) };
     /// Drop events scoped to this test thread, never mixed with another operation.
     static EVENTS: RefCell<Vec<(&'static str, usize, bool)>> = const { RefCell::new(Vec::new()) };
+    /// Erasures made by the destructors of tokens, kept apart so that a token dropped between two
+    /// operations of another test does not add an event to its list.
+    static DROPS: RefCell<Vec<(&'static str, usize, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Observe capacity before an owner can append authenticated headers to plaintext.
@@ -270,6 +273,13 @@ fn checksum_staging_has_capacity_before_plaintext() -> Result<(), Error> {
         }
     });
     Ok(())
+}
+
+/// Observe initialized bytes a destructor erased, before deallocation, without unsafe access.
+pub(super) fn observe_drop(purpose: &'static str, bytes: &[u8]) {
+    DROPS.with_borrow_mut(|events| {
+        events.push((purpose, bytes.len(), bytes.iter().all(|byte| *byte == 0)));
+    });
 }
 
 /// Observe initialized bytes after erasure, before deallocation, without unsafe access.

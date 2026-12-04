@@ -441,6 +441,11 @@ impl Drop for MicToken {
             payload: _,
             checksum,
         } = self;
+        if let Some(bytes) = checksum {
+            bytes.as_mut_slice().zeroize();
+            #[cfg(test)]
+            erasure_tests::observe_drop("mic-checksum-drop", bytes);
+        }
         checksum.zeroize();
     }
 }
@@ -480,6 +485,16 @@ impl Drop for WrapToken {
             checksum,
             encrypted_body,
         } = self;
+        if let Some(bytes) = checksum {
+            bytes.as_mut_slice().zeroize();
+            #[cfg(test)]
+            erasure_tests::observe_drop("wrap-checksum-drop", bytes);
+        }
+        if let Some(bytes) = encrypted_body {
+            bytes.as_mut_slice().zeroize();
+            #[cfg(test)]
+            erasure_tests::observe_drop("wrap-body-drop", bytes);
+        }
         checksum.zeroize();
         encrypted_body.zeroize();
     }
