@@ -35,6 +35,7 @@ mod tests {
         io::{AsyncReadExt as _, AsyncWriteExt as _},
         net::TcpListener,
         runtime::Builder,
+        sync::oneshot,
         task::JoinHandle,
         time::timeout,
     };
@@ -47,9 +48,25 @@ mod tests {
             .join(name)
     }
 
-    /// The transport that trusts the test CA.
+    /// The transport that trusts the test CA. Its phase bound is far above the
+    /// default so that the multi-megabyte transfers of a debug build or a loaded
+    /// machine never meet it.
     fn trusting() -> Result<RustlsTransport, Box<dyn StdError>> {
-        Ok(RustlsTransport::new().with_pem_roots(&fs::read(fixture("ca.pem"))?)?)
+        Ok(RustlsTransport::new()
+            .with_pem_roots(&fs::read(fixture("ca.pem"))?)?
+            .with_timeout(Duration::from_mins(1)))
+    }
+
+    /// The TLS acceptor presenting `identity`.
+    fn acceptor(identity: &str) -> Result<TlsAcceptor, Box<dyn StdError>> {
+        let chain = CertificateDer::pem_file_iter(fixture(&format!("{identity}.pem")))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let key = PrivateKeyDer::from_pem_file(fixture(&format!("{identity}.key")))?;
+        let config = ServerConfig::builder_with_provider(Arc::new(rustls_rustcrypto::provider()))
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(chain, key)?;
+        Ok(TlsAcceptor::from(Arc::new(config)))
     }
 
     /// A one-connection TLS server presenting `identity` that answers `response`
@@ -58,14 +75,7 @@ mod tests {
         identity: &str,
         response: Vec<u8>,
     ) -> Result<(u16, JoinHandle<Option<String>>), Box<dyn StdError>> {
-        let chain = CertificateDer::pem_file_iter(fixture(&format!("{identity}.pem")))?
-            .collect::<Result<Vec<_>, _>>()?;
-        let key = PrivateKeyDer::from_pem_file(fixture(&format!("{identity}.key")))?;
-        let config = ServerConfig::builder_with_provider(Arc::new(rustls_rustcrypto::provider()))
-            .with_safe_default_protocol_versions()?
-            .with_no_client_auth()
-            .with_single_cert(chain, key)?;
-        let acceptor = TlsAcceptor::from(Arc::new(config));
+        let acceptor = acceptor(identity)?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let task = tokio::spawn(async move {
@@ -85,6 +95,35 @@ mod tests {
             String::from_utf8(bytes).ok()
         });
         Ok((port, task))
+    }
+
+    /// A server that stalls: it accepts one TCP connection and, with `identity`,
+    /// completes TLS and reads the request head, then answers nothing until the
+    /// returned sender is dropped.
+    async fn stalled(
+        identity: Option<&str>,
+    ) -> Result<(u16, oneshot::Sender<()>, JoinHandle<()>), Box<dyn StdError>> {
+        let acceptor = identity.map(acceptor).transpose()?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let (release, held) = oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let Ok((tcp, _)) = listener.accept().await else {
+                return;
+            };
+            if let Some(tls) = acceptor {
+                let Ok(mut stream) = tls.accept(tcp).await else {
+                    return;
+                };
+                let mut chunk = [0_u8; 4096];
+                drop(stream.read(&mut chunk).await);
+                drop(held.await);
+            } else {
+                drop(held.await);
+                drop(tcp);
+            }
+        });
+        Ok((port, release, task))
     }
 
     /// An HTTP response.
@@ -286,6 +325,56 @@ mod tests {
                 let response = trusting()?.exchange(get(port, "big")?).await?;
                 assert_eq!(response.body().len(), LIMIT);
                 drop(timeout(Duration::from_secs(20), task).await);
+                Ok(())
+            })
+    }
+
+    /// A server that never completes the TLS handshake ends the exchange at the
+    /// transport's timeout as undelivered; one that never answers the request
+    /// ends it as possibly delivered, for the one-shot exchange and for a
+    /// prepared connection.
+    #[test]
+    fn a_silent_server_ends_the_exchange_at_the_timeout() -> Result<(), Box<dyn StdError>> {
+        let bound = Duration::from_millis(200);
+        Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                // Given a server that accepts the connection and says nothing,
+                let (port, release, task) = stalled(None).await?;
+                let transport = trusting()?.with_timeout(bound);
+                // when the exchange runs, then it ends undelivered within the test bound.
+                let handshake =
+                    timeout(Duration::from_secs(10), transport.exchange(get(port, "")?)).await?;
+                assert!(
+                    matches!(handshake, Err(ExchangeError::NotDelivered(_))),
+                    "{handshake:?}"
+                );
+                drop(release);
+                drop(task.await);
+                // Given a server that completes TLS and never answers,
+                let (port, release, task) = stalled(Some("localhost")).await?;
+                // when the one-shot exchange runs, then it may have been delivered.
+                let silent =
+                    timeout(Duration::from_secs(10), transport.exchange(get(port, "")?)).await?;
+                assert!(
+                    matches!(silent, Err(ExchangeError::MaybeDelivered(_))),
+                    "{silent:?}"
+                );
+                drop(release);
+                drop(task.await);
+                // Given the same server and a prepared connection,
+                let (port, release, task) = stalled(Some("localhost")).await?;
+                let request = get(port, "")?;
+                let connection = transport.connect(request.uri()).await?;
+                // when the connection sends, then it may have been delivered as well.
+                let sent = timeout(Duration::from_secs(10), connection.send(request)).await?;
+                assert!(
+                    matches!(sent, Err(ExchangeError::MaybeDelivered(_))),
+                    "{sent:?}"
+                );
+                drop(release);
+                drop(task.await);
                 Ok(())
             })
     }

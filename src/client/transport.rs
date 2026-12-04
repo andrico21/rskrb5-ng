@@ -145,9 +145,10 @@ use crate::{
     transport::proxy::{KdcProxyTransport, Url},
 };
 
-/// Default timeout applied to each KDC exchange.
+/// Default timeout applied to each KDC exchange, and to each phase of the
+/// built-in HTTP exchange.
 #[cfg(feature = "tokio")]
-const DEFAULT_KDC_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const DEFAULT_KDC_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default maximum accepted TCP response body size, 16 MiB.
 #[cfg(feature = "tokio")]
 const DEFAULT_TCP_RESPONSE_LIMIT: usize = 16 * 1024 * 1024;

@@ -16,14 +16,19 @@
 //! a response, never followed. The body is bounded to 8 MiB while it is read.
 //! A failure before the TLS handshake completed is `NotDelivered`, a later one
 //! `MaybeDelivered`. A prepared connection carries one request, to the origin
-//! it was opened for, and refuses any other.
+//! it was opened for, and refuses any other. Opening the connection (TCP and
+//! the handshake) and sending the request and reading the response are each
+//! bounded by [`RustlsTransport::with_timeout`] (5 seconds by default), so a
+//! server that accepts and stays silent cannot hold the caller for ever; the
+//! timeout ends the phase as `NotDelivered` or `MaybeDelivered` like any other
+//! failure of it.
 //!
 //! # Cancel safety
 //!
 //! Dropping the future closes the connection; the request may have been delivered.
 
 use alloc::sync::Arc;
-use core::{error::Error as StdError, future::poll_fn, pin::Pin, task::Poll};
+use core::{error::Error as StdError, future::poll_fn, pin::Pin, task::Poll, time::Duration};
 
 use http_types::{
     Request, Response, Uri,
@@ -39,7 +44,7 @@ use rustls::{
     pki_types::ServerName,
     version::{TLS12, TLS13},
 };
-use tokio::net::TcpStream;
+use tokio::{net::TcpStream, time::timeout};
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
 use super::{
@@ -159,6 +164,35 @@ async fn collect(response: Response<Incoming>) -> Result<Response<Vec<u8>>, Erro
 ///
 /// Dropping the future closes the connection; nothing was sent.
 async fn connect(transport: &RustlsTransport, uri: Uri) -> Result<PreparedConnection<'_>, Error> {
+    bounded(transport.timeout, establish(transport, uri), not_delivered).await
+}
+
+/// Run `phase` for at most `limit`; a phase that does not finish fails as
+/// `expired` classifies it.
+///
+/// # Errors
+///
+/// Returns the error of `phase`, or `expired` of the elapsed timer.
+///
+/// # Cancel safety
+///
+/// Cancel-safe exactly when `phase` is.
+async fn bounded<T>(
+    limit: Duration,
+    phase: impl Future<Output = Result<T, Error>>,
+    expired: fn(tokio::time::error::Elapsed) -> Error,
+) -> Result<T, Error> {
+    timeout(limit, phase)
+        .await
+        .unwrap_or_else(|elapsed| Err(expired(elapsed)))
+}
+
+/// [`connect`] without the time bound.
+///
+/// # Errors
+///
+/// Returns the errors of [`connect`], without the timeout.
+async fn establish(transport: &RustlsTransport, uri: Uri) -> Result<PreparedConnection<'_>, Error> {
     match uri.scheme_str() {
         Some(scheme) if scheme.eq_ignore_ascii_case("https") => {}
         Some(scheme) => {
@@ -204,8 +238,13 @@ async fn connect(transport: &RustlsTransport, uri: Uri) -> Result<PreparedConnec
             reason: "the TLS peer presented no certificate",
         })?;
     let channel = TlsChannel::from_end_entity(certificate.to_vec())?;
+    let limit = transport.timeout;
     Ok(PreparedConnection::new(Some(channel), move |request| {
-        Box::pin(send(tls, origin, host_header, request))
+        Box::pin(bounded(
+            limit,
+            send(tls, origin, host_header, request),
+            maybe,
+        ))
     }))
 }
 

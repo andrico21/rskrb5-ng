@@ -36,6 +36,12 @@
 //!   canonical name's.
 //! * The challenge rounds, the `WWW-Authenticate` bytes, the redirects and the
 //!   replayed body are bounded.
+//! * The client sets no time bound of its own: the exchange bounds its phases.
+//!   The built-in exchange (`RustlsTransport`) gives the connection and the
+//!   request-and-response phase 5 seconds each by default
+//!   (`RustlsTransport::with_timeout`); an exchange of your own must bound
+//!   itself, because dropping a call that sent its request leaves the outcome
+//!   unknown.
 //! * When the [`InitiatorContextOptions`] ask for mutual authentication, the
 //!   final response must answer an authenticated request and carry an AP-REP
 //!   that verifies; otherwise the call fails with
