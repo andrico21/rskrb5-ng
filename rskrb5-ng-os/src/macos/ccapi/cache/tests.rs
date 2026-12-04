@@ -174,14 +174,20 @@ fn a_credentials_object_without_data_is_refused() {
     assert_eq!(refusal_of_credentials(ptr::null()), Some(REFUSED));
 }
 
+/// The version after CCAPI version 5.
+const NEXT_VERSION: u32 = CREDENTIALS_V5.saturating_add(1);
+
+/// No version 5 credentials.
+const NO_CREDENTIALS_V5: *mut CredentialsV5 = ptr::null_mut();
+
 /// A credentials object that is not CCAPI version 5, or holds no v5 credentials, is the failure
 /// -1, not another code.
 #[test]
 fn credentials_that_are_not_version_five_are_refused() {
-    for version in [CREDENTIALS_V5, CREDENTIALS_V5.saturating_add(1)] {
+    for version in [CREDENTIALS_V5, NEXT_VERSION] {
         let wrapped = CredentialsUnion {
             version,
-            credentials_v5: ptr::null_mut(),
+            credentials_v5: NO_CREDENTIALS_V5,
         };
         assert_eq!(
             refusal_of_credentials(ptr::from_ref(&wrapped)),

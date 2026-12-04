@@ -1,7 +1,7 @@
 //! The ccache entry to ticket session mapping ([`super::session_of`], [`super::live`]).
 
 use core::time::Duration;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use zeroize::Zeroizing;
 
@@ -30,7 +30,7 @@ fn an_entry_without_a_start_time_starts_at_its_auth_time() {
     let mut times = CredentialTimes {
         auth_time: 1_000,
         end_time: 9_000,
-        ..CredentialTimes::default()
+        ..Default::default()
     };
     assert_eq!(session_of(&entry(times)).start_time(), time_of(1_000));
     times.start_time = 2_000;
@@ -43,7 +43,7 @@ fn an_entry_without_a_renew_till_time_is_not_renewable() {
     let mut times = CredentialTimes {
         auth_time: 1_000,
         end_time: 9_000,
-        ..CredentialTimes::default()
+        ..Default::default()
     };
     assert_eq!(session_of(&entry(times)).renew_till(), None);
     times.renew_till = 20_000;
@@ -53,15 +53,24 @@ fn an_entry_without_a_renew_till_time_is_not_renewable() {
     );
 }
 
+/// The instant `seconds` after the epoch.
+fn at(seconds: u64) -> SystemTime {
+    UNIX_EPOCH
+        .checked_add(Duration::from_secs(seconds))
+        .unwrap_or(UNIX_EPOCH)
+}
+
 /// An entry is live before its end time and not at or after it.
 #[test]
 fn an_entry_is_live_only_before_its_end_time() {
-    let ticket = entry(CredentialTimes {
+    let ending = CredentialTimes {
         end_time: 9_000,
-        ..CredentialTimes::default()
-    });
-    let at = |seconds: u64| UNIX_EPOCH + Duration::from_secs(seconds);
-    assert!(live(&ticket, at(8_999)), "live a second before its end");
-    assert!(!live(&ticket, at(9_000)), "live at its end time");
-    assert!(!live(&ticket, at(9_001)), "live after its end");
+        ..Default::default()
+    };
+    assert!(
+        live(&entry(ending), at(8_999)),
+        "live a second before its end"
+    );
+    assert!(!live(&entry(ending), at(9_000)), "live at its end time");
+    assert!(!live(&entry(ending), at(9_001)), "live after its end");
 }

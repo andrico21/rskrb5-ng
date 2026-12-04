@@ -44,17 +44,22 @@ fn a_nested_budget_keeps_the_earlier_deadline() {
     );
 }
 
+/// The total of a 10 s budget that has run for 3 s once a 7 s budget is nested: both end at the same
+/// instant.
+async fn total_with_a_nested_budget_ending_together() -> Option<Duration> {
+    let running = Tokio::new().with_request_budget(secs(10));
+    advance(secs(3)).await;
+    total_of(&running.with_request_budget(secs(7)))
+}
+
 /// A nested budget that ends at the very instant the running one does leaves the running one
 /// in place, with its configured total.
 #[tokio::test(start_paused = true)]
 async fn a_nested_budget_ending_together_with_the_running_one_keeps_its_total() {
-    // Given a 10 s budget that has run for 3 s.
-    let running = Tokio::new().with_request_budget(secs(10));
-    advance(secs(3)).await;
-    // When a 7 s budget is nested: both end at the same instant.
-    let nested = running.with_request_budget(secs(7));
-    // Then the running budget stays, so a timeout reports its total.
-    assert_eq!(total_of(&nested), Some(secs(10)));
+    assert_eq!(
+        total_with_a_nested_budget_ending_together().await,
+        Some(secs(10))
+    );
 }
 
 /// The timeout that ended an attempt of `transport` that never finishes.

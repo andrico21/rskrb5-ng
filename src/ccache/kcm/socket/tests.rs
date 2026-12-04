@@ -35,16 +35,20 @@ fn a_stranger_is_refused_unless_named() -> Result<(), io::Error> {
 /// failure is kept and success stays success.
 #[test]
 fn only_the_refusal_of_a_closed_peer_is_tolerated() {
-    // Given the failure of a closed peer and another failure of arming a timeout.
-    let closed_peer = tolerate_closed_peer(Err(io::ErrorKind::InvalidInput.into()));
-    let other = tolerate_closed_peer(Err(io::ErrorKind::PermissionDenied.into()));
-    // When success is passed through as well.
-    let success = tolerate_closed_peer(Ok(()));
-    // Then only the first failure is tolerated.
-    assert!(closed_peer.is_ok(), "the closed peer is tolerated");
-    assert!(success.is_ok(), "success stays success");
+    // Given the failure of a closed peer and another failure of arming a timeout, and success,
+    // then only the first failure is tolerated.
+    assert!(
+        tolerate_closed_peer(Err(io::ErrorKind::InvalidInput.into())).is_ok(),
+        "the closed peer is tolerated"
+    );
+    assert!(
+        tolerate_closed_peer(Ok(())).is_ok(),
+        "success stays success"
+    );
     assert_eq!(
-        other.err().map(|error| error.kind()),
+        tolerate_closed_peer(Err(io::ErrorKind::PermissionDenied.into()))
+            .err()
+            .map(|error| error.kind()),
         Some(io::ErrorKind::PermissionDenied),
         "another failure is kept"
     );

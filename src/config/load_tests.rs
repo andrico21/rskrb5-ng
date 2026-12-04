@@ -120,10 +120,9 @@ fn temp_file(name: &str) -> Result<PathBuf, Box<dyn error::Error>> {
 fn base64_pads_the_short_tails_like_rfc_4648() {
     use super::serde_stage::base64_standard;
 
-    let encoded = ["", "f", "fo", "foo", "foob", "fooba", "foobar"]
-        .map(|text| base64_standard(text.as_bytes()));
     assert_eq!(
-        encoded,
+        ["", "f", "fo", "foo", "foob", "fooba", "foobar"]
+            .map(|text| base64_standard(text.as_bytes())),
         [
             "", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"
         ]

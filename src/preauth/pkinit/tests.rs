@@ -4,7 +4,7 @@
 //! carries them; OpenSSL 3.5.5 key agreements and CMS from
 //! `tests/pkinit/fixtures/generate.sh` (independent of this crate).
 
-use core::{error::Error as StdError, slice, str, time::Duration};
+use core::{error::Error as StdError, fmt::Write as _, slice, str, time::Duration};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use der::{Decode as _, Encode, asn1::Uint as DerUint, pem};
@@ -229,7 +229,7 @@ fn invalid_public_values_are_refused() -> Result<(), TestError> {
 /// A `SignedData` above `MAX_MESSAGE_BYTES` is refused as too large before it is parsed; one of
 /// exactly that size is parsed, and refused as no `ContentInfo`.
 #[test]
-fn cms_refuses_only_what_exceeds_the_size_bound() {
+fn cms_refuses_only_what_exceeds_the_size_bound() -> Result<(), TestError> {
     // Given a context and messages of the bound and one byte more.
     let trust = KdcTrust::new(Vec::new());
     let policy = CertificatePolicy::default();
@@ -240,26 +240,36 @@ fn cms_refuses_only_what_exceeds_the_size_bound() {
     };
     let verify = |length: usize| cms::verify(&vec![0_u8; length], cms::DH_KEY_DATA, &context).err();
     // When each is verified, then only the larger one is too large.
-    assert!(matches!(
-        verify(MAX_MESSAGE_BYTES.saturating_add(1)),
-        Some(Error::TooLarge {
-            structure: "CMS SignedData",
-            limit: MAX_MESSAGE_BYTES
-        })
-    ));
-    assert!(matches!(
-        verify(MAX_MESSAGE_BYTES),
-        Some(Error::Malformed {
-            structure: _,
-            reason: _
-        })
-    ));
+    let larger =
+        verify(MAX_MESSAGE_BYTES.saturating_add(1)).ok_or("the larger message verified")?;
+    let at_the_bound = verify(MAX_MESSAGE_BYTES).ok_or("the message of the bound verified")?;
+    assert!(
+        matches!(
+            larger,
+            Error::TooLarge {
+                structure: "CMS SignedData",
+                limit: MAX_MESSAGE_BYTES
+            }
+        ),
+        "{larger:?}"
+    );
+    assert!(
+        matches!(
+            at_the_bound,
+            Error::Malformed {
+                structure: _,
+                reason: _
+            }
+        ),
+        "{at_the_bound:?}"
+    );
+    Ok(())
 }
 
 /// The `Debug` output of the exchange inputs shows their sizes and public fields, never the
 /// request body, the freshness token, the reply or the request bytes.
 #[test]
-fn exchange_inputs_debug_as_sizes_not_bytes() {
+fn exchange_inputs_debug_as_sizes_not_bytes() -> Result<(), TestError> {
     // Given inputs with recognisable contents.
     let client = Principal::new("EXAMPLE.TEST", 1, ["alice"]);
     let server = Principal::new("EXAMPLE.TEST", 2, ["krbtgt", "EXAMPLE.TEST"]);
@@ -283,7 +293,9 @@ fn exchange_inputs_debug_as_sizes_not_bytes() {
         now: UNIX_EPOCH,
     };
     // When each is formatted.
-    let [request_text, reply_text] = [format!("{request:?}"), format!("{reply:?}")];
+    let (mut request_text, mut reply_text) = (String::new(), String::new());
+    request_text.write_fmt(format_args!("{request:?}"))?;
+    reply_text.write_fmt(format_args!("{reply:?}"))?;
     // Then each shows its sizes, and no bytes.
     assert!(request_text.contains("RequestInput"), "{request_text}");
     assert!(request_text.contains("body_bytes: 12"), "{request_text}");
@@ -309,6 +321,7 @@ fn exchange_inputs_debug_as_sizes_not_bytes() {
         "{reply_text}"
     );
     assert!(!reply_text.contains(&format!("{sent:?}")), "{reply_text}");
+    Ok(())
 }
 
 /// OpenSSL CMS `SignedData` verifies; tampered or truncated data is refused.
