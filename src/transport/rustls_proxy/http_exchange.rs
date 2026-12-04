@@ -44,7 +44,10 @@ use rustls::{
     pki_types::ServerName,
     version::{TLS12, TLS13},
 };
-use tokio::{net::TcpStream, time::timeout};
+use tokio::{
+    net::TcpStream,
+    time::{error::Elapsed, timeout},
+};
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
 use super::{
@@ -180,7 +183,7 @@ async fn connect(transport: &RustlsTransport, uri: Uri) -> Result<PreparedConnec
 async fn bounded<T>(
     limit: Duration,
     phase: impl Future<Output = Result<T, Error>>,
-    expired: fn(tokio::time::error::Elapsed) -> Error,
+    expired: fn(Elapsed) -> Error,
 ) -> Result<T, Error> {
     timeout(limit, phase)
         .await

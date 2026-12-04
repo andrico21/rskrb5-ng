@@ -97,9 +97,10 @@ mod tests {
         Ok((port, task))
     }
 
-    /// A server that stalls: it accepts one TCP connection and, with `identity`,
-    /// completes TLS and reads the request head, then answers nothing until the
-    /// returned sender is dropped.
+    /// A server that stalls until the returned sender is dropped.
+    ///
+    /// It accepts one TCP connection and, with `identity`, completes TLS and
+    /// reads the request head, then answers nothing.
     async fn stalled(
         identity: Option<&str>,
     ) -> Result<(u16, oneshot::Sender<()>, JoinHandle<()>), Box<dyn StdError>> {
@@ -329,52 +330,62 @@ mod tests {
             })
     }
 
-    /// A server that never completes the TLS handshake ends the exchange at the
-    /// transport's timeout as undelivered; one that never answers the request
-    /// ends it as possibly delivered, for the one-shot exchange and for a
-    /// prepared connection.
+    /// How the request reaches a stalled server.
+    #[derive(Clone, Copy)]
+    enum Path {
+        /// `HttpExchange::exchange`.
+        OneShot,
+        /// `HttpExchange::connect`, then `PreparedConnection::send`.
+        Prepared,
+    }
+
+    /// The result of one request to a stalled server under a 200 ms phase bound,
+    /// ended by the bound and not by the 10 s test limit.
+    async fn against_stalled(
+        identity: Option<&str>,
+        path: Path,
+    ) -> Result<Result<http_types::Response<Vec<u8>>, ExchangeError>, Box<dyn StdError>> {
+        let (port, release, task) = stalled(identity).await?;
+        let transport = trusting()?.with_timeout(Duration::from_millis(200));
+        let request = get(port, "")?;
+        let outcome = match path {
+            Path::OneShot => timeout(Duration::from_secs(10), transport.exchange(request)).await?,
+            Path::Prepared => {
+                let connection = transport.connect(request.uri()).await?;
+                timeout(Duration::from_secs(10), connection.send(request)).await?
+            }
+        };
+        drop(release);
+        drop(task.await);
+        Ok(outcome)
+    }
+
+    /// A silent server ends the exchange at the transport's timeout.
+    ///
+    /// One that never completes the TLS handshake ends it as undelivered; one
+    /// that never answers the request ends it as possibly delivered, for the
+    /// one-shot exchange and for a prepared connection.
     #[test]
     fn a_silent_server_ends_the_exchange_at_the_timeout() -> Result<(), Box<dyn StdError>> {
-        let bound = Duration::from_millis(200);
         Builder::new_current_thread()
             .enable_all()
             .build()?
             .block_on(async {
-                // Given a server that accepts the connection and says nothing,
-                let (port, release, task) = stalled(None).await?;
-                let transport = trusting()?.with_timeout(bound);
-                // when the exchange runs, then it ends undelivered within the test bound.
-                let handshake =
-                    timeout(Duration::from_secs(10), transport.exchange(get(port, "")?)).await?;
+                let handshake = against_stalled(None, Path::OneShot).await?;
                 assert!(
                     matches!(handshake, Err(ExchangeError::NotDelivered(_))),
                     "{handshake:?}"
                 );
-                drop(release);
-                drop(task.await);
-                // Given a server that completes TLS and never answers,
-                let (port, release, task) = stalled(Some("localhost")).await?;
-                // when the one-shot exchange runs, then it may have been delivered.
-                let silent =
-                    timeout(Duration::from_secs(10), transport.exchange(get(port, "")?)).await?;
+                let silent = against_stalled(Some("localhost"), Path::OneShot).await?;
                 assert!(
                     matches!(silent, Err(ExchangeError::MaybeDelivered(_))),
                     "{silent:?}"
                 );
-                drop(release);
-                drop(task.await);
-                // Given the same server and a prepared connection,
-                let (port, release, task) = stalled(Some("localhost")).await?;
-                let request = get(port, "")?;
-                let connection = transport.connect(request.uri()).await?;
-                // when the connection sends, then it may have been delivered as well.
-                let sent = timeout(Duration::from_secs(10), connection.send(request)).await?;
+                let sent = against_stalled(Some("localhost"), Path::Prepared).await?;
                 assert!(
                     matches!(sent, Err(ExchangeError::MaybeDelivered(_))),
                     "{sent:?}"
                 );
-                drop(release);
-                drop(task.await);
                 Ok(())
             })
     }
