@@ -211,6 +211,14 @@ impl fmt::Debug for Answer {
 
 /// Answers prompts and receives notices on the caller's behalf (MIT responder
 /// and prompter callbacks).
+///
+/// # Blocking
+///
+/// The methods are synchronous. `drive_tokio` calls them inline, on the thread that
+/// polls the exchange: a blocking implementation (a terminal read, a smart-card PIN
+/// dialog) stalls that thread, a `tokio::time::timeout` around the driver cannot fire
+/// while it runs, and dropping the future does not interrupt it. Answer quickly, or hand
+/// the wait to `tokio::task::block_in_place` on a multi-thread runtime.
 pub trait Responder {
     /// Answer `prompt`.
     ///
@@ -977,6 +985,14 @@ where
 /// the future drops `responder`'s pending answer; the exchange keeps whatever
 /// it received so far and erases its secrets when it is dropped. Repeat the
 /// exchange from the start after a cancellation.
+///
+/// # Blocking
+///
+/// The synchronous callbacks of the exchange run inline on the thread that polls this
+/// future: [`Responder::respond`], and, for a PKINIT or OTP exchange, the PKINIT
+/// `IdentityProvider` and `Signer` and the OTP `Responder`. A callback that blocks stalls
+/// that thread, keeps a surrounding `tokio::time::timeout` from firing and is not
+/// interrupted by dropping the future; see [`Responder`].
 #[cfg(feature = "tokio")]
 #[inline]
 pub async fn drive_tokio<E, R>(
