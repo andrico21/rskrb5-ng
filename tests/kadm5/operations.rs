@@ -387,6 +387,32 @@ async fn version_negotiation_falls_back() -> Result<(), TestError> {
     Ok(())
 }
 
+/// An `INIT` refusal other than `KADM5_NEW_SERVER_API_VERSION` ends the
+/// connection at once: only that code makes the client offer an older version.
+#[tokio::test]
+async fn another_init_refusal_is_not_retried() -> Result<(), TestError> {
+    let handler: Handler = Box::new(|_procedure, arguments| {
+        let version = Reader::new(arguments).u32().unwrap_or_default();
+        Writer::new().u32(version).u32(AUTH_ADD).finish()
+    });
+    let (stream, server) = server::spawn(handler, Script::plain());
+    let credential = support::credential()?;
+    let result = RemoteAdminClient::over_stream(stream, &credential, support::options()).await;
+    assert!(
+        matches!(
+            result,
+            Err(Kadm5::Server {
+                code: AUTH_ADD,
+                procedure: _
+            })
+        ),
+        "{:?}",
+        result.err()
+    );
+    assert_eq!(server.await??.calls.len(), 1);
+    Ok(())
+}
+
 /// A server that refuses every version fails the connection with its code.
 #[tokio::test]
 async fn unsupported_server_version_fails() -> Result<(), TestError> {
