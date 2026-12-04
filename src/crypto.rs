@@ -1395,6 +1395,11 @@ impl Rc4HmacEtype {
 
     /// Decrypt a Kerberos message and verify its RFC4757 integrity checksum.
     ///
+    /// Usage 9 (a TGS-REP encrypted with the authenticator subkey) is tried with RFC4757 message
+    /// type 8, which Heimdal and gokrb5 use, and when the integrity check fails with MIT's type 9.
+    /// Both attempts are authenticated, so accepting either reveals nothing a forger could use.
+    /// [`Self::encrypt_message_with_confounder`] keeps type 8.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidKeyLength`] when `protocol_key` is not [`Self::key_len`] bytes long,
@@ -1407,6 +1412,29 @@ impl Rc4HmacEtype {
         ciphertext: &[u8],
         usage: u32,
     ) -> Result<Vec<u8>, Error> {
+        let outcome = Self::decrypt_with_message_type(
+            protocol_key,
+            ciphertext,
+            rc4_hmac_usage_to_ms_msg_type(usage),
+        );
+        match outcome {
+            Err(Error::IntegrityCheckFailed) if usage == RC4_HMAC_TGS_REP_SUBKEY_USAGE => {
+                Self::decrypt_with_message_type(protocol_key, ciphertext, usage.to_le_bytes())
+            }
+            other => other,
+        }
+    }
+
+    /// Decrypt a Kerberos message whose RFC4757 message type is `message_type`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::decrypt_message`].
+    fn decrypt_with_message_type(
+        protocol_key: &[u8],
+        ciphertext: &[u8],
+        message_type: [u8; 4],
+    ) -> Result<Vec<u8>, Error> {
         Self::validate_key(protocol_key)?;
         let minimum = Self::hmac_len().saturating_add(Self::confounder_len());
         let Some((checksum, encrypted)) = ciphertext
@@ -1418,10 +1446,7 @@ impl Rc4HmacEtype {
                 actual: ciphertext.len(),
             });
         };
-        let usage_key = SecretScratch::new(hmac_md5(
-            protocol_key,
-            &rc4_hmac_usage_to_ms_msg_type(usage),
-        ));
+        let usage_key = SecretScratch::new(hmac_md5(protocol_key, &message_type));
         let encryption_key = SecretScratch::new(hmac_md5(&usage_key, checksum));
         let plain = SecretScratch::for_purpose(
             rc4_hmac_crypt(&encryption_key, encrypted)?,
@@ -2230,13 +2255,19 @@ const fn usage_constant(usage: u32, suffix: u8) -> [u8; 5] {
     [first, second, third, fourth, suffix]
 }
 
+/// The key usage of a TGS-REP encrypted with the authenticator subkey: RFC4757 (and Heimdal and
+/// gokrb5) encrypt it with message type 8, MIT with type 9 (`enc_rc4.c`,
+/// `krb5int_arcfour_translate_usage`).
+const RC4_HMAC_TGS_REP_SUBKEY_USAGE: u32 = 9;
+
 /// Encode the RFC4757 message type for a Kerberos key usage.
 ///
 /// Usages 3 and 9 map to 8 and usage 23 to 13. RFC4757 section 3 encodes the
-/// mapped value as a four-byte little-endian integer.
+/// mapped value as a four-byte little-endian integer. Decryption of usage 9
+/// also tries MIT's type 9 ([`Rc4HmacEtype::decrypt_message`]).
 const fn rc4_hmac_usage_to_ms_msg_type(usage: u32) -> [u8; 4] {
     let mapped = match usage {
-        3 | 9 => 8,
+        3 | RC4_HMAC_TGS_REP_SUBKEY_USAGE => 8,
         23 => 13,
         _ => usage,
     };

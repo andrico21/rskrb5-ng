@@ -964,12 +964,13 @@ missing = ""
 rust_symbols = ["crypto::Rc4HmacEtype", "error::RejectedFeature::Rc4Export"]
 test_names = [
   "tests/crypto_rc4.rs::rc4_hmac_message_encryption_matches_gokrb5_vector",
+  "tests/crypto_rc4.rs::an_mit_style_usage_9_message_decrypts",
   "tests/policy/acceptor.rs::default_acceptor_rejects_rc4_ticket",
   "tests/policy/expressions.rs::insecure_names_are_typed_rejections",
   "tests/policy/selection.rs::numeric_selection_is_typed",
 ]
 feature_flags = []
-security_divergence = "RC4-HMAC needs allow_rc4 = true. RC4-EXP (etype 24) is permanently rejected as RejectedFeature::Rc4Export, even with both legacy flags set."
+security_divergence = "RC4-HMAC needs allow_rc4 = true. RC4-EXP (etype 24) is permanently rejected as RejectedFeature::Rc4Export, even with both legacy flags set. Key usage 9 (a TGS-REP encrypted with the authenticator subkey) is message type 8 here and in RFC 4757, Heimdal and gokrb5 but 9 in MIT (enc_rc4.c, krb5int_arcfour_translate_usage): encryption keeps type 8, decryption tries type 8 and then type 9, and both attempts are authenticated by the integrity hash."
 disposition = "WP-02"
 closing_plan = 1
 closing_todo = 14
