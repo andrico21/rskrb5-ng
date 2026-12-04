@@ -1531,6 +1531,33 @@ fn ap_req_error(error: error::ApReq) -> Error {
     }
 }
 
+/// Map a ticket message error onto the service error.
+fn ticket_error(error: error::Ticket) -> Error {
+    match error {
+        error::Ticket::Decode { target, message } => Error::Decode { target, message },
+        error::Ticket::Encode { target, message } => Error::Encode { target, message },
+        error::Ticket::InvalidMessage {
+            field,
+            expected,
+            actual,
+        } => Error::InvalidMessage {
+            field,
+            expected,
+            actual,
+        },
+        error::Ticket::UnsupportedEtype(etype) => Error::UnsupportedEtype(etype),
+        error::Ticket::KeyEtypeMismatch {
+            key_etype,
+            encrypted_data_etype,
+        } => Error::TicketKeyEtypeMismatch {
+            key_etype,
+            encrypted_data_etype,
+        },
+        error::Ticket::Random(source) => Error::Random(source),
+        error::Ticket::Crypto(source) => Error::Crypto(source),
+    }
+}
+
 /// Map an AP-REP message error onto the service error.
 fn ap_rep_error(error: error::ApRep) -> Error {
     match error {

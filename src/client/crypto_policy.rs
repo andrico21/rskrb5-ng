@@ -7,7 +7,7 @@ use rasn::{Encode, der};
 use rasn_kerberos::otp::PaOtpRequest;
 use zeroize::Zeroizing;
 
-use super::{AsRepSession, Error};
+use super::{AsRepSession, Error, ticket_error};
 use crate::{
     ap_req,
     config::{EnctypeDefaults as _, LibDefaults, restrictions},
@@ -206,7 +206,7 @@ pub(super) fn session(
     usage: Use,
 ) -> Result<(), Error> {
     policy.check_use(session.session_key().etype(), usage)?;
-    let ticket = ticket::decode(&session.ticket)?;
+    let ticket = ticket::decode(&session.ticket).map_err(ticket_error)?;
     let ticket_usage = match usage {
         Use::ImportedCredential => Use::ImportedCredential,
         Use::RequestList

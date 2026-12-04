@@ -3,11 +3,17 @@
 use rasn::{der, types::Integer};
 use zeroize::Zeroizing;
 
+use crate::messages::secret_der::SecretDer;
+
+/// Mapping of ticket validation errors into reply errors.
+mod ticket_error;
+use ticket_error::ticket_error;
+
 use crate::{
     crypto::selection,
     der::{decode_complete, encrypted_der},
+    error::Ticket as TicketError,
     keytab::EncryptionKey,
-    messages::secret_der::SecretDer,
     ticket::validate as validate_ticket,
 };
 
@@ -272,7 +278,7 @@ pub fn encrypt_tgs_rep_enc_part_with_confounder(
 fn validate_kdc_rep(kdc_rep: &rasn_kerberos::KdcRep, msg_type: i32) -> Result<(), Error> {
     validate_integer("pvno", &kdc_rep.pvno, KRB5_PVNO)?;
     validate_integer("msg-type", &kdc_rep.msg_type, msg_type)?;
-    validate_ticket(&kdc_rep.ticket).map_err(Error::from)
+    validate_ticket(&kdc_rep.ticket).map_err(ticket_error)
 }
 
 /// Decrypt an encrypted KDC reply part with `key` and decode it under either tag.

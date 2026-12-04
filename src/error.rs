@@ -40,7 +40,6 @@ include!("error/kadm5.rs");
 include!("error/negoex.rs");
 include!("error/policy.rs");
 include!("error/replay.rs");
-include!("error/ticket_conversion.rs");
 mod credential_debug;
 #[cfg(feature = "messages")]
 /// AP-REP helper error.

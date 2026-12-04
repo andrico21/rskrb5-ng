@@ -4042,9 +4042,10 @@ pub fn build_s4u2proxy_req_with_confounder(
         });
     }
     options.set_kdc_option_bits(options.kdc_option_bits() | KDC_OPTION_CNAME_IN_ADDL_TKT);
-    options
-        .additional_tickets_mut()
-        .insert(0, ticket::decode(&evidence_ticket.ticket)?);
+    options.additional_tickets_mut().insert(
+        0,
+        ticket::decode(&evidence_ticket.ticket).map_err(ticket_error)?,
+    );
     let mut request = build_tgs_req_for_realm_with_confounder(
         service_tgt,
         target_service.realm.clone(),
@@ -4389,7 +4390,7 @@ fn build_tgs_req_for_realm_inner(
     }
 
     let kdc_realm_name: String = kdc_realm.into();
-    let ticket = ticket::decode(&tgt.ticket)?;
+    let ticket = ticket::decode(&tgt.ticket).map_err(ticket_error)?;
     let (till, renew_till) = options.end_times()?;
     let additional_tickets =
         (!options.additional_tickets().is_empty()).then(|| options.take_additional_tickets());
@@ -4499,7 +4500,7 @@ pub fn build_ap_req_with_confounder(
         policy.check_use(value.etype(), Use::SessionKey)?;
     }
     let ctime = time::authenticator(timestamp, cusec, "AP-REQ timestamp")?;
-    let ticket = ticket::decode(&service_ticket.ticket)?;
+    let ticket = ticket::decode(&service_ticket.ticket).map_err(ticket_error)?;
     let authenticator = rasn_kerberos::Authenticator {
         authenticator_vno: Integer::from(KRB5_PVNO),
         crealm: kerberos_string(&service_ticket.client.realm)?,
@@ -4907,7 +4908,7 @@ pub fn process_as_rep(
         });
     }
 
-    let ticket = Zeroizing::new(ticket::encode(&kdc_rep.ticket)?);
+    let ticket = Zeroizing::new(ticket::encode(&kdc_rep.ticket).map_err(ticket_error)?);
     Ok(AsRepSession {
         client,
         service: enc_part_service,
@@ -5131,7 +5132,7 @@ fn process_tgs_rep_inner(
         });
     }
 
-    let ticket = Zeroizing::new(ticket::encode(&kdc_rep.ticket)?);
+    let ticket = Zeroizing::new(ticket::encode(&kdc_rep.ticket).map_err(ticket_error)?);
     Ok(AsRepSession {
         client,
         service: enc_part_service,
@@ -5179,7 +5180,7 @@ pub(crate) fn validate_delegated_ticket(
         ticket.enc_part.kvno.unwrap_or_default(),
         ticket.enc_part.etype,
     )?;
-    let part = ticket::decrypt_ticket_enc_part(ticket, key)?;
+    let part = ticket::decrypt_ticket_enc_part(ticket, key).map_err(ticket_error)?;
     let client = principal_from_parts(&part.crealm, &part.cname)?;
     if !principal_matches(&client, expected) {
         return Err(Error::DelegationPrincipalMismatch);
@@ -5415,6 +5416,33 @@ fn kdc_req_error(error: error::KdcReq) -> Error {
 }
 
 include!("client/krb_error_mapping.rs");
+
+/// Map a ticket helper error into the client error.
+fn ticket_error(error: error::Ticket) -> Error {
+    match error {
+        error::Ticket::Decode { target, message } => Error::Decode { target, message },
+        error::Ticket::Encode { target, message } => Error::Encode { target, message },
+        error::Ticket::InvalidMessage {
+            field,
+            expected,
+            actual,
+        } => Error::InvalidMessage {
+            field,
+            expected,
+            actual,
+        },
+        error::Ticket::UnsupportedEtype(etype) => Error::UnsupportedEtype(etype),
+        error::Ticket::KeyEtypeMismatch {
+            key_etype,
+            encrypted_data_etype,
+        } => Error::TicketKeyEtypeMismatch {
+            key_etype,
+            encrypted_data_etype,
+        },
+        error::Ticket::Random(source) => Error::Random(source),
+        error::Ticket::Crypto(source) => Error::Crypto(source),
+    }
+}
 
 /// Map a KDC-REP helper error into the client error.
 fn kdc_rep_error(error: error::KdcRep) -> Error {
@@ -6491,10 +6519,10 @@ mod tests {
         )
         .map_err(|error| Error::Transport(error.to_string()))?
         .into();
-        let mut wire = ticket::decode(&session.ticket)?;
+        let mut wire = ticket::decode(&session.ticket).map_err(super::ticket_error)?;
         wire.realm = super::kerberos_string(&session.service.realm)?;
         wire.sname = super::principal_to_rasn(&session.service)?;
-        session.ticket = ticket::encode(&wire)?.into();
+        session.ticket = ticket::encode(&wire).map_err(super::ticket_error)?.into();
         let now = SystemTime::now();
         session.auth_time = now - Duration::from_secs(55);
         session.start_time = session.auth_time;
