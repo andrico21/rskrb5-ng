@@ -120,6 +120,5 @@ async fn the_longest_timeout_is_no_deadline() {
 /// A request budget that does not fit an `Instant` is no deadline either.
 #[tokio::test(start_paused = true)]
 async fn the_longest_budget_is_no_deadline() {
-    let transport = Tokio::new().with_request_budget(Duration::MAX);
-    assert!(lets_an_attempt_finish(&transport).await);
+    assert!(lets_an_attempt_finish(&Tokio::new().with_request_budget(Duration::MAX)).await);
 }
