@@ -130,9 +130,10 @@ mod tests {
         Ok([checksum, encrypted].concat())
     }
 
-    /// Pins that usage 9 (TGS-REP under the authenticator subkey) decrypts a message of RFC4757
-    /// type 8 and one of MIT's type 9 (`enc_rc4.c`, `krb5int_arcfour_translate_usage`), encrypts
-    /// as type 8, and widens no other usage.
+    /// Pins that usage 9 decrypts a message of RFC4757 type 8 and one of MIT's type 9.
+    ///
+    /// Usage 9 is a TGS-REP under the authenticator subkey (`enc_rc4.c`,
+    /// `krb5int_arcfour_translate_usage`). Encryption stays at type 8 and no other usage widens.
     #[test]
     fn an_mit_style_usage_9_message_decrypts() -> Result<(), TestError> {
         let key = hex::decode("ac8e657f83df82beea5d43bdaf7800cc")?;

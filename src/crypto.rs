@@ -2255,9 +2255,10 @@ const fn usage_constant(usage: u32, suffix: u8) -> [u8; 5] {
     [first, second, third, fourth, suffix]
 }
 
-/// The key usage of a TGS-REP encrypted with the authenticator subkey: RFC4757 (and Heimdal and
-/// gokrb5) encrypt it with message type 8, MIT with type 9 (`enc_rc4.c`,
-/// `krb5int_arcfour_translate_usage`).
+/// The key usage of a TGS-REP encrypted with the authenticator subkey.
+///
+/// RFC4757 (and Heimdal and gokrb5) encrypt it with message type 8, MIT with type 9
+/// (`enc_rc4.c`, `krb5int_arcfour_translate_usage`).
 const RC4_HMAC_TGS_REP_SUBKEY_USAGE: u32 = 9;
 
 /// Encode the RFC4757 message type for a Kerberos key usage.
