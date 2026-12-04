@@ -78,6 +78,32 @@ fn load_default_or_parse_paths_does_not_fallback_when_default_is_invalid()
     Ok(())
 }
 
+/// The files a configuration was read from are on the open chain before its first directive
+/// expands: text that includes one of them is an include cycle, not a second read of the file.
+#[test]
+fn a_root_that_the_text_includes_is_a_cycle() -> Result<(), Box<dyn error::Error>> {
+    let path = temp_file("include-root")?;
+    fs::write(
+        &path,
+        "
+[libdefaults]
+ default_realm = ROOT.GOKRB5
+",
+    )?;
+    let text = format!("include {}\n", path.display());
+
+    let rooted = Config::parse_with_roots(&text, [fs::canonicalize(&path)?]);
+    let unrooted = Config::parse(&text);
+    fs::remove_file(&path)?;
+
+    assert!(
+        matches!(&rooted, Err(Error::IncludeCycle { path: _ })),
+        "a listed root was read again: {rooted:?}"
+    );
+    assert_eq!(unrooted?.libdefaults.default_realm, "ROOT.GOKRB5");
+    Ok(())
+}
+
 /// A fresh path in the temporary directory, unique to this process and
 /// call.
 fn temp_file(name: &str) -> Result<PathBuf, Box<dyn error::Error>> {
@@ -86,4 +112,19 @@ fn temp_file(name: &str) -> Result<PathBuf, Box<dyn error::Error>> {
         "rskrb5-config-unit-{name}-{}-{nanos}",
         process::id()
     )))
+}
+
+/// The base64 of the JSON bit strings pads a one-byte and a two-byte tail (RFC 4648 section 10).
+#[cfg(feature = "serde")]
+#[test]
+fn base64_pads_the_short_tails_like_rfc_4648() {
+    use super::serde_stage::base64_standard;
+
+    assert_eq!(
+        ["", "f", "fo", "foo", "foob", "fooba", "foobar"]
+            .map(|text| base64_standard(text.as_bytes())),
+        [
+            "", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"
+        ]
+    );
 }

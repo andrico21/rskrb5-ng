@@ -178,11 +178,23 @@ fn open_shared(path: &Path) -> io::Result<Option<File>> {
 /// # Errors
 /// Returns open, creation, lock and trust errors.
 fn open_for_rewrite(path: &Path) -> io::Result<(File, bool)> {
+    open_for_rewrite_with(path, create_private)
+}
+
+/// [`open_for_rewrite`] with the creation of an absent file in `create`, so a
+/// test can lose the creation race at the point where production can.
+///
+/// # Errors
+/// Returns open, creation, lock and trust errors.
+fn open_for_rewrite_with<C>(path: &Path, create: C) -> io::Result<(File, bool)>
+where
+    C: Fn(&Path) -> io::Result<File>,
+{
     for _ in 0..ATTEMPTS {
         reject_special(path)?;
         let (file, created) = match OpenOptions::new().read(true).write(true).open(path) {
             Ok(file) => (file, false),
-            Err(absent) if absent.kind() == io::ErrorKind::NotFound => match create_private(path) {
+            Err(absent) if absent.kind() == io::ErrorKind::NotFound => match create(path) {
                 Ok(file) => (file, true),
                 Err(taken) if taken.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(failure) => return Err(failure),

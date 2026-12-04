@@ -174,3 +174,12 @@ where
         other => other,
     }
 }
+
+/// The watch of a login's answers.
+#[cfg(test)]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[path = "primary_tests.rs"]
+mod tests;

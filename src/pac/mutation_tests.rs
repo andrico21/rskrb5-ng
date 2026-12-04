@@ -3,9 +3,10 @@
 use core::{cell::Cell, fmt};
 
 use super::{
-    ClaimValues, ClaimsInfo, ClaimsSet, ClaimsSetMetadata, ClientInfo, CredentialsInfo, DeviceInfo,
-    EncryptionKey, Error, FileTime, InfoBuffer, NtlmSupplementalCredential, Pac, RpcUnicodeString,
-    S4UDelegationInfo, SecpkgSupplementalCredential, Sid, SignatureData, UpnDnsInfo,
+    AttributesInfo, ClaimValues, ClaimsInfo, ClaimsSet, ClaimsSetMetadata, ClientInfo,
+    CredentialsInfo, DeviceInfo, EncryptionKey, Error, FileTime, InfoBuffer,
+    NtlmSupplementalCredential, Pac, Reader, RequestorSid, RpcUnicodeString, S4UDelegationInfo,
+    SecpkgSupplementalCredential, Sid, SignatureData, UpnDnsInfo,
 };
 
 /// Existing gokrb5 `AD_WIN2K` wire vector, used to obtain real validation information.
@@ -255,7 +256,20 @@ fn processing_preserves_first_decoded_buffers() -> Result<(), Error> {
     });
     pac.client_claims_info = Some(claims.clone());
     pac.device_claims_info = Some(claims);
-    for ul_type in [1, 2, 6, 7, 10, 11, 12, 13, 14, 15] {
+    pac.ticket_checksum = pac.server_checksum.clone();
+    pac.full_checksum = pac.server_checksum.clone();
+    pac.attributes_info = Some(AttributesInfo {
+        flags_length: 0,
+        flags: vec![],
+    });
+    pac.requestor_sid = Some(RequestorSid {
+        sid: Sid {
+            revision: 1,
+            identifier_authority: [0, 0, 0, 0, 0, 5],
+            sub_authorities: vec![],
+        },
+    });
+    for ul_type in [1, 2, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] {
         pac.buffers = vec![InfoBuffer {
             ul_type,
             cb_buffer_size: 0,
@@ -263,5 +277,26 @@ fn processing_preserves_first_decoded_buffers() -> Result<(), Error> {
         }];
         pac.process_buffers()?;
     }
+    Ok(())
+}
+
+/// A cursor aligns only to a non-zero power of two; any other alignment is refused.
+#[test]
+fn alignment_must_be_a_power_of_two() -> Result<(), Error> {
+    for alignment in [0_usize, 3, 6, 12] {
+        let mut reader = Reader::new(&[0; 16]);
+        assert!(
+            matches!(reader.align(alignment), Err(Error::InvalidAlignment(refused)) if refused == alignment),
+            "alignment {alignment} was accepted"
+        );
+    }
+    let mut reader = Reader::new(&[0; 16]);
+    let _: u8 = reader.read_u8()?;
+    reader.align(4)?;
+    assert_eq!(
+        reader.remaining(),
+        12,
+        "a power of two moves to its multiple"
+    );
     Ok(())
 }

@@ -70,6 +70,32 @@ fn gss_replacements_erase_live_credentials() -> Result<(), hex::FromHexError> {
     Ok(())
 }
 
+/// Dropping a MIC token, an unsealed Wrap token and a sealed Wrap token erases their checksums
+/// and encrypted body before release.
+#[test]
+fn dropped_tokens_erase_their_checksums_and_bodies() -> Result<(), Error> {
+    let key = EncryptionKey::new(17, vec![0x42; 16]);
+    let mic = MicToken::new_initiator(vec![0x77; 5], &key)?;
+    let signed = WrapToken::new_initiator(vec![0x77; 5], &key)?;
+    let mut sealed = WrapToken::new_initiator(vec![0x77; 5], &key)?;
+    sealed.encrypt_payload_with_confounder(&key, GSSAPI_INITIATOR_SEAL_USAGE, &[0x11; 16])?;
+    DROPS.with_borrow_mut(Vec::clear);
+    drop(mic);
+    drop(signed);
+    drop(sealed);
+    DROPS.with_borrow(|events| {
+        assert_eq!(
+            events.as_slice(),
+            [
+                ("mic-checksum-drop", 12, true),
+                ("wrap-checksum-drop", 12, true),
+                ("wrap-body-drop", 61, true),
+            ]
+        );
+    });
+    Ok(())
+}
+
 /// Sealing and decrypting into an existing token erase replaced checksum and plaintext.
 #[test]
 fn sealed_wrap_replacements_erase_live_credentials() -> Result<(), Box<dyn StdError>> {
@@ -244,6 +270,9 @@ thread_local! {
     static CAPACITIES: RefCell<Vec<(&'static str, usize, usize)>> = const { RefCell::new(Vec::new()) };
     /// Drop events scoped to this test thread, never mixed with another operation.
     static EVENTS: RefCell<Vec<(&'static str, usize, bool)>> = const { RefCell::new(Vec::new()) };
+    /// Erasures made by the destructors of tokens, kept apart so that a token dropped between two
+    /// operations of another test does not add an event to its list.
+    static DROPS: RefCell<Vec<(&'static str, usize, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Observe capacity before an owner can append authenticated headers to plaintext.
@@ -270,6 +299,13 @@ fn checksum_staging_has_capacity_before_plaintext() -> Result<(), Error> {
         }
     });
     Ok(())
+}
+
+/// Observe initialized bytes a destructor erased, before deallocation, without unsafe access.
+pub(super) fn observe_drop(purpose: &'static str, bytes: &[u8]) {
+    DROPS.with_borrow_mut(|events| {
+        events.push((purpose, bytes.len(), bytes.iter().all(|byte| *byte == 0)));
+    });
 }
 
 /// Observe initialized bytes after erasure, before deallocation, without unsafe access.

@@ -99,13 +99,19 @@ pub(super) fn select(
         23_i32 => Algorithm::Rc4,
         _ => return Ok(None),
     };
-    if SystemTime::now() > context.expires {
+    if expired(SystemTime::now(), context.expires) {
         return Err(Error::ContextExpired);
     }
     context
         .crypto_policy
         .check_use(key.etype(), Use::SessionKey)?;
     Ok(Some((algorithm, key.clone())))
+}
+
+/// Whether a context that ends at `expires` is expired at `now` (the end instant
+/// is still inside it); [`select`] and [`super::context::usable`] both ask it.
+pub(super) fn expired(now: SystemTime, expires: SystemTime) -> bool {
+    now > expires
 }
 
 /// `HMAC-MD5(key, data)`.
@@ -591,3 +597,14 @@ pub(super) fn unwrap(
         confidential,
     })
 }
+
+/// The expiry boundary of [`expired`].
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "legacy_tests.rs"]
+mod tests;

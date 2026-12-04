@@ -192,3 +192,18 @@ fn an_empty_first_slot_of_a_held_pair_is_used_at_once() -> Result<(), TestError>
     );
     Ok(())
 }
+
+/// A tag whose pair lies beyond the end of the file is taken after one read of that pair: the
+/// walk does not go on through tables the file cannot hold (MIT `rc_file2.c` `store`).
+#[test]
+fn a_pair_beyond_the_end_of_the_file_is_taken_after_one_read() -> Result<(), TestError> {
+    // Given a file that holds only its seed.
+    let seeded = MemoryFs::with_bytes(&SEED);
+    let store =
+        File2ReplayStore::new(PathBuf::from("memory")).with_file_system(Arc::new(seeded.clone()));
+    // When a first tag is admitted.
+    assert_eq!(store.admit(&evidence(7, 1_000_000)?)?, Admission::Fresh);
+    // Then the file was read twice: its seed, and the pair of the first table.
+    assert_eq!(seeded.reads()?, 2);
+    Ok(())
+}

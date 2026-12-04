@@ -395,6 +395,30 @@ fn cookie_values_are_bounded_and_prefixed() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The prefix is checked before the value is authenticated: a wrong magic or version byte on a
+/// value that would not authenticate either is malformed, not unauthentic.
+#[test]
+fn a_wrong_prefix_is_malformed_before_authentication() -> Result<(), TestError> {
+    let manager = manager();
+    let (_identity, header) = manager.issue(&Principal::new(
+        "EXAMPLE.COM".to_owned(),
+        1,
+        vec!["alice".to_owned()],
+    ))?;
+    let value = value_of(&header)?;
+    for position in [0_usize, 4] {
+        let mut blob = URL_SAFE_NO_PAD.decode(&value)?;
+        *blob.get_mut(position).context("prefix byte")? ^= 1;
+        *blob.last_mut().context("last byte")? ^= 1;
+        let refused = manager.resume(&URL_SAFE_NO_PAD.encode(blob));
+        assert!(
+            matches!(refused, Err(SessionError::Malformed { reason: _ })),
+            "byte {position}: {refused:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A cookie from a generation the manager never issued is not authentic.
 #[test]
 fn a_future_generation_is_unauthentic() -> Result<(), TestError> {
