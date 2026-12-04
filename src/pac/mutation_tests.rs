@@ -79,10 +79,25 @@ fn sid_formats_authority_boundaries() -> Result<(), fmt::Error> {
     Ok(())
 }
 
-/// An empty PAC has a complete eight-byte table; truncated entries are reported precisely.
+/// A PAC whose only buffer is an unknown, empty one: the smallest table MIT accepts.
+fn one_empty_buffer() -> Vec<u8> {
+    let mut bytes = 1_u32.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&100_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&24_u64.to_le_bytes());
+    bytes
+}
+
+/// A one-buffer table of exactly 24 bytes is complete, a header without buffers is not a PAC, and
+/// truncated entries are reported precisely.
 #[test]
 fn pac_table_boundary_and_truncation() -> Result<(), Error> {
-    assert_eq!(Pac::parse(&[0; 8])?.c_buffers, 0);
+    assert_eq!(Pac::parse(&one_empty_buffer())?.c_buffers, 1);
+    assert!(
+        matches!(Pac::parse(&[0; 8]), Err(Error::BufferCountLimit(0))),
+        "an empty table accepted"
+    );
     let mut bytes = 1_u32.to_le_bytes().to_vec();
     bytes.extend_from_slice(&[0; 19]);
     assert!(
@@ -128,7 +143,7 @@ fn pac_rejects_unaligned_buffer() -> Result<(), Error> {
 /// information, which a default MIT PAC lacks (FU-SVC-P01).
 #[test]
 fn pac_verification_names_the_missing_server_checksum() -> Result<(), Error> {
-    let pac = Pac::parse(&[0; 8])?;
+    let pac = Pac::parse(&one_empty_buffer())?;
     assert!(
         matches!(
             pac.verify(&EncryptionKey::new(17, vec![0x42; 16])),
@@ -191,7 +206,7 @@ fn ntlm_destructor_erases_hashes() -> Result<(), Error> {
 /// Processing keeps the first decoded buffer for every recognized type.
 #[test]
 fn processing_preserves_first_decoded_buffers() -> Result<(), Error> {
-    let mut pac = Pac::parse(&[0; 8])?;
+    let mut pac = Pac::parse(&one_empty_buffer())?;
     let fixture_bytes = hex::decode(PAC_FIXTURE).map_err(|error| Error::InvalidUtf16 {
         target: "fixture",
         message: error.to_string(),

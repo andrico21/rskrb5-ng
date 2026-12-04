@@ -340,14 +340,18 @@ impl Pac {
     /// Returns [`Error::Truncated`] or [`Error::TooShort`] when the header or buffer table is
     /// cut short, [`Error::LengthOverflow`] when the table size overflows `usize`, and
     /// [`Error::BufferOffsetNotAligned`] or [`Error::BufferOutOfBounds`] for an invalid buffer
-    /// entry. Returns [`Error::InvalidPacVersion`] when the format version is nonzero.
+    /// entry. Returns [`Error::InvalidPacVersion`] when the format version is nonzero and
+    /// [`Error::BufferCountLimit`] when the header declares no buffer or more than 4096 (MIT
+    /// `krb5_pac_parse`, `pac.c:284`).
     #[inline]
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let mut reader = Reader::new(bytes);
         let c_buffers = reader.read_u32()?;
         let version = reader.read_u32()?;
         (version == 0).ok_or(Error::InvalidPacVersion(version))?;
-        (c_buffers <= MAX_PAC_BUFFERS).ok_or(Error::BufferCountLimit(c_buffers))?;
+        (1..=MAX_PAC_BUFFERS)
+            .contains(&c_buffers)
+            .ok_or(Error::BufferCountLimit(c_buffers))?;
         let buffer_count =
             usize::try_from(c_buffers).map_err(|_out_of_range| Error::LengthOverflow)?;
         let table_len = buffer_count

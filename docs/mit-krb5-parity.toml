@@ -3863,7 +3863,7 @@ test_names = [
   "tests/pac_api/parsing.rs::more_than_4096_buffers_are_refused",
 ]
 feature_flags = []
-security_divergence = "Stricter than MIT 1.22.2: a PAC with two buffers of an interpreted type is refused at processing (MIT refuses it only when a caller looks that type up, pac.c:128-155), buffers that overlap each other are refused, and a header that declares more than 4,096 buffers is refused before its table is read (MIT pac.c:263-338 checks the same bounds and the offset against the header). A zero-length client or device claims buffer, which Samba 4.22 sends, is no claims and no error."
+security_divergence = "Stricter than MIT 1.22.2: a PAC with two buffers of an interpreted type is refused at processing (MIT refuses it only when a caller looks that type up, pac.c:128-155), buffers that overlap each other are refused, and a header that declares more than 4,096 buffers is refused before its table is read (MIT pac.c:263-338 checks the same bounds and the offset against the header); a header that declares no buffer is refused, as MIT does (`nbuffers < 1`, pac.c:284). A zero-length client or device claims buffer, which Samba 4.22 sends, is no claims and no error."
 disposition = "WP-14"
 closing_plan = 2
 closing_todo = 22
