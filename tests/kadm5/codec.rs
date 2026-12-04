@@ -435,14 +435,20 @@ fn server_codes_are_named() -> Result<(), TestError> {
     const BASE: u32 = 43_787_520;
     // Given the 64 codes of MIT's table, each has a distinct name and a message.
     let mut seen = Vec::new();
+    let mut messages = Vec::new();
     for offset in 0..64 {
         let kind = ServerCode::from_wire(BASE + offset);
-        assert!(
-            kind.description().is_some(),
-            "offset {offset} is unnamed: {kind:?}"
-        );
+        let Some(message) = kind.description() else {
+            return Err(format!("offset {offset} is unnamed: {kind:?}").into());
+        };
+        assert!(!message.is_empty(), "offset {offset} has no message");
         assert!(!seen.contains(&kind), "offset {offset} repeats {kind:?}");
+        assert!(
+            !messages.contains(&message),
+            "offset {offset} repeats {message:?}"
+        );
         seen.push(kind);
+        messages.push(message);
     }
     // and the codes just outside it are not named.
     for code in [0, 1, BASE - 1, BASE + 64, u32::MAX] {
@@ -455,6 +461,15 @@ fn server_codes_are_named() -> Result<(), TestError> {
     assert_eq!(
         ServerCode::from_wire(BASE + 39),
         ServerCode::NewServerApiVersion
+    );
+    // and MIT's messages of two of them (`kadm_err.et`).
+    assert_eq!(
+        ServerCode::UnkPrinc.description(),
+        Some("Principal does not exist")
+    );
+    assert_eq!(
+        ServerCode::AuthAdd.description(),
+        Some("Operation requires ``add'' privilege")
     );
     // When a refused call is decoded,
     let bytes = Writer::new()
