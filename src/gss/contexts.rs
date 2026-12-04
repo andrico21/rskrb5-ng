@@ -304,6 +304,11 @@ impl AcceptorOptions {
 
 /// The acceptor of Kerberos security contexts (`gss_accept_sec_context`):
 /// one keytab-backed validator, so one replay cache, for every context.
+///
+/// The SPNEGO wrapper [`crate::spnego::Acceptor`] keeps the state of one
+/// negotiation, so a server that negotiates concurrently builds one acceptor
+/// per negotiation and shares the replay cache through the credential's
+/// `rcache` store key ([`Credential::acquire_cred_from`]).
 #[non_exhaustive]
 pub struct Acceptor<'keytab> {
     /// The AP-REQ validator.
