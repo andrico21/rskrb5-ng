@@ -347,6 +347,30 @@ fn rc4_keys_sign_with_the_unsigned_hmac_md5_checksum_type() -> Result<(), Box<dy
     Ok(())
 }
 
+/// Every key the crate implements signs a PAC that parses back and verifies under that key (MIT
+/// `krb5_pac_sign` signs with the mandatory checksum of the key, `pac_sign.c:99-110`).
+#[test]
+fn a_pac_signed_with_every_implemented_key_parses_back() -> Result<(), Box<dyn Error>> {
+    /// The Camellia etypes with their key lengths, present with the `camellia` leaf.
+    #[cfg(feature = "camellia")]
+    const CAMELLIA: [(i32, usize); 2] = [(25, 16), (26, 32)];
+    /// No Camellia etype without the leaf.
+    #[cfg(not(feature = "camellia"))]
+    const CAMELLIA: [(i32, usize); 0] = [];
+    let keys = [(16_i32, 24_usize), (17, 16), (18, 32), (19, 16), (20, 32), (23, 16)];
+    for (etype, length) in keys.into_iter().chain(CAMELLIA) {
+        let key = EncryptionKey::new(etype, vec![0x42; length]);
+        let signed = builder()?.sign(
+            &Signing::new(&key, &key)
+                .with_client(client()?)
+                .with_ticket_kind(TicketKind::NoTicketSignature),
+        )?;
+        let parsed = Pac::parse_and_process(signed.data())?;
+        assert!(parsed.verify_server_checksum(&key)?, "etype {etype}");
+    }
+    Ok(())
+}
+
 /// The authorization data of a ticket is searched through eight wrappers, not nine, when the
 /// ticket signature input is computed.
 #[test]

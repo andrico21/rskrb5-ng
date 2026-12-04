@@ -1023,7 +1023,8 @@ impl SignatureData {
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let mut reader = Reader::new(bytes);
         let signature_type = reader.read_u32()?;
-        let signature_len = checksum_signature_len(signature_type)
+        let signature_len = kerberos_etype_for_checksum_type(signature_type)
+            .map(KerberosEtype::hmac_len)
             .ok_or(Error::UnsupportedChecksumType(signature_type))?;
         let signature = reader.read_bytes(signature_len)?.to_vec();
         let rodc_identifier = if reader.remaining() >= 2 {
@@ -2631,16 +2632,6 @@ where
         });
     }
     Ok(decoded)
-}
-
-/// Signature byte length of a PAC checksum type, or `None` when unknown.
-const fn checksum_signature_len(signature_type: u32) -> Option<usize> {
-    match signature_type {
-        CHECKSUM_HMAC_MD5_UNSIGNED | CHECKSUM_HMAC_SHA256_128_AES128 => Some(16),
-        CHECKSUM_HMAC_SHA1_96_AES128 | CHECKSUM_HMAC_SHA1_96_AES256 => Some(12),
-        CHECKSUM_HMAC_SHA384_192_AES256 => Some(24),
-        _ => None,
-    }
 }
 
 /// Converts a count of `FILETIME` ticks into a [`Duration`].
