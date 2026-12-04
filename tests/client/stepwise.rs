@@ -831,6 +831,71 @@ mod tests {
         Ok(())
     }
 
+    /// A reply that names another server is not the result of a realm-path hop.
+    ///
+    /// `canonicalize` lets the authenticated reply name another server than the one asked for,
+    /// but the request for a TGT of the configured path is no request for the service: a
+    /// service ticket in its place is an error, not the exchange's ticket.
+    #[test]
+    fn a_service_ticket_answering_a_path_hop_is_refused() -> Result<(), TestError> {
+        use rskrb5_ng::{config::Config, routing::RealmPath};
+
+        let config = Config::parse("[capaths]\nTEST.GOKRB5 = {\nFINAL.GOKRB5 = MID1.GOKRB5\n}\n")?;
+        let path = RealmPath::client(&config.capaths, "TEST.GOKRB5", "FINAL.GOKRB5")?;
+        let tgt = sample_tgt_session()?;
+        let service = Principal::new("FINAL.GOKRB5", 2, ["HTTP", "host.final.gokrb5"]);
+        let options = TicketOptions::new(
+            TgsReq::new(timestamp(1_893_553_450)?, 0x7766_5544)
+                .with_etypes(vec![18_i32])
+                .with_kdc_option_bits(KDC_OPTION_CANONICALIZE),
+        )
+        .with_realm_path(path);
+        let mut exchange = TicketCreds::new(tgt.clone(), service, options)?;
+        let (_, first, _) = outbound(exchange.step(StepInput::Start)?)?;
+        let decoded: rasn_kerberos::TgsReq = der::decode(&first)?;
+        let built = built_tgs_request_from_der(decoded, &first)?;
+        let answer = synthetic_tgs_rep_with_service(
+            &built,
+            built.nonce(),
+            tgt.session_key(),
+            &Principal::new("TEST.GOKRB5", 2, ["HTTP", "other.test.gokrb5"]),
+        )?;
+        let outcome = exchange.step(StepInput::Reply(&answer));
+        assert!(
+            matches!(
+                outcome,
+                Err(Error::ServicePrincipalMismatch {
+                    expected: _,
+                    actual: _
+                })
+            ),
+            "{outcome:?}"
+        );
+        Ok(())
+    }
+
+    /// A KDC reply that arrives out of turn never restarts the exchange.
+    ///
+    /// Not even a `KDC_ERR_PREAUTH_EXPIRED` does: only a reply to a request that is out can.
+    #[test]
+    fn an_out_of_turn_reply_does_not_restart_the_exchange() -> Result<(), TestError> {
+        let mut template: rasn_kerberos::KrbError =
+            der::decode(&synthetic_preauth_required_error()?)?;
+        template.error_code = 90_i32;
+        let expired = der::encode(&template)?;
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),
+            InitCredsOptions::new(as_options()?),
+        );
+        let outcome = exchange.step(StepInput::Reply(&expired));
+        assert!(
+            matches!(outcome, Err(Error::UnexpectedStepInput { expected: _ })),
+            "{outcome:?}"
+        );
+        Ok(())
+    }
+
     /// A client referral is followed only when the KDC error was authenticated by FAST: an
     /// unarmored exchange that asked for canonicalization gets the KDC's error instead.
     #[test]

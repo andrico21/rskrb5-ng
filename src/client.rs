@@ -6456,6 +6456,29 @@ mod tests {
         );
     }
 
+    /// An outgoing PA-SPAKE or PA-PAC-OPTIONS that does not decode is refused by the policy.
+    ///
+    /// Both types are admitted through their typed decoders, so a malformed value never leaves
+    /// the client as opaque data.
+    #[test]
+    fn padata_policy_decodes_spake_and_pac_options() {
+        use crate::preauth::spake::PA_SPAKE;
+
+        for pa_type in [PA_SPAKE, super::PA_PAC_OPTIONS] {
+            assert!(
+                super::crypto_policy::padata(
+                    &super::CryptoPolicy::default(),
+                    &[rasn_kerberos::PaData {
+                        r#type: pa_type,
+                        value: vec![0xff_u8].into()
+                    }]
+                )
+                .is_err(),
+                "PA type {pa_type} admitted a malformed value"
+            );
+        }
+    }
+
     /// Principal matching rejects foreign realms and components while ignoring name type.
     #[test]
     fn principal_matching_preserves_identity() -> Result<(), Error> {
