@@ -57,3 +57,12 @@ pub(super) fn without_realm(principal: &Principal) -> Option<String> {
     name(principal, false, &mut out);
     Some(out)
 }
+
+/// MIT principal-name quoting.
+#[cfg(test)]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[path = "unparse_tests.rs"]
+mod tests;

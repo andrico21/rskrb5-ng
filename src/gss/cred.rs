@@ -701,3 +701,12 @@ pub(super) async fn acquire_host_service_ticket(
     keep_ticket(credential, &client, (&kerberos, &ticket));
     Ok(Name::from_principal(ticket.service()))
 }
+
+/// The ccache entry to ticket session mapping.
+#[cfg(test)]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[path = "cred_tests.rs"]
+mod tests;

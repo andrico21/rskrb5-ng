@@ -78,6 +78,32 @@ fn load_default_or_parse_paths_does_not_fallback_when_default_is_invalid()
     Ok(())
 }
 
+/// The files a configuration was read from are on the open chain before its first directive
+/// expands: text that includes one of them is an include cycle, not a second read of the file.
+#[test]
+fn a_root_that_the_text_includes_is_a_cycle() -> Result<(), Box<dyn error::Error>> {
+    let path = temp_file("include-root")?;
+    fs::write(
+        &path,
+        "
+[libdefaults]
+ default_realm = ROOT.GOKRB5
+",
+    )?;
+    let text = format!("include {}\n", path.display());
+
+    let rooted = Config::parse_with_roots(&text, [fs::canonicalize(&path)?]);
+    let unrooted = Config::parse(&text);
+    fs::remove_file(&path)?;
+
+    assert!(
+        matches!(&rooted, Err(Error::IncludeCycle { path: _ })),
+        "a listed root was read again: {rooted:?}"
+    );
+    assert_eq!(unrooted?.libdefaults.default_realm, "ROOT.GOKRB5");
+    Ok(())
+}
+
 /// A fresh path in the temporary directory, unique to this process and
 /// call.
 fn temp_file(name: &str) -> Result<PathBuf, Box<dyn error::Error>> {
