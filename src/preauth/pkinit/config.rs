@@ -15,6 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use zeroize::Zeroizing;
+
 use super::{
     CertificatePolicy, DhGroup, EkuChecking, KdcTrust, MAX_CRL_BYTES, MAX_IDENTITIES, ops,
 };
@@ -39,18 +41,21 @@ fn relation<'config>(config: &'config Config, realm: &str, name: &str) -> Option
         .find_map(|entry| entry.relations.get(name))
 }
 
-/// Read at most `limit` bytes of `path`.
+/// Read at most `limit` bytes of `path` into a zeroizing owner: the files hold private keys.
+///
+/// The buffer is sized from the file, so no smaller copy is left behind by a regrow.
 ///
 /// # Errors
 /// Returns [`Error::Io`] for an unreadable file and [`Error::TooLarge`] past `limit`.
-pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
+pub(super) fn read(path: &Path, limit: usize) -> Result<Zeroizing<Vec<u8>>, Error> {
     let io = |source| Error::Io {
         path: path.to_path_buf(),
         source,
     };
     let file = fs::File::open(path).map_err(io)?;
-    let mut bytes = Vec::new();
     let bound = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+    let size = file.metadata().map_err(io)?.len().min(bound);
+    let mut bytes = Zeroizing::new(Vec::with_capacity(usize::try_from(size).unwrap_or(limit)));
     let count = file.take(bound).read_to_end(&mut bytes).map_err(io)?;
     if count > limit {
         return Err(Error::TooLarge {

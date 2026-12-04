@@ -524,3 +524,12 @@ fn anonymous_key_exchange_must_match_the_session_key() -> Result<(), TestError> 
     ));
     Ok(())
 }
+
+/// Files of key material are read into zeroizing owners from the first read.
+#[test]
+fn pem_files_are_read_into_zeroizing_owners() -> Result<(), TestError> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pkinit/fixtures/client.key");
+    let bytes: zeroize::Zeroizing<Vec<u8>> = super::config::read(&path, 4096)?;
+    assert_eq!(bytes.as_slice(), fixture!("client.key"));
+    Ok(())
+}

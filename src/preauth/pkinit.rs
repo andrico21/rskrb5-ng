@@ -254,7 +254,9 @@ impl Identity {
     }
 
     /// A software identity from files (MIT `FILE:cert[,key]`): the key is in
-    /// `key`, or in `certificate` when `key` is `None`.
+    /// `key`, or in `certificate` when `key` is `None` (the file is read once).
+    /// The files are read into zeroizing buffers, so the PEM text of the key
+    /// is erased when the identity is built.
     ///
     /// # Errors
     ///
@@ -263,8 +265,10 @@ impl Identity {
     #[inline]
     pub fn from_files(certificate: &Path, key: Option<&Path>) -> Result<Self, Error> {
         let certificates = config::read(certificate, MAX_CRL_BYTES)?;
-        let keys = config::read(key.unwrap_or(certificate), MAX_CERTIFICATE_BYTES)?;
-        Self::from_pem(&certificates, &keys)
+        match key {
+            Some(key) => Self::from_pem(&certificates, &config::read(key, MAX_CERTIFICATE_BYTES)?),
+            None => Self::from_pem(&certificates, &certificates),
+        }
     }
 
     /// The client's DER certificate.

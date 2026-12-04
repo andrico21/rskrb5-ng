@@ -10,7 +10,7 @@ use der::pem::{self, LineEnding};
 use rskrb5_ng::{
     Config,
     error::Pkinit,
-    preauth::pkinit::{ConfiguredIdentities, KdcTrust, MAX_CRL_BYTES},
+    preauth::pkinit::{ConfiguredIdentities, Identity, KdcTrust, MAX_CRL_BYTES},
 };
 
 use crate::{
@@ -55,6 +55,21 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         drop(fs::remove_dir_all(&self.0));
     }
+}
+
+/// A combined certificate-and-key file larger than one PEM block may be is one file: only its blocks
+/// are bounded.
+#[test]
+fn a_combined_identity_file_is_bounded_by_its_blocks() -> Result<(), TestError> {
+    let scratch = Scratch::new("combined-identity")?;
+    let path = scratch.file("client-and-key.pem");
+    let mut text = vec![b' '; 20 * 1024];
+    text.extend_from_slice(CLIENT_PEM);
+    text.extend_from_slice(CLIENT_KEY);
+    fs::write(&path, &text)?;
+    let identity = Identity::from_files(path.as_ref(), None)?;
+    assert_eq!(identity.certificates().len(), 1);
+    Ok(())
 }
 
 /// An anchor file of exactly `MAX_CRL_BYTES` is read; one byte more is not.
