@@ -447,8 +447,9 @@ fn an_answer_that_completes_nothing_is_refused() -> Result<(), TestError> {
     Ok(())
 }
 
-/// With a mechanism that offers integrity, a `mechListMIC` in the `NegTokenInit`
-/// fails the acceptor's context, since this module exchanges none, as one in a
+/// A `mechListMIC` in the `NegTokenInit` of an integrity context is refused.
+///
+/// This module exchanges none, so it fails the acceptor's context, as one in a
 /// `NegTokenResp` does.
 #[test]
 fn a_mic_in_the_negtokeninit_of_an_integrity_context_is_refused() -> Result<(), TestError> {
