@@ -195,6 +195,10 @@ async fn bounded<T>(
 /// # Errors
 ///
 /// Returns the errors of [`connect`], without the timeout.
+///
+/// # Cancel safety
+///
+/// Dropping the future closes the connection; nothing was sent.
 async fn establish(transport: &RustlsTransport, uri: Uri) -> Result<PreparedConnection<'_>, Error> {
     match uri.scheme_str() {
         Some(scheme) if scheme.eq_ignore_ascii_case("https") => {}
