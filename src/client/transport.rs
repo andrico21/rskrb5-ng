@@ -135,6 +135,7 @@ use crate::{
     },
     error::Config as ConfigError,
     extensions::Registry,
+    iana::error_code::KDC_ERR_SVC_UNAVAILABLE,
     kadmin,
     keytab::{EncryptionKey, Keytab},
     krb_error::decode as decode_krb_error,
@@ -2704,7 +2705,10 @@ impl Tokio {
     /// Try each endpoint in turn, keeping the winning TCP stream open.
     ///
     /// Failover still triggers on a failed exchange rather than on a failed
-    /// connect, so the endpoint that answers is the one that gets pinned.
+    /// connect, so the endpoint that answers is the one that gets pinned. An
+    /// endpoint that answers `KDC_ERR_SVC_UNAVAILABLE` is passed over like a
+    /// failed one (MIT does the same); when no endpoint answers otherwise that
+    /// answer is returned.
     ///
     /// # Errors
     ///
@@ -2731,6 +2735,7 @@ impl Tokio {
         }
 
         let mut failures = Vec::new();
+        let mut unavailable = None;
         for endpoint in endpoints {
             if let Some(expired) = self.budget_exhausted() {
                 return Err(expired);
@@ -2750,6 +2755,10 @@ impl Tokio {
                 }
             };
             match outcome {
+                Ok(answered) if kdc_error_code(&answered.0) == Some(KDC_ERR_SVC_UNAVAILABLE) => {
+                    events::at(TransportStep::Unanswered, &endpoint, answered.0.len());
+                    unavailable = Some(answered);
+                }
                 Ok(answered) => {
                     events::at(TransportStep::Answered, &endpoint, answered.0.len());
                     primary::record_answer(self.watch, &endpoint.host, endpoint.port);
@@ -2762,7 +2771,9 @@ impl Tokio {
             }
         }
 
-        Err(Error::KdcEndpointFailures {
+        // MIT `sendto_kdc.c` `check_for_svc_unavailable`: when no KDC answered otherwise, the
+        // result is the KDC's own error, not a failure to contact one.
+        unavailable.ok_or_else(|| Error::KdcEndpointFailures {
             realm: realm.to_owned(),
             protocol,
             failures,
