@@ -14,9 +14,12 @@ use zeroize::Zeroizing;
 use super::{
     super::{KDC_ERR_PREAUTH_REQUIRED, PA_ETYPE_INFO2, Password, options::AsReq},
     Answer, ArmorRequest, ArmoredExchange, ArmoredReply, ExchangeStep, InitCreds, InitCredsOptions,
-    Principal, StepInput, order,
+    Principal, StepInput,
+    init::State,
+    order,
 };
 use crate::{
+    error::Client as ClientError,
     extensions::ProviderError,
     keytab::{self, EncryptionKey, Keytab, key_bytes::EVENTS as KEY_EVENTS},
 };
@@ -125,6 +128,35 @@ fn unanswered_exchange_holds_no_secret() -> Result<(), Box<dyn Error>> {
     );
     drop(exchange);
     assert!(erased.load(Ordering::SeqCst));
+    Ok(())
+}
+
+/// A password answer is refused when the exchange does not await a password, even in a state
+/// that takes one: it keeps the password it has.
+#[test]
+fn a_password_answer_is_refused_when_none_is_awaited() -> Result<(), Box<dyn Error>> {
+    // Given an exchange that holds its password, set to the state that takes an answer.
+    let client = Principal::user("TEST.GOKRB5", "testuser1");
+    let request = AsReq::new(UNIX_EPOCH, 7).with_etypes(vec![18_i32]);
+    let held = Password::from_vec(b"held".to_vec());
+    let mut exchange = InitCreds::with_password(client, Some(held), InitCredsOptions::new(request));
+    exchange.state = State::PasswordForInitial;
+    // When another password is answered.
+    let other = Answer::Password(Password::from_vec(b"other".to_vec()));
+    let refused = exchange
+        .step(StepInput::Answer(other))
+        .err()
+        .ok_or("the answer was accepted")?;
+    // Then it is refused as unexpected, and no request is built from it.
+    assert!(
+        matches!(
+            refused,
+            ClientError::UnexpectedStepInput {
+                expected: "a KDC reply"
+            }
+        ),
+        "{refused}"
+    );
     Ok(())
 }
 

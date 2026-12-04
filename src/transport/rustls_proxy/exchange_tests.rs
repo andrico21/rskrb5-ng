@@ -10,10 +10,19 @@
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
     use alloc::sync::Arc;
-    use core::{error::Error, future::poll_fn, pin::Pin, time::Duration};
+    use core::{
+        error::Error,
+        future::poll_fn,
+        pin::Pin,
+        task::{Context, Poll, Waker},
+        time::Duration,
+    };
     use std::{io, path::PathBuf};
 
-    use hyper::rt::Write as _;
+    use hyper::{
+        body::{Body as _, Bytes},
+        rt::Write as _,
+    };
     use rustls::{
         ClientConfig, RootCertStore, ServerConfig,
         pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject as _},
@@ -24,7 +33,7 @@ mod tests {
     };
     use tokio_rustls::{TlsAcceptor, TlsConnector};
 
-    use super::super::Io;
+    use super::super::{Io, Payload};
 
     /// A fixture of the KDC proxy tests.
     fn fixture(name: &str) -> PathBuf {
@@ -92,6 +101,31 @@ mod tests {
             timeout(Duration::from_secs(30), async { tokio::join!(write, read) }).await?;
         written?;
         assert_eq!(received?, payload);
+        Ok(())
+    }
+
+    /// The request body is one frame: it is not over before the frame is taken, it is over as
+    /// soon as it is taken, and then it has no more frames.
+    #[test]
+    fn the_body_is_over_once_its_one_frame_is_taken() -> Result<(), Box<dyn Error>> {
+        // Given a body of one frame.
+        let mut body = Payload::new(Bytes::from_static(b"kdc-proxy-message"));
+        let mut cx = Context::from_waker(Waker::noop());
+        let before = body.is_end_stream();
+        // When the frame is taken.
+        let Poll::Ready(Some(Ok(frame))) = Pin::new(&mut body).poll_frame(&mut cx) else {
+            return Err("the frame is ready".into());
+        };
+        let after = body.is_end_stream();
+        let next = Pin::new(&mut body).poll_frame(&mut cx);
+        // Then the body was not over before, is over after, and has no second frame.
+        assert!(!before, "over before its frame");
+        assert!(after, "not over after its frame");
+        assert_eq!(
+            frame.into_data().ok(),
+            Some(Bytes::from_static(b"kdc-proxy-message"))
+        );
+        assert!(matches!(next, Poll::Ready(None)), "a second frame");
         Ok(())
     }
 }

@@ -11,8 +11,11 @@ use der::{Decode as _, Encode, asn1::Uint as DerUint, pem};
 use x509_cert::{Certificate, crl::CertificateList};
 
 use super::{
+    MAX_MESSAGE_BYTES,
     chain::{self, Parsed},
-    cms, dh, kdf, keys,
+    cms, dh,
+    exchange::{ReplyInput, RequestInput},
+    kdf, keys,
 };
 use crate::{
     client::principal::Principal,
@@ -221,6 +224,91 @@ fn invalid_public_values_are_refused() -> Result<(), TestError> {
         ));
     }
     Ok(())
+}
+
+/// A `SignedData` above `MAX_MESSAGE_BYTES` is refused as too large before it is parsed; one of
+/// exactly that size is parsed, and refused as no `ContentInfo`.
+#[test]
+fn cms_refuses_only_what_exceeds_the_size_bound() {
+    // Given a context and messages of the bound and one byte more.
+    let trust = KdcTrust::new(Vec::new());
+    let policy = CertificatePolicy::default();
+    let context = cms::Context {
+        trust: &trust,
+        policy: &policy,
+        now: now(),
+    };
+    let verify = |length: usize| cms::verify(&vec![0_u8; length], cms::DH_KEY_DATA, &context).err();
+    // When each is verified, then only the larger one is too large.
+    assert!(matches!(
+        verify(MAX_MESSAGE_BYTES.saturating_add(1)),
+        Some(Error::TooLarge {
+            structure: "CMS SignedData",
+            limit: MAX_MESSAGE_BYTES
+        })
+    ));
+    assert!(matches!(
+        verify(MAX_MESSAGE_BYTES),
+        Some(Error::Malformed {
+            structure: _,
+            reason: _
+        })
+    ));
+}
+
+/// The `Debug` output of the exchange inputs shows their sizes and public fields, never the
+/// request body, the freshness token, the reply or the request bytes.
+#[test]
+fn exchange_inputs_debug_as_sizes_not_bytes() {
+    // Given inputs with recognisable contents.
+    let client = Principal::new("EXAMPLE.TEST", 1, ["alice"]);
+    let server = Principal::new("EXAMPLE.TEST", 2, ["krbtgt", "EXAMPLE.TEST"]);
+    let body: &[u8] = b"request-body";
+    let freshness: &[u8] = b"fresh";
+    let request = RequestInput {
+        client: &client,
+        body,
+        nonce: 7,
+        time: (UNIX_EPOCH, 5),
+        freshness: Some(freshness),
+    };
+    let pk_as_rep: &[u8] = b"pk-as-rep";
+    let sent: &[u8] = b"as-req-bytes";
+    let reply = ReplyInput {
+        pk_as_rep,
+        request: sent,
+        client: &client,
+        server: &server,
+        etype: 18,
+        now: UNIX_EPOCH,
+    };
+    // When each is formatted.
+    let [request_text, reply_text] = [format!("{request:?}"), format!("{reply:?}")];
+    // Then each shows its sizes, and no bytes.
+    assert!(request_text.contains("RequestInput"), "{request_text}");
+    assert!(request_text.contains("body_bytes: 12"), "{request_text}");
+    assert!(request_text.contains("nonce: 7"), "{request_text}");
+    assert!(
+        request_text.contains("freshness_bytes: Some(5)"),
+        "{request_text}"
+    );
+    assert!(
+        !request_text.contains(&format!("{body:?}")),
+        "{request_text}"
+    );
+    assert!(
+        !request_text.contains(&format!("{freshness:?}")),
+        "{request_text}"
+    );
+    assert!(reply_text.contains("ReplyInput"), "{reply_text}");
+    assert!(reply_text.contains("pk_as_rep_bytes: 9"), "{reply_text}");
+    assert!(reply_text.contains("request_bytes: 12"), "{reply_text}");
+    assert!(reply_text.contains("etype: 18"), "{reply_text}");
+    assert!(
+        !reply_text.contains(&format!("{pk_as_rep:?}")),
+        "{reply_text}"
+    );
+    assert!(!reply_text.contains(&format!("{sent:?}")), "{reply_text}");
 }
 
 /// OpenSSL CMS `SignedData` verifies; tampered or truncated data is refused.

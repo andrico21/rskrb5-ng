@@ -55,6 +55,29 @@ mod tests {
         Ok(())
     }
 
+    /// Metadata errors other than absence must survive the special-file check.
+    ///
+    /// Unix only: Windows reports a path below a regular file as `NotFound`,
+    /// which the check deliberately accepts.
+    #[test]
+    #[cfg(unix)]
+    fn special_file_check_preserves_non_directory_error() -> Result<(), Box<dyn Error>> {
+        let directory = fixture_directory()?;
+        let parent = directory.join("file");
+        fs::write(&parent, b"not a directory")?;
+        let path = parent.join("child");
+        let expected = fs::symlink_metadata(&path)
+            .err()
+            .ok_or("metadata must fail")?
+            .kind();
+        let actual = file_name::locked::reject_special(&path)
+            .err()
+            .ok_or("metadata error swallowed")?;
+        assert_eq!(actual.kind(), expected);
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
     /// Publication preserves a hard-link failure instead of a secondary cleanup error.
     #[test]
     #[cfg(unix)]

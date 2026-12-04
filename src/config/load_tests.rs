@@ -113,3 +113,19 @@ fn temp_file(name: &str) -> Result<PathBuf, Box<dyn error::Error>> {
         process::id()
     )))
 }
+
+/// The base64 of the JSON bit strings pads a one-byte and a two-byte tail (RFC 4648 section 10).
+#[cfg(feature = "serde")]
+#[test]
+fn base64_pads_the_short_tails_like_rfc_4648() {
+    use super::serde_stage::base64_standard;
+
+    let encoded = ["", "f", "fo", "foo", "foob", "fooba", "foobar"]
+        .map(|text| base64_standard(text.as_bytes()));
+    assert_eq!(
+        encoded,
+        [
+            "", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"
+        ]
+    );
+}

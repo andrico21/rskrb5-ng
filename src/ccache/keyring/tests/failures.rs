@@ -60,6 +60,22 @@ fn quota_is_not_retried() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A `user` key refused with `EINVAL` or `ENODEV` is an error: only a `big_key` falls back to
+/// a `user` key, and the legacy cache holds `user` keys from the start (`cc_keyring.c:395-408`).
+#[test]
+fn a_refused_user_key_is_not_retried() -> Result<(), TestError> {
+    for error in [KernelError::InvalidArgument, KernelError::NoDevice] {
+        let (fake, engine) = kernel();
+        let handle = cache(&engine, "login")?;
+        handle.initialize(&principal("alice"))?;
+        fake.fail(Op::AddKey, 1, error);
+        let failed = refusal(handle.store(credential("host/a", 0, b"a")))?;
+        assert_eq!(failed, ("add_key", error));
+        assert!(handle.load()?.credentials().is_empty(), "nothing stored");
+    }
+    Ok(())
+}
+
 /// `EINVAL` from `big_key` falls back to a `user` key.
 #[test]
 fn einval_falls_back_to_a_user_key() -> Result<(), TestError> {
