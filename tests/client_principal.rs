@@ -49,6 +49,34 @@ mod tests {
         Ok(())
     }
 
+    /// The escapes `\n`, `\t`, `\b` and `\0` are the control characters, any other escaped
+    /// character stands for itself (MIT `krb5_parse_name`, `parse.c` `parse_name_into_princ`).
+    #[test]
+    fn parse_escapes_follow_mit() -> Result<(), TestError> {
+        for (escaped, expected) in [
+            (r"a\nb", "a\nb"),
+            (r"a\tb", "a\tb"),
+            (r"a\bb", "a\u{8}b"),
+            (r"a\0b", "a\0b"),
+            (r"a\\b", "a\\b"),
+            (r"a\xb", "axb"),
+        ] {
+            assert_eq!(
+                Principal::parse_user(format!("{escaped}@TEST.GOKRB5"))
+                    .map_err(|cause| format!("{escaped} parses: {cause}"))?,
+                Principal::user("TEST.GOKRB5", expected),
+                "user {escaped}"
+            );
+            assert_eq!(
+                Principal::parse_service(format!("HTTP/{escaped}@TEST.GOKRB5"))
+                    .map_err(|cause| format!("{escaped} parses: {cause}"))?,
+                Principal::new("TEST.GOKRB5", 2, ["HTTP", expected]),
+                "service {escaped}"
+            );
+        }
+        Ok(())
+    }
+
     /// Pins that malformed user and service principal names are rejected.
     #[test]
     fn principal_helpers_reject_malformed_names() -> Result<(), TestError> {
