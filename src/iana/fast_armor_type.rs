@@ -15,7 +15,7 @@ pub const REGISTRY: Registry = Registry::new(
     &[Entry::new(
         FX_FAST_ARMOR_AP_REQUEST,
         "FX_FAST_ARMOR_AP_REQUEST",
-        "",
+        "RFC 6113",
         false,
     )],
 );

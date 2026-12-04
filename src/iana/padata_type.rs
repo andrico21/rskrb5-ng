@@ -12,8 +12,8 @@ pub const PA_TGS_REQ: i32 = 1_i32;
 pub const PA_ENC_TIMESTAMP: i32 = 2_i32;
 /// `PA-PW-SALT` (3).
 pub const PA_PW_SALT: i32 = 3_i32;
-/// `PA-ENC-UNIX-TIME [RFC 4120]` (5).
-pub const PA_ENC_UNIX_TIME_RFC_4120: i32 = 5_i32;
+/// `PA-ENC-UNIX-TIME` (5).
+pub const PA_ENC_UNIX_TIME: i32 = 5_i32;
 /// `PA-SANDIA-SECUREID` (6).
 pub const PA_SANDIA_SECUREID: i32 = 6_i32;
 /// `PA-SESAME` (7).
@@ -146,12 +146,7 @@ pub const REGISTRY: Registry = Registry::new(
         Entry::new(PA_TGS_REQ, "PA-TGS-REQ", "RFC 4120", false),
         Entry::new(PA_ENC_TIMESTAMP, "PA-ENC-TIMESTAMP", "RFC 4120", false),
         Entry::new(PA_PW_SALT, "PA-PW-SALT", "RFC 4120", false),
-        Entry::new(
-            PA_ENC_UNIX_TIME_RFC_4120,
-            "PA-ENC-UNIX-TIME [RFC 4120]",
-            "",
-            true,
-        ),
+        Entry::new(PA_ENC_UNIX_TIME, "PA-ENC-UNIX-TIME", "RFC 4120", true),
         Entry::new(PA_SANDIA_SECUREID, "PA-SANDIA-SECUREID", "RFC 4120", false),
         Entry::new(PA_SESAME, "PA-SESAME", "RFC 4120", false),
         Entry::new(PA_OSF_DCE, "PA-OSF-DCE", "RFC 4120", false),

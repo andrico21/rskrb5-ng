@@ -30,8 +30,8 @@ pub const RSAENCRYPTION_ENVOID: i32 = 13_i32;
 pub const RSAES_OAEP_ENV_OID: i32 = 14_i32;
 /// `des-ede3-cbc-Env-OID` (15).
 pub const DES_EDE3_CBC_ENV_OID: i32 = 15_i32;
-/// `des3-cbc-sha1-kd [RFC 8429]` (16).
-pub const DES3_CBC_SHA1_KD_RFC_8429: i32 = 16_i32;
+/// `des3-cbc-sha1-kd` (16).
+pub const DES3_CBC_SHA1_KD: i32 = 16_i32;
 /// `aes128-cts-hmac-sha1-96` (17).
 pub const AES128_CTS_HMAC_SHA1_96: i32 = 17_i32;
 /// `aes256-cts-hmac-sha1-96` (18).
@@ -87,12 +87,7 @@ pub const REGISTRY: Registry = Registry::new(
             "RFC 4556",
             false,
         ),
-        Entry::new(
-            DES3_CBC_SHA1_KD_RFC_8429,
-            "des3-cbc-sha1-kd [RFC 8429]",
-            "",
-            true,
-        ),
+        Entry::new(DES3_CBC_SHA1_KD, "des3-cbc-sha1-kd", "RFC 8429", true),
         Entry::new(
             AES128_CTS_HMAC_SHA1_96,
             "aes128-cts-hmac-sha1-96",
@@ -131,6 +126,11 @@ pub const REGISTRY: Registry = Registry::new(
             "RFC 6803",
             false,
         ),
-        Entry::new(SUBKEY_KEYMATERIAL, "subkey-keymaterial", "(opaque", false),
+        Entry::new(
+            SUBKEY_KEYMATERIAL,
+            "subkey-keymaterial",
+            "(opaque; PacketCable)",
+            false,
+        ),
     ],
 );

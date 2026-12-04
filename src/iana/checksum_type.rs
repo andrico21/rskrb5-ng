@@ -26,8 +26,8 @@ pub const RSA_MD5_DES: i32 = 8_i32;
 pub const RSA_MD5_DES3: i32 = 9_i32;
 /// `sha1 (unkeyed)` (10).
 pub const SHA1_UNKEYED: i32 = 10_i32;
-/// `hmac-sha1-des3-kd 20` (12).
-pub const HMAC_SHA1_DES3_KD_20: i32 = 12_i32;
+/// `hmac-sha1-des3-kd` (12).
+pub const HMAC_SHA1_DES3_KD: i32 = 12_i32;
 /// `hmac-sha1-des3` (13).
 pub const HMAC_SHA1_DES3: i32 = 13_i32;
 /// `sha1 (unkeyed)` (14).
@@ -59,12 +59,7 @@ pub const REGISTRY: Registry = Registry::new(
         Entry::new(RSA_MD5_DES, "rsa-md5-des", "RFC 6649", true),
         Entry::new(RSA_MD5_DES3, "rsa-md5-des3", "", false),
         Entry::new(SHA1_UNKEYED, "sha1 (unkeyed)", "", false),
-        Entry::new(
-            HMAC_SHA1_DES3_KD_20,
-            "hmac-sha1-des3-kd 20",
-            "RFC 8429",
-            true,
-        ),
+        Entry::new(HMAC_SHA1_DES3_KD, "hmac-sha1-des3-kd", "RFC 8429", true),
         Entry::new(HMAC_SHA1_DES3, "hmac-sha1-des3", "RFC 8429", true),
         Entry::new(SHA1_UNKEYED_14, "sha1 (unkeyed)", "", false),
         Entry::new(
