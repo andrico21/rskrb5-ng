@@ -99,13 +99,19 @@ pub(super) fn select(
         23_i32 => Algorithm::Rc4,
         _ => return Ok(None),
     };
-    if SystemTime::now() > context.expires {
+    if expired(SystemTime::now(), context.expires) {
         return Err(Error::ContextExpired);
     }
     context
         .crypto_policy
         .check_use(key.etype(), Use::SessionKey)?;
     Ok(Some((algorithm, key.clone())))
+}
+
+/// Whether a context that ends at `expires` is expired at `now`: the end
+/// instant itself is still inside the context.
+fn expired(now: SystemTime, expires: SystemTime) -> bool {
+    now > expires
 }
 
 /// `HMAC-MD5(key, data)`.
