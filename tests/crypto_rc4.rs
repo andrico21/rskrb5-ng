@@ -160,6 +160,11 @@ mod tests {
             Rc4HmacEtype::decrypt_message(&key, &mit, 8),
             Err(Error::IntegrityCheckFailed)
         );
+        let own_number = rc4_message(&key, &confounder, message, 3)?;
+        assert_eq!(
+            Rc4HmacEtype::decrypt_message(&key, &own_number, 3),
+            Err(Error::IntegrityCheckFailed)
+        );
         let mut tampered = mit;
         *tampered.first_mut().ok_or("ciphertext is not empty")? ^= 1;
         assert_eq!(
