@@ -6643,11 +6643,14 @@ mod tests {
     }
 
     /// The request nonce keeps its top bit clear, so peers that decode it as a
-    /// signed 32-bit integer still see a positive value.
+    /// signed 32-bit integer still see a positive value: a single draw would pass
+    /// half the time without the mask, so 64 are drawn.
     #[test]
     fn random_nonce_keeps_the_sign_bit_clear() -> Result<(), Error> {
-        let nonce = random_nonce()?;
-        assert_eq!(nonce & 0x8000_0000, 0, "the nonce's top bit must be clear");
+        for _ in 0..64 {
+            let nonce = random_nonce()?;
+            assert_eq!(nonce & 0x8000_0000, 0, "the nonce's top bit must be clear");
+        }
         Ok(())
     }
 

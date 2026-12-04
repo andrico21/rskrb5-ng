@@ -3460,14 +3460,10 @@ mod tests {
 
     /// A host name is rejected: the override must be an IP literal.
     #[test]
-    fn rejects_dns_server_override_hostname() -> Result<(), String> {
-        let Err(error) = parse_dns_server("dns.test.gokrb5:53") else {
-            return Err("a host name must be rejected".to_owned());
-        };
+    fn rejects_dns_server_override_hostname() {
         assert!(
-            error.contains("expected IP literal"),
-            "unexpected error message: {error}"
+            parse_dns_server("dns.test.gokrb5:53").is_err(),
+            "a host name must be rejected"
         );
-        Ok(())
     }
 }

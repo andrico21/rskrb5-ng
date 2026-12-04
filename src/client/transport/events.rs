@@ -1,7 +1,7 @@
 //! Trace events of the KDC and kpasswd transport (FU-TRC-P01).
 //!
 //! The guard of a traced call sits in a per-thread slot while the call's future is
-//! polled, because the transport is a `Copy` value that cannot own one (the
+//! polled, because the transport is a plain `Clone` value that cannot own one (the
 //! semantics of a Tokio task-local, without its item macro, which the secret-Debug
 //! audit cannot read through). Every event carries a step, a protocol, a size and one
 //! [`Identity`] (a realm or an endpoint), never request or reply bytes.
