@@ -79,9 +79,15 @@ mod tests {
         let missing = directory.join("missing");
         let link = directory.join("link");
         symlink(&missing, &link)?;
-        let refusal = OsFileSystem.open_locked(&link, true).err().map(|error| error.kind());
+        let refusal = OsFileSystem
+            .open_locked(&link, true)
+            .err()
+            .map(|error| error.kind());
         assert_eq!(refusal, Some(io::ErrorKind::InvalidInput));
-        assert!(!missing.exists(), "the refused open created the symlink target");
+        assert!(
+            !missing.exists(),
+            "the refused open created the symlink target"
+        );
         fs::remove_dir_all(directory)?;
         Ok(())
     }
