@@ -72,6 +72,7 @@ pub struct RequestOptions {
 
 /// How far a kpasswd reply's KRB-PRIV timestamp may be from the request's when no profile
 /// gives a `clockskew` (the MIT default).
+#[cfg(feature = "tokio")]
 pub(crate) const DEFAULT_CLOCK_SKEW: Duration = Duration::from_secs(300);
 
 impl RequestOptions {
