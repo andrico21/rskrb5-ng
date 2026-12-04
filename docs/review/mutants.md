@@ -463,7 +463,8 @@ directly finds one. The classes:
 
 The tests of the sweep and of the hardening add 30 test names visible on Linux with all features, 3
 tests that run only in the closures without the `pkinit` leaf and 18 that run only on macOS
-(`rskrb5-ng-os`), all merged in `work/wave12d` (tip `406c7b4b`). Production code changed in ten
+(`rskrb5-ng-os`), all merged in `work/wave12d` (tip `e90b9598`; that tip is `406c7b4b` plus one
+test-only commit, see the last paragraph of this subsection). Production code changed in ten
 files, none of it in what the code does: six `cfg(test)` module declarations, four testability seams
 and one refactor, each a separate commit.
 
@@ -506,6 +507,18 @@ A tooling finding of the seams worker: `.cargo/config.toml` sets `build.warnings
 `--cap-lints=true` alone does not lift it, so every `match guard ... with true/false` mutant that
 leaves a variable unused is `Unviable` unless `CARGO_BUILD_WARNINGS=allow` is exported. The hosted
 `mutants` job sets it; a local proof must set it too.
+
+A finding of the three-OS probe of the tip `406c7b4b`
+([run `47281849292`](https://github.com/andrico21/rskrb5-ng/actions/runs/47281849292)), the first run
+that executed the new tests on Windows: it failed one test of this wave,
+`gss::legacy::tests::a_context_expires_after_its_end_instant_and_not_at_it`, because the test added one
+nanosecond to an instant and the Windows clock counts 100 ns, so `end + 1 ns == end` there. The defect
+was in the test, never in the production code. The Linux and macOS clocks resolve a nanosecond, so the
+local gates, the cross clippy and the other two systems could not see it. The fix is a millisecond
+delta (commit `e90b9598`, test only). The hazard class, a test that builds an instant from a
+sub-resolution `Duration`, was searched in every test added since `ab56b665` and no other instance
+exists. For the process: a seam test that fixes an instant must use a delta that every platform clock
+resolves.
 
 ### The hosted proofs
 
