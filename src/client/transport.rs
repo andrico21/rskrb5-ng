@@ -1014,13 +1014,15 @@ impl Tokio {
 
     /// Discover kpasswd endpoints for a realm.
     ///
-    /// Configured `[realms]` kpasswd servers are preferred. DNS SRV lookup is
-    /// attempted only when no password-change servers are configured and
-    /// `dns_lookup_kdc = true` (URI records first when `dns_uri_lookup = true`). It
-    /// discovers for the one `protocol` given; [`Self::send_to_kpasswd_realm`] with
+    /// The stages follow MIT `changepw.c:60-85`: a configured `kpasswd_server`;
+    /// DNS `_kpasswd` records, only with `dns_lookup_kdc = true` (URI records
+    /// first when `dns_uri_lookup = true`); then, when those found nothing, the
+    /// administration servers on port 464: the registered `kadmin` locators, the
+    /// realm's `admin_server` and DNS `_kerberos-adm`. It discovers for the one
+    /// `protocol` given; [`Self::send_to_kpasswd_realm`] with
     /// [`KdcProtocol::Auto`] discovers once for both protocols instead. An explicit
     /// [`KdcProtocol::Tcp`] (or `Udp`) asks only the `_kpasswd._tcp` (`._udp`) set
-    /// before the `_kerberos-adm` fallback: that is a crate extension, since MIT has
+    /// before the administrative stage: that is a crate extension, since MIT has
     /// no explicit transport for a password change; `changepw.c:66-85` locates the
     /// servers for both transports and tries TCP first.
     ///
@@ -2482,39 +2484,6 @@ impl Tokio {
             InitCreds::with_keytab(client.clone(), keytab.clone(), engine_options.clone())
         })
         .await
-    }
-
-    /// Discover kpasswd endpoints through `_kpasswd` DNS SRV records, falling
-    /// back to `_kerberos-adm._tcp` on ordinary lookup failure or no records.
-    ///
-    /// A root SRV target means service unavailable and stops discovery without
-    /// fallback. A published set none of whose targets resolves stops it without
-    /// fallback too, with an error only with an explicit DNS server: the system
-    /// resolver keeps the target names as endpoints ([`Self::with_dns_server`]).
-    /// This discovers for one protocol; `KdcProtocol::Auto` of
-    /// [`Self::send_to_kpasswd_realm`] uses `password_dns::discover_auto` instead.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::DnsResolverConfig`] when the resolver cannot be built,
-    /// [`Error::DnsServiceUnavailable`] for a root SRV target of `_kpasswd` or of
-    /// the `_kerberos-adm` fallback, [`Error::KdcEndpointFailures`] when, with an
-    /// explicit DNS server, the published `_kpasswd` set of `protocol` has no
-    /// target that resolves, [`Error::DnsSrvLookup`] when the `_kerberos-adm`
-    /// fallback lookup fails, and [`Error::NoKdcEndpoints`] when it finds no
-    /// server.
-    ///
-    /// # Cancel safety
-    ///
-    /// cancel-safe: DNS lookups change no state. Dropping the future abandons
-    /// the lookup, which the caller can repeat.
-    async fn discover_kpasswd_servers_with_dns(
-        &self,
-        config: &Config,
-        realm: &str,
-        protocol: KdcProtocol,
-    ) -> Result<Vec<KdcEndpoint>, Error> {
-        password_dns::discover(self, config, realm, protocol).await
     }
 
     /// Look up the `<service>._udp` or `._tcp` SRV records of `realm` and order

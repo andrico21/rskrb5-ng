@@ -1,9 +1,17 @@
-//! Configured password endpoint selection.
+//! Password server selection, in the order of MIT `changepw.c:60-85`.
+//!
+//! A password change asks, in turn: the configured `kpasswd_server`, DNS (`_kpasswd`), the
+//! registered `kadmin` locators, the realm's `admin_server` and DNS (`_kerberos-adm`). The
+//! registered `kpasswd` locators come before all of them, from the callers.
 
 use super::{Config, Error, KdcEndpoint, KdcProtocol, Tokio, password_dns};
-use crate::{config::restrictions, error::Config as ConfigError};
+use crate::{
+    config::restrictions,
+    discovery::locate::{EndpointRole, ServerLocator},
+    error::Config as ConfigError,
+};
 
-/// Prefer configured password servers, using DNS only when enabled.
+/// Discover the password servers of one protocol.
 ///
 /// # Errors
 /// Returns configuration, endpoint parsing or DNS discovery errors.
@@ -16,23 +24,23 @@ pub(super) async fn discover(
     realm: &str,
     protocol: KdcProtocol,
 ) -> Result<Vec<KdcEndpoint>, Error> {
-    if let Some(endpoints) = configured(config, realm, &[protocol])? {
+    if let Some(endpoints) = configured(config, realm, &[protocol], false)? {
         return Ok(endpoints);
     }
-    if config.libdefaults.dns_lookup_kdc.is_enabled() {
-        return transport
-            .discover_kpasswd_servers_with_dns(config, realm, protocol)
-            .await;
+    if config.libdefaults.dns_lookup_kdc.is_enabled()
+        && let Some(endpoints) = password_dns::discover(transport, config, realm, protocol).await?
+    {
+        return Ok(endpoints);
     }
-    Err(missing(config, realm))
+    administrative(transport, config, realm, &[protocol]).await
 }
 
 /// Discover the password servers of [`KdcProtocol::Auto`] once, MIT-shaped.
 ///
 /// The result is one list of endpoints tagged [`KdcProtocol::Tcp`] or
 /// [`KdcProtocol::Udp`]: a configured server appears once per protocol, DNS
-/// entries keep the protocol of their record set, and administrative hosts
-/// found only when neither `_kpasswd` record set held a record appear for both.
+/// entries keep the protocol of their record set, and administrative hosts,
+/// found only when no `_kpasswd` server was, appear for both.
 ///
 /// # Errors
 /// Returns configuration, endpoint parsing or DNS discovery errors.
@@ -44,16 +52,53 @@ pub(super) async fn discover_auto(
     config: &Config,
     realm: &str,
 ) -> Result<Vec<KdcEndpoint>, Error> {
-    if let Some(endpoints) = configured(config, realm, &[KdcProtocol::Tcp, KdcProtocol::Udp])? {
+    const BOTH: [KdcProtocol; 2] = [KdcProtocol::Tcp, KdcProtocol::Udp];
+    if let Some(endpoints) = configured(config, realm, &BOTH, false)? {
+        return Ok(endpoints);
+    }
+    if config.libdefaults.dns_lookup_kdc.is_enabled()
+        && let Some(endpoints) = password_dns::discover_auto(transport, config, realm).await?
+    {
+        return Ok(endpoints);
+    }
+    administrative(transport, config, realm, &BOTH).await
+}
+
+/// The administrative stage, which MIT runs when no password server was found: the
+/// registered `kadmin` locators, the realm's `admin_server` and DNS `_kerberos-adm`, each
+/// host on the password port over each of `protocols`.
+///
+/// # Errors
+/// Returns configuration, endpoint parsing, locator or DNS discovery errors, and the
+/// error of a realm that names no server at all.
+///
+/// # Cancel safety
+/// cancel-safe: discovery reads configuration and DNS without mutating credentials.
+async fn administrative(
+    transport: &Tokio,
+    config: &Config,
+    realm: &str,
+    protocols: &[KdcProtocol],
+) -> Result<Vec<KdcEndpoint>, Error> {
+    if let Some(hosts) = ServerLocator::provided(
+        transport.registry(),
+        realm,
+        EndpointRole::Kadmin,
+        KdcProtocol::Tcp,
+    )? {
+        return Ok(password_dns::on_password_port(hosts, protocols));
+    }
+    if let Some(endpoints) = configured(config, realm, protocols, true)? {
         return Ok(endpoints);
     }
     if config.libdefaults.dns_lookup_kdc.is_enabled() {
-        return password_dns::discover_auto(transport, config, realm).await;
+        return password_dns::administrative(transport, config, realm, protocols).await;
     }
     Err(missing(config, realm))
 }
 
-/// The realm's configured password servers, once per protocol, when it lists any.
+/// The realm's configured password servers, once per protocol, when it lists any: the
+/// `kpasswd_server` relation, or, with `from_admin`, the servers derived from `admin_server`.
 ///
 /// # Errors
 /// Returns configuration or endpoint parsing errors.
@@ -61,12 +106,13 @@ fn configured(
     config: &Config,
     realm: &str,
     protocols: &[KdcProtocol],
+    from_admin: bool,
 ) -> Result<Option<Vec<KdcEndpoint>>, Error> {
     restrictions::config(config)?;
     let Some(realm_entry) = config.realm(realm) else {
         return Ok(None);
     };
-    if realm_entry.kpasswd_server.is_empty() {
+    if realm_entry.kpasswd_server.is_empty() || realm_entry.kpasswd_from_admin != from_admin {
         return Ok(None);
     }
     let mut found = Vec::new();
