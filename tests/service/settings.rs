@@ -205,8 +205,11 @@ fn replay_debug_output_lists_no_replay_records() -> Result<(), TestError> {
         format!("{shared:?}"),
         format!("{store:?}"),
     ] {
-        // then no client name appears.
+        // then no client name appears,
         assert!(!shown.contains("testuser1"), "{shown}");
     }
+    // while the shared cache and the store still report how many records they hold.
+    assert!(format!("{shared:?}").contains("records: 1"));
+    assert!(format!("{store:?}").contains("records: 1"));
     Ok(())
 }
