@@ -1963,6 +1963,10 @@ impl Tokio {
     ///
     /// Dropping or aborting the returned handle cancels the task. The client is
     /// shared explicitly so callers control the synchronization boundary.
+    ///
+    /// A refresh that fails is retried after the retry delay and reported as a failure
+    /// event to the client's trace guard ([`Self::with_trace`]), so that a renewal that
+    /// never succeeds can be observed.
     #[inline]
     pub fn spawn_auto_renewal(client: Arc<Mutex<Self>>) -> TokioClientAutoRenewal {
         Self::spawn_auto_renewal_with_retry(client, Duration::from_secs(60))
@@ -1993,6 +1997,9 @@ impl Tokio {
                 // example a cache-only, non-renewable ticket); pace that case
                 // too instead of spinning for the rest of the refresh band.
                 let refreshed = guard.refresh_tgt_if_needed().await.map(|_| ());
+                if let Err(error) = &refreshed {
+                    Tracer::new(guard.trace.clone(), ExchangeKind::Initial).failed(error);
+                }
                 let still_due = guard
                     .tgt
                     .as_ref()
