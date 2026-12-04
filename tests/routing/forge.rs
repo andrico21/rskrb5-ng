@@ -74,11 +74,9 @@ pub(crate) fn negotiate_ap_req(
     keytab: &Keytab,
     transit: &Transit<'_>,
 ) -> Result<Vec<u8>, TestError> {
-    forged(
-        keytab,
-        transit,
-        Some(rskrb5_ng::spnego::authenticator_checksum(&[])),
-    )
+    use rskrb5_ng::spnego::authenticator_checksum;
+
+    forged(keytab, transit, Some(authenticator_checksum(&[])))
 }
 
 /// The shared body of [`ap_req`] and `negotiate_ap_req`.

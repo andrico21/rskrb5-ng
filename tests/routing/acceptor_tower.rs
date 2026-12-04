@@ -79,9 +79,11 @@ fn request(client_realm: &str, transited: &[u8]) -> Result<Request<()>, TestErro
         .body(())?)
 }
 
-/// The layer and the service wrapper built from a profile that names a keytab
-/// file admit the `[capaths]` path of a pair and refuse every other unchecked
-/// ticket; without `[capaths]` they refuse the listed pair too.
+/// The profile-driven layer and service wrapper use the profile's `[capaths]`.
+///
+/// Built from a profile that names a keytab file, they admit the `[capaths]`
+/// path of a pair and refuse every other unchecked ticket; without `[capaths]`
+/// they refuse the listed pair too.
 #[test]
 fn configured_tower_acceptors_use_the_profile_capaths() -> Result<(), TestError> {
     // Given a service keytab file named by the profile, with and without [capaths].
