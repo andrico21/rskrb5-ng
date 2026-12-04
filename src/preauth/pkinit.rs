@@ -127,6 +127,15 @@ mod primes;
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests;
+/// Tests of the operations that are unavailable without the leaf.
+#[cfg(test)]
+#[cfg(not(feature = "pkinit"))]
+#[path = "pkinit/unavailable_tests.rs"]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+mod tests;
 
 /// `PA-PK-AS-REQ` (RFC 4556 section 3.2.1).
 pub const PA_PK_AS_REQ: i32 = 16;
