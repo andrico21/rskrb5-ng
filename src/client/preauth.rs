@@ -4,8 +4,8 @@ use std::time::SystemTime;
 
 use super::{
     AsReq, BuiltAsReq, EncryptionKey, Error, KDC_ERR_PREAUTH_REQUIRED, KdcError, KerberosEtype,
-    Keytab, PA_FX_COOKIE, PreauthKeyInfo, Principal, build_as_req,
-    build_preauthenticated_as_req_at, preauth_retry_options, process_kdc_error,
+    Keytab, PA_ENC_TIMESTAMP, PA_FX_COOKIE, PreauthKeyInfo, Principal, build_as_req,
+    build_preauthenticated_as_req_at, padata_contains, preauth_retry_options, process_kdc_error,
     select_keytab_reply_key, select_preauth_key_info,
 };
 use crate::{crypto::Use, error::Keytab as KeytabError};
@@ -101,18 +101,24 @@ pub(super) fn validate_discovery(response: &[u8], requested: &AsReq) -> Result<(
     }
 }
 
-/// Admit error24 only for an optimistic exchange with usable key hints.
+/// Admit error25 that offers PA-ENC-TIMESTAMP, or error24 for an optimistic exchange with
+/// usable key hints.
 ///
 /// The caller sends this request once, then processes the final reply directly;
-/// this helper never loops or changes the encrypted-timestamp mechanism.
+/// this helper never loops or changes the encrypted-timestamp mechanism. A challenge that does
+/// not offer the timestamp is not answered with one: MIT runs a mechanism only for an offered
+/// type and fails with `KRB5_PREAUTH_FAILED` otherwise (`preauth2.c` `process_pa_data`), and an
+/// unoffered timestamp would hand a realm that removed it a password-derived known plaintext.
 /// # Errors
-/// Returns the original KDC error for nonoptimistic, hint-free or unusable failures.
+/// Returns the original KDC error for nonoptimistic, hint-free, unusable or unoffered failures.
 pub(super) fn challenge(bytes: &[u8], requested: &AsReq) -> Result<KdcError, Error> {
     let error = process_kdc_error(bytes)?;
     let guided_failure = error.error_code == PREAUTH_FAILED
         && requested.assume_preauthentication()
         && usable_hints(&error, requested);
-    if error.error_code == KDC_ERR_PREAUTH_REQUIRED || guided_failure {
+    let offered = error.error_code == KDC_ERR_PREAUTH_REQUIRED
+        && padata_contains(&error.method_data, PA_ENC_TIMESTAMP);
+    if offered || guided_failure {
         Ok(error)
     } else {
         Err(Error::Kdc(Box::new(error)))

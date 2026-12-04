@@ -15,7 +15,7 @@ use rasn_kerberos::{
     PaEncTsEnc, PrincipalName, Ticket, TicketFlags, TransitedEncoding,
 };
 use rskrb5_ng::{
-    client::{AsRepSession, principal::Principal},
+    client::{AsRepSession, PA_ENC_TIMESTAMP, principal::Principal},
     crypto::{KerberosEtype, prf},
     kdc_rep,
     keytab::EncryptionKey,
@@ -97,6 +97,8 @@ pub(crate) struct Kdc {
     challenge_time: Option<i64>,
     /// Whether `PREAUTH_REQUIRED` offers the encrypted challenge.
     challenge_offered: bool,
+    /// Whether `PREAUTH_REQUIRED` offers the encrypted timestamp.
+    timestamp_offered: bool,
     /// The padata types of every inner request.
     inner_padata: Vec<Vec<i32>>,
     /// The salt of the password key when the KDC answers a request without preauthentication.
@@ -118,6 +120,7 @@ impl Kdc {
             ahead: 0,
             challenge_time: None,
             challenge_offered: true,
+            timestamp_offered: true,
             inner_padata: Vec::new(),
             unauthenticated_salt: None,
         }
@@ -151,6 +154,16 @@ impl Kdc {
     pub(crate) fn without_challenge_offer() -> Self {
         Self {
             challenge_offered: false,
+            ..Self::new()
+        }
+    }
+
+    /// A KDC whose `PREAUTH_REQUIRED` offers neither the encrypted challenge nor the
+    /// encrypted timestamp.
+    pub(crate) fn without_preauth_offers() -> Self {
+        Self {
+            challenge_offered: false,
+            timestamp_offered: false,
             ..Self::new()
         }
     }
@@ -320,7 +333,10 @@ impl Kdc {
             .checked_add(Duration::from_secs(self.ahead))
             .ok_or("KDC clock")?;
         let optimistic = self.tamper == Tamper::OptimisticFailure
-            && inner.padata.iter().any(|entry| entry.r#type == 2_i32);
+            && inner
+                .padata
+                .iter()
+                .any(|entry| entry.r#type == PA_ENC_TIMESTAMP);
         let mut fx_error = error(inner, None, clock)?;
         if optimistic {
             fx_error.error_code = 24_i32;
@@ -342,10 +358,14 @@ impl Kdc {
             pa(PA_FX_ERROR, der::encode(&fx_error)?),
             pa(19, der::encode(&info)?),
             pa(PA_ENCRYPTED_CHALLENGE, Vec::new()),
+            pa(PA_ENC_TIMESTAMP, Vec::new()),
             pa(PA_FX_COOKIE, cookie),
         ];
         if !self.challenge_offered {
             padata.retain(|entry| entry.r#type != PA_ENCRYPTED_CHALLENGE);
+        }
+        if !self.timestamp_offered {
+            padata.retain(|entry| entry.r#type != PA_ENC_TIMESTAMP);
         }
         if optimistic {
             padata.retain(|entry| matches!(entry.r#type, PA_FX_ERROR | PA_FX_COOKIE));

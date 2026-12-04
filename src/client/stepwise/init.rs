@@ -33,7 +33,7 @@ use crate::{
     keytab::{EncryptionKey, Keytab},
     preauth::{
         encrypted_challenge::EncryptedChallenge, fast::PA_ENCRYPTED_CHALLENGE,
-        pkinit::Exchange as PkinitExchange,
+        pkinit::Exchange as PkinitExchange, spake::PA_SPAKE,
     },
 };
 
@@ -388,6 +388,7 @@ fn challenge(engine: &mut InitCreds<'_>, reply: &[u8]) -> Result<ExchangeStep, E
         return Ok(step);
     }
     if awaiting_password(engine) {
+        refuse_unanswerable(engine, reply)?;
         engine.held_reply = Some(Zeroizing::new(reply.to_vec()));
         return Ok(prompt(engine, State::PasswordForChallenge));
     }
@@ -430,6 +431,27 @@ fn challenge(engine: &mut InitCreds<'_>, reply: &[u8]) -> Result<ExchangeStep, E
     };
     engine.reply_key = Some(reply_key);
     send(engine, request, true, State::Final)
+}
+
+/// Refuse a reply no password mechanism can answer before the password is asked for: the
+/// KDC's error ends the exchange (MIT prompts only when a mechanism needs the key,
+/// `preauth_encts.c:34-46`).
+///
+/// # Errors
+/// Returns the KDC's error when it is no challenge, or offers neither PA-ENC-TIMESTAMP,
+/// PA-SPAKE nor the encrypted challenge, and no registered mechanism can answer.
+fn refuse_unanswerable(engine: &InitCreds<'_>, reply: &[u8]) -> Result<(), Error> {
+    if engine.preauth.is_some() {
+        return Ok(());
+    }
+    let error = process_kdc_error(reply)?;
+    let other_mechanism = [PA_SPAKE, PA_ENCRYPTED_CHALLENGE]
+        .into_iter()
+        .any(|pa_type| padata_contains(error.method_data(), pa_type));
+    if other_mechanism {
+        return Ok(());
+    }
+    preauth::challenge(reply, &engine.options.request).map(drop)
 }
 
 /// When a registered mechanism answers an offered PA type that the preferred

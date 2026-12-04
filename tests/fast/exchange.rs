@@ -661,6 +661,34 @@ fn unoffered_encrypted_challenge_is_not_answered() -> Result<(), TestError> {
     Ok(())
 }
 
+/// An armored `PREAUTH_REQUIRED` that does not offer the encrypted timestamp is not answered
+/// with one: the exchange ends with the KDC's error and sends nothing more (MIT
+/// `preauth2.c` `process_pa_data` runs a module only for an offered PA type and fails with
+/// `KRB5_PREAUTH_FAILED` when none answered).
+#[test]
+fn unoffered_encrypted_timestamp_is_not_answered() -> Result<(), TestError> {
+    // Given an armored KDC that offers neither the encrypted challenge nor the timestamp.
+    let mut kdc = Kdc::without_preauth_offers();
+    let mut fast = armored(&kdc, Policy::Required)?;
+    let mut exchange =
+        InitCreds::with_keytab(Principal::user(REALM, CLIENT), keytab(&kdc), options(false))
+            .with_armor(&mut fast);
+    let ExchangeStep::Outbound(first) = exchange.step(StepInput::Start)? else {
+        return Err("expected the first request".into());
+    };
+    let error = kdc.handle(first.message())?;
+    // When the exchange answers its PREAUTH_REQUIRED.
+    let refusal = exchange.step(StepInput::Reply(&error));
+    // Then it ends with the KDC's error and no second inner request was made.
+    assert!(
+        matches!(&refusal, Err(ClientError::Kdc(kdc_error)) if kdc_error.error_code() == 25_i32),
+        "{:?}",
+        refusal.map(|_step| ())
+    );
+    assert_eq!(kdc.inner_padata().len(), 1);
+    Ok(())
+}
+
 /// The armor ticket must be the realm's TGT: another service of the realm is refused.
 #[test]
 fn armor_ticket_for_another_service_is_refused() -> Result<(), TestError> {

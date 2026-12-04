@@ -34,10 +34,16 @@ mod tests {
     fn challenge(code: i32, hints: bool, cookie: &[u8]) -> Result<Vec<u8>, TestError> {
         let mut error: rasn_kerberos::KrbError = der::decode(&synthetic_preauth_required_error()?)?;
         error.error_code = code;
-        let mut data = vec![rasn_kerberos::PaData {
-            r#type: PA_FX_COOKIE,
-            value: cookie.to_vec().into(),
-        }];
+        let mut data = vec![
+            rasn_kerberos::PaData {
+                r#type: PA_FX_COOKIE,
+                value: cookie.to_vec().into(),
+            },
+            rasn_kerberos::PaData {
+                r#type: PA_ENC_TIMESTAMP,
+                value: Vec::new().into(),
+            },
+        ];
         if hints {
             let info = rasn_kerberos::EtypeInfo2::from([rasn_kerberos::EtypeInfo2Entry {
                 etype: 18,
