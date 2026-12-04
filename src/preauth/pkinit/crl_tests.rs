@@ -15,8 +15,17 @@ const KDC: &[u8] = fixture!("chain/rr-kdc.pem");
 const ROOT: &[u8] = fixture!("chain/rr-root-new.pem");
 /// A full CRL of `rr-root`.
 const FULL: &[u8] = fixture!("chain/rr-crl-full.pem");
-/// A CRL of `rr-root` that only covers CA certificates.
-const SCOPED: &[u8] = fixture!("chain/rr-crl-scoped.pem");
+/// CRLs of `rr-root` whose `issuingDistributionPoint` limits their scope: to CA certificates,
+/// to user certificates, to attribute certificates, to indirect CRLs, to some reasons and to a
+/// distribution point.
+const SCOPED: [&[u8]; 6] = [
+    fixture!("chain/rr-crl-scoped.pem"),
+    fixture!("chain/rr-crl-onlyuser.pem"),
+    fixture!("chain/rr-crl-onlyattr.pem"),
+    fixture!("chain/rr-crl-indirect.pem"),
+    fixture!("chain/rr-crl-reasons.pem"),
+    fixture!("chain/rr-crl-dp.pem"),
+];
 /// A delta CRL of `rr-root`.
 const DELTA: &[u8] = fixture!("chain/rr-crl-delta.pem");
 /// A CRL of `rr-root` with a critical extension nothing here processes.
@@ -49,15 +58,22 @@ fn a_full_crl_counts_as_coverage() -> Result<(), TestError> {
     Ok(())
 }
 
+/// Every CRL that is limited in scope, a delta CRL and a CRL with an unknown critical extension.
+fn unusable() -> Vec<&'static [u8]> {
+    let mut crls = SCOPED.to_vec();
+    crls.extend([DELTA, UNKNOWN]);
+    crls
+}
+
 /// A CRL that is limited in scope, a delta CRL and a CRL with an unknown critical extension are
 /// no coverage: with CRL checking required the status stays unknown.
 #[test]
 fn a_scoped_delta_or_unprocessable_crl_is_no_coverage() -> Result<(), TestError> {
-    for (name, crl) in [("scoped", SCOPED), ("delta", DELTA), ("unknown", UNKNOWN)] {
+    for (index, crl) in unusable().into_iter().enumerate() {
         let outcome = validate((KDC, ROOT, crl), true)?;
         assert!(
             matches!(outcome, Err(Error::RevocationUnknown)),
-            "{name}: {outcome:?}"
+            "CRL {index}: {outcome:?}"
         );
     }
     Ok(())
@@ -66,7 +82,7 @@ fn a_scoped_delta_or_unprocessable_crl_is_no_coverage() -> Result<(), TestError>
 /// Without CRL checking such CRLs are ignored, as if they were absent.
 #[test]
 fn an_unusable_crl_is_ignored_when_checking_is_not_required() -> Result<(), TestError> {
-    for crl in [SCOPED, DELTA, UNKNOWN] {
+    for crl in unusable() {
         assert!(matches!(validate((KDC, ROOT, crl), false)?, Ok(())));
     }
     Ok(())

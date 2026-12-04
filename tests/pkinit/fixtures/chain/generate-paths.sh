@@ -11,6 +11,9 @@
 #                 key, valid 2000-2001; rr-kdc-inter is a KDC under that key
 # rr-crl-full     a full CRL of the root, revoking nothing
 # rr-crl-scoped   a CRL of the root with a critical issuingDistributionPoint onlyContainsCACerts
+# rr-crl-onlyuser, rr-crl-onlyattr, rr-crl-indirect, rr-crl-reasons, rr-crl-dp: as rr-crl-scoped,
+#                 with onlyContainsUserCerts, onlyContainsAttributeCerts, indirectCRL, onlySomeReasons
+#                 and a distributionPoint name in the issuingDistributionPoint
 # rr-crl-delta    a CRL of the root with a critical deltaCRLIndicator
 # rr-crl-unknown  a CRL of the root with an unknown critical extension
 # rr-crl-noncrit  a CRL of the root with an unknown extension that is not critical
@@ -48,6 +51,25 @@ p2 = GeneralString:TEST.RSKRB5
 issuingDistributionPoint = critical, @idp
 [idp]
 onlyCA = TRUE
+[crl_onlyuser]
+issuingDistributionPoint = critical, @idp_user
+[idp_user]
+onlyuser = TRUE
+[crl_onlyattr]
+# onlyContainsAttributeCerts [5] has no keyword in OpenSSL: the DER of SEQUENCE { [5] TRUE }
+2.5.29.28 = critical, DER:30038501FF
+[crl_indirect]
+issuingDistributionPoint = critical, @idp_indirect
+[idp_indirect]
+indirectCRL = TRUE
+[crl_reasons]
+issuingDistributionPoint = critical, @idp_reasons
+[idp_reasons]
+onlysomereasons = keyCompromise
+[crl_dp]
+issuingDistributionPoint = critical, @idp_dp
+[idp_dp]
+fullname = URI:http://crl.example.test/root.crl
 [crl_delta]
 2.5.29.27 = critical, ASN1:INTEGER:1
 [crl_unknown]
@@ -97,6 +119,9 @@ root rr-root-old rr-root.key rr-root ca 20000101000000Z 20010101000000Z
 kdc rr-kdc rr-root-new.pem rr-root.key
 crl rr-crl-full.pem rr-root-new.pem rr-root.key
 crl rr-crl-scoped.pem rr-root-new.pem rr-root.key crl_scoped
+for kind in onlyuser onlyattr indirect reasons dp; do
+  crl "rr-crl-$kind.pem" rr-root-new.pem rr-root.key "crl_$kind"
+done
 crl rr-crl-delta.pem rr-root-new.pem rr-root.key crl_delta
 crl rr-crl-unknown.pem rr-root-new.pem rr-root.key crl_unknown
 crl rr-crl-noncrit.pem rr-root-new.pem rr-root.key crl_noncrit
