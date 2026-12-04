@@ -1303,12 +1303,9 @@ impl Validator<'static> {
     /// Validate unchecked cross-realm transit with the profile's `[capaths]`
     /// (configured pairs only) when the profile has that section.
     fn with_profile_capaths(self, config: &Config) -> Self {
-        if config.capaths.is_empty() {
-            self
-        } else {
-            self.with_transit_validator(Arc::new(
-                CapathsTransit::from_config(config).configured_only(),
-            ))
+        match CapathsTransit::from_profile(config) {
+            Some(policy) => self.with_transit_validator(policy),
+            None => self,
         }
     }
 

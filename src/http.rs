@@ -46,7 +46,9 @@ use crate::crypto::CryptoPolicy;
 #[cfg(feature = "tower")]
 use crate::keytab::{self, Keytab};
 #[cfg(feature = "tower")]
-use crate::service::{ApRepOptions, HostAddress, SharedReplayCache, TransitValidator};
+use crate::service::{
+    ApRepOptions, CapathsTransit, HostAddress, SharedReplayCache, TransitValidator,
+};
 use crate::{
     ap_req::ap_options_to_bits,
     service::{Validator, VerifiedApRep},
@@ -1341,6 +1343,9 @@ impl NegotiateLayer<'static> {
     /// The configured `[libdefaults] clockskew` becomes the acceptance window;
     /// [`Self::new`] keeps the gokrb5-compatible 300 s default.
     /// Enctype permission is taken from the same configuration, including legacy opt-ins.
+    /// A `[capaths]` section validates unchecked cross-realm transit for the listed
+    /// pairs only ([`crate::service::CapathsTransit::configured_only`]), as
+    /// `Validator::from_default_keytab_name` does.
     ///
     /// In a set-uid or set-gid process the variables named here are ignored, as MIT 1.22.2
     /// ignores them (`secure_getenv`); see the secure-environment decision of
@@ -1360,7 +1365,17 @@ impl NegotiateLayer<'static> {
             DefaultName::Keytab,
         )?)
         .with_crypto_policy(policy)
+        .with_profile_capaths(config)
         .with_max_clock_skew(config.libdefaults.clockskew)
+    }
+
+    /// Validate unchecked cross-realm transit with the profile's `[capaths]`
+    /// (configured pairs only) when the profile has that section.
+    fn with_profile_capaths(self, config: &Config) -> Self {
+        match CapathsTransit::from_profile(config) {
+            Some(policy) => self.with_transit_validator(policy),
+            None => self,
+        }
     }
 
     /// Create a Negotiate layer from the default keytab.
@@ -1375,6 +1390,9 @@ impl NegotiateLayer<'static> {
     /// `config.libdefaults.default_keytab_name`. The configured
     /// `[libdefaults] clockskew` becomes the acceptance window.
     /// Enctype permission is taken from the same configuration, including legacy opt-ins.
+    /// A `[capaths]` section validates unchecked cross-realm transit for the listed
+    /// pairs only ([`crate::service::CapathsTransit::configured_only`]), as
+    /// `Validator::from_default_keytab` does.
     ///
     /// In a set-uid or set-gid process the variables named here are ignored, as MIT 1.22.2
     /// ignores them (`secure_getenv`); see the secure-environment decision of
@@ -1391,6 +1409,7 @@ impl NegotiateLayer<'static> {
             .map_err(|error| restrictions::configuration_policy(&error))?;
         Self::from_keytab(keytab::default_keytab_name(&config.libdefaults)?)
             .with_crypto_policy(policy)
+            .with_profile_capaths(config)
             .with_max_clock_skew(config.libdefaults.clockskew)
     }
 

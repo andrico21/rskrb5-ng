@@ -25,7 +25,7 @@ pub(crate) const SECTION_RELATIONS: [(&str, &str, &str, &str, &str, &str); 6] = 
         "capaths",
         "client -> server -> direct/via graph",
         "unset",
-        "routing::RealmPath; client::transport::Tokio::get_service_ticket_with_referral_trace_limit; service::CapathsTransit; service::Validator::from_default_keytab_name",
+        "routing::RealmPath; client::transport::Tokio::get_service_ticket_with_referral_trace_limit; service::CapathsTransit; service::Validator::from_default_keytab_name; service::Validator::from_default_keytab; http::NegotiateLayer::from_default_keytab_name; http::NegotiateLayer::from_default_keytab",
         "Client crosses the configured path farthest first; acceptor admits unchecked transit only on a listed pair's path; loops and paths over 32 realms fail",
         "capaths",
     ),

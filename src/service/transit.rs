@@ -151,7 +151,9 @@ impl TransitValidator for TransitPolicy {
 /// encodings, malformed or oversized paths and same-realm tickets with a
 /// nonempty path are rejected.
 ///
-/// [`Validator::from_default_keytab_name`] and [`Validator::from_default_keytab`]
+/// [`Validator::from_default_keytab_name`], [`Validator::from_default_keytab`] and the
+/// profile-driven Tower constructors (`NegotiateLayer::from_default_keytab_name`,
+/// `from_default_keytab` and the `NegotiateService` wrappers of the `tower` feature)
 /// attach the configured-only form when the profile has a `[capaths]` section.
 ///
 /// # Security
@@ -179,6 +181,18 @@ impl CapathsTransit {
         Self {
             capaths: config.capaths.clone(),
             configured_only: false,
+        }
+    }
+
+    /// The configured-only validator of `config`'s `[capaths]`, or `None` when
+    /// the profile has no such section: what every profile-driven acceptor
+    /// constructor attaches.
+    #[must_use]
+    pub(crate) fn from_profile(config: &Config) -> Option<Arc<dyn TransitValidator>> {
+        if config.capaths.is_empty() {
+            None
+        } else {
+            Some(Arc::new(Self::from_config(config).configured_only()))
         }
     }
 

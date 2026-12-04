@@ -64,6 +64,29 @@ pub(crate) struct Transit<'contents> {
 
 /// A DER AP-REQ for the service, its ticket encrypted in the first key of `keytab`.
 pub(crate) fn ap_req(keytab: &Keytab, transit: &Transit<'_>) -> Result<Vec<u8>, TestError> {
+    forged(keytab, transit, None)
+}
+
+/// [`ap_req`] with the GSS checksum and the sequence number an HTTP Negotiate
+/// acceptor requires of its authenticator.
+#[cfg(feature = "tower")]
+pub(crate) fn negotiate_ap_req(
+    keytab: &Keytab,
+    transit: &Transit<'_>,
+) -> Result<Vec<u8>, TestError> {
+    forged(
+        keytab,
+        transit,
+        Some(rskrb5_ng::spnego::authenticator_checksum(&[])),
+    )
+}
+
+/// The shared body of [`ap_req`] and `negotiate_ap_req`.
+fn forged(
+    keytab: &Keytab,
+    transit: &Transit<'_>,
+    gss_checksum: Option<Vec<u8>>,
+) -> Result<Vec<u8>, TestError> {
     let (service_key, _) = keytab.find_key(&SERVICE, SERVICE_REALM, 1, ETYPE)?;
     let session = EncryptionKey::new(ETYPE, vec![0x5a; 32]);
     let mut flags = rasn_kerberos::KerberosFlags::repeat(false, 32);
@@ -105,15 +128,19 @@ pub(crate) fn ap_req(keytab: &Keytab, transit: &Transit<'_>) -> Result<Vec<u8>, 
                 .into(),
         },
     };
+    let seq_number = gss_checksum.is_some().then_some(42);
     let authenticator = rasn_kerberos::Authenticator {
         authenticator_vno: 5_i32.into(),
         crealm: text(transit.client_realm)?,
         cname: name(&["alice"])?,
-        cksum: None,
+        cksum: gss_checksum.map(|checksum| rasn_kerberos::Checksum {
+            r#type: 0x8003,
+            checksum: checksum.into(),
+        }),
         cusec: 0_i32.into(),
         ctime: time(NOW_SECONDS)?,
         subkey: None,
-        seq_number: None,
+        seq_number,
         authorization_data: None,
     };
     let request = build_ap_req_with_confounder(
