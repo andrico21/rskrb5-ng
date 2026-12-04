@@ -446,3 +446,45 @@ fn an_answer_that_completes_nothing_is_refused() -> Result<(), TestError> {
     assert!(matches!(failure, Gss::UnexpectedStep(_)), "{failure}");
     Ok(())
 }
+
+/// With a mechanism that offers integrity, a `mechListMIC` in the `NegTokenInit`
+/// fails the acceptor's context, since this module exchanges none, as one in a
+/// `NegTokenResp` does.
+#[test]
+fn a_mic_in_the_negtokeninit_of_an_integrity_context_is_refused() -> Result<(), TestError> {
+    let integrity = || {
+        contexts_with(Knobs {
+            hops: 1,
+            integ: true,
+            ..Knobs::default()
+        })
+    };
+    // Given the first token of an initiator over an integrity context,
+    let (ours, theirs) = integrity()?;
+    let InitStep::Continue(first) = Initiator::new(ours).init_sec_context(None)? else {
+        return Err("the initiator waits for the acceptor".into());
+    };
+    // when the NegTokenInit carries a mechListMIC,
+    let mut init = init_token(&first)?;
+    init.set_mech_list_mic(Some(vec![0x30, 0x00].into()));
+    let failure = Acceptor::new(theirs)
+        .accept_sec_context(&Token::Init(init).encode()?)
+        .err()
+        .context("a peer-sent MIC must fail the context")?;
+    // then the acceptor refuses it,
+    assert!(
+        matches!(failure, Gss::Negoex(Negoex::MechListMicUnsupported)),
+        "{failure}"
+    );
+    // and the same token without one completes the same kind of context.
+    let (plain_ours, plain_theirs) = integrity()?;
+    let InitStep::Continue(plain_first) = Initiator::new(plain_ours).init_sec_context(None)? else {
+        return Err("the initiator waits for the acceptor".into());
+    };
+    let AcceptStep::Complete(_accepted) =
+        Acceptor::new(plain_theirs).accept_sec_context(&plain_first)?
+    else {
+        return Err("a NegTokenInit without a mechListMIC completes".into());
+    };
+    Ok(())
+}
