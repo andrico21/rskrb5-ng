@@ -177,8 +177,9 @@ fn pac_disable_cannot_bypass_required_policy() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Formatting a validator, a shared replay cache or a replay store lists none of
-/// the clients that authenticated.
+/// Formatting replay state lists none of the clients that authenticated.
+///
+/// It covers a validator, a shared replay cache and a replay store.
 #[test]
 fn replay_debug_output_lists_no_replay_records() -> Result<(), TestError> {
     // Given a validator over each kind of replay state, each after one admission.
