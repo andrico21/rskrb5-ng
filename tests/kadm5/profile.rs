@@ -255,6 +255,8 @@ async fn the_service_principal_is_configurable() -> Result<(), TestError> {
     drop(server);
     // and with the host-named service principal the context is established,
     let options = support::options().with_service_principal(support::host_service());
+    assert_eq!(options.service(), &support::host_service());
+    assert_eq!(support::options().service(), &support::service());
     let (host_stream, host_server) = server::spawn(canned(), Script::plain());
     let client = RemoteAdminClient::over_stream(host_stream, &credential, options).await?;
     drop(client);
