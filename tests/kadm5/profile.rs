@@ -236,9 +236,10 @@ fn every_procedure_has_its_mit_name() {
     );
 }
 
+/// The service principal is configurable, `kadmin/admin` stays the default.
+///
 /// MIT falls back to `kadmin/<admin_server host>` when `kadmin/admin` is
-/// unknown (`client_init.c:412-421`): the service principal is configurable,
-/// `kadmin/admin` stays the default.
+/// unknown (`client_init.c:412-421`).
 #[tokio::test]
 async fn the_service_principal_is_configurable() -> Result<(), TestError> {
     // Given a credential that holds only the host-named service ticket,
@@ -254,19 +255,20 @@ async fn the_service_principal_is_configurable() -> Result<(), TestError> {
     drop(server);
     // and with the host-named service principal the context is established,
     let options = support::options().with_service_principal(support::host_service());
-    let (stream, server) = server::spawn(canned(), Script::plain());
-    let client = RemoteAdminClient::over_stream(stream, &credential, options).await?;
+    let (host_stream, host_server) = server::spawn(canned(), Script::plain());
+    let client = RemoteAdminClient::over_stream(host_stream, &credential, options).await?;
     drop(client);
     // against an acceptor that saw the ticket of that service.
     assert!(
-        !server.await??.bound,
+        !host_server.await??.bound,
         "the context was created without bindings"
     );
     Ok(())
 }
 
-/// MIT's fallback service is `kadmin/<canonical admin_server host>`, the host
-/// lowercased and without a trailing dot (`krb5_expand_hostname`).
+/// MIT's fallback service is `kadmin/<canonical admin_server host>`.
+///
+/// The host is lowercased and has no trailing dot (`krb5_expand_hostname`).
 #[test]
 fn the_host_service_principal_is_the_canonical_admin_server() {
     assert_eq!(
