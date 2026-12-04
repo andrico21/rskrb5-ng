@@ -118,7 +118,7 @@ pub(super) const fn established(context: &EstablishedContext) -> Result<(), Erro
 /// [`Error::LegacyTokenFormat`] or the policy error of the key.
 pub(super) fn usable(context: &EstablishedContext) -> Result<&EncryptionKey, Error> {
     established(context)?;
-    if SystemTime::now() > context.expires {
+    if super::legacy::expired(SystemTime::now(), context.expires) {
         return Err(Error::ContextExpired);
     }
     let current = key(context);

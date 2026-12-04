@@ -108,9 +108,9 @@ pub(super) fn select(
     Ok(Some((algorithm, key.clone())))
 }
 
-/// Whether a context that ends at `expires` is expired at `now`: the end
-/// instant itself is still inside the context.
-fn expired(now: SystemTime, expires: SystemTime) -> bool {
+/// Whether a context that ends at `expires` is expired at `now` (the end instant
+/// is still inside it); [`select`] and [`super::context::usable`] both ask it.
+pub(super) fn expired(now: SystemTime, expires: SystemTime) -> bool {
     now > expires
 }
 
