@@ -10,7 +10,7 @@
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
-    use core::error::Error;
+    use core::{cell::Cell, error::Error};
     #[cfg(windows)]
     use std::fs::Metadata;
     #[cfg(windows)]
@@ -18,13 +18,13 @@ mod tests {
     use std::{
         env,
         fs::{self, File, TryLockError},
-        io,
+        io::{self, Write as _},
         path::PathBuf,
     };
 
     #[cfg(windows)]
     use super::super::same_file;
-    use super::super::{Change, rewrite};
+    use super::super::{Change, create_private, open_for_rewrite_with, rewrite};
     use crate::file_name::SecretBytes;
 
     /// A fresh fixture directory.
@@ -127,6 +127,26 @@ mod tests {
         assert!(!same_file(&original, &rewritten), "another write time");
         assert!(!same_file(&original, &recreated), "another creation time");
         assert!(!same_file(&original, &grown), "another size");
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    /// A creation that loses the race to another writer retries and opens the
+    /// winner's file instead of returning the `AlreadyExists` error.
+    #[test]
+    fn a_lost_creation_race_opens_the_winners_file() -> Result<(), Box<dyn Error>> {
+        let directory = fixture()?;
+        let path = directory.join("keytab");
+        let creations = Cell::new(0_usize);
+        let (file, created) = open_for_rewrite_with(&path, |target| {
+            creations.set(creations.get() + 1);
+            create_private(target)?.write_all(b"winner")?;
+            Err(io::Error::from(io::ErrorKind::AlreadyExists))
+        })?;
+        assert!(!created, "the file is the winner's, not this call's");
+        assert_eq!(creations.get(), 1, "the retry opens, it does not create");
+        assert_eq!(file.metadata()?.len(), 6, "the winner's contents");
+        drop(file);
         fs::remove_dir_all(directory)?;
         Ok(())
     }
