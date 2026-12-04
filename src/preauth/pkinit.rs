@@ -68,6 +68,10 @@ mod asn1;
 #[cfg(feature = "pkinit")]
 #[path = "pkinit/chain.rs"]
 mod chain;
+/// The revocation checks of the path validator.
+#[cfg(feature = "pkinit")]
+#[path = "pkinit/crl.rs"]
+mod crl;
 /// CMS `SignedData`.
 #[cfg(feature = "pkinit")]
 #[path = "pkinit/cms.rs"]

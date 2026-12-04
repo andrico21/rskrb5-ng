@@ -70,6 +70,10 @@ mod validity;
 #[path = "path_tests.rs"]
 mod path;
 
+/// Which CRLs may stand for an issuer.
+#[path = "crl_tests.rs"]
+mod crl;
+
 /// Bytes of a hex fixture.
 fn hex(text: &[u8]) -> Result<Vec<u8>, TestError> {
     let digits = str::from_utf8(text)?.trim();

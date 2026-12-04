@@ -18,7 +18,8 @@
 //!   byte, and its signature verifies under the next one's key;
 //! - an unknown critical extension fails the certificate;
 //! - a certificate listed by a valid CRL of its issuer is revoked; with CRL
-//!   checking required, a certificate whose issuer has no current CRL fails.
+//!   checking required, a certificate whose issuer has no current CRL fails
+//!   (the CRL rules are in [`super::crl`]).
 
 use core::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -38,6 +39,7 @@ use x509_cert::{
 use super::{
     CertificatePolicy, EkuChecking, MAX_CERTIFICATES, MAX_CHAIN_LENGTH,
     asn1::Krb5PrincipalName,
+    crl,
     keys::{self, Hash, Kind},
 };
 use crate::error::Pkinit as Error;
@@ -136,7 +138,7 @@ fn usable(certificate: &Certificate, now: SystemTime) -> Result<(), Error> {
 }
 
 /// The time since the Unix epoch (zero before it).
-fn since_epoch(now: SystemTime) -> Duration {
+pub(super) fn since_epoch(now: SystemTime) -> Duration {
     now.duration_since(UNIX_EPOCH).unwrap_or_default()
 }
 
@@ -262,74 +264,10 @@ pub(super) fn validate(
     })?;
     let mut subject = leaf;
     for issuer in &issuers {
-        revocation(subject, issuer, crls, (require_crl, now))?;
+        crl::revocation(subject, issuer, crls, (require_crl, now))?;
         subject = issuer;
     }
     Ok(())
-}
-
-/// The revocation status of `subject` from the CRLs of `issuer`.
-///
-/// # Errors
-/// Returns [`Error::Revoked`] when listed and [`Error::RevocationUnknown`]
-/// when CRL checking is required and no current CRL of `issuer` exists, or
-/// when the only CRLs of `issuer` are stale (OpenSSL fails then too).
-fn revocation(
-    subject: &Certificate,
-    issuer: &Certificate,
-    crls: &[CertificateList],
-    (required, now): (bool, SystemTime),
-) -> Result<(), Error> {
-    let mut stale = false;
-    let mut current = false;
-    for crl in crls {
-        let list = &crl.tbs_cert_list;
-        if list.issuer != *issuer.tbs_certificate().subject() || !crl_signed_by(crl, issuer) {
-            continue;
-        }
-        let at = since_epoch(now);
-        let fresh = list.this_update.to_unix_duration() <= at
-            && list
-                .next_update
-                .is_none_or(|next| at <= next.to_unix_duration());
-        if !fresh {
-            stale = true;
-            continue;
-        }
-        current = true;
-        let serial = subject.tbs_certificate().serial_number();
-        if list
-            .revoked_certificates
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .any(|entry| entry.serial_number == *serial)
-        {
-            return Err(Error::Revoked);
-        }
-    }
-    if !current && (required || stale) {
-        return Err(Error::RevocationUnknown);
-    }
-    Ok(())
-}
-
-/// Whether `issuer` signed `crl`.
-fn crl_signed_by(crl: &CertificateList, issuer: &Certificate) -> bool {
-    let Ok(algorithm) = keys::signature_algorithm(&crl.signature_algorithm.oid) else {
-        return false;
-    };
-    let (Ok(tbs), Some(signature)) = (crl.tbs_cert_list.to_der(), crl.signature.as_bytes()) else {
-        return false;
-    };
-    keys::verify(
-        issuer.tbs_certificate().subject_public_key_info(),
-        algorithm,
-        &tbs,
-        signature,
-        "CRL",
-    )
-    .is_ok()
 }
 
 /// Whether a SAN names the KDC: `krbtgt/REALM@REALM` in an `id-pkinit-san`,

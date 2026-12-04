@@ -177,7 +177,7 @@ pub(crate) const REALM_RELATIONS: [(&str, &str, &str, &str, &str, &str); 28] = [
         "location list",
         "unset",
         "KdcTrust::from_config (leaf pkinit)",
-        "Effective: FILE, DIR and ENV CRLs applied to the KDC chain; a stale CRL fails as RevocationUnknown",
+        "Effective: FILE, DIR and ENV CRLs applied to the KDC chain; a stale CRL fails as RevocationUnknown; a CRL of an issuer without cRLSign, with an unprocessed critical extension (a delta CRL) or limited in scope never counts as the issuer's current CRL",
         "pkinit_revoke",
     ),
     (
