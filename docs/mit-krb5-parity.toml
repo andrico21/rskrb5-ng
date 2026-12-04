@@ -3207,7 +3207,7 @@ test_names = [
   "tests/discovery/budget.rs::the_budget_is_shared_by_the_endpoints_and_cuts_the_wait_for_a_reply",
 ]
 feature_flags = []
-security_divergence = "the total budget covers DNS, connect, retries and read of each request (MIT's covers sendto only)"
+security_divergence = "the total budget covers DNS, connect, retries and read of each request (MIT's covers sendto only); a UDP request is sent once, where MIT sends it again in three passes at one-second steps, and Auto falls back to TCP after a failed or unanswered UDP attempt"
 disposition = "WP-10"
 closing_plan = 2
 closing_todo = 15
