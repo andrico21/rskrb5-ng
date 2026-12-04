@@ -17,6 +17,7 @@
 # rr-crl-delta    a CRL of the root with a critical deltaCRLIndicator
 # rr-crl-unknown  a CRL of the root with an unknown critical extension
 # rr-crl-noncrit  a CRL of the root with an unknown extension that is not critical
+# rr-crl-alias    a full CRL signed by the root key under another issuer name (CN=rr-alias)
 # rr-nosign-root  a self-signed root whose key usage lacks cRLSign; rr-nosign-kdc is a KDC under it
 # rr-nosign-crl   a full CRL signed by that root
 set -euo pipefail
@@ -125,6 +126,9 @@ done
 crl rr-crl-delta.pem rr-root-new.pem rr-root.key crl_delta
 crl rr-crl-unknown.pem rr-root-new.pem rr-root.key crl_unknown
 crl rr-crl-noncrit.pem rr-root-new.pem rr-root.key crl_noncrit
+root rr-alias-root rr-root.key rr-alias ca "$FROM" "$TO"
+crl rr-crl-alias.pem rr-alias-root.pem rr-root.key
+rm -f rr-alias-root.pem
 
 ec rr-inter.key
 issue_ca rr-inter-new 20260101000000Z 20990101000000Z

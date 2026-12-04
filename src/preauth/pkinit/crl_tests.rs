@@ -30,6 +30,8 @@ const SCOPED: [&[u8]; 6] = [
 const DELTA: &[u8] = fixture!("chain/rr-crl-delta.pem");
 /// A CRL of `rr-root` with a critical extension nothing here processes.
 const UNKNOWN: &[u8] = fixture!("chain/rr-crl-unknown.pem");
+/// A full CRL signed by the key of `rr-root` under another issuer name.
+const OTHER_ISSUER: &[u8] = fixture!("chain/rr-crl-alias.pem");
 /// A CRL of `rr-root` with an extension nothing here processes, which is not critical.
 const NON_CRITICAL: &[u8] = fixture!("chain/rr-crl-noncrit.pem");
 
@@ -99,6 +101,17 @@ fn a_crl_of_an_issuer_without_crl_sign_is_no_coverage() -> Result<(), TestError>
         ),
         true,
     )?;
+    assert!(
+        matches!(outcome, Err(Error::RevocationUnknown)),
+        "{outcome:?}"
+    );
+    Ok(())
+}
+
+/// A CRL that names another issuer is no coverage, although the issuer's key signed it.
+#[test]
+fn a_crl_naming_another_issuer_is_no_coverage() -> Result<(), TestError> {
+    let outcome = validate((KDC, ROOT, OTHER_ISSUER), true)?;
     assert!(
         matches!(outcome, Err(Error::RevocationUnknown)),
         "{outcome:?}"
