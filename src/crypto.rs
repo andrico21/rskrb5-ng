@@ -5,7 +5,9 @@
 //! `aes128-cts-hmac-sha256-128` / `aes256-cts-hmac-sha384-192`, RFC3961
 //! `des3-cbc-sha1-kd`, and RFC4757 `arcfour-hmac-md5` / `rc4-hmac`,
 //! matching the gokrb5 v8 surface used by key derivation, checksums, and
-//! encrypted message handling.
+//! encrypted message handling. Behind the additive `camellia` leaf feature
+//! RFC6803 `camellia128-cts-cmac` / `camellia256-cts-cmac` are implemented as
+//! well; the gokrb5 v8 comparison describes the always-on families only.
 //!
 //! Internal password, derived-key and plaintext scratch has value-attached
 //! zeroization on ordinary drop. Returned `Vec<u8>` keys/plaintext transfer
