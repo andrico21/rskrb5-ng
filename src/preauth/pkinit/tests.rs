@@ -77,6 +77,10 @@ mod path;
 #[path = "crl_tests.rs"]
 mod crl;
 
+/// A byte after the one DER value of an internal decoder refuses the message.
+#[path = "suffix_tests.rs"]
+mod suffix;
+
 /// Bytes of a hex fixture.
 fn hex(text: &[u8]) -> Result<Vec<u8>, TestError> {
     let digits = str::from_utf8(text)?.trim();

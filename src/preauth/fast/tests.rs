@@ -11,6 +11,7 @@ use rasn::der;
 use super::{
     ArmorSource, Exchange, MAX_ROUNDS, Policy,
     asn1::{KrbFastArmor, KrbFastReq, KrbFastResponse, PaFxFastReply},
+    keys,
 };
 use crate::{
     client::stepwise::{ArmorRequest, ArmoredExchange as _},
@@ -90,6 +91,30 @@ fn malformed_fast_encodings_are_refused() -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+/// A byte after a FAST message refuses it: the shared FAST decoder reads one value.
+#[test]
+fn a_trailing_byte_after_a_fast_message_is_refused() -> Result<(), Box<dyn Error>> {
+    let mut bytes = hex(MIT_FAST_RESPONSE)?;
+    drop(keys::decode::<KrbFastResponse>("KrbFastResponse", &bytes)?);
+    bytes.push(0);
+    assert!(
+        matches!(
+            keys::decode::<KrbFastResponse>("KrbFastResponse", &bytes),
+            Err(Fast::Codec {
+                action: "decode",
+                target: "KrbFastResponse",
+                message: _
+            })
+        ),
+        "a KrbFastResponse with a trailing byte was read"
+    );
+    Ok(())
+}
+
+/// A byte after the one DER value of a FAST reply refuses it.
+#[path = "suffix_tests.rs"]
+mod suffix;
 
 /// A KDC-REQ-BODY of the realm `FAST.TEST` with the nonce 1.
 fn request_body() -> Result<rasn_kerberos::KdcReqBody, Box<dyn Error>> {
