@@ -38,7 +38,7 @@ pub enum Location {
     Pkcs11(String),
 }
 
-/// Explicit cross-realm route; validation remains the caller's WP-11 policy.
+/// Explicit cross-realm route; `routing::RealmPath` and the acceptor consume it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize, serde::Serialize))]
 #[non_exhaustive]

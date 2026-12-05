@@ -751,7 +751,8 @@ pub struct LibDefaults {
     pub default_client_keytab_name: String,
     /// Default service keytab path.
     pub default_keytab_name: String,
-    /// Requested replay store; explicit persistent stores fail closed until WP-20.
+    /// Replay store name (`dfl:`, `file2:<path>`, `none:`, `memory:`); a malformed or
+    /// unknown-type name is refused when the profile is read.
     #[cfg_attr(feature = "serde", serde(default))]
     #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_policy::replay"))]
     pub default_rcache_name: String,
@@ -769,10 +770,12 @@ pub struct LibDefaults {
     pub dns_lookup_kdc: Toggle,
     /// Whether realm DNS lookup is enabled.
     pub dns_lookup_realm: Toggle,
-    /// Requested URI discovery; no URI resolver is enabled by parsing this value.
+    /// Whether KDC discovery tries DNS URI records before SRV records (under
+    /// `dns_lookup_kdc`).
     #[cfg_attr(feature = "serde", serde(default))]
     pub dns_uri_lookup: Toggle,
-    /// Requested GSS delegation restriction; credential forwarding is unavailable.
+    /// Whether a GSS initiator forwards its TGT only to services whose ticket
+    /// carries `OK-AS-DELEGATE`.
     #[cfg_attr(feature = "serde", serde(default))]
     pub enforce_ok_as_delegate: Toggle,
     /// Requested error presentation template; typed errors remain unchanged.
@@ -788,7 +791,8 @@ pub struct LibDefaults {
     pub k5login_authoritative: Toggle,
     /// `.k5login` directory.
     pub k5login_directory: String,
-    /// Requested KCM Mach service; KCM support remains unavailable.
+    /// KCM Mach service name for KCM stores built from the configuration; `-` or an
+    /// empty value disables Mach RPC.
     #[cfg_attr(feature = "serde", serde(default))]
     pub kcm_mach_service: String,
     /// Requested KCM Unix socket; parsing never connects to it.
@@ -803,7 +807,8 @@ pub struct LibDefaults {
     /// Total budget of each KDC and kpasswd request; zero is no budget.
     #[cfg_attr(feature = "serde", serde(default))]
     pub request_timeout: Duration,
-    /// Recognized SPAKE group names; no SPAKE exchange is enabled.
+    /// SPAKE group names in preference order; an empty list disables SPAKE, and an
+    /// unknown name is rejected.
     #[cfg_attr(feature = "serde", serde(default))]
     pub spake_preauth_groups: Vec<String>,
     /// MS-KILE `KERB_AP_OPTIONS_CBT` from GSS initiators
