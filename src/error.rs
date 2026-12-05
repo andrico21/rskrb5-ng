@@ -833,12 +833,13 @@ pub enum Config {
         /// Permanent typed policy refusal, retained as a causal error.
         source: Policy,
     },
-    /// Strict mode rejects a secure encryption type that is not implemented yet.
+    /// Strict mode rejects a secure encryption type that this build does not
+    /// compile in.
     #[error("unsupported secure enctype expression token {token}; unavailable until {until}")]
     UnsupportedSecureEnctype {
         /// Original token with its prefix and spelling intact.
         token: String,
-        /// Work package implementing this encryption type.
+        /// The condition that makes this encryption type available (a Cargo feature).
         until: &'static str,
     },
     /// The resolved expression cannot permit any encryption type.

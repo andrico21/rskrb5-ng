@@ -526,9 +526,9 @@ impl Config {
 
     /// Return KDC hosts configured for a realm.
     ///
-    /// DNS lookup is intentionally not performed here; the first port keeps
-    /// host configuration deterministic and leaves DNS transport for the Tokio
-    /// adapter layer.
+    /// DNS lookup is intentionally not performed here, which keeps host
+    /// configuration deterministic; the Tokio discovery layer adds the servers
+    /// that DNS locates.
     ///
     /// # Errors
     ///
