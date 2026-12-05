@@ -1890,9 +1890,7 @@ Documentation:
 - The compatibility report's recommendation and rustdoc name `rskrb5-ng`,
   not the predecessor crate (FU-DOC-R05).
 
-Plan 2 register rows with a behaviour change that the changelog gate
-(`changelog_rows.py`, now holding `docs/review/parity-register.md`) names
-(FU-IOP-P26 round, C30-U6-04):
+Further behaviour changes of this release:
 
 - A client's own password change (no target fields) is the version 1
   change-password request, with the new password itself in the KRB-PRIV, as
@@ -1954,6 +1952,13 @@ Plan 2 register rows with a behaviour change that the changelog gate
   bare `/` or `@` in the realm is malformed (`Platform::Ccapi { code: -1 }`)
   while `\/` and `\@` stay realm text (FU-MUT-P80), and a missing `API:`
   cache is `Error::CacheNotFound { name }`, not an I/O error (FU-MUT-P81).
+- `rasn` and `rasn-kerberos` 0.30 reject bytes after a DER value, so a trailing
+  suffix now refuses the message in these decoders, as it already did in the
+  other named message decoders: `PaS4uX509User::decode_der`, the PKINIT
+  `PA-PK-AS-REQ`, `PA-PK-AS-REP` and `PA-PKINIT-KX` messages, and the FAST
+  replies (AS-REP, TGS-REP, KRB-ERROR, its METHOD-DATA, `PA-FX-FAST` reply and
+  `KrbFastResponse`). The raw `messages::decode_der` keeps its documented
+  contract and returns the first value of a longer input (FU-DEP-P02).
 
 ### Lint compliance
 
