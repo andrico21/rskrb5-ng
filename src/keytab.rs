@@ -369,7 +369,10 @@ impl Keytab {
     /// components or with an empty name component
     /// ([`Error::InvalidPrincipalName`]), with an empty realm
     /// ([`Error::EmptyRealm`]) or with a zero-length key ([`Error::EmptyKey`])
-    /// is refused, because [`Keytab::parse`] rejects such a file.
+    /// is refused, because [`Keytab::parse`] rejects such a file. An entry whose
+    /// 32-bit key version is 0 beside a nonzero 8-bit one is refused with
+    /// [`Error::AmbiguousKeyVersion`], because the zero would read back as the
+    /// 8-bit version.
     #[inline]
     pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
         let endian = Endian::for_version(self.version);
@@ -397,7 +400,7 @@ impl Keytab {
         let initial_capacity = out.capacity();
         for (entry, body_length) in self.entries.iter().zip(body_lengths) {
             if entry.kvno == 0 && entry.kvno8 != 0 {
-                return Err(Error::LengthOverflow);
+                return Err(Error::AmbiguousKeyVersion { kvno8: entry.kvno8 });
             }
             entry.key().check_storable()?;
             let mut body = file_name::SecretBytes::new(Vec::with_capacity(body_length));
@@ -706,7 +709,8 @@ impl fmt::Debug for Entry {
 }
 
 impl Entry {
-    /// Set the extended key version; serialization still validates ambiguous zero values.
+    /// Set the extended key version; serialization still refuses an ambiguous zero
+    /// ([`Error::AmbiguousKeyVersion`]).
     #[inline]
     pub const fn set_kvno(&mut self, value: u32) {
         self.kvno = value;

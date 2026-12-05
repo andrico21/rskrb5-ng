@@ -1874,6 +1874,13 @@ pub enum Keytab {
     /// A length cannot fit in the target integer type.
     #[error("keytab length overflow")]
     LengthOverflow,
+    /// A keytab entry has the 32-bit key version 0 beside a nonzero 8-bit key
+    /// version: the zero would read back as the 8-bit version.
+    #[error("keytab entry has key version 0 beside the nonzero 8-bit key version {kvno8}")]
+    AmbiguousKeyVersion {
+        /// The nonzero 8-bit key version of the entry.
+        kvno8: u8,
+    },
     /// A keytab entry timestamp was before the Unix epoch.
     #[error("keytab timestamp is before the Unix epoch: {0}")]
     TimestampBeforeUnixEpoch(#[from] SystemTimeError),

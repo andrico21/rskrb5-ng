@@ -69,7 +69,7 @@ mod tests {
         keytab.entries_mut().push(entry);
         assert!(matches!(
             keytab.to_bytes(),
-            Err(KeytabError::LengthOverflow)
+            Err(KeytabError::AmbiguousKeyVersion { kvno8: 1 })
         ));
         Ok(())
     }
