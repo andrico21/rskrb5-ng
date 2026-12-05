@@ -53,8 +53,9 @@ every typed relation and its current consumer or deferred classification.
 `admin_server` is multi-valued for **libkrb5 location and kpasswd fallback**:
 [locate_kdc.c:273–296,538–576](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/lib/krb5/os/locate_kdc.c#L273-L296),
 [changepw.c:60–89](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/lib/krb5/os/changepw.c#L60-L89).
-The separate kadm5 consumer selects a single string; this crate does not yet
-implement that consumer.
+The separate kadm5 consumer selects a single string: the kadm5 client
+(`kadm5::admin_server`, features `spnego` and `tokio`) takes the first value, `host`, `host:port` or
+`[address]:port`, with port 749 when none is given.
 
 Typed decoding preserves the distinction: `auth_to_local`, capaths
 intermediates, plugin `disable`/`enable_only`/`module`, and endpoint
@@ -571,8 +572,11 @@ functions of `client::transport::Tokio` (plan 2 WP-10a). KDC and kpasswd endpoin
 `host[:port]` syntax and the admin-server port-464 fallback, except that bare
 IPv6 literals keep their full address and an IPv6 `admin_server` yields
 `[addr]:464` (v0.2.2 cut `[::1]:749` to `[:464`; see CHANGELOG [0.3.0],
-"Transport, DNS, IPv6, SRV and kpasswd retry"). This does not add Unix socket or
-HTTPS proxy transport.
+"Transport, DNS, IPv6, SRV and kpasswd retry"). An `https://` entry of `kdc`,
+`primary_kdc`, `kpasswd_server` or an `admin_server` used as the kpasswd
+fallback is an MS-KKDCP proxy URL (`transport::proxy::Url`); a UDP-only request
+skips it, and `kadm5::admin_server` refuses it. Unix-socket entries are not
+supported.
 
 `disable_encrypted_timestamp=true` errors in both modes with
 `NotYetEffective { relation: "disable_encrypted_timestamp", package:
