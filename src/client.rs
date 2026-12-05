@@ -17,8 +17,6 @@ use core::{net::IpAddr, time::Duration};
 #[cfg(feature = "tokio")]
 use std::env;
 #[cfg(feature = "tokio")]
-use std::io;
-#[cfg(feature = "tokio")]
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1804,10 +1802,13 @@ impl Tokio {
     /// Load an existing ccache when present, update this client's entries, and save it.
     ///
     /// Missing files are created. Existing X-CACHECONF metadata and entries for
-    /// other clients are preserved.
+    /// other clients are preserved. The file is read, merged and replaced under the
+    /// exclusive lock the cache stores take, so a credential another writer that
+    /// honours the lock stored in the meantime is kept; the update waits for that
+    /// lock and refuses a symlink, a non-regular file and a file others may write.
     /// # Errors
     ///
-    /// Returns [`Error::CCache`] when an existing file cannot be read or parsed or the
+    /// Returns [`Error::CCache`] when an existing file cannot be locked, read or parsed or the
     /// file cannot be written, and [`Error::TimeOverflow`] when a session time does
     /// not fit the ccache time format.
     #[inline]
@@ -1815,21 +1816,7 @@ impl Tokio {
     where
         P: AsRef<Path>,
     {
-        let cache_path = path.as_ref();
-        let mut cache = match ccache::CCache::load(cache_path) {
-            Ok(cache) => cache,
-            Err(error::Ccache::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                let mut created = ccache::CCache::new(ccache_principal(&self.client));
-                created.set_version(ccache::stores::CacheVersion::from_libdefaults(
-                    &self.config.libdefaults,
-                )?);
-                created
-            }
-            Err(error) => return Err(error.into()),
-        };
-        self.update_ccache(&mut cache)?;
-        cache.save(cache_path)?;
-        Ok(())
+        cache_update::update_file(self, path.as_ref())
     }
     /// Load an existing ccache name, update this client's entries, and save it.
     ///

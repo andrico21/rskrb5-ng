@@ -29,7 +29,7 @@ pub enum Iakerb {
     UnexpectedStep(&'static str),
     /// The relay policy does not name the realm the initiator asked the
     /// acceptor to contact.
-    #[error("the relay policy does not permit realm {0}")]
+    #[error("the relay policy does not permit realm {0:?}")]
     RealmNotPermitted(String),
     /// The relay policy refuses the request: it is not a well-formed AS-REQ or
     /// TGS-REQ for the realm named in the token header.

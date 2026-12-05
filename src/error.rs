@@ -1446,8 +1446,9 @@ pub enum Kadmin {
     /// The operating system randomness source failed.
     #[error("kadmin random source failed: {0}")]
     Random(#[from] getrandom::Error),
-    /// kpasswd returned a non-success result code.
-    #[error("kpasswd failed with code {code}: {text}")]
+    /// kpasswd returned a non-success result code. The result text is
+    /// server-controlled: it stays out of `Display` and is kept in the fields.
+    #[error("kpasswd failed with code {code}")]
     PasswordChangeFailed {
         /// kpasswd result code.
         code: u16,
@@ -1874,6 +1875,13 @@ pub enum Keytab {
     /// A length cannot fit in the target integer type.
     #[error("keytab length overflow")]
     LengthOverflow,
+    /// A keytab entry has the 32-bit key version 0 beside a nonzero 8-bit key
+    /// version: the zero would read back as the 8-bit version.
+    #[error("keytab entry has key version 0 beside the nonzero 8-bit key version {kvno8}")]
+    AmbiguousKeyVersion {
+        /// The nonzero 8-bit key version of the entry.
+        kvno8: u8,
+    },
     /// A keytab entry timestamp was before the Unix epoch.
     #[error("keytab timestamp is before the Unix epoch: {0}")]
     TimestampBeforeUnixEpoch(#[from] SystemTimeError),
@@ -2655,7 +2663,7 @@ pub enum Service {
     },
     /// The ticket is for another service than the named acceptor (MIT
     /// `KRB5KRB_AP_WRONG_PRINC`).
-    #[error("ticket for {actual} presented to acceptor {expected}")]
+    #[error("ticket for {actual:?} presented to acceptor {expected}")]
     WrongPrincipal {
         /// The acceptor name (`name@realm`; an empty host or realm matches any).
         expected: String,

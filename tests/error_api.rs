@@ -30,6 +30,18 @@ mod sources;
 #[path = "error_api/negoex_status.rs"]
 mod negoex_status;
 
+/// Peer-controlled text in error messages is escaped or withheld.
+#[cfg(test)]
+#[cfg(feature = "messages")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "error_api/peer_text.rs"]
+mod peer_text;
+
 /// Domain failures retain their concrete cause through the crate-wide result alias.
 #[cfg(test)]
 #[expect(

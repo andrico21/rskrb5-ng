@@ -92,7 +92,7 @@ pub(super) fn register(registry: &mut Registry, extension: Extension) -> Result<
 
 /// Append `item` after checking its id against the interface's providers.
 /// # Errors
-/// Returns `InvalidId`, `DuplicateId` or `TooManyExtensions`.
+/// Returns `InvalidId`, `DuplicateId` or `TooManyProviders`.
 fn push<T>(
     items: &mut Vec<Arc<T>>,
     item: Arc<T>,

@@ -10,7 +10,7 @@
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
     use core::error::Error;
-    use std::{env, fs, io, path::PathBuf};
+    use std::{env, fs, path::PathBuf};
 
     use rskrb5_ng::{
         ccache::{
@@ -69,7 +69,7 @@ mod tests {
         keytab.entries_mut().push(entry);
         assert!(matches!(
             keytab.to_bytes(),
-            Err(KeytabError::LengthOverflow)
+            Err(KeytabError::AmbiguousKeyVersion { kvno8: 1 })
         ));
         Ok(())
     }
@@ -115,15 +115,49 @@ mod tests {
         Ok(())
     }
 
-    /// Invalid UTF-8 in the primary file is an I/O error, not absence.
+    /// A primary file without a valid first line is a format error, not absence.
     #[test]
     fn dir_primary_preserves_read_error() -> Result<(), Box<dyn Error>> {
         let directory = fixture_directory()?;
         fs::write(directory.join("primary"), [0xff_u8])?;
         let result = CCache::file_path_from_cache_name(&format!("DIR:{}", directory.display()));
-        assert!(
-            matches!(result, Err(CacheError::Io(error)) if error.kind() == io::ErrorKind::InvalidData)
+        assert!(matches!(result, Err(CacheError::InvalidCacheName)));
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    /// The path route reads at most the 63-byte primary line MIT reads, like the store route.
+    #[test]
+    fn dir_primary_line_is_bounded_like_mit() -> Result<(), Box<dyn Error>> {
+        let directory = fixture_directory()?;
+        let name = format!("DIR:{}", directory.display());
+        let longest = format!("tkt{}", "a".repeat(59));
+        fs::write(directory.join("primary"), format!("{longest}\n"))?;
+        assert_eq!(
+            CCache::file_path_from_cache_name(&name)?,
+            directory.join(&longest)
         );
+        for too_long in [60_usize, 100] {
+            fs::write(
+                directory.join("primary"),
+                format!("tkt{}\n", "a".repeat(too_long)),
+            )?;
+            assert!(matches!(
+                CCache::file_path_from_cache_name(&name),
+                Err(CacheError::InvalidCacheName)
+            ));
+        }
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    /// Bytes after the first primary line are not read, as in MIT `fgets`.
+    #[test]
+    fn dir_primary_ignores_bytes_after_the_first_line() -> Result<(), Box<dyn Error>> {
+        let directory = fixture_directory()?;
+        fs::write(directory.join("primary"), b"tkt\n\xff\xfe")?;
+        let resolved = CCache::file_path_from_cache_name(&format!("DIR:{}", directory.display()))?;
+        assert_eq!(resolved, directory.join("tkt"));
         fs::remove_dir_all(directory)?;
         Ok(())
     }
