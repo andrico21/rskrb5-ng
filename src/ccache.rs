@@ -10,7 +10,7 @@ use core::{
     str::{self, FromStr},
 };
 use std::{
-    env, fs, io,
+    env, fs,
     path::{Path, PathBuf},
 };
 
@@ -803,7 +803,8 @@ fn validate_dir_subsidiary_path(path: &str) -> Result<PathBuf, Error> {
 /// # Errors
 ///
 /// Returns [`Error::InvalidCacheName`] for an empty directory or a malformed
-/// `primary` file, and [`Error::Io`] when the `primary` file is a symlink, a
+/// `primary` file (read by [`dir_store::read_primary`], the one reader of the
+/// pointer), and [`Error::Io`] when the `primary` file is a symlink, a
 /// FIFO or another non-regular file, or cannot be read or created.
 fn dir_collection_primary_path(directory: &str) -> Result<PathBuf, Error> {
     if directory.is_empty() {
@@ -811,21 +812,18 @@ fn dir_collection_primary_path(directory: &str) -> Result<PathBuf, Error> {
     }
     let collection = PathBuf::from(directory);
     let primary_path = collection.join(DIR_PRIMARY_FILE);
-    file_name::locked::reject_special(&primary_path)?;
-    let primary = match fs::read_to_string(&primary_path) {
-        Ok(contents) => parse_dir_primary_name(&contents)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let cache = collection.join(DIR_DEFAULT_PRIMARY_CACHE);
-            if !cache.try_exists()? {
-                return Ok(cache);
-            }
-            file_name::create_primary(
-                &primary_path,
-                format!("{DIR_DEFAULT_PRIMARY_CACHE}\n").as_bytes(),
-            )?;
-            parse_dir_primary_name(&fs::read_to_string(&primary_path)?)?
+    let primary = if let Some(primary) = dir_store::read_primary(&primary_path)? {
+        primary
+    } else {
+        let cache = collection.join(DIR_DEFAULT_PRIMARY_CACHE);
+        if !cache.try_exists()? {
+            return Ok(cache);
         }
-        Err(error) => return Err(Error::Io(error)),
+        file_name::create_primary(
+            &primary_path,
+            format!("{DIR_DEFAULT_PRIMARY_CACHE}\n").as_bytes(),
+        )?;
+        dir_store::read_primary(&primary_path)?.ok_or(Error::InvalidCacheName)?
     };
     Ok(collection.join(primary))
 }
