@@ -1446,8 +1446,9 @@ pub enum Kadmin {
     /// The operating system randomness source failed.
     #[error("kadmin random source failed: {0}")]
     Random(#[from] getrandom::Error),
-    /// kpasswd returned a non-success result code.
-    #[error("kpasswd failed with code {code}: {text}")]
+    /// kpasswd returned a non-success result code. The result text is
+    /// server-controlled: it stays out of `Display` and is kept in the fields.
+    #[error("kpasswd failed with code {code}")]
     PasswordChangeFailed {
         /// kpasswd result code.
         code: u16,
@@ -2662,7 +2663,7 @@ pub enum Service {
     },
     /// The ticket is for another service than the named acceptor (MIT
     /// `KRB5KRB_AP_WRONG_PRINC`).
-    #[error("ticket for {actual} presented to acceptor {expected}")]
+    #[error("ticket for {actual:?} presented to acceptor {expected}")]
     WrongPrincipal {
         /// The acceptor name (`name@realm`; an empty host or realm matches any).
         expected: String,
