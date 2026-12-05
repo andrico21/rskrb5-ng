@@ -18,6 +18,8 @@
 //!
 //! # Feature Flags
 //!
+//! The default features are `spnego`, `tokio` and `serde`.
+//!
 //! - `messages`: Kerberos ASN.1 message wrappers and protocol modules.
 //! - `spnego`: SPNEGO/GSSAPI token and HTTP Negotiate header support.
 //! - `tokio`: async KDC/kpasswd transports and high-level client flows.
@@ -26,14 +28,28 @@
 //! - `tower`: service-side Tower Negotiate middleware.
 //! - `serde`: JSON diagnostics and redacted metadata helpers.
 //! - `evaluation`: candidate-crate compatibility report generation.
+//! - `camellia`: the Camellia enctypes of RFC 6803.
+//! - `ccache-keyring`: the Linux kernel keyring credential cache (`KEYRING:`).
+//! - `http-client`: the cookie jar of the HTTP client.
+//! - `kkdcp-rustls`: the built-in HTTPS transport of the KDC proxy and the
+//!   HTTP client.
+//! - `localauth`: local authorization (`.k5login`, `auth_to_local`).
+//! - `pkinit`: PKINIT and anonymous PKINIT.
+//! - `spake`: SPAKE pre-authentication (RFC 9588).
+//! - `tracing`: an adapter from the library's trace events to the `tracing`
+//!   crate.
 //!
 //! # Current Limits
 //!
-//! Platform credential stores (`API`, `KCM`, `KEYRING`, `MSLSA`), FAST,
-//! PKINIT, system GSSAPI/SSPI facades, and full maintained Active Directory
-//! CI are outside the supported preview scope. Unsupported credential
-//! cache stores are reported as
+//! Supported: FILE, WRFILE, DIR and MEMORY credential caches, KCM over its
+//! Unix socket, `KEYRING:` on Linux (`ccache-keyring`), FAST armor and
+//! PKINIT (`pkinit`). `MSLSA:` on Windows and the macOS `API:` cache come from
+//! the companion crate `rskrb5-ng-os`. The Windows `API:` cache is omitted and
+//! fails with [`error::Ccache::UnsupportedWindowsApi`]; a cache name of another
+//! type that no installed store claims fails with
 //! [`error::Ccache::UnsupportedCacheType`].
+//! Server-side Kerberos (KDC, kadmind), system GSSAPI/SSPI facades and a
+//! maintained Active Directory CI against Windows are outside the scope.
 
 #![forbid(unsafe_code)]
 #![expect(clippy::pub_use, reason = "public facade")]

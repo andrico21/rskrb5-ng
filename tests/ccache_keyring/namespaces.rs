@@ -14,9 +14,10 @@ use rskrb5_ng::error::Ccache as Error;
 
 use crate::support::{CHILD, TestError, available, open, principal};
 
-/// Run this test binary again as a child that does `role`; whether it passed.
+/// Run this test binary again as a child that does `role`; whether it passed
+/// exactly one test, so a child name that matches no test fails.
 fn run_child(role: &str) -> Result<bool, TestError> {
-    Ok(Command::new(env::current_exe()?)
+    let output = Command::new(env::current_exe()?)
         .args([
             "--exact",
             "namespaces::child",
@@ -24,9 +25,11 @@ fn run_child(role: &str) -> Result<bool, TestError> {
             "--test-threads=1",
         ])
         .env(CHILD, role)
-        .stdout(Stdio::null())
-        .status()?
-        .success())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .output()?;
+    Ok(output.status.success()
+        && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"))
 }
 
 /// What the child checks: it is the same test binary and runs only when

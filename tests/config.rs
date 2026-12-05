@@ -402,9 +402,9 @@ mod tests {
         Ok(())
     }
 
-    /// Stock Fedora/RHEL crypto policy retains implemented AES entries in order.
+    /// Stock Fedora/RHEL crypto policy keeps the implemented entries in the configured order.
     #[test]
-    fn crypto_policies_default_skips_camellia() -> Result<(), TestError> {
+    fn crypto_policies_default_keeps_implemented_enctypes() -> Result<(), TestError> {
         // Given the crypto-policies DEFAULT krb5 back-end output.
         let input = "[libdefaults]\n permitted_enctypes = aes256-cts-hmac-sha384-192 aes128-cts-hmac-sha256-128 aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96 camellia256-cts-cmac camellia128-cts-cmac\n";
         // When parsing the distro configuration.
@@ -1142,7 +1142,8 @@ mod tests {
         Ok(())
     }
 
-    /// Pins that configured KDCs are returned even when `dns_lookup_kdc` is on.
+    /// Repeated `[realms]` sections compose: unrelated realms and final relations survive and
+    /// the first scalar value wins.
     #[test]
     fn repeated_realms_preserve_configured_endpoints() -> Result<(), TestError> {
         // Given distinct sections, plus later relations for the first realm.

@@ -72,7 +72,7 @@ pub enum ApRep {
         /// Actual value.
         actual: String,
     },
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// A key did not match the encrypted AP-REP data etype.
@@ -123,7 +123,7 @@ pub enum ApReq {
         /// Actual value.
         actual: String,
     },
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// A key did not match the encrypted AP-REQ authenticator etype.
@@ -317,7 +317,7 @@ pub enum Client {
     /// No ticket encryption types were requested.
     #[error("ticket request must request at least one encryption type")]
     EmptyEtypes,
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// A KDC reply used an enctype outside the request's requested list.
@@ -447,7 +447,7 @@ pub enum Client {
     /// credentials did not come from the KDC that shares the host key.
     #[error("the host keytab refused the initial credentials: {0}")]
     VerifyInitCredsRejected(#[source] Box<Service>),
-    /// The configured cross-realm path cannot be used (WP-11).
+    /// The configured cross-realm path cannot be used.
     #[error("routing error: {0}")]
     Routing(#[from] Routing),
     /// A TGS referral named a realm the exchange already visited (MIT 1.22.2
@@ -833,12 +833,13 @@ pub enum Config {
         /// Permanent typed policy refusal, retained as a causal error.
         source: Policy,
     },
-    /// Strict mode rejects a secure encryption type that is not implemented yet.
+    /// Strict mode rejects a secure encryption type that this build does not
+    /// compile in.
     #[error("unsupported secure enctype expression token {token}; unavailable until {until}")]
     UnsupportedSecureEnctype {
         /// Original token with its prefix and spelling intact.
         token: String,
-        /// Work package implementing this encryption type.
+        /// The condition that makes this encryption type available (a Cargo feature).
         until: &'static str,
     },
     /// The resolved expression cannot permit any encryption type.
@@ -1430,7 +1431,7 @@ pub enum Kadmin {
     /// A KRB-ERROR reply included AP-REP and/or KRB-PRIV payload fields.
     #[error("kadmin error reply cannot include AP-REP or KRB-PRIV")]
     InvalidErrorReplyPayload,
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// The supplied key etype did not match the encrypted KRB-PRIV etype.
@@ -1728,7 +1729,7 @@ pub enum KdcRep {
         /// Actual value.
         actual: String,
     },
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// A key did not match the encrypted KDC reply data etype.
@@ -1789,7 +1790,7 @@ pub enum KdcReq {
         /// Actual value.
         actual: String,
     },
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// A key did not match the encrypted ticket data etype.
@@ -1894,7 +1895,7 @@ pub enum Keytab {
     /// Principal strings must be valid UTF-8.
     #[error("invalid keytab string: {0}")]
     InvalidString(#[from] Utf8Error),
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// Key derivation failed.
@@ -1950,7 +1951,7 @@ pub enum KrbCred {
         /// Actual value.
         actual: String,
     },
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// A key did not match the encrypted KRB-CRED data etype.
@@ -2088,7 +2089,7 @@ pub enum KrbPriv {
         /// Actual value.
         actual: String,
     },
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// A key did not match the encrypted KRB-PRIV data etype.
@@ -2139,10 +2140,10 @@ pub enum KrbSafe {
         /// Actual value.
         actual: String,
     },
-    /// The encryption type is not implemented yet.
+    /// The encryption type has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
-    /// The checksum type is not implemented yet.
+    /// The checksum type has no implemented profile or is not permitted.
     #[error("unsupported checksum type: {0}")]
     UnsupportedChecksumType(i32),
     /// A key did not match the KRB-SAFE checksum type.
@@ -2600,7 +2601,7 @@ pub enum Service {
         /// Actual value.
         actual: String,
     },
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// A key did not match the encrypted AP-REP data etype.
@@ -3290,7 +3291,7 @@ pub enum Spnego {
         /// Actual value.
         actual: String,
     },
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// A key did not match the encrypted AP-REP data etype.
@@ -3358,7 +3359,7 @@ pub enum Ticket {
         /// Actual value.
         actual: String,
     },
-    /// The encrypted data etype is not implemented yet.
+    /// The encrypted data etype has no implemented profile or is not permitted.
     #[error("unsupported encryption type: {0}")]
     UnsupportedEtype(i32),
     /// A key did not match the encrypted ticket data etype.
@@ -3378,7 +3379,7 @@ pub enum Ticket {
     #[error("crypto error: {0}")]
     Crypto(#[from] Crypto),
 }
-/// Realm-path, transited-encoding or certificate-identity failure (WP-11).
+/// Realm-path, transited-encoding or certificate-identity failure.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Routing {
@@ -3434,7 +3435,7 @@ pub enum Routing {
     #[error("the certificate inspector refused the certificate: {0}")]
     CertificateRejected(#[source] ProviderError),
 }
-/// Local authorization and name translation error (WP-17, `localauth`).
+/// Local authorization and name translation error (`localauth`).
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum LocalAuth {

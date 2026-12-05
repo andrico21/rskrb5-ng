@@ -57,6 +57,17 @@ use crate::{
     client::principal::Principal, config::Config, error::Pkinit as Error, extensions::ProviderError,
 };
 
+/// The injected-decision test of the `ENV:` location reader.
+#[cfg(test)]
+#[cfg(feature = "pkinit")]
+#[path = "pkinit/ambient_tests.rs"]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+mod ambient_tests;
 /// The anonymous FAST armor source.
 #[path = "pkinit/armor.rs"]
 mod armor;

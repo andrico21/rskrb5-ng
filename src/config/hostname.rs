@@ -1,4 +1,4 @@
-//! Typed MIT DNS canonicalization selection; resolution belongs to WP-10.
+//! Typed MIT DNS canonicalization selection; `discovery::hostname` resolves it.
 
 use super::{Error, Toggle, parse_boolean};
 

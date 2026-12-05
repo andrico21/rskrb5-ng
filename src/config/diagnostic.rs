@@ -52,11 +52,11 @@ pub enum Diagnostic {
         /// Ignored PA type, never selected for an outgoing exchange.
         id: i32,
     },
-    /// A secure encryption type is known but not implemented in this release.
+    /// A secure encryption type that this build does not compile in.
     UnsupportedSecureEnctype {
         /// Original expression token, including its prefix and case.
         token: String,
-        /// Work package required before this selection can take effect.
+        /// The condition that makes this selection available (a Cargo feature).
         until: &'static str,
     },
 }

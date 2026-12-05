@@ -146,8 +146,9 @@ mod tests {
             }
         };
         assert!(
-            output.status.success(),
-            "child {}: {}",
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+            "child {} did not pass exactly one test: {}",
             output.status,
             String::from_utf8_lossy(&output.stderr)
         );

@@ -145,7 +145,7 @@ pub(crate) const RELATIONS_TAIL: [(&str, &str, &str, &str, &str, &str); 22] = [
         "spake_preauth_groups",
         "SPAKE group name list",
         "edwards25519 (client)",
-        "InitCredsOptions::from_config; Exchange::configure; preauth::spake::SpakePolicy (leaf spake)",
+        "InitCredsOptions::from_config; Exchange::configure; preauth::spake::Policy (leaf spake)",
         "Effective SPAKE groups in preference order; an empty list disables SPAKE; without the spake leaf FeatureUnavailable and no SPAKE; unknown names rejected rather than skipped",
         "spake_preauth_groups",
     ),

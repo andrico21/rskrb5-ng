@@ -246,7 +246,8 @@ pub(crate) mod tests {
         Ok(())
     }
 
-    /// Interrupted staging never publishes a partial primary and removes the private stage.
+    /// A cache saved into a DIR collection while another writer is part-way through staging the
+    /// `primary` pointer is neither lost nor hidden by that partial stage.
     #[test]
     fn primary_partial_stage_cannot_hide_concurrent_saved_cache() -> Result<(), Box<dyn StdError>> {
         use core::time::Duration;
