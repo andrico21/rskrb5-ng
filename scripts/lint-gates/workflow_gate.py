@@ -262,6 +262,36 @@ def setid_errors(ci: str) -> list[str]:
     return errors
 
 
+MEMBER_DOC: Final = (
+    ("docs", ("RUSTDOCFLAGS: \"-D warnings\"", "run: cargo +stable doc -p rskrb5-ng-os --no-deps")),
+    ("platform-macos", ("RUSTDOCFLAGS: \"-D warnings\"", "run: cargo doc -p rskrb5-ng-os --no-deps")),
+    ("platform-windows", ("RUSTDOCFLAGS: \"-D warnings\"", "run: cargo doc -p rskrb5-ng-os --no-deps")),
+)
+
+
+def job_span(ci: str, job: str) -> re.Match[str] | None:
+    return re.search(
+        rf"^  {job}:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", ci, re.DOTALL | re.MULTILINE
+    )
+
+
+def member_doc_errors(ci: str) -> list[str]:
+    """The jobs that compile the platform items must run the rustdoc lints of `rskrb5-ng-os` (C30-U6-03)."""
+    errors = []
+    for job, required in MEMBER_DOC:
+        match = job_span(ci, job)
+        if match is None:
+            errors.append(f"ci.yml has no `{job}` job")
+            continue
+        lines = {line.strip().removeprefix("- ") for line in match[1].splitlines()}
+        errors += [
+            f"ci.yml {job} lacks `{needle}` (rustdoc lints of rskrb5-ng-os)"
+            for needle in required
+            if needle not in lines
+        ]
+    return errors
+
+
 def check(root: Path) -> list[str]:
     workflows = {
         path.name: path.read_text(encoding="utf-8")
@@ -293,6 +323,7 @@ def check(root: Path) -> list[str]:
     return (
         link_errors
         + setid_errors(workflows.get("ci.yml", ""))
+        + member_doc_errors(workflows.get("ci.yml", ""))
         + wiring_errors(
             workflows.get("ci.yml", ""),
             (root / "prek.toml").read_text(encoding="utf-8"),
@@ -321,6 +352,17 @@ def self_test() -> int:
     assert check(ROOT) == [], "actual workflows must enforce required checks"
     assert setid_errors(actual_ci) == [], "the actual setid job must satisfy its own gate"
     assert setid_errors("jobs:\n  test:\n    name: test\n"), "a missing setid job accepted"
+    assert member_doc_errors(actual_ci) == [], member_doc_errors(actual_ci)
+    assert member_doc_errors("jobs:\n  docs:\n    name: docs\n"), "missing member rustdoc accepted"
+    for job, required in MEMBER_DOC:
+        span = job_span(actual_ci, job)
+        assert span is not None, job
+        for needle in required:
+            body = re.sub(rf"(?m)^(\s*(?:- )?){re.escape(needle)}$", r"\1true", span[1])
+            hostile = actual_ci[: span.start(1)] + body + actual_ci[span.end(1) :]
+            assert [e for e in member_doc_errors(hostile) if f"{job} lacks" in e], (
+                f"{job}: removed `{needle}` accepted"
+            )
     setid_job = SETID_JOB.search(actual_ci)
     assert setid_job is not None
     setid_text = setid_job[1]

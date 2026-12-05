@@ -62,9 +62,11 @@ before cargo is called.
 - **Baseline.** The "added after the baseline" test uses the direct dependencies
   at `c790b57a21e0a681f1bbf8db41462bdf69f5c27f` (plan 1's accepted commit). They
   are grandfathered and need no record. The list below is that commit's direct
-  dependencies. The gate also compares it with `git show <baseline>:Cargo.toml`
-  when the commit is present; CI's checkout is shallow, so there it trusts the
-  committed list.
+  dependencies. The gate also compares it with `git show <baseline>:Cargo.toml`.
+  Locally it skips the comparison when the commit is absent; CI's `lint-gates`
+  checkout fetches the full history (`fetch-depth: 0`) and the gate fails there
+  when the commit is missing, so the committed list cannot be grown to admit a
+  dependency.
 - **Dev dependencies** added after the baseline need a record (not optionality),
   because the forbidden list and the vet policy apply to them.
 - **Fuzz graph.** It is resolved from its own ignored lock, so it follows the
@@ -395,7 +397,8 @@ So, per D11, the stores live in the workspace member `rskrb5-ng-os`:
 - its manifest takes the core lint profile with the one override of the
   vendored guidelines' unsafe-ffi overlay, `unsafe_code = "deny"`: every
   unsafe block and declaration carries `#[expect(unsafe_code, reason)]`, and
-  every unsafe block a `SAFETY` comment. The OS replies are copied out and
+  every unsafe block a `SAFETY` comment; `profile_eq.py` and
+  `completeness_check.py` hold that manifest equal to the core profile. The OS replies are copied out and
   parsed by safe code that Miri checks.
 
 ## Baseline

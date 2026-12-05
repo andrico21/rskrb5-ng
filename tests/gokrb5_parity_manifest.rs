@@ -380,6 +380,25 @@ mod tests {
         ))?))
     }
 
+    /// The names of every workflow file in `.github/workflows`, sorted.
+    fn workflow_files() -> Result<Vec<String>, TestError> {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&directory)
+            .map_err(|error| format!("read {}: {error}", directory.display()))?
+        {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            if Path::new(&name)
+                .extension()
+                .is_some_and(|extension| extension == "yml")
+            {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
     /// Body of the shell function `name` in `scripts/release-publish.sh`.
     fn release_script_function(name: &str) -> Result<String, TestError> {
         let script = repository_file("scripts/release-publish.sh")?;
@@ -504,14 +523,16 @@ mod tests {
 
     /// The registry token reaches only a publish job that builds nothing.
     ///
+    /// Every workflow file is scanned, including the live-interop one.
+    ///
     /// That job runs no dependency build code (no build, test, dry run or
     /// verifying package); it re-packages with `--no-verify` and must match the
     /// verified sha256.
     #[test]
     fn registry_token_reaches_only_a_publish_job_that_builds_nothing() -> Result<(), TestError> {
         let mut holders = Vec::new();
-        for name in ["ci.yml", "release.yml", "publish.yml"] {
-            for (id, body) in workflow(name)? {
+        for name in workflow_files()? {
+            for (id, body) in workflow(&name)? {
                 if body.contains("CARGO_REGISTRY_TOKEN") {
                     holders.push(format!("{name}:{id}"));
                 }

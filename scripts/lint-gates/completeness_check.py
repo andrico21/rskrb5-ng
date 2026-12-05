@@ -52,7 +52,13 @@ ALLOWS = {("clippy", "redundant_pub_crate"), ("cargo", "manual_readme")}
 TABLES = {"rustc": "rust", "restriction": "clippy", "Cargo restriction": "cargo"}
 
 
-def compare(core: str, profile: dict, discovered: dict[str, set[str]]) -> list[str]:
+# The workspace member `rskrb5-ng-os` takes the same profile; only the root needs the Cargo exemption.
+MEMBER_ALLOWS = ALLOWS - {("cargo", "manual_readme")}
+
+
+def compare(
+    core: str, profile: dict, discovered: dict[str, set[str]], allows_wanted: set = ALLOWS
+) -> list[str]:
     errors = []
     for kind, table in TABLES.items():
         excluded = {
@@ -70,9 +76,30 @@ def compare(core: str, profile: dict, discovered: dict[str, set[str]]) -> list[s
         for name, value in entries.items()
         if (value if isinstance(value, str) else value.get("level")) == "allow"
     }
-    if allows != ALLOWS:
-        errors.append(f"the only allows must be {sorted(ALLOWS)}; got {sorted(allows)}")
+    if allows != allows_wanted:
+        errors.append(f"the only allows must be {sorted(allows_wanted)}; got {sorted(allows)}")
     return errors
+
+
+def profiles(root: Path) -> list[tuple[str, dict, set]]:
+    """Every manifest whose `[lints]` the completeness rules hold: (error label, table, allows)."""
+    return [
+        (label, tomllib.loads((root / rel).read_text()).get("lints", {}), allows)
+        for label, rel, allows in (
+            ("", Path("Cargo.toml"), ALLOWS),
+            ("rskrb5-ng-os ", common.MEMBER_MANIFEST_REL, MEMBER_ALLOWS),
+        )
+    ]
+
+
+def compare_all(
+    core: str, held: list[tuple[str, dict, set]], discovered: dict[str, set[str]]
+) -> list[str]:
+    return [
+        label + error
+        for label, profile, allows in held
+        for error in compare(core, profile, discovered, allows)
+    ]
 
 
 def self_test() -> int:
@@ -98,6 +125,23 @@ def self_test() -> int:
     crossed = core.replace("| rustc |", "| restriction |")
     assert any("nightly_only" in e for e in compare(crossed, profile, discovered))
     assert compare(core, {"clippy": {"unwrap_used": "allow"}}, discovered)
+    member_allows = {("clippy", "redundant_pub_crate")}
+    member = {
+        "rust": {"new_lint": "deny"},
+        "clippy": {"unwrap_used": "deny", "redundant_pub_crate": "allow"},
+    }
+    both = [("", profile, ALLOWS), ("rskrb5-ng-os ", member, member_allows)]
+    assert compare_all(core, both, discovered) == []
+    short = [("", profile, ALLOWS), ("rskrb5-ng-os ", {**member, "rust": {}}, member_allows)]
+    assert any(
+        e.startswith("rskrb5-ng-os ") and "new_lint" in e
+        for e in compare_all(core, short, discovered)
+    )
+    exempt = {**member, "cargo": {"manual_readme": "allow"}}
+    assert any(
+        "manual_readme" in e
+        for e in compare_all(core, [both[0], ("rskrb5-ng-os ", exempt, member_allows)], discovered)
+    )
     no_cargo_allow = {**profile, "cargo": {"manual_readme": "deny"}}
     assert any("manual_readme" in e for e in compare(core, no_cargo_allow, discovered))
     third = {**profile, "cargo": {"manual_readme": "allow", "pedantic": "allow"}}
@@ -157,8 +201,9 @@ def main(argv: list[str] | None = None) -> int:
         discovered["Cargo restriction"] = cargo_omissions(page.read_text())
         if not discovered["Cargo restriction"]:
             raise RuntimeError("empty Cargo discovery (the rust-docs component is needed)")
-        profile = tomllib.loads((args.root / "Cargo.toml").read_text()).get("lints", {})
-        errors = compare((args.root / common.CORE_REL).read_text(), profile, discovered)
+        held = profiles(args.root)
+        profile = held[0][1]
+        errors = compare_all((args.root / common.CORE_REL).read_text(), held, discovered)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         errors = [str(error)]
     print(

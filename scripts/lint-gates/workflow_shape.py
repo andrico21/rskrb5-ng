@@ -114,7 +114,10 @@ def setup(lines: list[Line], fields: Mapping, job: str) -> None:
             allowed["toolchain"] = "nightly-2026-10-03"
     elif action == "Swatinem/rust-cache" and job == "closures":
         allowed = {"key": "closure-${{ strategy.job-index }}"}
-    elif action != "actions/checkout":
+    elif action == "actions/checkout":
+        # dep_admission.py needs the baseline commit, which a shallow clone lacks.
+        allowed = {"fetch-depth": "0"} if job == "lint-gates" else {}
+    else:
         raise RuntimeError(
             f"ci.yml:{lines[index].number}: unapproved setup action/channel"
         )
@@ -251,6 +254,23 @@ def self_test() -> int:
             pass
         else:
             raise AssertionError(extra)
+    checkout = "      - uses: actions/checkout@" + "0" * 40 + " # v7.0.1\n"
+    shape = "jobs:\n  {job}:\n    runs-on: ubuntu-latest\n    steps:\n" + checkout + "{with_}      - run: true\n"
+    full_history = "        with:\n          fetch-depth: 0\n"
+    assert mandatory_runs(shape.format(job="lint-gates", with_=full_history), "lint-gates") == ["true"]
+    for job, with_ in (
+        ("lint-gates", full_history.replace(": 0", ": 1")),
+        ("lint-gates", full_history.replace("fetch-depth", "ref")),
+        ("lint-gates", full_history + "          path: x\n"),
+        ("docs-validate", full_history),
+        ("closures", full_history),
+    ):
+        try:
+            mandatory_runs(shape.format(job=job, with_=with_), job)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError(f"checkout input admitted: {job}: {with_}")
     print("workflow_shape self-test: ok")
     return 0
 

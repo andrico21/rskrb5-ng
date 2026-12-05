@@ -90,6 +90,17 @@ second with an independently constructed initiator MIC. It reaches mechanism
 selection, raw list retention, MIC verification and reciprocal response signing.
 `keytab_parse` also holds `truncated-two-bytes`, a deliberately truncated
 2-byte keytab; the runs stay clean with it.
+`negoex_message` holds 11 binary seeds, at least one per selector mode. The
+SPNEGO tokens of modes 4 and 5, and the `NEGOEX` messages inside them for
+modes 0 to 3, are the tokens MIT krb5 1.22.2 produced in the live `negoex`
+suite (the hex constants of `tests/gss_negoex/captures.rs`, whose header
+records their provenance: one-hop and two-hop captures, MIT's initiator token
+and acceptor replies). One mode-0 seed is a multi-message token laid out as
+`tests/gss_negoex/wire.rs` builds messages (`INITIATOR_NEGO`, meta-data,
+`AP_REQUEST`, `VERIFY` and `ALERT`), and two structured inputs (modes 6 and 7)
+frame meta-data, a mechanism token and checksum bytes. `tests/interop_negoex/`
+captures nothing to a file, so it supplies no seed. `fuzz_lint.py --enforce`
+fails a target that has no committed seed.
 
 ## Runs
 

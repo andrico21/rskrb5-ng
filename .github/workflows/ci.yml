@@ -309,6 +309,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: false
+      # The macOS-only items are documented only here; the manifest denies `rustdoc::all`.
+      - name: Rustdoc (rskrb5-ng-os, macOS)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc -p rskrb5-ng-os --no-deps
       - name: Throwaway MIT realm and seeded caches
         shell: bash
         run: bash rskrb5-ng-os/scripts/macos-fixture.sh
@@ -342,6 +347,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Clippy (rskrb5-ng-os, Windows)
         run: cargo clippy -p rskrb5-ng-os --all-targets -- -D warnings
+      # The Windows-only items are documented only here; the manifest denies `rustdoc::all`.
+      - name: Rustdoc (rskrb5-ng-os, Windows)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc -p rskrb5-ng-os --no-deps
       - name: Tests (rskrb5-ng-os)
         run: cargo test -p rskrb5-ng-os --locked
       - name: Tests against the logon session (rskrb5-ng-os, --ignored)
@@ -576,6 +586,10 @@ jobs:
         run: cargo +stable doc --no-deps --all-features
       - name: Rustdoc (nightly-2026-10-03)
         run: cargo +nightly-2026-10-03 doc --no-deps --all-features
+      # The workspace member is not part of the root package's documentation,
+      # and its manifest denies `rustdoc::all`.
+      - name: Rustdoc (stable, rskrb5-ng-os)
+        run: cargo +stable doc -p rskrb5-ng-os --no-deps
       # What docs.rs builds: the default features plus the
       # `[package.metadata.docs.rs]` features, with `--cfg docsrs`, in a fresh
       # target directory so the checked pages come from this build.
@@ -755,7 +769,11 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
+      # Full history: dep_admission.py compares its baseline block with the
+      # baseline commit and fails in CI when that commit is missing.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: nightly-2026-10-03
