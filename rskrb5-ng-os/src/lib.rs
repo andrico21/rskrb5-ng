@@ -51,6 +51,8 @@ use rskrb5_ng::{
     extensions::{Extension, Registry, StoreProvider},
 };
 
+#[cfg(any(target_os = "macos", test))]
+mod ccapi_name;
 pub mod error;
 #[cfg(all(unix, test))]
 mod kcm_fixture;
