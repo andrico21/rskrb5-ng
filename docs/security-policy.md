@@ -277,8 +277,12 @@ Named residuals of the parity work, disclosed and not erased:
 ## Set-uid and set-gid processes
 
 The functions with an `# Ambient input` rustdoc section read `KRB5_CONFIG`,
-`KRB5CCNAME`, `KRB5_KTNAME`, `KRB5_CLIENT_KTNAME`, `TMPDIR` and `HOME` only
-when the process environment may be trusted. One shared secure-environment
+`KRB5CCNAME`, `KRB5_KTNAME`, `KRB5_CLIENT_KTNAME`, `KRB5_TRACE`,
+`KRB5RCACHENAME`, `KRB5RCACHETYPE`, `KRB5RCACHEDIR`, `TMPDIR`, `HOME` and, off
+Unix, `LOCALAPPDATA`, and the variable a PKINIT `ENV:` identity location names,
+only when the process environment may be trusted (the inventory is `READERS` of
+`tests/ambient_guard.rs`). The Windows-only `TEMP` and `APPDATA` template
+variables are read without the decision. One shared secure-environment
 decision (`src/secure_env.rs`), derived once per process from the operating
 system and never from an environment variable, is consulted before each such
 read; in a restricted process the reader behaves as if the variable were

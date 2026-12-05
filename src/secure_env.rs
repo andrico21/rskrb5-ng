@@ -1,11 +1,15 @@
 //! The secure-environment decision: whether this process may trust its environment.
 //!
-//! MIT krb5 1.22.2 reads `KRB5_CONFIG`, `KRB5CCNAME`, `KRB5_KTNAME`,
-//! `KRB5_CLIENT_KTNAME`, `TMPDIR` and `HOME` through `secure_getenv`, which
-//! returns nothing in a process running with elevated privilege
+//! MIT krb5 1.22.2 reads its environment variables through `secure_getenv`,
+//! which returns nothing in a process running with elevated privilege
 //! (`src/util/support/secure_getenv.c:105-111`). Every ambient reader of this
-//! crate consults [`ambient`] before it reads one of those variables, and in a
-//! restricted process it behaves as if the variable were unset.
+//! crate consults [`ambient`] before it reads `KRB5_CONFIG`, `KRB5CCNAME`,
+//! `KRB5_KTNAME`, `KRB5_CLIENT_KTNAME`, `KRB5_TRACE`, `KRB5RCACHENAME`,
+//! `KRB5RCACHETYPE`, `KRB5RCACHEDIR`, `TMPDIR`, `HOME`, `LOCALAPPDATA` (off
+//! Unix) or the variable a PKINIT `ENV:` location names, and in a restricted
+//! process it behaves as if the variable were unset. The Windows-only `TEMP`
+//! and `APPDATA` template variables are read without it (Windows is never
+//! restricted).
 //!
 //! The decision is derived from the operating system once per process, never
 //! from an environment variable:

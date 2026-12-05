@@ -118,8 +118,10 @@ value are value data.
   home directory
   ([prof_file.c:188–207](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/util/profile/prof_file.c#L188-L207)).
 - The environment variables that the functions with an `# Ambient input`
-  rustdoc section read on Unix (`KRB5_CONFIG`, `KRB5CCNAME`, `KRB5_KTNAME`,
-  `KRB5_CLIENT_KTNAME`, `TMPDIR` and `HOME`) are ignored in a process that the
+  rustdoc section read (`KRB5_CONFIG`, `KRB5CCNAME`, `KRB5_KTNAME`,
+  `KRB5_CLIENT_KTNAME`, `KRB5_TRACE`, `KRB5RCACHENAME`, `KRB5RCACHETYPE`,
+  `KRB5RCACHEDIR`, `TMPDIR` and `HOME` on Unix, `LOCALAPPDATA` elsewhere; not
+  the Windows-only `TEMP` and `APPDATA`) are ignored in a process that the
   secure-environment decision of `docs/security-policy.md` restricts (Linux:
   `AT_SECURE`; other Unix: differing real and effective ids), as MIT 1.22.2
   ignores them through `secure_getenv`
