@@ -21,6 +21,7 @@ use super::{
 use crate::{
     error::Client as ClientError,
     extensions::ProviderError,
+    iana::error_code::KDC_ERR_PREAUTH_EXPIRED,
     keytab::{self, EncryptionKey, Keytab, key_bytes::EVENTS as KEY_EVENTS},
 };
 
@@ -287,12 +288,8 @@ impl ArmoredExchange for ScriptedArmor {
     }
 }
 
-/// The FAST seam threads the KDC's newest cookie into the next armored request,
-/// and a newer strengthen key erases the one it replaces.
-#[test]
-fn armored_replies_thread_cookies_and_erase_replaced_strengthen_keys() -> Result<(), Box<dyn Error>>
-{
-    let client = Principal::user("TEST.GOKRB5", "testuser1");
+/// A keytab with the AES256 key of `testuser1@TEST.GOKRB5`.
+fn testuser1_keytab() -> Keytab {
     let mut keytab = Keytab::new();
     keytab.entries_mut().push(keytab::Entry::new(
         keytab::Principal::new("TEST.GOKRB5", 1, ["testuser1"]),
@@ -301,6 +298,16 @@ fn armored_replies_thread_cookies_and_erase_replaced_strengthen_keys() -> Result
         EncryptionKey::new(18, vec![7_u8; 32]),
         1,
     ));
+    keytab
+}
+
+/// The FAST seam threads the KDC's newest cookie into the next armored request,
+/// and a newer strengthen key erases the one it replaces.
+#[test]
+fn armored_replies_thread_cookies_and_erase_replaced_strengthen_keys() -> Result<(), Box<dyn Error>>
+{
+    let client = Principal::user("TEST.GOKRB5", "testuser1");
+    let keytab = testuser1_keytab();
     let echoed = Arc::new(Mutex::new(Vec::new()));
     let armor = ScriptedArmor {
         echoed: Arc::clone(&echoed),
@@ -348,6 +355,75 @@ fn armored_replies_thread_cookies_and_erase_replaced_strengthen_keys() -> Result
             "the replaced 16-byte strengthen key is erased once: {events:?}"
         );
         assert!(events.iter().all(|event| event.1), "{events:?}");
+    });
+    Ok(())
+}
+
+/// A `KDC_ERR_PREAUTH_EXPIRED` error answering the exchange.
+fn preauth_expired() -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut error: rasn_kerberos::KrbError = der::decode(&preauth_required()?)?;
+    error.error_code = KDC_ERR_PREAUTH_EXPIRED;
+    Ok(der::encode(&error)?)
+}
+
+/// A restart after `KDC_ERR_PREAUTH_EXPIRED` erases the reply key and the strengthen key the
+/// failed try built, and drops its cookie.
+#[test]
+fn restart_erases_the_reply_key_and_the_strengthen_key() -> Result<(), Box<dyn Error>> {
+    // Given an armored keytab exchange whose preauthenticated request is out: the reply key
+    // (32 bytes), a strengthen key (20 bytes) and a cookie are held.
+    let echoed = Arc::new(Mutex::new(Vec::new()));
+    let armor = ScriptedArmor {
+        echoed: Arc::clone(&echoed),
+        replies: vec![
+            (
+                b"expired-cookie".to_vec(),
+                EncryptionKey::new(17, vec![9_u8; 24]),
+            ),
+            (
+                b"first-cookie".to_vec(),
+                EncryptionKey::new(17, vec![8_u8; 20]),
+            ),
+        ],
+    };
+    let request = AsReq::new(UNIX_EPOCH, 7).with_etypes(vec![18_i32]);
+    let mut exchange = InitCreds::with_keytab(
+        Principal::user("TEST.GOKRB5", "testuser1"),
+        testuser1_keytab(),
+        InitCredsOptions::new(request),
+    )
+    .with_armor(armor);
+    assert!(matches!(
+        exchange.step(StepInput::Start)?,
+        ExchangeStep::Outbound(_)
+    ));
+    assert!(matches!(
+        exchange.step(StepInput::Reply(&preauth_required()?))?,
+        ExchangeStep::Outbound(_)
+    ));
+    KEY_EVENTS.with_borrow_mut(Vec::clear);
+    // When the KDC answers it with PREAUTH_EXPIRED, which a new strengthen key (24 bytes) and
+    // cookie accompany.
+    let restarted = exchange.step(StepInput::Reply(&preauth_expired()?))?;
+    // Then the exchange starts over with no cookie, and every key it held was erased as it was
+    // dropped: the old strengthen key it replaced, the reply key, and the new strengthen key
+    // as the exchange's copy and as the armored reply's.
+    assert!(matches!(restarted, ExchangeStep::Outbound(_)));
+    assert_eq!(
+        *echoed.lock().map_err(|_poisoned| "poisoned")?,
+        [None, Some(b"first-cookie".to_vec()), None]
+    );
+    KEY_EVENTS.with_borrow(|events| {
+        let erased = |length: usize| {
+            events
+                .iter()
+                .filter(|event| **event == (length, true))
+                .count()
+        };
+        assert!(events.iter().all(|event| event.1), "{events:?}");
+        assert_eq!(erased(20), 1, "the replaced strengthen key: {events:?}");
+        assert_eq!(erased(24), 2, "the new strengthen key's copies: {events:?}");
+        assert_eq!(erased(32), 1, "the reply key: {events:?}");
     });
     Ok(())
 }

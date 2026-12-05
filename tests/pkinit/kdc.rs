@@ -93,6 +93,9 @@ pub(crate) enum Behaviour {
     EncKeyPack,
     /// A `KDCDHKeyInfo` nonce other than the authenticator's.
     WrongNonce,
+    /// An AS-REP whose encrypted part answers the nonce of the first request (a replay of
+    /// the first conversation's reply to a later request).
+    FirstRequestNonce,
     /// A truncated `SignedData`.
     MalformedCms,
     /// No PA-PKINIT-KX in an anonymous reply.
@@ -353,6 +356,8 @@ pub(crate) struct Kdc {
     freshness: bool,
     /// The `AuthPack`s it received.
     auth_packs: Vec<AuthPack>,
+    /// The nonce of the body of every AS-REQ it received, in order.
+    request_nonces: Vec<u32>,
     /// Whether every received paChecksum matched the body.
     checksums_match: bool,
 }
@@ -364,6 +369,7 @@ impl Kdc {
             behaviour,
             freshness,
             auth_packs: Vec::new(),
+            request_nonces: Vec::new(),
             checksums_match: true,
         }
     }
@@ -371,6 +377,11 @@ impl Kdc {
     /// The `AuthPack`s received.
     pub(crate) fn auth_packs(&self) -> &[AuthPack] {
         &self.auth_packs
+    }
+
+    /// The nonce of the body of every AS-REQ received, in order.
+    pub(crate) fn request_nonces(&self) -> &[u32] {
+        &self.request_nonces
     }
 
     /// Whether every paChecksum and paChecksum2 matched its body.
@@ -384,6 +395,7 @@ impl Kdc {
     /// Returns the decoding and building errors.
     pub(crate) fn answer(&mut self, bytes: &[u8]) -> Result<Vec<u8>, TestError> {
         let request: AsReq = rasn_der::decode(bytes)?;
+        self.request_nonces.push(request.0.req_body.nonce);
         let padata = request.0.padata.clone().unwrap_or_default();
         let Some(pk) = padata.iter().find(|entry| entry.r#type == PA_PK_AS_REQ) else {
             if self.behaviour == Behaviour::NoPreauth {
@@ -443,7 +455,13 @@ impl Kdc {
         if self.behaviour == Behaviour::Refused {
             return krb_error(CLIENT_NOT_TRUSTED, &[], start());
         }
-        self.reply(&request, bytes, spki_der.as_bytes(), nonce)
+        let mut answered = request;
+        if let (Behaviour::FirstRequestNonce, Some(first)) =
+            (self.behaviour, self.request_nonces.first())
+        {
+            answered.0.req_body.nonce = *first;
+        }
+        self.reply(&answered, bytes, spki_der.as_bytes(), nonce)
     }
 
     /// The AS-REP for the `AuthPack`'s ECDH public value.
@@ -554,6 +572,7 @@ impl Kdc {
             Behaviour::Honest
             | Behaviour::EncKeyPack
             | Behaviour::WrongNonce
+            | Behaviour::FirstRequestNonce
             | Behaviour::MalformedCms
             | Behaviour::MissingKx
             | Behaviour::WrongKx
