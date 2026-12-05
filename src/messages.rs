@@ -533,10 +533,12 @@ pub fn decode_der<T>(target: &'static str, bytes: &[u8]) -> Result<T, Error>
 where
     T: Decode,
 {
-    der::decode(bytes).map_err(|source| Error::Decode {
-        target,
-        message: source.to_string(),
-    })
+    der::decode_with_remainder(bytes)
+        .map(|(value, _suffix)| value)
+        .map_err(|source| Error::Decode {
+            target,
+            message: source.to_string(),
+        })
 }
 
 /// Encode a value to DER with a typed error.

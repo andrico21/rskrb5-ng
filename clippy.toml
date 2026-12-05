@@ -19,7 +19,7 @@ doc-valid-idents = [".."]                 # ".." keeps Clippy's defaults; append
 # chain was reported by `cargo tree -i <crate>@<version> -e normal --all-features`
 # (the ring edges by the `cargo metadata` resolve, see below).
 allowed-duplicate-crates = [
-  "syn", # =2.0.119: rasn-derive / rasn-derive-impl 0.29.0, snafu-derive 0.8.9 (rasn 0.29.0) and zeroize_derive 1.5.0; 3.0.9 elsewhere
+  "syn", # =2.0.119: rasn-derive / rasn-derive-impl 0.30.0, snafu-derive 0.8.9 (rasn 0.30.0) and zeroize_derive 1.5.0; 3.0.9 elsewhere
   # Needed by Clippy only (cargo-deny's feature-aware graph never reaches ring,
   # so `cargo deny check` reports these two skips as unmatched): Clippy
   # reads the feature-agnostic `cargo metadata` resolve, where the optional

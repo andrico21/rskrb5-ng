@@ -380,12 +380,12 @@ These are breaking; the migration guide maps each one.
 
 - `rust-version` is 1.100 (was 1.88; FU-CI-R19).
 - Every direct dependency is on its latest major version: `base64` 0.23,
-  `getrandom` 0.4, `rasn` and `rasn-kerberos` 0.29 (v0.2.2: 0.28.13; the
+  `getrandom` 0.4, `rasn` and `rasn-kerberos` 0.30 (v0.2.2: 0.28.13; the
   derived `encode_with_constraints`, `encode_with_constraints_and_identifier`,
   `encode_with_tag_and_constraints`, `decode_with_constraints` and
   `decode_with_tag_and_constraints` of `ChangePasswdData`, `EncryptedData`,
   `PaForUser`, `PaPacOptions` and `PaReqEncPaRep` take `&Constraints`,
-  FU-DOC-R54, FU-DOC-R74), `compcol` 0.7,
+  FU-DOC-R54, FU-DOC-R74), `compcol` 0.8,
   dev `picky-krb` 0.13, dev `toml` 1.1, and `pbkdf2`
   0.13 instead of the `=0.13.0-rc.10` pre-release pin. `proptest`, `syn`
   (default features off; `full`, `visit` and `parsing`) and `proc-macro2`

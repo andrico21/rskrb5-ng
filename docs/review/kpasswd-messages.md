@@ -60,7 +60,7 @@ only a redaction marker for the password field, never its bytes.
 
 Residuals: public `ChangePasswdData::new_passwd` and
 `EncKrbPrivPart::user_data` are dependency-owned immutable `OctetString`s.
-Rasn 0.29 exposes no mutable erasure API for that storage; encoding/decoding
+Rasn 0.30 exposes no mutable erasure API for that storage; encoding/decoding
 also creates dependency-owned copies. These are not claimed erased. Closing
 that residual requires a separately reviewed secret ASN.1 owner or dependency
 API change; adding an allocator hook or mutating shared immutable bytes is not
