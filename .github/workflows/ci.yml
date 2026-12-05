@@ -769,7 +769,11 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
+      # Full history: dep_admission.py compares its baseline block with the
+      # baseline commit and fails in CI when that commit is missing.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: nightly-2026-10-03

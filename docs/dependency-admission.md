@@ -62,9 +62,11 @@ before cargo is called.
 - **Baseline.** The "added after the baseline" test uses the direct dependencies
   at `c790b57a21e0a681f1bbf8db41462bdf69f5c27f` (plan 1's accepted commit). They
   are grandfathered and need no record. The list below is that commit's direct
-  dependencies. The gate also compares it with `git show <baseline>:Cargo.toml`
-  when the commit is present; CI's checkout is shallow, so there it trusts the
-  committed list.
+  dependencies. The gate also compares it with `git show <baseline>:Cargo.toml`.
+  Locally it skips the comparison when the commit is absent; CI's `lint-gates`
+  checkout fetches the full history (`fetch-depth: 0`) and the gate fails there
+  when the commit is missing, so the committed list cannot be grown to admit a
+  dependency.
 - **Dev dependencies** added after the baseline need a record (not optionality),
   because the forbidden list and the vet policy apply to them.
 - **Fuzz graph.** It is resolved from its own ignored lock, so it follows the
