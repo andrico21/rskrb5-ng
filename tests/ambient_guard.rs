@@ -146,6 +146,10 @@ pub(crate) mod tests {
         ),
     ];
 
+    /// Variables that no secure-environment decision restricts: the Windows-only template
+    /// variables, because Windows has no set-id processes.
+    const UNRESTRICTED: &[&str] = &["TEMP", "APPDATA"];
+
     /// Structural token; literal/doc contents never become structural tokens.
     #[derive(Clone, Debug)]
     struct Token {
@@ -633,6 +637,26 @@ pub(crate) mod tests {
         (path, end)
     }
 
+    /// Whether the read at `index` is the body of a `secure_env::ambient(|| ...)` closure.
+    ///
+    /// The module name is `secure_env` as written, or `crate::secure_env` once an import of it
+    /// has been resolved.
+    fn wrapped(words: &[Token], index: usize) -> bool {
+        const CALL: [&str; 6] = [":", ":", "ambient", "(", "|", "|"];
+        let Some(call) = index.checked_sub(CALL.len()) else {
+            return false;
+        };
+        words.get(call..index).is_some_and(|before| {
+            before
+                .iter()
+                .map(|word| word.text.as_str())
+                .eq(CALL.iter().copied())
+        }) && call
+            .checked_sub(1)
+            .and_then(|module| words.get(module))
+            .is_some_and(|word| matches!(word.text.as_str(), "secure_env" | "crate::secure_env"))
+    }
+
     /// Check every ambient reference, including imports and function values.
     fn accesses(
         words: &[Token],
@@ -670,6 +694,7 @@ pub(crate) mod tests {
                     relative == file
                         && qualified == owner
                         && matches!(member, "var" | "var_os")
+                        && (UNRESTRICTED.contains(&variable) || wrapped(words, index))
                         && is(words, end, "(")
                         && words.get(end.saturating_add(1)).is_some_and(|token| {
                             (token.text == "literal" && token.value == variable)
@@ -1103,6 +1128,56 @@ pub(crate) mod tests {
         });
     }
 
+    /// A reader of the inventory must go through `secure_env::ambient`, except the Windows-only
+    /// `TEMP` and `APPDATA` template variables, which no decision restricts.
+    #[test]
+    fn guard_requires_the_secure_environment_wrapper() {
+        let credential_names = "src/config/credential_names.rs";
+        for (file, source) in [
+            (
+                "src/replay/dfl.rs",
+                "fn default_path() { env::var_os(\"KRB5RCACHEDIR\"); }",
+            ),
+            (
+                "src/replay/dfl.rs",
+                "fn default_path() { secure_env::ambient(|| other()); env::var_os(\"KRB5RCACHEDIR\"); }",
+            ),
+            (
+                "src/replay.rs",
+                "impl RcacheName { fn default_for() { std::env::var(\"KRB5RCACHENAME\"); } }",
+            ),
+            (
+                credential_names,
+                "fn resolve_credential_template() { env::var(\"TMPDIR\"); }",
+            ),
+        ] {
+            let failures = access_violations(file, source);
+            assert!(
+                failures
+                    .iter()
+                    .any(|failure| failure.contains("unclassified ambient access")),
+                "an unwrapped reader must be rejected: {source}"
+            );
+        }
+        for (file, source) in [
+            (
+                "src/replay/dfl.rs",
+                "fn default_path() { secure_env::ambient(|| env::var_os(\"KRB5RCACHEDIR\")); }",
+            ),
+            (
+                "src/replay.rs",
+                "impl RcacheName { fn default_for() { crate::secure_env::ambient(|| std::env::var(\"KRB5RCACHENAME\")); } }",
+            ),
+            (
+                credential_names,
+                "fn resolve_credential_template() { env::var(\"TEMP\"); env::var(\"APPDATA\"); }",
+            ),
+        ] {
+            let failures = access_violations(file, source);
+            assert!(failures.is_empty(), "{source}: {failures:?}");
+        }
+    }
+
     /// A new public delegate cannot hide behind private helpers or another file.
     #[test]
     fn guard_rejects_undocumented_transitive_delegate() {
@@ -1110,7 +1185,7 @@ pub(crate) mod tests {
             // Given: a real allowed reader reached through two private forwarding hops.
             let (mut items, errors) = inventory(
                 "src/ccache/selection.rs",
-                "fn default_k5identity() { env::var(\"HOME\"); } fn bridge() { default_k5identity(); }",
+                "fn default_k5identity() { secure_env::ambient(|| env::var(\"HOME\")); } fn bridge() { default_k5identity(); }",
             );
             assert!(errors.is_empty(), "{errors:?}");
             let (delegates, _) = inventory(

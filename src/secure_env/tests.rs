@@ -1,5 +1,6 @@
 //! The secure-environment decision: auxv fixtures, the real OS decision, and
-//! one injected-decision test per ambient variable.
+//! one injected-decision test per ambient variable (the replay-cache, Windows
+//! and PKINIT readers are in `reader_tests`).
 //!
 //! A test that needs an environment variable re-executes this test binary,
 //! filtered to itself, with the variable set on the child process; no test
@@ -9,6 +10,15 @@
 use core::cell::Cell;
 
 use super::Decision;
+
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "reader_tests.rs"]
+mod reader_tests;
 
 std::thread_local! {
     /// The decision injected on this thread.
@@ -45,7 +55,7 @@ mod tests {
     };
 
     /// Run `read` with `decision` injected on this thread.
-    fn with_decision<T>(decision: Decision, read: impl FnOnce() -> T) -> T {
+    pub(super) fn with_decision<T>(decision: Decision, read: impl FnOnce() -> T) -> T {
         INJECTED.with(|cell| cell.set(Some(decision)));
         let result = read();
         INJECTED.with(|cell| cell.set(None));
@@ -55,23 +65,27 @@ mod tests {
     /// Marks the child process and names the one test it runs.
     const CHILD: &str = "RSKRB5_SECURE_ENV_CHILD";
     /// The variables every ambient reader reads; a child starts without them.
-    const AMBIENT: [&str; 7] = [
+    const AMBIENT: [&str; 11] = [
         "KRB5_CONFIG",
         "KRB5CCNAME",
         "KRB5_KTNAME",
         "KRB5_CLIENT_KTNAME",
         "KRB5_TRACE",
+        "KRB5RCACHENAME",
+        "KRB5RCACHETYPE",
+        "KRB5RCACHEDIR",
+        "LOCALAPPDATA",
         "TMPDIR",
         "HOME",
     ];
 
     /// Whether this process is the child run of `test`.
-    fn in_child(test: &str) -> bool {
+    pub(super) fn in_child(test: &str) -> bool {
         env::var_os(CHILD).is_some_and(|value| value == test)
     }
 
     /// Run `test` alone in a child of this test binary with `vars` set.
-    fn run_child(test: &str, vars: &[(&str, &OsStr)]) -> Result<(), Box<dyn Error>> {
+    pub(super) fn run_child(test: &str, vars: &[(&str, &OsStr)]) -> Result<(), Box<dyn Error>> {
         let mut command = Command::new(env::current_exe()?);
         let _: &mut Command = command.args([test, "--exact", "--nocapture", "--test-threads=1"]);
         for name in AMBIENT {
