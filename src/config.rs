@@ -1138,10 +1138,8 @@ impl LibDefaults {
     /// `k5login_directory` stays empty, which means the `.k5login` file of the
     /// target user's home directory as the account database reports it. MIT
     /// 1.22.2 never reads `HOME` for it either (`localauth_k5login.c:106` uses
-    /// the passwd home directory of the target user), and since WP-17 the
-    /// authorizer takes the home from its `AccountResolver`. Earlier versions
-    /// copied `HOME` into `k5login_directory` here; that was never MIT's
-    /// behaviour and would have made `HOME` select the file.
+    /// the passwd home directory of the target user), and the authorizer takes
+    /// the home from its `AccountResolver`, so `HOME` never selects the file.
     #[inline]
     #[must_use]
     pub fn from_env() -> Self {

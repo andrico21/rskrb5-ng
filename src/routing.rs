@@ -1,4 +1,4 @@
-//! Cross-realm routing (WP-11): realm paths from `[capaths]` and the realm
+//! Cross-realm routing: realm paths from `[capaths]` and the realm
 //! hierarchy, the DOMAIN-X500-COMPRESS transited encoding, and the certificate
 //! identity of certificate `S4U2Self`.
 //!
