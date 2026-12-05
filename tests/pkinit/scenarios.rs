@@ -114,10 +114,52 @@ fn certificate_login_completes_with_the_freshness_token() -> Result<(), TestErro
         Some(FRESHNESS),
         "freshness token"
     );
-    assert_eq!(pack.pk_authenticator.nonce, 0x1234_5678, "nonce");
+    // And each request has a nonce of its own: the first keeps the caller's, and the
+    // PKAuthenticator carries the nonce of the request body it is sent in (MIT
+    // `pkinit_clnt.c` `nonce = request->nonce`; RFC 4556 section 3.2.1 allows another).
+    let [first, second] = kdc.request_nonces() else {
+        return Err(format!("expected two requests, got {:?}", kdc.request_nonces()).into());
+    };
+    assert_eq!(
+        *first, 0x1234_5678,
+        "the first request keeps the caller's nonce"
+    );
+    assert_ne!(first, second, "the follow-up request draws a new nonce");
+    assert_eq!(
+        pack.pk_authenticator.nonce, *second,
+        "the PKAuthenticator nonce is the nonce of its request body"
+    );
     assert!(
         kdc.checksums_match(),
         "paChecksum and paChecksum2 bind the body"
+    );
+    Ok(())
+}
+
+/// An AS-REP that answers the first request's nonce is refused for the request that follows.
+#[test]
+fn a_reply_to_the_first_requests_nonce_is_refused_for_the_follow_up() -> Result<(), TestError> {
+    // Given a KDC whose AS-REP echoes the nonce of the first request, not of the one it answers.
+    let mut kdc = Kdc::new(Behaviour::FirstRequestNonce, true);
+    let mut engine = InitCreds::with_pkinit(
+        client(),
+        exchange(CertificatePolicy::default())?,
+        InitCredsOptions::new(request()),
+    );
+    // When the exchange runs.
+    let outcome = run(&mut engine, &mut kdc)?;
+    // Then the reply is refused as a nonce mismatch: it carries the first nonce where the
+    // follow-up request's own nonce is expected.
+    let [first, second] = kdc.request_nonces() else {
+        return Err(format!("expected two requests, got {:?}", kdc.request_nonces()).into());
+    };
+    assert_ne!(first, second, "the requests differ in their nonce");
+    assert!(
+        matches!(
+            &outcome,
+            Err(ClientError::NonceMismatch { expected, actual }) if expected == second && actual == first
+        ),
+        "{outcome:?}"
     );
     Ok(())
 }
