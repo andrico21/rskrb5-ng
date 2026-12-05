@@ -35,6 +35,7 @@ mod tests {
         io::{AsyncReadExt as _, AsyncWriteExt as _},
         net::TcpListener,
         runtime::Builder,
+        select,
         sync::oneshot,
         task::JoinHandle,
         time::timeout,
@@ -100,29 +101,35 @@ mod tests {
     /// A server that stalls until the returned sender is dropped.
     ///
     /// It accepts one TCP connection and, with `identity`, completes TLS and
-    /// reads the request head, then answers nothing.
+    /// reads the request head, then answers nothing. The task ends when the
+    /// sender is dropped, with whether a client had connected by then, so that
+    /// a client that never connects is a plain `false` and not a wait.
     async fn stalled(
         identity: Option<&str>,
-    ) -> Result<(u16, oneshot::Sender<()>, JoinHandle<()>), Box<dyn StdError>> {
+    ) -> Result<(u16, oneshot::Sender<()>, JoinHandle<bool>), Box<dyn StdError>> {
         let acceptor = identity.map(acceptor).transpose()?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
-        let (release, held) = oneshot::channel::<()>();
+        let (release, mut held) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
-            let Ok((tcp, _)) = listener.accept().await else {
-                return;
+            let accepted = select! {
+                accepted = listener.accept() => accepted,
+                _ = &mut held => return false,
+            };
+            let Ok((tcp, _)) = accepted else {
+                return false;
             };
             if let Some(tls) = acceptor {
-                let Ok(mut stream) = tls.accept(tcp).await else {
-                    return;
-                };
-                let mut chunk = [0_u8; 4096];
-                drop(stream.read(&mut chunk).await);
-                drop(held.await);
+                if let Ok(mut stream) = tls.accept(tcp).await {
+                    let mut chunk = [0_u8; 4096];
+                    drop(stream.read(&mut chunk).await);
+                    drop(held.await);
+                }
             } else {
                 drop(held.await);
                 drop(tcp);
             }
+            true
         });
         Ok((port, release, task))
     }
@@ -143,13 +150,18 @@ mod tests {
         Ok(timeout(Duration::from_secs(10), task).await??)
     }
 
-    /// A `GET` for `https://localhost:<port>/<path>` with an Authorization header.
-    fn get(port: u16, path: &str) -> Result<Request<Vec<u8>>, Box<dyn StdError>> {
+    /// A `GET` for `https://<host>:<port>/<path>` with an Authorization header.
+    fn get_from(host: &str, port: u16, path: &str) -> Result<Request<Vec<u8>>, Box<dyn StdError>> {
         Ok(Request::builder()
             .method(Method::GET)
-            .uri(format!("https://localhost:{port}/{path}"))
+            .uri(format!("https://{host}:{port}/{path}"))
             .header(AUTHORIZATION, "Negotiate dG9rZW4=")
             .body(Vec::new())?)
+    }
+
+    /// A `GET` for `https://localhost:<port>/<path>` with an Authorization header.
+    fn get(port: u16, path: &str) -> Result<Request<Vec<u8>>, Box<dyn StdError>> {
+        get_from("localhost", port, path)
     }
 
     /// The response comes back whole: status, headers and body of a `401`, and
@@ -353,22 +365,38 @@ mod tests {
 
     /// The result of one request to a stalled server under a 200 ms phase bound,
     /// ended by the bound and not by the 10 s test limit.
+    ///
+    /// The request goes to the IP literal the test certificate also vouches for
+    /// (`IP:127.0.0.1`, `tests/kkdcp/gen.sh`): the stalled server listens on
+    /// IPv4 only, and a `localhost` name tries `::1` first, which Windows
+    /// refuses only after two seconds, longer than the bound. The server is
+    /// released and joined on every path, and one that no client reached is a
+    /// failure naming what the exchange did.
     async fn against_stalled(
         identity: Option<&str>,
         path: Path,
     ) -> Result<Result<http_types::Response<Vec<u8>>, ExchangeError>, Box<dyn StdError>> {
-        let (port, release, task) = stalled(identity).await?;
         let transport = trusting()?.with_timeout(Duration::from_millis(200));
-        let request = get(port, "")?;
-        let outcome = match path {
-            Path::OneShot => timeout(Duration::from_secs(10), transport.exchange(request)).await?,
-            Path::Prepared => {
-                let connection = transport.connect(request.uri()).await?;
-                timeout(Duration::from_secs(10), connection.send(request)).await?
+        let (port, release, task) = stalled(identity).await?;
+        let request = get_from("127.0.0.1", port, "")?;
+        let timed = timeout(Duration::from_secs(10), async {
+            match path {
+                Path::OneShot => transport.exchange(request).await,
+                Path::Prepared => transport.connect(request.uri()).await?.send(request).await,
             }
-        };
+        })
+        .await;
         drop(release);
-        drop(task.await);
+        let reached = timeout(Duration::from_secs(10), task)
+            .await
+            .map_err(|_late| "the stalled server outlived its release by 10 s")??;
+        let outcome = timed.map_err(|_late| "the exchange outlived the 10 s test limit")?;
+        if !reached {
+            return Err(format!(
+                "the stalled server was never reached; the exchange ended with {outcome:?}"
+            )
+            .into());
+        }
         Ok(outcome)
     }
 
