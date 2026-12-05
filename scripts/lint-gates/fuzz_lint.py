@@ -40,6 +40,18 @@ def lint_flags(manifest: dict) -> list[str]:
     ]
 
 
+def corpus_problems(root: Path) -> list[str]:
+    """Every fuzz target needs committed seeds: the seeds-only coverage proof reads them."""
+    manifest = tomllib.loads((root / "fuzz/Cargo.toml").read_text())
+    return [
+        f"fuzz/corpus/{name}: no seeds"
+        for name in sorted(target["name"] for target in manifest.get("bin", []))
+        if not any(
+            seed.is_file() for seed in (root / "fuzz/corpus" / name).glob("*")
+        )
+    ]
+
+
 def self_test() -> int:
     flags = lint_flags(
         {
@@ -61,7 +73,26 @@ def self_test() -> int:
         "-D",
         "clippy::todo",
     ]
-    print("fuzz_lint self-test: ok (groups first, individual file order, no Cargo table)")
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "fuzz/corpus/seeded").mkdir(parents=True)
+        (root / "fuzz/corpus/seeded/seed").write_bytes(b"\x00")
+        (root / "fuzz/corpus/empty").mkdir()
+        (root / "fuzz/Cargo.toml").write_text(
+            "".join(
+                f'[[bin]]\nname = "{name}"\npath = "fuzz_targets/{name}.rs"\n'
+                for name in ("seeded", "empty", "absent")
+            )
+        )
+        assert corpus_problems(root) == [
+            "fuzz/corpus/absent: no seeds",
+            "fuzz/corpus/empty: no seeds",
+        ]
+        (root / "fuzz/corpus/empty/seed").write_bytes(b"\x00")
+        (root / "fuzz/corpus/absent").mkdir()
+        (root / "fuzz/corpus/absent/seed").write_bytes(b"\x00")
+        assert corpus_problems(root) == []
+    print("fuzz_lint self-test: ok (groups first, individual file order, no Cargo table, seeds)")
     return 0
 
 
@@ -73,6 +104,10 @@ def main() -> int:
     args = parser.parse_args()
     if args.self_test:
         return self_test()
+    problems = corpus_problems(args.root)
+    print("\n".join([*problems, f"fuzz_lint: {len(problems)} corpus problem(s)"]))
+    if problems:
+        return int(args.enforce)
     flags = lint_flags(tomllib.loads((args.root / "Cargo.toml").read_text()))
     command = [
         "flock",
