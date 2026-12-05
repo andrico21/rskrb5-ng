@@ -21,6 +21,11 @@ use super::{
 };
 use crate::file_name::{self, locked};
 
+/// Directory entry decisions.
+#[cfg(test)]
+#[path = "dir_store_tests.rs"]
+mod entry_tests;
+
 /// The longest `primary` line MIT reads, newline included (`fgets` into a
 /// 64-byte buffer, `cc_dir.c:150-166`).
 const MAX_PRIMARY_LINE: usize = 63;
@@ -153,7 +158,7 @@ impl CacheCollection for DirCollection {
                 continue;
             };
             if file.starts_with(DIR_DEFAULT_PRIMARY_CACHE)
-                && entry.metadata()?.is_file()
+                && is_regular_file(entry.metadata())?
                 && primary.as_deref() != Some(file.as_str())
             {
                 names.push(file);
@@ -226,6 +231,22 @@ impl CacheCollection for DirCollection {
             path,
             self.version,
         )))
+    }
+}
+
+/// Whether a directory entry's metadata describes a regular file.
+///
+/// An entry another process removed after `readdir` is not a cache and is
+/// skipped (MIT `dcc_ptcursor_next` never stats an entry, `cc_dir.c:635-670`).
+///
+/// # Errors
+///
+/// `Io` when the metadata could not be read for any other reason.
+fn is_regular_file(entry: io::Result<fs::Metadata>) -> Result<bool, Error> {
+    match entry {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
     }
 }
 
