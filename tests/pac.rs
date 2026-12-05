@@ -93,10 +93,15 @@ mod tests {
         Ok(())
     }
 
-    /// Only version zero is defined by MS-PAC, for empty and complete PACs alike.
+    /// Only version zero is defined by MS-PAC, for a one-buffer and a complete PAC alike.
     #[test]
     fn pac_rejects_unknown_versions() -> Result<(), TestError> {
-        for mut bytes in [vec![0; 8], decode_hex(pac_ad_win2k::PAC_AD_WIN2K)?] {
+        let mut one_buffer = vec![0; 24];
+        one_buffer
+            .get_mut(..4)
+            .context("buffer count")?
+            .copy_from_slice(&1_u32.to_le_bytes());
+        for mut bytes in [one_buffer, decode_hex(pac_ad_win2k::PAC_AD_WIN2K)?] {
             assert_eq!(Pac::parse(&bytes)?.version(), 0);
             bytes
                 .get_mut(4..8)

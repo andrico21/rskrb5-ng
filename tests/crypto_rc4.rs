@@ -11,7 +11,10 @@
 mod tests {
     use core::error;
 
+    use hmac::{Hmac, KeyInit as _, Mac as _};
+    use md5::Md5;
     use pretty_assertions::assert_eq;
+    use rc4::{Rc4, StreamCipher as _};
     use rskrb5_ng::{
         crypto::{KerberosEtype, Rc4HmacEtype},
         error::Crypto as Error,
@@ -100,6 +103,73 @@ mod tests {
         assert_eq!(
             dispatcher.decrypt_message(&key, &encrypted, 2)?,
             b"kerberos rc4 message"
+        );
+        Ok(())
+    }
+
+    /// HMAC-MD5 of `data` under `key`.
+    fn hmac_md5(key: &[u8], data: &[u8]) -> Result<Vec<u8>, TestError> {
+        let mut mac = Hmac::<Md5>::new_from_slice(key)?;
+        mac.update(data);
+        Ok(mac.finalize().into_bytes().to_vec())
+    }
+
+    /// An RFC4757 message built from the spec with message type `message_type`.
+    fn rc4_message(
+        key: &[u8],
+        confounder: &[u8],
+        message: &[u8],
+        message_type: u32,
+    ) -> Result<Vec<u8>, TestError> {
+        let usage_key = hmac_md5(key, &message_type.to_le_bytes())?;
+        let plain = [confounder, message].concat();
+        let checksum = hmac_md5(&usage_key, &plain)?;
+        let mut cipher = Rc4::new_from_slice(&hmac_md5(&usage_key, &checksum)?)?;
+        let mut encrypted = plain;
+        cipher.apply_keystream(&mut encrypted);
+        Ok([checksum, encrypted].concat())
+    }
+
+    /// Pins that usage 9 decrypts a message of RFC4757 type 8 and one of MIT's type 9.
+    ///
+    /// Usage 9 is a TGS-REP under the authenticator subkey (`enc_rc4.c`,
+    /// `krb5int_arcfour_translate_usage`). Encryption stays at type 8 and no other usage widens.
+    #[test]
+    fn an_mit_style_usage_9_message_decrypts() -> Result<(), TestError> {
+        let key = hex::decode("ac8e657f83df82beea5d43bdaf7800cc")?;
+        let confounder = hex::decode("0001020304050607")?;
+        let message = b"kerberos rc4 message";
+        assert_eq!(
+            rc4_message(&key, &confounder, message, 2)?,
+            hex::decode(
+                "52b24c30a78833dc78994646b37f14108e7af6ecc788485cb4c3d8d536669996e6f2a7d46047ce81a766bab4"
+            )?,
+            "the message builder reproduces the gokrb5 vector"
+        );
+
+        let rfc = rc4_message(&key, &confounder, message, 8)?;
+        let mit = rc4_message(&key, &confounder, message, 9)?;
+        assert_eq!(Rc4HmacEtype::decrypt_message(&key, &rfc, 9)?, message);
+        assert_eq!(Rc4HmacEtype::decrypt_message(&key, &mit, 9)?, message);
+        assert_eq!(
+            Rc4HmacEtype::encrypt_message_with_confounder(&key, message, 9, &confounder)?,
+            rfc
+        );
+
+        assert_eq!(
+            Rc4HmacEtype::decrypt_message(&key, &mit, 8),
+            Err(Error::IntegrityCheckFailed)
+        );
+        let own_number = rc4_message(&key, &confounder, message, 3)?;
+        assert_eq!(
+            Rc4HmacEtype::decrypt_message(&key, &own_number, 3),
+            Err(Error::IntegrityCheckFailed)
+        );
+        let mut tampered = mit;
+        *tampered.first_mut().ok_or("ciphertext is not empty")? ^= 1;
+        assert_eq!(
+            Rc4HmacEtype::decrypt_message(&key, &tampered, 9),
+            Err(Error::IntegrityCheckFailed)
         );
         Ok(())
     }

@@ -15,7 +15,7 @@ pub const KDC_FOLLOW_REFERRALS: i32 = 16_i32;
 pub const REGISTRY: Registry = Registry::new(
     "FAST options",
     &[
-        Entry::new(HIDE_CLIENT_NAMES, "hide-client-names", "", false),
+        Entry::new(HIDE_CLIENT_NAMES, "hide-client-names", "RFC 6113", false),
         Entry::new(
             KDC_FOLLOW_REFERRALS,
             "kdc-follow-referrals",

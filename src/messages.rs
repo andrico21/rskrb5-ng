@@ -96,8 +96,11 @@ pub struct Received<T> {
 /// # Security
 ///
 /// The keys are secrets: the context never prints them and erases them when
-/// dropped. A message is delivered only after its integrity, its addresses, its
-/// time, its replay status and its sequence number have been checked.
+/// dropped. A KRB-PRIV or KRB-SAFE message is delivered only after its
+/// integrity, its addresses, its time, its replay status and its sequence number
+/// have been checked. A KRB-CRED is checked the way MIT's `krb5_rd_cred` checks
+/// it: its sequence number always, its time and replay status only when it is
+/// encrypted, and its addresses not at all.
 #[non_exhaustive]
 pub struct AuthContext {
     /// The session key (`authcon->key`).

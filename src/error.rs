@@ -2365,8 +2365,8 @@ pub enum Pac {
     /// The policy requires a PAC and the ticket carries none.
     #[error("the ticket carries no PAC but the policy requires one")]
     RequiredPacAbsent,
-    /// A PAC declares more info buffers than the 4096 MIT accepts.
-    #[error("PAC declares {0} info buffers; at most 4096 are accepted")]
+    /// A PAC declares no info buffer or more than the 4096 MIT accepts.
+    #[error("PAC declares {0} info buffers; between 1 and 4096 are accepted")]
     BufferCountLimit(u32),
     /// A PAC carries two buffers of one interpreted type.
     #[error("PAC carries more than one buffer of type {0}")]

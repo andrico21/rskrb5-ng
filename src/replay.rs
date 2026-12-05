@@ -2,9 +2,9 @@
 //!
 //! A [`Store`] decides whether one authenticator was seen before. Three
 //! stores ship: [`MemoryReplayStore`] (bounded, in process), [`File2ReplayStore`]
-//! (MIT `file2` and `dfl` compatible, shared by every process that opens the
-//! same file under an exclusive file lock) and [`NoneReplayStore`] (MIT `none`,
-//! only by deliberate opt-out). [`RcacheName`] parses the MIT cache names
+//! (MIT `file2` and `dfl` compatible; processes of this crate that open the
+//! same file exclude each other with an exclusive file lock) and
+//! [`NoneReplayStore`] (MIT `none`, only by deliberate opt-out). [`RcacheName`] parses the MIT cache names
 //! (`dfl:`, `file2:<path>`, `none:`, plus `memory:`) and `default_rcache_name`.
 //!
 //! # Security
@@ -172,7 +172,10 @@ pub struct NoneReplayStore;
 /// A persistent store in the MIT `file2` format (MIT 1.22.2 `rc_file2.c`).
 ///
 /// Every access takes an exclusive file lock ([`std::fs::File::lock`]), so any
-/// number of processes, MIT's own libraries included, can share one file.
+/// number of processes of this crate can share one file. The lock is `flock` on
+/// Unix; MIT's libraries lock with `fcntl`, which does not interact with it on
+/// Linux, so a file shared with MIT is not serialized and two admissions of one
+/// authenticator can both succeed.
 #[cfg(feature = "messages")]
 #[derive(Clone, Debug)]
 pub struct File2ReplayStore {

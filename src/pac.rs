@@ -340,14 +340,18 @@ impl Pac {
     /// Returns [`Error::Truncated`] or [`Error::TooShort`] when the header or buffer table is
     /// cut short, [`Error::LengthOverflow`] when the table size overflows `usize`, and
     /// [`Error::BufferOffsetNotAligned`] or [`Error::BufferOutOfBounds`] for an invalid buffer
-    /// entry. Returns [`Error::InvalidPacVersion`] when the format version is nonzero.
+    /// entry. Returns [`Error::InvalidPacVersion`] when the format version is nonzero and
+    /// [`Error::BufferCountLimit`] when the header declares no buffer or more than 4096 (MIT
+    /// `krb5_pac_parse`, `pac.c:284`).
     #[inline]
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let mut reader = Reader::new(bytes);
         let c_buffers = reader.read_u32()?;
         let version = reader.read_u32()?;
         (version == 0).ok_or(Error::InvalidPacVersion(version))?;
-        (c_buffers <= MAX_PAC_BUFFERS).ok_or(Error::BufferCountLimit(c_buffers))?;
+        (1..=MAX_PAC_BUFFERS)
+            .contains(&c_buffers)
+            .ok_or(Error::BufferCountLimit(c_buffers))?;
         let buffer_count =
             usize::try_from(c_buffers).map_err(|_out_of_range| Error::LengthOverflow)?;
         let table_len = buffer_count
@@ -1023,7 +1027,8 @@ impl SignatureData {
     pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
         let mut reader = Reader::new(bytes);
         let signature_type = reader.read_u32()?;
-        let signature_len = checksum_signature_len(signature_type)
+        let signature_len = kerberos_etype_for_checksum_type(signature_type)
+            .map(KerberosEtype::hmac_len)
             .ok_or(Error::UnsupportedChecksumType(signature_type))?;
         let signature = reader.read_bytes(signature_len)?.to_vec();
         let rodc_identifier = if reader.remaining() >= 2 {
@@ -2631,16 +2636,6 @@ where
         });
     }
     Ok(decoded)
-}
-
-/// Signature byte length of a PAC checksum type, or `None` when unknown.
-const fn checksum_signature_len(signature_type: u32) -> Option<usize> {
-    match signature_type {
-        CHECKSUM_HMAC_MD5_UNSIGNED | CHECKSUM_HMAC_SHA256_128_AES128 => Some(16),
-        CHECKSUM_HMAC_SHA1_96_AES128 | CHECKSUM_HMAC_SHA1_96_AES256 => Some(12),
-        CHECKSUM_HMAC_SHA384_192_AES256 => Some(24),
-        _ => None,
-    }
 }
 
 /// Converts a count of `FILETIME` ticks into a [`Duration`].

@@ -24,8 +24,13 @@ mod iana_tables {
     /// The registry snapshot the tables were generated from (Last Updated 2024-12-06).
     const SNAPSHOT: &str = include_str!("fixtures/iana/kerberos-parameters-2024-12-06.txt");
 
-    /// The `(number, name)` rows of the snapshot section that starts at `title` and ends at `stop`.
-    fn snapshot_rows(title: &str, stop: &str, wide: bool) -> Result<Vec<(i32, String)>, TestError> {
+    /// The `(number, name, reference)` rows of the snapshot section from `title` to `stop`.
+    ///
+    /// The name is the first word after the number plus a parenthetical marker that follows it
+    /// directly (except `(deprecated)`, which the tables flag instead) and the reference is the
+    /// first `[...]` group after the name, with the one diacritic of the snapshot (r with caron,
+    /// in two contact names) folded to ASCII as the tables fold it.
+    fn snapshot_rows(title: &str, stop: &str) -> Result<Vec<(i32, String, String)>, TestError> {
         let lines: Vec<&str> = SNAPSHOT.lines().collect();
         let start = lines
             .iter()
@@ -51,10 +56,15 @@ mod iana_tables {
                 continue;
             };
             let body = remainder.trim();
-            let name = if wide {
-                body.split("  ").next().unwrap_or_default().trim()
-            } else {
-                body.split_whitespace().next().unwrap_or_default()
+            let word = body.split_whitespace().next().unwrap_or_default();
+            let after_word = body.get(word.len()..).context("the text after the name")?;
+            let marker = after_word
+                .strip_prefix(" (")
+                .and_then(|tail| tail.split_once(')'))
+                .map(|(inside, _)| inside);
+            let name = match marker {
+                Some("deprecated") | None => word.to_owned(),
+                Some(other) => format!("{word} ({other})"),
             };
             let lowered = name.to_ascii_lowercase();
             if name.is_empty()
@@ -64,24 +74,28 @@ mod iana_tables {
             {
                 continue;
             }
-            let clean = name.replace(" (deprecated)", "");
-            rows.push((number, clean));
+            let reference = after_word
+                .split_once('[')
+                .and_then(|(_, tail)| tail.split_once(']'))
+                .map_or("", |(inside, _)| inside);
+            rows.push((number, name, reference.replace("\u{159}", "r")));
         }
         Ok(rows)
     }
 
     /// Check that `registry` lists exactly the rows of the snapshot section, in order.
-    fn matches_snapshot(
-        registry: &Registry,
-        title: &str,
-        stop: &str,
-        wide: bool,
-    ) -> Result<(), TestError> {
-        let expected = snapshot_rows(title, stop, wide)?;
-        let actual: Vec<(i32, String)> = registry
+    fn matches_snapshot(registry: &Registry, title: &str, stop: &str) -> Result<(), TestError> {
+        let expected = snapshot_rows(title, stop)?;
+        let actual: Vec<(i32, String, String)> = registry
             .entries()
             .iter()
-            .map(|entry| (entry.number(), entry.name().to_owned()))
+            .map(|entry| {
+                (
+                    entry.number(),
+                    entry.name().to_owned(),
+                    entry.reference().to_owned(),
+                )
+            })
             .collect();
         assert_eq!(actual, expected, "{}", registry.title());
         Ok(())
@@ -94,45 +108,82 @@ mod iana_tables {
             &encryption_type::REGISTRY,
             "Kerberos Encryption Type Numbers",
             "Kerberos Checksum Type Numbers",
-            true,
         )?;
         matches_snapshot(
             &checksum_type::REGISTRY,
             "Kerberos Checksum Type Numbers",
             "Kerberos TCP Extensions",
-            true,
         )?;
         matches_snapshot(
             &padata_type::REGISTRY,
             "Pre-authentication and Typed Data",
             "FAST Armor Types",
-            true,
         )?;
         matches_snapshot(
             &fast_armor_type::REGISTRY,
             "FAST Armor Types",
             "FAST Options",
-            false,
         )?;
         matches_snapshot(
             &fast_option::REGISTRY,
             "FAST Options",
             "Well-Known Kerberos Principal Names",
-            false,
         )?;
         matches_snapshot(
             &transport_type::REGISTRY,
             "Kerberos Message Transport Types",
             "Kerberos Second Factor Types",
-            true,
         )?;
         matches_snapshot(
             &second_factor_type::REGISTRY,
             "Kerberos Second Factor Types",
             "Kerberos SPAKE Groups",
-            true,
         )?;
         assert_eq!(spake_group::REGISTRY.name(2_i32), Some("P-256"));
+        Ok(())
+    }
+
+    /// Pins that the registered names of the legacy types resolve, and that no name of an
+    /// IANA-hosted table carries a reference, a size or a blank before its parenthetical marker.
+    #[test]
+    fn registered_names_resolve() -> Result<(), TestError> {
+        let triple = (
+            encryption_type::REGISTRY
+                .number("des3-cbc-sha1-kd")
+                .context("des3-cbc-sha1-kd resolves")?,
+            checksum_type::REGISTRY
+                .number("hmac-sha1-des3-kd")
+                .context("hmac-sha1-des3-kd resolves")?,
+            padata_type::REGISTRY
+                .number("PA-ENC-UNIX-TIME")
+                .context("PA-ENC-UNIX-TIME resolves")?,
+        );
+        assert_eq!(triple, (16_i32, 12_i32, 5_i32));
+        for registry in [
+            encryption_type::REGISTRY,
+            checksum_type::REGISTRY,
+            padata_type::REGISTRY,
+            fast_armor_type::REGISTRY,
+            fast_option::REGISTRY,
+            transport_type::REGISTRY,
+            second_factor_type::REGISTRY,
+        ] {
+            for entry in registry.entries() {
+                assert!(
+                    !entry
+                        .name()
+                        .split(" (")
+                        .next()
+                        .unwrap_or_default()
+                        .contains(|character: char| {
+                            character.is_whitespace() || character == '[' || character == ']'
+                        }),
+                    "{} names {:?}",
+                    registry.title(),
+                    entry.name()
+                );
+            }
+        }
         Ok(())
     }
 
