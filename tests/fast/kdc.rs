@@ -15,7 +15,7 @@ use rasn_kerberos::{
     PaEncTsEnc, PrincipalName, Ticket, TicketFlags, TransitedEncoding,
 };
 use rskrb5_ng::{
-    client::{AsRepSession, principal::Principal},
+    client::{AsRepSession, PA_ENC_TIMESTAMP, principal::Principal},
     crypto::{KerberosEtype, prf},
     kdc_rep,
     keytab::EncryptionKey,
@@ -97,8 +97,12 @@ pub(crate) struct Kdc {
     challenge_time: Option<i64>,
     /// Whether `PREAUTH_REQUIRED` offers the encrypted challenge.
     challenge_offered: bool,
+    /// Whether `PREAUTH_REQUIRED` offers the encrypted timestamp.
+    timestamp_offered: bool,
     /// The padata types of every inner request.
     inner_padata: Vec<Vec<i32>>,
+    /// The nonce of every inner request.
+    inner_nonces: Vec<u32>,
     /// The salt of the password key when the KDC answers a request without preauthentication.
     unauthenticated_salt: Option<String>,
 }
@@ -118,7 +122,9 @@ impl Kdc {
             ahead: 0,
             challenge_time: None,
             challenge_offered: true,
+            timestamp_offered: true,
             inner_padata: Vec::new(),
+            inner_nonces: Vec::new(),
             unauthenticated_salt: None,
         }
     }
@@ -155,9 +161,24 @@ impl Kdc {
         }
     }
 
+    /// A KDC whose `PREAUTH_REQUIRED` offers neither the encrypted challenge nor the
+    /// encrypted timestamp.
+    pub(crate) fn without_preauth_offers() -> Self {
+        Self {
+            challenge_offered: false,
+            timestamp_offered: false,
+            ..Self::new()
+        }
+    }
+
     /// The padata types of every inner request received.
     pub(crate) fn inner_padata(&self) -> &[Vec<i32>] {
         &self.inner_padata
+    }
+
+    /// The nonce of every inner request received.
+    pub(crate) fn inner_nonces(&self) -> &[u32] {
+        &self.inner_nonces
     }
 
     /// A KDC whose clock runs `seconds` ahead of the client's.
@@ -271,6 +292,7 @@ impl Kdc {
         }
         self.inner_padata
             .push(inner.padata.iter().map(|entry| entry.r#type).collect());
+        self.inner_nonces.push(inner.req_body.nonce);
         let context = Context {
             armor_key,
             nonce: inner.req_body.nonce,
@@ -320,7 +342,10 @@ impl Kdc {
             .checked_add(Duration::from_secs(self.ahead))
             .ok_or("KDC clock")?;
         let optimistic = self.tamper == Tamper::OptimisticFailure
-            && inner.padata.iter().any(|entry| entry.r#type == 2_i32);
+            && inner
+                .padata
+                .iter()
+                .any(|entry| entry.r#type == PA_ENC_TIMESTAMP);
         let mut fx_error = error(inner, None, clock)?;
         if optimistic {
             fx_error.error_code = 24_i32;
@@ -342,10 +367,14 @@ impl Kdc {
             pa(PA_FX_ERROR, der::encode(&fx_error)?),
             pa(19, der::encode(&info)?),
             pa(PA_ENCRYPTED_CHALLENGE, Vec::new()),
+            pa(PA_ENC_TIMESTAMP, Vec::new()),
             pa(PA_FX_COOKIE, cookie),
         ];
         if !self.challenge_offered {
             padata.retain(|entry| entry.r#type != PA_ENCRYPTED_CHALLENGE);
+        }
+        if !self.timestamp_offered {
+            padata.retain(|entry| entry.r#type != PA_ENC_TIMESTAMP);
         }
         if optimistic {
             padata.retain(|entry| matches!(entry.r#type, PA_FX_ERROR | PA_FX_COOKIE));

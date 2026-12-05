@@ -5,7 +5,9 @@ use std::time::UNIX_EPOCH;
 
 use rasn::types::Integer;
 
-use super::{RequestOptions, build_kpasswd_request_with_confounders, validated_result};
+use super::{
+    DEFAULT_CLOCK_SKEW, RequestOptions, build_kpasswd_request_with_confounders, validated_result,
+};
 use crate::{
     ap_rep,
     client::{Password, TgsRepSession, kerberos_time_from_system_time, principal::Principal},
@@ -77,7 +79,12 @@ fn reflected_reply(ap_rep_valid: bool) -> Result<Client, Box<dyn StdError>> {
         .copy_from_slice(&u16::try_from(encoded_ap_rep.len())?.to_be_bytes());
     let reply = Reply::parse(&frame)?;
     // When the same ciphertext is returned with altered unauthenticated metadata.
-    let outcome = validated_result(&reply, &built, &options, &built.crypto_policy);
+    let outcome = validated_result(
+        &reply,
+        &built,
+        (&options, DEFAULT_CLOCK_SKEW),
+        &built.crypto_policy,
+    );
     // Then the ciphertext cannot reach result parsing, even with a genuine AP-REP.
     Ok(match outcome {
         Err(error) => error,

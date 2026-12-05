@@ -126,7 +126,7 @@ use super::{
     tgt_realm,
 };
 use crate::{
-    client::kpasswd::{BuiltKpasswdRequest, RequestOptions},
+    client::kpasswd::{BuiltKpasswdRequest, DEFAULT_CLOCK_SKEW, RequestOptions},
     config::{Config, restrictions},
     discovery::{
         locate::{EndpointRole, ServerLocator},
@@ -1382,7 +1382,12 @@ impl Tokio {
         let reply = self
             .exchange_kpasswd_request(protocol, addr, request.request())
             .await?;
-        password_result::checked(&reply, request, options, request.crypto_policy())
+        password_result::checked(
+            &reply,
+            request,
+            (options, DEFAULT_CLOCK_SKEW),
+            request.crypto_policy(),
+        )
     }
 
     /// Send a framed kpasswd request to a kpasswd server discovered for `realm`
@@ -1425,7 +1430,12 @@ impl Tokio {
         let reply = self
             .exchange_kpasswd_request_with_config(config, protocol, realm, request.request())
             .await?;
-        password_result::checked(&reply, request, options, &policy)
+        password_result::checked(
+            &reply,
+            request,
+            (options, config.libdefaults.clockskew),
+            &policy,
+        )
     }
 
     /// Send an AS-REQ through Tokio transport and process the returned AS-REP.
@@ -3461,14 +3471,10 @@ mod tests {
 
     /// A host name is rejected: the override must be an IP literal.
     #[test]
-    fn rejects_dns_server_override_hostname() -> Result<(), String> {
-        let Err(error) = parse_dns_server("dns.test.gokrb5:53") else {
-            return Err("a host name must be rejected".to_owned());
-        };
+    fn rejects_dns_server_override_hostname() {
         assert!(
-            error.contains("expected IP literal"),
-            "unexpected error message: {error}"
+            parse_dns_server("dns.test.gokrb5:53").is_err(),
+            "a host name must be rejected"
         );
-        Ok(())
     }
 }

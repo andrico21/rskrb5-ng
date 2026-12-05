@@ -80,6 +80,8 @@ pub(super) enum ReplyCase {
     StaleTime,
     /// Timestamp exactly at the accepted five-minute skew boundary.
     SkewBoundary,
+    /// Timestamp this many seconds after the request's, otherwise valid.
+    Offset(u32),
     /// Largest valid microsecond field.
     MaximumUsec,
     /// Authenticated microseconds exceed the protocol range.
@@ -120,6 +122,12 @@ pub(super) fn reply(request: &BuiltKpasswdRequest, case: ReplyCase) -> Result<Ve
         ReplyCase::WrongAddress => options.sender_address = ipv4_host_address([127, 0, 0, 9]),
         ReplyCase::StaleTime => options.timestamp = Some(kerberos_time(1_893_550_000)?),
         ReplyCase::SkewBoundary => options.timestamp = Some(kerberos_time(1_893_553_752)?),
+        ReplyCase::Offset(seconds) => {
+            let shifted = 1_893_553_452_i64
+                .checked_add(i64::from(seconds))
+                .ok_or("shifted time")?;
+            options.timestamp = Some(kerberos_time(shifted)?);
+        }
         ReplyCase::MaximumUsec => options.usec = Some(999_999_u32.into()),
         ReplyCase::WrongKey => response_key = EncryptionKey::new(18, vec![0x66; 32]),
         ReplyCase::Reflection => sequence = None,
@@ -161,6 +169,7 @@ pub(super) fn reply(request: &BuiltKpasswdRequest, case: ReplyCase) -> Result<Ve
         | ReplyCase::WrongAddress
         | ReplyCase::StaleTime
         | ReplyCase::SkewBoundary
+        | ReplyCase::Offset(_)
         | ReplyCase::MaximumUsec
         | ReplyCase::ExcessiveUsec
         | ReplyCase::WrongKey

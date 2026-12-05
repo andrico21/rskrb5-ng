@@ -123,10 +123,16 @@ impl Kdc {
                 salt: Some(text(&format!("{REALM}{USER}"))?),
                 s2kparams: None,
             }]);
-            let offers = rasn_kerberos::MethodData::from([rasn_kerberos::PaData {
-                r#type: 19,
-                value: der::encode(&info)?.into(),
-            }]);
+            let offers = rasn_kerberos::MethodData::from([
+                rasn_kerberos::PaData {
+                    r#type: 19,
+                    value: der::encode(&info)?.into(),
+                },
+                rasn_kerberos::PaData {
+                    r#type: 2,
+                    value: Vec::new().into(),
+                },
+            ]);
             return Self::error(
                 PREAUTH_REQUIRED,
                 (2_i32, &["krbtgt", REALM]),

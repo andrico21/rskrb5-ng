@@ -333,7 +333,7 @@ fn an_unarmored_challenge_is_never_answered() -> Result<(), TestError> {
 /// password prompt instead of choosing OTP silently.
 #[test]
 fn otp_is_never_answered_unasked() -> Result<(), TestError> {
-    let mut kdc = kdc(vec![token(&[])]);
+    let mut kdc = kdc(vec![token(&[])]).offering_also(&[2_i32]);
     let mut fast = armored(&kdc, FastPolicy::Required)?;
     let mut exchange = engine().with_armor(&mut fast);
     let first = outbound(&exchange.step(StepInput::Start)?)?;

@@ -6,8 +6,8 @@
 //! for that user gets its service tickets by `S4U2Proxy` with the evidence; an
 //! acceptor whose credential can also initiate composes a proxy credential
 //! from the ticket it accepted (`kg_compose_deleg_cred`,
-//! `accept_sec_context.c:943-952`). The exchanges are todo 17's
-//! (`client::Tokio::s4u2self_identity`, `client::Tokio::s4u2proxy`).
+//! `accept_sec_context.c:943-952`). The exchanges are
+//! `client::Tokio::s4u2self_identity` and `client::Tokio::s4u2proxy`.
 
 use zeroize::Zeroizing;
 

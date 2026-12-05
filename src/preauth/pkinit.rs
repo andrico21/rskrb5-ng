@@ -187,6 +187,13 @@ pub enum SignatureAlgorithm {
 ///
 /// The message is the DER `SignedAttributes` of the `AuthPack`; a signer
 /// hashes it with the algorithm's digest and must sign nothing else.
+///
+/// # Blocking
+///
+/// [`Signer::sign`] is synchronous and runs on the thread that polls the exchange
+/// (`drive_tokio` calls it inline): a slow token or remote signer stalls that thread
+/// and is not interrupted by a timeout or by dropping the future. Sign quickly, or use
+/// `tokio::task::block_in_place` on a multi-thread runtime.
 pub trait Signer: Send + Sync {
     /// The algorithm of [`Signer::sign`], which must match the key of the
     /// identity's certificate.
@@ -301,6 +308,13 @@ impl fmt::Debug for Identity {
 
 /// Supplies the client identity for an exchange: the D8 plugin point for
 /// smart cards and remote key stores.
+///
+/// # Blocking
+///
+/// [`IdentityProvider::identity`] is synchronous and runs on the thread that polls the
+/// exchange (`drive_tokio` calls it inline): a smart-card read or remote key lookup
+/// stalls that thread and is not interrupted by a timeout or by dropping the future.
+/// Return quickly, or use `tokio::task::block_in_place` on a multi-thread runtime.
 pub trait IdentityProvider: Send + Sync {
     /// The identity to authenticate `client` with.
     ///

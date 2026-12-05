@@ -1408,9 +1408,12 @@ pub enum Kadmin {
         /// Actual response byte length.
         actual: usize,
     },
-    /// A KRB-ERROR reply did not include kpasswd response data.
-    #[error("kadmin reply does not contain response data")]
-    MissingReplyResult,
+    /// A KRB-ERROR reply without e-data: only its unauthenticated error code remains.
+    #[error("kadmin KRB-ERROR {code} carries no result data")]
+    KrbErrorWithoutResult {
+        /// The KRB-ERROR code of the reply.
+        code: i32,
+    },
     /// A KRB-ERROR reply carried a success result without authenticated
     /// provenance.
     #[error("kadmin success result is not authenticated")]

@@ -8,8 +8,9 @@ use core::{fmt, mem};
 use super::{
     super::{
         AsRepSession, BuiltTgsReq, Error, KRB_NT_SRV_INST, Principal, TgsFastRequestParts,
-        TgsRepSession, build_tgs_req_for_realm, build_tgs_req_for_realm_with_subkey, crypto_policy,
-        options::TgsReq, principal_matches, process_tgs_rep_with_referral, tgt_realm, ticket_error,
+        TgsRepSession, build_tgs_req_for_realm, build_tgs_req_for_realm_with_subkey,
+        canonicalize_requested, crypto_policy, options::TgsReq, principal_matches,
+        process_tgs_rep_with_referral, tgt_realm, ticket_error,
     },
     ExchangeStep, FastOutcome, FastPolicy, Outbound, StepInput, TicketCreds, TicketOptions,
 };
@@ -196,7 +197,9 @@ fn advance(engine: &mut TicketCreds, input: StepInput<'_>) -> Result<ExchangeSte
             if let Some(outcome) = seen {
                 engine.fast.record(outcome);
             }
-            if principal_matches(&ticket.service, &engine.service) {
+            let canonicalized =
+                for_service && canonicalize_requested(&pending) && tgt_realm(&ticket).is_none();
+            if canonicalized || principal_matches(&ticket.service, &engine.service) {
                 return Ok(ExchangeStep::Complete(Box::new(ticket)));
             }
             let current = tgt_realm(&engine.tgt).unwrap_or_default();

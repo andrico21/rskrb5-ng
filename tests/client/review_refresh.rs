@@ -10,10 +10,15 @@ use super::*;
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
     use alloc::sync::Arc;
+    use core::sync::atomic::{AtomicBool, Ordering};
     use std::time::Instant as WallInstant;
 
     use rasn::{der, types::Integer};
-    use rskrb5_ng::client::AsRepSession;
+    use rskrb5_ng::{
+        client::AsRepSession,
+        error::Trace as TraceError,
+        trace::{Event, Guard, Options, Sink},
+    };
     use tokio::{runtime::Builder, sync::Mutex, task::yield_now, time::Instant};
 
     use super::*;
@@ -110,6 +115,60 @@ mod tests {
                 assert_eq!(retained.ticket_flags(), tgt.ticket_flags());
                 assert_eq!(retained.start_time(), tgt.start_time());
                 drop(guard);
+                Ok(())
+            })
+    }
+
+    /// A sink that notes a failure event.
+    struct NoteFailure(Arc<AtomicBool>);
+
+    impl Sink for NoteFailure {
+        fn write(&self, event: &Event<'_>, _text: &str) -> Result<(), TraceError> {
+            if matches!(
+                event,
+                Event::Failed {
+                    kind: _,
+                    kdc_error: _,
+                    reason: _
+                }
+            ) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+            Ok(())
+        }
+    }
+
+    /// A refresh that fails is reported through the client's trace guard.
+    ///
+    /// An operator can then observe a renewal that never succeeds; the task keeps retrying. The
+    /// refresh of a cache-only client whose primary TGT is unusable fails with no credential to
+    /// log in with, an error no exchange of the client traces.
+    #[test]
+    fn a_failing_renewal_is_traced() -> Result<(), TestError> {
+        Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()?
+            .block_on(async {
+                // Given a client without credentials, an unusable primary and a trace sink.
+                let failed = Arc::new(AtomicBool::new(false));
+                let guard = Guard::new(NoteFailure(Arc::clone(&failed)), Options::new());
+                let client = Arc::new(Mutex::new(
+                    Tokio::from_tgt_session(Config::new(), KdcProtocol::Tcp, invalid_tgt()?)
+                        .with_trace(guard),
+                ));
+                // When the renewal task's refresh fails.
+                let renewal = Tokio::spawn_auto_renewal(Arc::clone(&client));
+                let wall_start = WallInstant::now();
+                while !failed.load(Ordering::SeqCst) {
+                    if wall_start.elapsed() >= Duration::from_secs(5) {
+                        return Err("the failed refresh was not traced".into());
+                    }
+                    yield_now().await;
+                }
+                // Then the failure was traced, and the task is still retrying.
+                assert!(!renewal.is_finished());
+                drop(renewal);
                 Ok(())
             })
     }

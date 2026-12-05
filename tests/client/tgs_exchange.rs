@@ -602,6 +602,58 @@ mod tests {
         Ok(())
     }
 
+    /// A TGS-REP naming a canonicalized server (authenticated, and the ticket agrees) is
+    /// accepted when the request asked for `canonicalize` and refused when it did not (MIT
+    /// `gc_via_tkt.c` `check_reply_server`).
+    #[test]
+    fn canonicalized_server_name_is_accepted_when_requested() -> Result<(), TestError> {
+        let tgt = sample_tgt_session()?;
+        let canonical = Principal::new("TEST.GOKRB5", 2, ["HTTP", "host.canonical.test.gokrb5"]);
+        for (bits, accepted) in [
+            (0x4000_0000, false),
+            (0x4000_0000 | KDC_OPTION_CANONICALIZE, true),
+        ] {
+            // Given a request for the short name and a reply naming the canonical one.
+            let request = build_tgs_req_with_confounder(
+                &tgt,
+                sample_service_principal(),
+                TgsReq::new(timestamp(1_893_553_450)?, 0x5566_7788)
+                    .with_etypes(vec![18_i32])
+                    .with_kdc_option_bits(bits),
+                timestamp(1_893_553_451)?,
+                654_321,
+                &decode_hex(TGS_REQ_CONFOUNDER)?,
+            )?;
+            let response = synthetic_tgs_rep_with_service(
+                &request,
+                request.nonce(),
+                tgt.session_key(),
+                &canonical,
+            )?;
+            // When the reply is processed.
+            let outcome = process_tgs_rep(&request, &response, tgt.session_key());
+            // Then it is accepted under `canonicalize` only, with the canonical name.
+            if accepted {
+                assert_eq!(
+                    outcome.map_err(|error| error.to_string())?.service(),
+                    &canonical
+                );
+            } else {
+                assert!(
+                    matches!(
+                        outcome,
+                        Err(Error::ServicePrincipalMismatch {
+                            expected: _,
+                            actual: _
+                        })
+                    ),
+                    "{outcome:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Pins that the TGS exchange sends the request through the `KdcTransport` to the KDC realm.
     #[test]
     fn exchange_tgs_req_uses_transport_boundary() -> Result<(), TestError> {

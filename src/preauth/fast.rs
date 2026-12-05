@@ -1,4 +1,4 @@
-//! RFC 6113 FAST: armored AS exchanges (WP-05, MIT `fast.c`).
+//! RFC 6113 FAST: armored AS exchanges (MIT `fast.c`).
 //!
 //! [`Exchange`] is the client side of FAST: install it in a stepwise AS
 //! exchange with [`InitCreds::with_armor`]. It builds the armor AP-REQ from an

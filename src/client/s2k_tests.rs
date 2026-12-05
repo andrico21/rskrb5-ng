@@ -80,10 +80,16 @@ fn info2_challenge_checks_before_timestamp_derivation() -> Result<(), Box<dyn Er
             salt: None,
             s2kparams: Some(1_u32.to_be_bytes().to_vec().into()),
         }]);
-        let method = rasn_kerberos::MethodData::from([rasn_kerberos::PaData {
-            r#type: 19,
-            value: der::encode(&hints)?.into(),
-        }]);
+        let method = rasn_kerberos::MethodData::from([
+            rasn_kerberos::PaData {
+                r#type: 19,
+                value: der::encode(&hints)?.into(),
+            },
+            rasn_kerberos::PaData {
+                r#type: 2,
+                value: Vec::new().into(),
+            },
+        ]);
         let error = rasn_kerberos::KrbError {
             pvno: Integer::from(5_i32),
             msg_type: Integer::from(30_i32),

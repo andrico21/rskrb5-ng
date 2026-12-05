@@ -10,7 +10,7 @@ use core::{error::Error, time::Duration};
 
 use rskrb5_ng::{
     client::{
-        KRB_ERR_RESPONSE_TOO_BIG, PA_ETYPE_INFO2, build_tgt_as_req,
+        KRB_ERR_RESPONSE_TOO_BIG, PA_ENC_TIMESTAMP, PA_ETYPE_INFO2, build_tgt_as_req,
         options::AsReq,
         principal::Principal,
         transport::{KdcEndpoint, KdcEndpointSource, KdcProtocol, Tokio},
@@ -1752,12 +1752,18 @@ mod tests {
             salt: Some(kerberos_string("TEST.GOKRB5testuser1")?),
             s2kparams: None,
         }]);
-        let method_data = rasn_kerberos::MethodData::from([rasn_kerberos::PaData {
-            r#type: PA_ETYPE_INFO2,
-            value: der::encode(&etype_info2)
-                .map_err(|cause| format!("ETYPE-INFO2 encodes: {cause}"))?
-                .into(),
-        }]);
+        let method_data = rasn_kerberos::MethodData::from([
+            rasn_kerberos::PaData {
+                r#type: PA_ETYPE_INFO2,
+                value: der::encode(&etype_info2)
+                    .map_err(|cause| format!("ETYPE-INFO2 encodes: {cause}"))?
+                    .into(),
+            },
+            rasn_kerberos::PaData {
+                r#type: PA_ENC_TIMESTAMP,
+                value: Vec::new().into(),
+            },
+        ]);
         let error = KrbError {
             pvno: Integer::from(5_i32),
             msg_type: Integer::from(30_i32),

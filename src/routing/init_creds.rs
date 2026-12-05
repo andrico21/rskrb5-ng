@@ -7,7 +7,7 @@
 //! spoofed KDC answering with a key derived from a guessed password would pass.
 //! Only a ticket the KDC sealed in a key the host holds proves the KDC knew it.
 //!
-//! The `verify_ap_req_nofail` truth table (plan 2 todo 17; MIT's default is
+//! The `verify_ap_req_nofail` truth table (MIT's default is
 //! `false`, this crate's is the secure one):
 //!
 //! | setting | no host key in the keytab | invalid proof |
