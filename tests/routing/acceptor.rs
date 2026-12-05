@@ -188,6 +188,34 @@ fn capaths_transit_hierarchy_fallback_is_restrictable() -> Result<(), TestError>
     Ok(())
 }
 
+/// An empty transited path is admitted only for a pair with a path to check.
+///
+/// A direct cross-realm ticket from a pair without a `[capaths]` row is refused
+/// by the configured-only validator, which MIT would admit.
+#[test]
+fn capaths_transit_empty_path_needs_a_path_to_check_against() -> Result<(), TestError> {
+    // Given an empty transited path and the configured-only validator.
+    let config = Config::parse(CAPATHS)?;
+    let configured = CapathsTransit::from_config(&config).configured_only();
+    let walked = CapathsTransit::from_config(&config);
+    let direct = rasn_kerberos::TransitedEncoding {
+        r#type: 1,
+        contents: Vec::new().into(),
+    };
+    // When it is checked for a listed pair and for an unlisted one.
+    let listed = configured.accepts("NEAR.TEST", SERVICE_REALM, &direct);
+    let unlisted = configured.accepts("UNLISTED.TEST", SERVICE_REALM, &direct);
+    let hierarchy = walked.accepts("UNLISTED.TEST", SERVICE_REALM, &direct);
+    // Then only the pair with a path is admitted.
+    assert!(listed, "a configured direct pair is admitted");
+    assert!(
+        !unlisted,
+        "a direct pair without a [capaths] row is refused"
+    );
+    assert!(hierarchy, "the hierarchy supplies a path for the pair");
+    Ok(())
+}
+
 /// The profile-driven acceptor constructor uses the profile's `[capaths]` for
 /// the pairs it lists and nothing else; without `[capaths]` it keeps the
 /// default refusal of unchecked cross-realm tickets.

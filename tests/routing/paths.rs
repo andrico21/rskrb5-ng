@@ -3,7 +3,7 @@
 //! MIT 1.22.2 `src/lib/krb5/krb/walktree-tests` (sha256
 //! d629bd41d595251ffe87531a97acb98e0acccd006291d89891ffa072ec36864c) with the
 //! `[capaths]` of `src/lib/krb5/krb/t_krb5.conf:30-45`, the client path of
-//! `walk_rtree.c:93-142` and the bounds of this crate.
+//! `walk_rtree.c:123-172` and the bounds of this crate.
 
 use core::fmt::Write as _;
 
@@ -166,7 +166,7 @@ const WALKS: [(&str, &str, &[&str]); 20] = [
 /// Every `walktree-tests` vector gives MIT's path.
 ///
 /// The `[capaths]` entry of the pair when one exists, the hierarchical walk
-/// otherwise (`walk_rtree.c:65-91`).
+/// otherwise (`walk_rtree.c:95-121`).
 #[test]
 fn walks_match_the_mit_vectors() -> Result<(), TestError> {
     // Given MIT's test profile.
@@ -182,7 +182,7 @@ fn walks_match_the_mit_vectors() -> Result<(), TestError> {
 
 /// A realm has no cross-realm path to itself, and an empty realm has none.
 ///
-/// `walktree-tests:54` (MIT `KRB5_NO_TKT_IN_RLM`, `walk_rtree.c:78-79`).
+/// `walktree-tests:54` (MIT `KRB5_NO_TKT_IN_RLM`, `walk_rtree.c:105-109`).
 #[test]
 fn same_or_empty_realm_has_no_path() -> Result<(), TestError> {
     // Given a profile without `[capaths]`.
@@ -199,7 +199,7 @@ fn same_or_empty_realm_has_no_path() -> Result<(), TestError> {
 /// The client path is the `[capaths]` entry, else the direct path.
 ///
 /// It never falls back to the hierarchy (`k5_client_realm_path`,
-/// `walk_rtree.c:93-142`).
+/// `walk_rtree.c:123-172`).
 #[test]
 fn client_path_is_capaths_or_direct() -> Result<(), TestError> {
     // Given MIT's test profile.

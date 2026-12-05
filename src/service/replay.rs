@@ -11,6 +11,8 @@ use super::replay_tests;
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod policy_tests;
+use core::fmt;
+
 use super::{
     Arc, DEFAULT_MAX_CLOCK_SKEW, DigestRecord, Duration, HashMap, ReplayCache, ReplayKey,
     SystemTime,
@@ -21,6 +23,19 @@ impl Default for ReplayCache {
     #[inline]
     fn default() -> Self {
         Self::with_limits(DEFAULT_MAX_CLOCK_SKEW, 0x0001_0000)
+    }
+}
+
+/// Limits and counts only: the records name the clients that authenticated and
+/// there can be tens of thousands of them.
+impl fmt::Debug for ReplayCache {
+    #[inline]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReplayCache")
+            .field("max_clock_skew", &self.max_clock_skew)
+            .field("capacity", &self.capacity)
+            .field("records", &self.entries.len())
+            .finish_non_exhaustive()
     }
 }
 

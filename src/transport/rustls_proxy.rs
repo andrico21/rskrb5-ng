@@ -23,7 +23,7 @@
 #[cfg(feature = "kkdcp-rustls")]
 use alloc::sync::Arc;
 #[cfg(feature = "kkdcp-rustls")]
-use core::fmt;
+use core::{fmt, time::Duration};
 
 #[cfg(feature = "kkdcp-rustls")]
 use rustls::{
@@ -39,6 +39,8 @@ use tokio_rustls::TlsConnector;
 use super::proxy::KdcProxyTransport;
 #[cfg(feature = "kkdcp-rustls")]
 use super::proxy::{PostFuture, Request};
+#[cfg(feature = "kkdcp-rustls")]
+use crate::client::transport::DEFAULT_KDC_TIMEOUT;
 #[cfg(feature = "kkdcp-rustls")]
 use crate::error::KdcProxy as Error;
 
@@ -58,10 +60,20 @@ mod http_exchange;
 /// [`RustlsTransport::with_pem_roots`] adds roots the application configures. The
 /// Tokio transport uses `RustlsTransport::new()` unless another transport is set.
 #[cfg(feature = "kkdcp-rustls")]
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct RustlsTransport {
     /// Roots trusted in addition to the request's anchors.
     roots: Vec<CertificateDer<'static>>,
+    /// The bound of each phase of an HTTP exchange.
+    timeout: Duration,
+}
+
+#[cfg(feature = "kkdcp-rustls")]
+impl Default for RustlsTransport {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(feature = "kkdcp-rustls")]
@@ -70,6 +82,7 @@ impl fmt::Debug for RustlsTransport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RustlsTransport")
             .field("roots", &self.roots.len())
+            .field("timeout", &self.timeout)
             .finish()
     }
 }
@@ -84,7 +97,28 @@ impl RustlsTransport {
     #[inline]
     #[must_use]
     pub const fn new() -> Self {
-        Self { roots: Vec::new() }
+        Self {
+            roots: Vec::new(),
+            timeout: DEFAULT_KDC_TIMEOUT,
+        }
+    }
+
+    /// Bound each phase of an HTTP exchange by `timeout`.
+    ///
+    /// The [`HttpExchange`](crate::http::wire::HttpExchange) of this transport
+    /// has two phases: opening the connection (TCP and the TLS handshake) and
+    /// sending the request and reading the whole response. Each phase gets
+    /// `timeout`, so an exchange takes up to twice it; the default is the Tokio
+    /// transport's 5 seconds. A phase that does not finish ends the exchange as
+    /// [`NotDelivered`](crate::error::HttpExchange::NotDelivered) before the
+    /// handshake completed and as
+    /// [`MaybeDelivered`](crate::error::HttpExchange::MaybeDelivered) after it.
+    /// The KDC proxy posts are bounded by the Tokio transport's own timeout.
+    #[inline]
+    #[must_use]
+    pub const fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 
     /// This transport, also trusting every certificate in the PEM text `pem`.

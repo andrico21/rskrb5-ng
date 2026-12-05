@@ -12,8 +12,8 @@ use tokio::{
 };
 
 use super::{
-    AdminServer, DEFAULT_PORT, Options, PROGRAM, Procedure, RemoteAdminClient, Response, call,
-    service_principal, wire,
+    AdminServer, DEFAULT_PORT, Options, PROGRAM, Procedure, RemoteAdminClient, Response,
+    ServerCode, call, wire,
 };
 use crate::{
     config::Config,
@@ -21,10 +21,6 @@ use crate::{
     gss::{Credential, Name},
     rpcsec_gss::{InitStep, RpcClient, record},
 };
-
-/// `KADM5_NEW_SERVER_API_VERSION` (`kadm_err.et`: the ovk table base
-/// 43787520 plus 39).
-const NEW_SERVER_API_VERSION: u32 = 43_787_559;
 
 /// The most context-creation round trips: the krb5 mechanism needs one.
 const MAX_ROUNDS: usize = 8;
@@ -128,7 +124,7 @@ async fn establish<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let target = Name::from_principal(&service_principal(&options.realm));
+    let target = Name::from_principal(&options.service);
     let initiator_options = options
         .initiator
         .clone()
@@ -190,14 +186,10 @@ where
                 client.version = version;
                 return Ok(client);
             }
-            Err(Error::Server {
-                code: NEW_SERVER_API_VERSION,
-                procedure,
-            }) => {
-                version = version.older().ok_or(Error::Server {
-                    procedure,
-                    code: NEW_SERVER_API_VERSION,
-                })?;
+            Err(Error::Server { code, procedure })
+                if ServerCode::from_wire(code) == ServerCode::NewServerApiVersion =>
+            {
+                version = version.older().ok_or(Error::Server { procedure, code })?;
                 client.version = version;
             }
             Ok(unexpected) => {

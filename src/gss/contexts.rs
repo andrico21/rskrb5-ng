@@ -255,7 +255,8 @@ impl AcceptorOptions {
     }
 
     /// The defaults with the `[libdefaults]` relation `ignore_acceptor_hostname`
-    /// of `config`.
+    /// of `config`; no other relation is read. The relation only takes effect on
+    /// a named acceptor ([`Acceptor::new`]), not on [`Acceptor::from_validator`].
     #[inline]
     #[must_use]
     pub fn from_config(config: &Config) -> Self {
@@ -282,7 +283,8 @@ impl AcceptorOptions {
     }
 
     /// Let a named host-based acceptor accept a ticket for any host of its
-    /// service (MIT `krb5_sname_match`, `sname_match.c:51-54`).
+    /// service (MIT `krb5_sname_match`, `sname_match.c:51-54`). An acceptor made
+    /// by [`Acceptor::from_validator`] has no name, so this has no effect there.
     ///
     /// # Security
     ///
@@ -304,6 +306,11 @@ impl AcceptorOptions {
 
 /// The acceptor of Kerberos security contexts (`gss_accept_sec_context`):
 /// one keytab-backed validator, so one replay cache, for every context.
+///
+/// The SPNEGO wrapper [`crate::spnego::Acceptor`] keeps the state of one
+/// negotiation, so a server that negotiates concurrently builds one acceptor
+/// per negotiation and shares the replay cache through the credential's
+/// `rcache` store key ([`Credential::acquire_cred_from`]).
 #[non_exhaustive]
 pub struct Acceptor<'keytab> {
     /// The AP-REQ validator.
@@ -338,6 +345,12 @@ impl<'keytab> Acceptor<'keytab> {
 
     /// An acceptor around a configured validator: its keytab, clock, replay
     /// cache, PAC and transit policies.
+    ///
+    /// The acceptor has no acceptor-name rule: the options'
+    /// `ignore_acceptor_hostname` is not applied, and the acceptor answers for
+    /// every principal whose key the keytab holds. A named acceptor
+    /// ([`Self::new`] over a credential with a name) builds its own validator,
+    /// so a name cannot be combined with a configured [`Validator`].
     #[inline]
     #[must_use]
     pub const fn from_validator(validator: Validator<'keytab>, options: AcceptorOptions) -> Self {

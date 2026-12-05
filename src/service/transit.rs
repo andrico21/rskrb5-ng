@@ -144,18 +144,27 @@ impl TransitValidator for TransitPolicy {
 /// realm it names must lie on [`RealmPath::walk`] between the endpoint realms
 /// before the service realm: the `[capaths]` path of the pair when the profile
 /// has one, else (unless [`Self::configured_only`] is set) the hierarchical
-/// path. An empty path (a direct cross-realm ticket) is admitted, as MIT does
-/// (`rd_req_dec.c:606-610`). Other encodings, malformed or oversized paths and
-/// same-realm tickets with a nonempty path are rejected.
+/// path. An empty path (a direct cross-realm ticket) is admitted when the pair
+/// has a path to check it against (the `[capaths]` entry or, unless
+/// [`Self::configured_only`] is set, the hierarchy); MIT admits it
+/// unconditionally (`chk_trans.c:326-327`, `rd_req_dec.c:606-610`). Other
+/// encodings, malformed or oversized paths and same-realm tickets with a
+/// nonempty path are rejected.
 ///
-/// [`Validator::from_default_keytab_name`] and [`Validator::from_default_keytab`]
+/// [`Validator::from_default_keytab_name`], [`Validator::from_default_keytab`] and the
+/// profile-driven Tower constructors (`NegotiateLayer::from_default_keytab_name`,
+/// `from_default_keytab` and the `NegotiateService` wrappers of the `tower` feature)
 /// attach the configured-only form when the profile has a `[capaths]` section.
 ///
 /// # Security
 ///
 /// The hierarchical fallback trusts every realm a hierarchy names between the
 /// endpoints, as MIT does; [`Self::configured_only`] trusts only the pairs the
-/// profile lists. The decoded path is bounded (see [`transited`]).
+/// profile lists. This is stricter than MIT, which never walks a path for an
+/// empty transited field: a ticket whose pair has no walkable path (a pair not
+/// in `[capaths]` under `configured_only`, a looping `[capaths]` path, a
+/// hierarchy longer than 32 realms) is refused even when its path is empty.
+/// The decoded path is bounded (see [`transited`]).
 #[derive(Clone, Debug)]
 pub struct CapathsTransit {
     /// The profile's `[capaths]` section.
@@ -172,6 +181,18 @@ impl CapathsTransit {
         Self {
             capaths: config.capaths.clone(),
             configured_only: false,
+        }
+    }
+
+    /// The configured-only validator of `config`'s `[capaths]`, or `None` when
+    /// the profile has no such section: what every profile-driven acceptor
+    /// constructor attaches.
+    #[must_use]
+    pub(crate) fn from_profile(config: &Config) -> Option<Arc<dyn TransitValidator>> {
+        if config.capaths.is_empty() {
+            None
+        } else {
+            Some(Arc::new(Self::from_config(config).configured_only()))
         }
     }
 
