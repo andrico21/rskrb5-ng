@@ -1760,6 +1760,71 @@ Documentation:
 - The compatibility report's recommendation and rustdoc name `rskrb5-ng`,
   not the predecessor crate (FU-DOC-R05).
 
+Plan 2 register rows with a behaviour change that the changelog gate
+(`changelog_rows.py`, now holding `docs/review/parity-register.md`) names
+(FU-IOP-P26 round, C30-U6-04):
+
+- A client's own password change (no target fields) is the version 1
+  change-password request, with the new password itself in the KRB-PRIV, as
+  MIT `krb5_change_password` sends it; a request with a target stays the
+  RFC 3244 version `0xff80` set-password. v0.2.2 sent every change as
+  `0xff80`, which Samba as AD treats as an administrative reset and refuses
+  for a plain user. `kadmin::Request` has `version()` and `Request::parse`
+  accepts version 1 (FU-IOP-P13).
+- The default UDP reply limit follows the address family: 65,507 bytes over
+  IPv4 and 65,527 over IPv6, so a valid IPv6 reply of 65,509 to 65,527 bytes
+  is accepted where v0.2.2's single limit of 65,508 bytes refused it as
+  `UdpResponseTooLarge`, and an IPv4 reply of 65,508 bytes is over the limit.
+  `with_udp_response_limit` still sets one limit for both families
+  (FU-KDP-P01).
+- Peer-supplied Camellia string-to-key work has a floor of 32768 iterations
+  (the RFC 6803 default): a KDC that sends fewer is refused when a policy is
+  consulted. This is stricter than MIT 1.22.2, which has no floor
+  (FU-CRY-P03).
+- A `module <id>:<residual>` profile directive over 4 MiB is refused with
+  `IncludeTooLarge` before it reaches the provider, the bound that ordinary
+  parsing applies (FU-EXT-P05).
+- SRV discovery keeps the real endpoints of a record set that mixes a root
+  target (`.`) with real records; only a set of root targets alone means no
+  service (`DnsServiceUnavailable`), as in MIT `locate_kdc.c`
+  (FU-DSC-P01).
+- With `Tokio::with_dns_server`, a published KDC set none of whose targets
+  resolves fails with `KdcEndpointFailures`, one entry per set (as kpasswd
+  does), not `DnsSrvLookup` (FU-DSC-P02).
+- Only NXDOMAIN and an empty NOERROR answer skip an SRV target: any other
+  lookup error (SERVFAIL, refusal, timeout) fails the discovery with one
+  `DnsSrvLookup` whose message is `target <name>: <error>` (FU-DSC-P03).
+- Password-server discovery propagates SRV lookup errors other than absence,
+  so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
+  swallows every SRV error there (FU-DSC-P04).
+- `DnsSrvLookup::protocol` is the SRV label queried (always `Tcp` for the
+  `_kerberos-adm` fallback), and an unresolvable target of that fallback
+  reports the requested protocol in its endpoint failure (FU-DSC-P05).
+- `Tokio::with_dns_server` refuses a value with a zone id
+  (`[fe80::1%2]:5353`) with `DnsResolverConfig` instead of dropping the zone
+  (FU-DSC-P06).
+- A bracketed host holds no `[` and a port is ASCII digits of a `u16`, for
+  `KdcEndpoint::configured` and `Tokio::with_dns_server` alike: `[a]:+88` and
+  `[[a:b]` are `InvalidKdcEndpoint`, where v0.2.2 parsed the port with
+  `u16::from_str`, which takes a sign (FU-DSC-P07).
+- A policy refusal of `[libdefaults]` (`allow_weak_crypto`, single DES, an
+  unauthenticated `safe_checksum_type`) on the kpasswd result path is
+  `Error::Crypto(Policy::RejectedFeature)` as on the AS, TGS and client
+  paths; named configuration errors without a typed cause stay
+  `Error::Config` (FU-KPW-P01).
+- `service::TransitPolicy` holds any number of endpoint pairs (`new`,
+  `and_direct`, `and_domain_x500_paths`), and `service::CapathsTransit`
+  validates a decoded DOMAIN-X500-COMPRESS path against `[capaths]` or the
+  hierarchy (MIT `chk_trans.c`); `Validator::from_default_keytab_name` and
+  `from_default_keytab` attach it when the profile has `[capaths]`
+  (FU-SVC-08).
+- `ccache::selection::Selected` prints the cache name in its `Debug`, not the
+  handle (FU-TST-P08).
+- In the companion crate `rskrb5-ng-os`, a macOS CCAPI principal text with a
+  bare `/` or `@` in the realm is malformed (`Platform::Ccapi { code: -1 }`)
+  while `\/` and `\@` stay realm text (FU-MUT-P80), and a missing `API:`
+  cache is `Error::CacheNotFound { name }`, not an I/O error (FU-MUT-P81).
+
 ### Lint compliance
 
 - The crate passes the core Section 9 lint profile of the vendored Rust
