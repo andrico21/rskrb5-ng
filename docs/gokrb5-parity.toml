@@ -15,7 +15,7 @@ observed_master = "855dbc707a37a21467aef6c0245fcf3328dc39ed"
 license = "Apache-2.0"
 inventory_date = "2026-10-29"
 last_reviewed = "2026-11-01"
-manifest_commit_base = "a6a1851"
+manifest_commit_base = "019ac6d"
 
 [summary]
 implemented = 35
@@ -176,7 +176,7 @@ rskrb5_modules = ["src/ccache.rs", "src/keytab.rs"]
 rskrb5_tests = ["tests/ccache.rs", "tests/keytab.rs", "tests/client.rs"]
 status = "intentionally-out-of-scope"
 evidence = ["gokrb5 v8.4.4 has no API, KCM, KEYRING, MSLSA or MEMORY credential stores, FAST armor, PKINIT or system GSSAPI/SSPI facade, so they are not gokrb5 parity rows; the combined MIT and gokrb5 superset still requires the in-scope ones, tracked in docs/mit-krb5-parity.toml", "only C-ABI or system-library wrappers and D1 server machinery are excluded globally"]
-next = ["keep unsupported-store errors typed until the MIT manifest rows close (plan-2 todos 7-8 and 11-14)"]
+next = ["keep unsupported-store errors typed: the Windows `API:` cache is omitted by owner decision (MIT-ccache-6); the other stores are delivered, see docs/mit-krb5-parity.toml"]
 
 [[gate]]
 id = "linux-docker-mit-full"
@@ -1122,7 +1122,7 @@ missing = ""
 rust_symbols = ["spnego::AcceptedContext"]
 test_names = ["tests/spnego.rs::acceptor_rejects_unverified_mech_list_mic", "tests/spnego.rs::acceptor_rejects_nonfirst_kerberos", "tests/spnego.rs::mech_list_mic_accepts_nonfirst_and_authenticates_response", "tests/http.rs::completion_verifies_acceptor_mic"]
 feature_flags = ["spnego"]
-security_divergence = "The acceptor verifies supplied mechListMICs, requires one for a non-first Kerberos selection and replies with a reciprocal MIC (RFC 4178); the initiator verifies the acceptor MIC on completion. Multi-round continuation fails closed until plan-2 todo 18."
+security_divergence = "The acceptor verifies supplied mechListMICs, requires one for a non-first Kerberos selection and replies with a reciprocal MIC (RFC 4178); the initiator verifies the acceptor MIC on completion. The one-shot `Token::krb5_ap_req` and `spnego::accept_sec_context_header` fail closed on a continuation (`Error::NegotiationRequiresState`); multi-round negotiation is the stateful `spnego::Acceptor` (MIT-gss-2)."
 disposition = "ALREADY"
 contributors = []
 related_features = ["GO-spnego-1", "GO-spnego-2"]
@@ -1202,7 +1202,7 @@ missing = ""
 rust_symbols = ["service::TransitPolicy"]
 test_names = ["tests/service.rs::service_rejects_nested_ticket_version", "tests/service.rs::transit_rejects_unchecked_cross_realm_paths", "tests/service.rs::transit_policy_rejects_mismatching_paths", "tests/client/tgs_exchange.rs::process_tgs_rep_rejects_session_key_outside_requested_enctypes"]
 feature_flags = ["messages"]
-security_divergence = "tkt-vno and authenticator-vno other than 5 are rejected, the requested session enctype is enforced, and a cross-realm ticket without TRANSITED-POLICY-CHECKED needs an explicit TransitPolicy. Profile-driven capaths transit validation is plan-2 todo 17 (MIT-client-5)."
+security_divergence = "tkt-vno and authenticator-vno other than 5 are rejected, the requested session enctype is enforced, and a cross-realm ticket without TRANSITED-POLICY-CHECKED needs an explicit TransitPolicy. Profile-driven capaths transit validation is `service::CapathsTransit`, attached by `Validator::from_default_keytab` and `from_default_keytab_name` when the profile has a `[capaths]` section (MIT-client-5)."
 disposition = "ALREADY"
 contributors = []
 related_features = ["GO-client-3", "GO-messages-1"]
