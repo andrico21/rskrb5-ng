@@ -3024,7 +3024,7 @@ test_names = [
   "tests/discovery/uri.rs::other_records_are_ignored",
 ]
 feature_flags = []
-security_divergence = "records for the MS-KKDCP transport are ignored until the proxy transport exists (todo 16)"
+security_divergence = "An MS-KKDCP URI record is used as a KDC proxy endpoint (MIT-dns-5 describes the transport): its target must be an `https://` URL, any other target is skipped (MIT locate_kdc.c:683-690), and a UDP-only request skips it."
 disposition = "WP-10"
 closing_plan = 2
 closing_todo = 15
