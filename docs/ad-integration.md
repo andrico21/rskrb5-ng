@@ -62,8 +62,9 @@ and the test behavior here in sync when the AD gate changes.
 The domains must have a bidirectional trust. The test config sets
 `forwardable = yes`, `noaddresses = true`, AES256-SHA1 enctypes by default,
 and RC4-HMAC plus canonicalization for the trust tests.
-Address-bound requests remain deferred: `noaddresses = false` returns the typed
-`Config::NotYetEffective` error instead of silently issuing addressless tickets.
+`noaddresses = false` binds the requests to `extra_addresses` and fails closed
+with `error::Client::NoRequestAddresses` when none is configured (interface
+addresses are not enumerated).
 
 The required principals and SPNs are:
 
