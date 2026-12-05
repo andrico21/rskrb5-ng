@@ -177,6 +177,13 @@ impl PaS4uX509User {
 /// echo the request nonce, carry a valid keyed checksum of `key` over its
 /// identity, and name a user.
 ///
+/// For a pre-AES session key (DES3 or RC4) only the keyed checksum of the key's
+/// own enctype is accepted. MIT's `not_newer` branch, which verifies a checksum
+/// of any type (an unkeyed MD4 one included) and cross-checks the S4U element
+/// of the reply's encrypted `PA-DATA`, is not implemented: a reply with an
+/// unkeyed checksum is refused with [`Error::S4uReplyModified`] and the
+/// encrypted `PA-DATA` is never read.
+///
 /// # Errors
 ///
 /// Returns [`Error::S4uReplyModified`] for a missing element when the request
