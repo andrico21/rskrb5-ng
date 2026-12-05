@@ -1,4 +1,4 @@
-//! Injected-decision tests of the replay-cache, Windows and PKINIT readers.
+//! Injected-decision tests of the replay-cache and Windows readers.
 //!
 //! Each test re-executes this test binary, filtered to itself, with the
 //! variable set on the child process (see the parent module); the decision is
@@ -103,37 +103,4 @@ fn localappdata_is_ignored_when_restricted() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     run_child(test, &[("LOCALAPPDATA", OsStr::new("/hostile/appdata"))])
-}
-
-/// The variable an `ENV:` PKINIT location names is not read when restricted.
-#[cfg(feature = "pkinit")]
-#[test]
-fn pkinit_env_location_is_ignored_when_restricted() -> Result<(), Box<dyn Error>> {
-    use crate::{config::Config, error::Pkinit as PkinitError, preauth::pkinit::KdcTrust};
-    const VARIABLE: &str = "RSKRB5_SECURE_ENV_PKINIT_ANCHORS";
-    let test =
-        "secure_env::decision_tests::reader_tests::pkinit_env_location_is_ignored_when_restricted";
-    if in_child(test) {
-        let config = Config::parse(&format!(
-            "[realms]\n R.TEST = {{\n pkinit_anchors = ENV:{VARIABLE}\n }}\n"
-        ))?;
-        // The refusal names what the read found: nothing, or a value that is no location.
-        let found =
-            |decision| match with_decision(decision, || KdcTrust::from_config(&config, "R.TEST"))
-                .err()
-            {
-                Some(PkinitError::UnsupportedLocation {
-                    relation: "pkinit_anchors",
-                    location,
-                }) => Ok(location),
-                other => Err(format!("unexpected result: {other:?}")),
-            };
-        assert_eq!(found(Decision::Restricted)?, "ENV (unset or unreadable)");
-        assert_eq!(
-            found(Decision::Unrestricted)?,
-            "ENV (not a FILE or DIR location)"
-        );
-        return Ok(());
-    }
-    run_child(test, &[(VARIABLE, OsStr::new("FILE:"))])
 }

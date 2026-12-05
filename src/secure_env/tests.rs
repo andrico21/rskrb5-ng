@@ -1,6 +1,9 @@
-//! The secure-environment decision: auxv fixtures, the real OS decision, and
-//! one injected-decision test per ambient variable (the replay-cache, Windows
-//! and PKINIT readers are in `reader_tests`).
+//! The secure-environment decision: auxv fixtures, the real OS decision and the
+//! injected-decision tests.
+//!
+//! There is one injected-decision test per ambient variable: here, in
+//! `reader_tests` (the replay-cache and Windows readers) and in
+//! `preauth::pkinit::ambient_tests` (the `ENV:` PKINIT reader).
 //!
 //! A test that needs an environment variable re-executes this test binary,
 //! filtered to itself, with the variable set on the child process; no test
@@ -11,6 +14,7 @@ use core::cell::Cell;
 
 use super::Decision;
 
+#[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,
     clippy::missing_panics_doc,
@@ -38,7 +42,7 @@ pub(super) fn injected() -> Option<Decision> {
     reason = "test code is not rendered API documentation"
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
-mod tests {
+pub(crate) mod tests {
     use core::{cell::Cell, error::Error};
     use std::{
         env,
@@ -55,7 +59,7 @@ mod tests {
     };
 
     /// Run `read` with `decision` injected on this thread.
-    pub(super) fn with_decision<T>(decision: Decision, read: impl FnOnce() -> T) -> T {
+    pub(crate) fn with_decision<T>(decision: Decision, read: impl FnOnce() -> T) -> T {
         INJECTED.with(|cell| cell.set(Some(decision)));
         let result = read();
         INJECTED.with(|cell| cell.set(None));
@@ -80,12 +84,12 @@ mod tests {
     ];
 
     /// Whether this process is the child run of `test`.
-    pub(super) fn in_child(test: &str) -> bool {
+    pub(crate) fn in_child(test: &str) -> bool {
         env::var_os(CHILD).is_some_and(|value| value == test)
     }
 
     /// Run `test` alone in a child of this test binary with `vars` set.
-    pub(super) fn run_child(test: &str, vars: &[(&str, &OsStr)]) -> Result<(), Box<dyn Error>> {
+    pub(crate) fn run_child(test: &str, vars: &[(&str, &OsStr)]) -> Result<(), Box<dyn Error>> {
         let mut command = Command::new(env::current_exe()?);
         let _: &mut Command = command.args([test, "--exact", "--nocapture", "--test-threads=1"]);
         for name in AMBIENT {

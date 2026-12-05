@@ -1131,7 +1131,7 @@ pub(crate) mod tests {
     /// A reader of the inventory must go through `secure_env::ambient`, except the Windows-only
     /// `TEMP` and `APPDATA` template variables, which no decision restricts.
     #[test]
-    fn guard_requires_the_secure_environment_wrapper() {
+    fn guard_requires_the_secure_environment_wrapper() -> Result<(), String> {
         let credential_names = "src/config/credential_names.rs";
         for (file, source) in [
             (
@@ -1152,12 +1152,12 @@ pub(crate) mod tests {
             ),
         ] {
             let failures = access_violations(file, source);
-            assert!(
-                failures
-                    .iter()
-                    .any(|failure| failure.contains("unclassified ambient access")),
-                "an unwrapped reader must be rejected: {source}"
-            );
+            if !failures
+                .iter()
+                .any(|failure| failure.contains("unclassified ambient access"))
+            {
+                return Err(format!("an unwrapped reader must be rejected: {source}"));
+            }
         }
         for (file, source) in [
             (
@@ -1174,8 +1174,11 @@ pub(crate) mod tests {
             ),
         ] {
             let failures = access_violations(file, source);
-            assert!(failures.is_empty(), "{source}: {failures:?}");
+            if !failures.is_empty() {
+                return Err(format!("{source}: {failures:?}"));
+            }
         }
+        Ok(())
     }
 
     /// A new public delegate cannot hide behind private helpers or another file.

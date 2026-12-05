@@ -26,7 +26,7 @@ use std::{env, ffi::OsString, sync::OnceLock};
 
 #[cfg(test)]
 #[path = "secure_env/tests.rs"]
-mod decision_tests;
+pub(crate) mod decision_tests;
 
 /// Whether the environment of this process may be trusted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
