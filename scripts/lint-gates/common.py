@@ -23,6 +23,7 @@ import source_set
 
 ROOT: Final = Path(__file__).resolve().parents[2]
 CORE_REL: Final = Path("docs/rust-guidelines/RUST_GUIDELINES.md")
+MEMBER_MANIFEST_REL: Final = Path("rskrb5-ng-os/Cargo.toml")
 ROOTS: Final = ("src", "tests", "examples", "benches", "fuzz/fuzz_targets")
 
 

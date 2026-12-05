@@ -37,23 +37,55 @@ def normalise_profile(profile: dict) -> dict:
     }
 
 
+def differences(label: str, source: str, want_profile: dict, got_profile: dict) -> list[str]:
+    errors = []
+    for table in sorted(want_profile.keys() | got_profile.keys()):
+        want, got = want_profile.get(table, {}), got_profile.get(table, {})
+        for name in sorted(want.keys() | got.keys()):
+            if want.get(name) != got.get(name):
+                errors.append(f"{label}{table}.{name}: core={want.get(name)} {source}={got.get(name)}")
+    return errors
+
+
+def member_profile(expected: dict) -> dict:
+    """The core profile as the workspace member `rskrb5-ng-os` takes it (docs/dependency-admission.md).
+
+    Two documented differences: the unsafe-ffi overlay's `unsafe_code = "deny"`, and no
+    `cargo::manual_readme` exemption (the member is never packaged).
+    """
+    return {
+        **expected,
+        "rust": {**expected["rust"], "unsafe_code": {"level": "deny"}},
+        "cargo": {
+            name: value
+            for name, value in expected["cargo"].items()
+            if name != "manual_readme"
+        },
+    }
+
+
 def check(root: Path, clippy_toml: bool = False) -> list[str]:
     core = (root / common.CORE_REL).read_text()
     fence = find_fence(core, "[workspace.lints.rust]").replace(
         "[workspace.lints.", "[lints."
     )
     expected = normalise_profile(tomllib.loads(fence)["lints"])
-    actual = normalise_profile(
-        tomllib.loads((root / "Cargo.toml").read_text()).get("lints", {})
+    errors = differences(
+        "",
+        "Cargo.toml",
+        expected,
+        normalise_profile(
+            tomllib.loads((root / "Cargo.toml").read_text()).get("lints", {})
+        ),
     )
-    errors = []
-    for table in sorted(expected.keys() | actual.keys()):
-        want, got = expected.get(table, {}), actual.get(table, {})
-        for name in sorted(want.keys() | got.keys()):
-            if want.get(name) != got.get(name):
-                errors.append(
-                    f"{table}.{name}: core={want.get(name)} Cargo.toml={got.get(name)}"
-                )
+    errors += differences(
+        "rskrb5-ng-os ",
+        "member",
+        member_profile(expected),
+        normalise_profile(
+            tomllib.loads((root / common.MEMBER_MANIFEST_REL).read_text()).get("lints", {})
+        ),
+    )
     if clippy_toml:
         sample = tomllib.loads(find_fence(core, "avoid-breaking-exported-api"))
         config = tomllib.loads((root / "clippy.toml").read_text())
@@ -74,7 +106,7 @@ def check(root: Path, clippy_toml: bool = False) -> list[str]:
 
 
 def self_test() -> int:
-    profile = '[workspace.lints.rust]\nunsafe_code = "forbid"\n[workspace.lints.clippy]\nunwrap_used = "deny"\n'
+    profile = '[workspace.lints.rust]\nunsafe_code = "forbid"\n[workspace.lints.clippy]\nunwrap_used = "deny"\n[workspace.lints.cargo]\nmanual_readme = "allow"\n'
     sample = 'avoid-breaking-exported-api = false\ndoc-valid-idents = [".."]\n'
     with TemporaryDirectory() as directory:
         root = Path(directory)
@@ -84,6 +116,12 @@ def self_test() -> int:
         )
         manifest = profile.replace("workspace.", "")
         (root / "Cargo.toml").write_text(manifest)
+        member = root / common.MEMBER_MANIFEST_REL
+        member.parent.mkdir(parents=True)
+        member_manifest = manifest.replace('"forbid"', '"deny"').replace(
+            '[lints.cargo]\nmanual_readme = "allow"\n', ""
+        )
+        member.write_text(member_manifest)
         (root / "clippy.toml").write_text(
             sample.replace('[".."]', '["..", "Kerberos"]')
         )
@@ -97,6 +135,17 @@ def self_test() -> int:
         (root / "Cargo.toml").write_text(manifest.replace('unwrap_used = "deny"\n', ""))
         assert any("unwrap_used" in e for e in check(root))
         (root / "Cargo.toml").write_text(manifest)
+        member.write_text(member_manifest.replace('unwrap_used = "deny"', 'unwrap_used = "warn"'))
+        assert check(root) == [
+            "rskrb5-ng-os clippy.unwrap_used: core={'level': 'deny'} member={'level': 'warn'}"
+        ]
+        member.write_text(member_manifest.replace('unsafe_code = "deny"\n', ""))
+        assert any("rskrb5-ng-os rust.unsafe_code" in e for e in check(root))
+        member.write_text(member_manifest.replace('"deny"\n[', '"forbid"\n[', 1))
+        assert any("rskrb5-ng-os rust.unsafe_code" in e for e in check(root))
+        member.write_text(manifest.replace('"forbid"', '"deny"'))
+        assert any("rskrb5-ng-os cargo.manual_readme" in e for e in check(root))
+        member.write_text(member_manifest)
         (root / "clippy.toml").write_text(sample.replace('[".."]', '["Kerberos"]'))
         assert any("doc-valid-idents" in e for e in check(root, True))
     print("profile_eq self-test: ok (level, missing lint, append-only)")

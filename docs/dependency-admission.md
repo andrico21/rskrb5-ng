@@ -395,7 +395,8 @@ So, per D11, the stores live in the workspace member `rskrb5-ng-os`:
 - its manifest takes the core lint profile with the one override of the
   vendored guidelines' unsafe-ffi overlay, `unsafe_code = "deny"`: every
   unsafe block and declaration carries `#[expect(unsafe_code, reason)]`, and
-  every unsafe block a `SAFETY` comment. The OS replies are copied out and
+  every unsafe block a `SAFETY` comment; `profile_eq.py` and
+  `completeness_check.py` hold that manifest equal to the core profile. The OS replies are copied out and
   parsed by safe code that Miri checks.
 
 ## Baseline
