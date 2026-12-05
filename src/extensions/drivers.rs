@@ -2,7 +2,7 @@
 
 use super::{
     Decision, Error, Event, HostRealm, Interface, LocateRequest, MAX_NAMES, RealmQuery, Refusal,
-    Registry, ServerAddress, checks, order,
+    Registry, ServerAddress, ServerLocator, checks, order,
 };
 use crate::{ccache::Principal, config::Config};
 
@@ -216,23 +216,64 @@ pub(super) fn locate(
     registry: &Registry,
     request: &LocateRequest<'_>,
 ) -> Result<Option<Vec<ServerAddress>>, Error> {
-    let interface = Interface::ServerLocator;
+    locate_first(registry, request).map(|found| found.map(|(_, addresses)| addresses))
+}
+
+/// The first server locator's answer, with the identifier of the locator.
+/// # Errors
+/// Returns the locator's failure or the refusal of its answer.
+pub(super) fn locate_first<'registry>(
+    registry: &'registry Registry,
+    request: &LocateRequest<'_>,
+) -> Result<Option<(&'registry str, Vec<ServerAddress>)>, Error> {
     for locator in &registry.locators {
-        let id = locator.id();
-        order::notify(&registry.observers, &Event::Consulted { interface, id });
-        let answer = locator
-            .locate(request)
-            .map_err(|source| failed(registry, interface, id, source))?;
-        let Some(addresses) = answer else {
-            order::notify(&registry.observers, &Event::Declined { interface, id });
-            continue;
-        };
-        bounded(interface, id, &addresses, |address| {
-            address.port != 0 && checks::host(&address.host)
-        })
-        .inspect_err(|error| refuse(registry, interface, id, refusal_of(error)))?;
-        order::notify(&registry.observers, &Event::Chosen { interface, id });
-        return Ok(Some(addresses));
+        if let Some(addresses) = ask_locator(registry, locator.as_ref(), request)? {
+            return Ok(Some((locator.id(), addresses)));
+        }
     }
     Ok(None)
+}
+
+/// Ask the server locator `id` alone; `None` when it declines or is not registered.
+/// # Errors
+/// Returns the locator's failure or the refusal of its answer.
+#[cfg(feature = "tokio")]
+pub(super) fn locate_from(
+    registry: &Registry,
+    id: &str,
+    request: &LocateRequest<'_>,
+) -> Result<Option<Vec<ServerAddress>>, Error> {
+    registry
+        .locators
+        .iter()
+        .find(|locator| locator.id() == id)
+        .map_or(Ok(None), |locator| {
+            ask_locator(registry, locator.as_ref(), request)
+        })
+}
+
+/// Ask one server locator, validate its answer and report to the observers.
+/// # Errors
+/// Returns the locator's failure or the refusal of its answer.
+fn ask_locator(
+    registry: &Registry,
+    locator: &dyn ServerLocator,
+    request: &LocateRequest<'_>,
+) -> Result<Option<Vec<ServerAddress>>, Error> {
+    let interface = Interface::ServerLocator;
+    let id = locator.id();
+    order::notify(&registry.observers, &Event::Consulted { interface, id });
+    let answer = locator
+        .locate(request)
+        .map_err(|source| failed(registry, interface, id, source))?;
+    let Some(addresses) = answer else {
+        order::notify(&registry.observers, &Event::Declined { interface, id });
+        return Ok(None);
+    };
+    bounded(interface, id, &addresses, |address| {
+        address.port != 0 && checks::host(&address.host)
+    })
+    .inspect_err(|error| refuse(registry, interface, id, refusal_of(error)))?;
+    order::notify(&registry.observers, &Event::Chosen { interface, id });
+    Ok(Some(addresses))
 }

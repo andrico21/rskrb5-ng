@@ -143,6 +143,25 @@ mod tests {
         Ok(())
     }
 
+    /// A `kpasswd_server` derived from `admin_server` is marked as derived; a named one, and the
+    /// lack of both, are not.
+    #[test]
+    fn the_kpasswd_fallback_from_admin_server_is_marked() -> Result<(), TestError> {
+        // Given three realms: admin_server only, both relations, and neither.
+        let config = Config::parse(
+            "[realms]\n A = {\n admin_server = adm.example\n }\n B = {\n admin_server = adm.example\n kpasswd_server = pw.example\n }\n C = {\n kdc = kdc.example\n }\n",
+        )?;
+        // When the realms are read, then only the derived list is marked.
+        let marked = |name: &str| -> Result<(bool, usize), TestError> {
+            let realm = config.realm(name).context("realm exists")?;
+            Ok((realm.kpasswd_from_admin, realm.kpasswd_server.len()))
+        };
+        assert_eq!(marked("A")?, (true, 1));
+        assert_eq!(marked("B")?, (false, 1));
+        assert_eq!(marked("C")?, (false, 0));
+        Ok(())
+    }
+
     /// Attaches a description to a failure, as `expect` would, but as an error
     /// that `?` propagates.
     trait Context<T> {

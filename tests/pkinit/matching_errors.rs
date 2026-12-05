@@ -90,7 +90,7 @@ fn certificate_rule_bounds_are_enforced() -> Result<(), TestError> {
     assert!(
         matches!(
             too_many,
-            Err(Pkinit::TooLarge {
+            Err(Pkinit::TooMany {
                 structure: "pkinit_cert_match",
                 limit: 32
             })
@@ -102,7 +102,7 @@ fn certificate_rule_bounds_are_enforced() -> Result<(), TestError> {
     assert!(
         matches!(
             crowded,
-            Err(Pkinit::TooLarge {
+            Err(Pkinit::TooMany {
                 structure: "pkinit_identities",
                 limit: 20
             })

@@ -185,6 +185,42 @@ fn missing_anchors_are_a_typed_error() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A PEM bundle of anchors holds at most 1,024 certificates; an identity file keeps the bound of
+/// 64.
+#[cfg(feature = "pkinit")]
+#[test]
+fn pem_documents_are_bounded_by_what_they_hold() -> Result<(), TestError> {
+    use std::fs;
+
+    let ca = fs::read(fixture("ca-ec.pem"))?;
+    assert_eq!(KdcTrust::from_pem(&ca.repeat(1024))?.anchors().len(), 1024);
+    let bundle = KdcTrust::from_pem(&ca.repeat(1025));
+    assert!(
+        matches!(
+            bundle,
+            Err(Pkinit::TooMany {
+                structure: "PEM document",
+                limit: 1024
+            })
+        ),
+        "{bundle:?}"
+    );
+    let client = fs::read(fixture("client.pem"))?;
+    let key = fs::read(fixture("client.key"))?;
+    let identity = Identity::from_pem(&client.repeat(65), &key);
+    assert!(
+        matches!(
+            identity,
+            Err(Pkinit::TooMany {
+                structure: "PEM document",
+                limit: 64
+            })
+        ),
+        "{identity:?}"
+    );
+    Ok(())
+}
+
 /// Anchors, pool certificates and CRLs load from files.
 #[cfg(feature = "pkinit")]
 #[test]

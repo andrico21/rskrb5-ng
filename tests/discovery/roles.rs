@@ -12,8 +12,8 @@ use rskrb5_ng::{
     discovery::locate::EndpointRole,
     error::Client as ClientError,
     extensions::{
-        Extension, LocateRequest, LocateService, ProviderError, Registry, ServerAddress,
-        ServerLocator,
+        Extension, LocateRequest, LocateService, LocateTransport, ProviderError, Registry,
+        ServerAddress, ServerLocator,
     },
 };
 
@@ -184,5 +184,87 @@ async fn a_failing_locator_stops_the_lookup() -> Result<(), TestError> {
     // Then the failure is the error, and DNS is not asked.
     assert!(matches!(result, Err(ClientError::Locate(_))), "{result:?}");
     assert_eq!(dns.questions()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// A locator that names one KDC host, for one transport only.
+struct For {
+    /// The locator's identifier.
+    id: &'static str,
+    /// The only transport it answers.
+    transport: LocateTransport,
+    /// The host it names.
+    host: &'static str,
+}
+
+impl ServerLocator for For {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+
+    fn locate(
+        &self,
+        request: &LocateRequest<'_>,
+    ) -> Result<Option<Vec<ServerAddress>>, ProviderError> {
+        Ok(
+            (request.service == LocateService::Kdc && request.transport == self.transport)
+                .then(|| vec![ServerAddress::new(self.host, 88)]),
+        )
+    }
+}
+
+/// The `Auto` servers of the realm's KDCs from a registry that holds `locators`, in order.
+async fn auto_servers(locators: [For; 2]) -> Result<Vec<String>, TestError> {
+    let mut registry = Registry::new();
+    for locator in locators {
+        registry.register(Extension::ServerLocator(Arc::new(locator)))?;
+    }
+    let dns = Dns::start([]).await?;
+    let found = via(&dns)?
+        .locator(&config(false)?)
+        .locate(Some(&registry), REALM, EndpointRole::Kdc, KdcProtocol::Auto)
+        .await?;
+    Ok(authorities(&found))
+}
+
+/// MIT `module_locate_server`: the locator that answered the UDP lookup is the one asked for TCP;
+/// a locator that declined UDP is never asked for TCP.
+#[tokio::test]
+async fn tcp_is_asked_of_the_locator_that_answered_udp() -> Result<(), TestError> {
+    // Given a locator that answers only TCP, registered before one that answers only UDP.
+    let tcp_only = For {
+        id: "tcp-only",
+        transport: LocateTransport::Tcp,
+        host: "tcp-only.example",
+    };
+    let udp_only = For {
+        id: "udp-only",
+        transport: LocateTransport::Udp,
+        host: "udp-only.example",
+    };
+    // When the Auto servers are located, then only the UDP locator's server is offered.
+    assert_eq!(
+        auto_servers([tcp_only, udp_only]).await?,
+        ["udp-only.example:88"]
+    );
+    Ok(())
+}
+
+/// The locator that answered UDP supplies the TCP servers too, and a later locator supplies none.
+#[tokio::test]
+async fn one_locator_supplies_both_transports() -> Result<(), TestError> {
+    // Given two locators; the first answers UDP only, the second answers TCP only.
+    let first = For {
+        id: "first",
+        transport: LocateTransport::Udp,
+        host: "first.example",
+    };
+    let second = For {
+        id: "second",
+        transport: LocateTransport::Tcp,
+        host: "second.example",
+    };
+    // When the Auto servers are located, then the second locator's TCP server is not mixed in.
+    assert_eq!(auto_servers([first, second]).await?, ["first.example:88"]);
     Ok(())
 }

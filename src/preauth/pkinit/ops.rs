@@ -36,18 +36,18 @@ pub(super) fn select_rules(rules: &Rules, certificates: &[&[u8]]) -> Result<usiz
     rules.select(certificates)
 }
 
-/// The DER certificates of a PEM document.
+/// The DER certificates, at most `count`, of a PEM document.
 ///
 /// # Errors
-/// Returns [`Error::Malformed`] and [`Error::TooLarge`].
-pub(super) fn pem_certificates(text: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
-    keys::pem_certificates(text)
+/// Returns [`Error::Malformed`], [`Error::TooLarge`] and [`Error::TooMany`].
+pub(super) fn pem_certificates(text: &[u8], count: usize) -> Result<Vec<Vec<u8>>, Error> {
+    keys::pem_certificates(text, count)
 }
 
 /// The DER CRLs of a PEM document.
 ///
 /// # Errors
-/// Returns [`Error::Malformed`] and [`Error::TooLarge`].
+/// Returns [`Error::Malformed`], [`Error::TooLarge`] and [`Error::TooMany`].
 pub(super) fn pem_crls(text: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
     keys::pem_crls(text)
 }

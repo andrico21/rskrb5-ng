@@ -157,6 +157,7 @@ pub(super) fn realm(name: &str, lines: &[Line]) -> Result<Realm, Error> {
             .iter()
             .map(|admin| kpasswd_fallback(admin))
             .collect();
+        realm.kpasswd_from_admin = !realm.kpasswd_server.is_empty();
     }
 
     Ok(realm)

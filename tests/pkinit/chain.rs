@@ -117,10 +117,11 @@ fn valid_paths_are_accepted() -> Result<(), TestError> {
         ),
         (
             "an earlier certificate of the same issuer",
-            Behaviour::SignerWithDecoy(
+            Behaviour::SignerWithDecoys(
                 chain!("kdc-root.pem"),
                 chain!("kdc-root.key"),
                 chain!("inter.pem"),
+                1,
             ),
             trust(&[], &[])?,
         ),
@@ -191,26 +192,78 @@ fn broken_paths_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
-/// The certificate set is bounded before the path search: 64 received and
-/// pool certificates pass the set bound and fail the search bound (with the
-/// anchor), 65 fail the set bound.
+/// The certificate sets are bounded before the path search: the received set at 64 (the signer's
+/// certificate among them), the pool and the anchors, which the administrator names, at 1,024
+/// each.
 #[test]
 fn certificate_set_bounds() -> Result<(), TestError> {
-    let at_bound: Vec<&[u8]> = vec![chain!("inter.pem"); 63];
-    let outcome = login(signer!("kdc-root"), trust(&at_bound, &[])?)?;
-    assert!(no_path(&outcome), "{outcome:?}");
-    let over: Vec<&[u8]> = vec![chain!("inter.pem"); 64];
-    let over_outcome = login(signer!("kdc-root"), trust(&over, &[])?)?;
+    let received = |decoys| {
+        Behaviour::SignerWithDecoys(
+            chain!("kdc-root.pem"),
+            chain!("kdc-root.key"),
+            chain!("inter.pem"),
+            decoys,
+        )
+    };
+    let at_bound = login(received(63), trust(&[], &[])?)?;
+    assert!(at_bound.is_ok(), "{at_bound:?}");
+    let over = login(received(64), trust(&[], &[])?)?;
     assert!(
         matches!(
-            pkinit_error(&over_outcome),
-            Some(Pkinit::TooLarge {
+            pkinit_error(&over),
+            Some(Pkinit::TooMany {
                 structure: "certificate set",
                 limit: 64
             })
         ),
-        "{over_outcome:?}"
+        "{over:?}"
     );
+    for (count, kept) in [(1024, true), (1025, false)] {
+        let pool: Vec<&[u8]> = vec![chain!("inter.pem"); count];
+        let outcome = login(signer!("kdc-root"), trust(&pool, &[])?)?;
+        assert_eq!(outcome.is_ok(), kept, "{count} intermediates: {outcome:?}");
+        if !kept {
+            assert!(
+                matches!(
+                    pkinit_error(&outcome),
+                    Some(Pkinit::TooMany {
+                        structure: "intermediates",
+                        limit: 1024
+                    })
+                ),
+                "{outcome:?}"
+            );
+        }
+    }
+    let root = certificates(ROOT)?.into_iter().next().ok_or("no root")?;
+    for (count, kept) in [(1024, true), (1025, false)] {
+        let anchors = KdcTrust::new(vec![root.clone(); count]);
+        let outcome = login(signer!("kdc-root"), anchors)?;
+        assert_eq!(outcome.is_ok(), kept, "{count} anchors: {outcome:?}");
+        if !kept {
+            assert!(
+                matches!(
+                    pkinit_error(&outcome),
+                    Some(Pkinit::TooMany {
+                        structure: "anchors",
+                        limit: 1024
+                    })
+                ),
+                "{outcome:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The trust anchors are the administrator's: a bundle of more than 64 certificates (a system CA
+/// bundle) is a trust store, and the login completes under it.
+#[test]
+fn a_trust_store_of_more_than_64_anchors_completes_the_login() -> Result<(), TestError> {
+    let bundle = KdcTrust::from_pem(&ROOT.repeat(100))?;
+    assert_eq!(bundle.anchors().len(), 100);
+    let outcome = login(signer!("kdc-root"), bundle)?;
+    assert!(outcome.is_ok(), "{outcome:?}");
     Ok(())
 }
 

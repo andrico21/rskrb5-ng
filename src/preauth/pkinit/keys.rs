@@ -217,7 +217,8 @@ fn curve(spki: &SubjectPublicKeyInfoOwned) -> Result<Curve, Error> {
 /// at most `count` blocks of at most `limit` bytes each.
 ///
 /// # Errors
-/// Returns [`Error::Malformed`] for unreadable PEM and [`Error::TooLarge`].
+/// Returns [`Error::Malformed`] for unreadable PEM, [`Error::TooLarge`] for a
+/// block over `limit` and [`Error::TooMany`] for more than `count` blocks.
 fn blocks(
     text: &[u8],
     labels: &[&str],
@@ -263,7 +264,7 @@ fn blocks(
         }
         out.push(body);
         if out.len() > count {
-            return Err(Error::TooLarge {
+            return Err(Error::TooMany {
                 structure: "PEM document",
                 limit: count,
             });
@@ -272,26 +273,22 @@ fn blocks(
     Ok(out)
 }
 
-/// The DER certificates of a PEM document.
+/// The DER certificates, at most `count`, of a PEM document.
 ///
 /// # Errors
 /// As [`blocks`], plus [`Error::Malformed`] for a block that is no certificate.
-pub(super) fn pem_certificates(text: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
-    blocks(
-        text,
-        &["CERTIFICATE"],
-        (MAX_CERTIFICATES, MAX_CERTIFICATE_BYTES),
-    )?
-    .into_iter()
-    .map(|block| {
-        let _parsed: Certificate =
-            Certificate::from_der(&block).map_err(|_detail| Error::Malformed {
-                structure: "certificate",
-                reason: "not a DER X.509 certificate",
-            })?;
-        Ok(block.to_vec())
-    })
-    .collect()
+pub(super) fn pem_certificates(text: &[u8], count: usize) -> Result<Vec<Vec<u8>>, Error> {
+    blocks(text, &["CERTIFICATE"], (count, MAX_CERTIFICATE_BYTES))?
+        .into_iter()
+        .map(|block| {
+            let _parsed: Certificate =
+                Certificate::from_der(&block).map_err(|_detail| Error::Malformed {
+                    structure: "certificate",
+                    reason: "not a DER X.509 certificate",
+                })?;
+            Ok(block.to_vec())
+        })
+        .collect()
 }
 
 /// The DER CRLs of a PEM document.

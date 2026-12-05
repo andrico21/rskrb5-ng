@@ -2948,6 +2948,14 @@ pub enum Pkinit {
         /// The bound in bytes.
         limit: usize,
     },
+    /// An input holds more entries than its bound.
+    #[error("PKINIT {structure} exceeds {limit} entries")]
+    TooMany {
+        /// The structure.
+        structure: &'static str,
+        /// The bound in entries.
+        limit: usize,
+    },
     /// An algorithm is not supported or not permitted.
     #[error("unsupported PKINIT algorithm {algorithm}")]
     UnsupportedAlgorithm {

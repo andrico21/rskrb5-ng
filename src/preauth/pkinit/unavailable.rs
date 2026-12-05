@@ -40,7 +40,7 @@ pub(super) const fn select_rules(_rules: &Rules, _certificates: &[&[u8]]) -> Res
 ///
 /// # Errors
 /// Always [`Error::Unavailable`].
-pub(super) const fn pem_certificates(_text: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
+pub(super) const fn pem_certificates(_text: &[u8], _count: usize) -> Result<Vec<Vec<u8>>, Error> {
     Err(Error::Unavailable)
 }
 

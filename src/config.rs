@@ -1206,8 +1206,15 @@ pub struct Realm {
     pub default_domain: String,
     /// KDC hosts.
     pub kdc: Vec<String>,
-    /// Password-change server hosts.
+    /// Password-change server hosts: the `kpasswd_server` relation, or, when the
+    /// realm names none, its `admin_server` hosts on port 464 (see
+    /// [`Realm::kpasswd_from_admin`]).
     pub kpasswd_server: Vec<String>,
+    /// Whether [`Realm::kpasswd_server`] was derived from `admin_server` because the
+    /// realm names no `kpasswd_server`. A password change asks such a server last, after
+    /// the registered locators and DNS (MIT `changepw.c:66-85`).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub kpasswd_from_admin: bool,
     /// Master KDC hosts.
     pub master_kdc: Vec<String>,
     /// Preferred primary KDC list; falls back to `master_kdc` only when absent.

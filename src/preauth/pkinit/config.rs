@@ -15,8 +15,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use zeroize::Zeroizing;
+
 use super::{
-    CertificatePolicy, DhGroup, EkuChecking, KdcTrust, MAX_CRL_BYTES, MAX_IDENTITIES, ops,
+    CertificatePolicy, DhGroup, EkuChecking, KdcTrust, MAX_CRL_BYTES, MAX_IDENTITIES, MAX_TRUSTED,
+    ops,
 };
 use crate::{
     config::{
@@ -27,7 +30,7 @@ use crate::{
     secure_env,
 };
 
-/// The most files one `DIR:` location contributes.
+/// The most files one `DIR:` location of identities contributes.
 const MAX_DIRECTORY_FILES: usize = 64;
 
 /// The relation `name` of `realm`, if set.
@@ -39,18 +42,21 @@ fn relation<'config>(config: &'config Config, realm: &str, name: &str) -> Option
         .find_map(|entry| entry.relations.get(name))
 }
 
-/// Read at most `limit` bytes of `path`.
+/// Read at most `limit` bytes of `path` into a zeroizing owner: the files hold private keys.
+///
+/// The buffer is sized from the file, so no smaller copy is left behind by a regrow.
 ///
 /// # Errors
 /// Returns [`Error::Io`] for an unreadable file and [`Error::TooLarge`] past `limit`.
-pub(super) fn read(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
+pub(super) fn read(path: &Path, limit: usize) -> Result<Zeroizing<Vec<u8>>, Error> {
     let io = |source| Error::Io {
         path: path.to_path_buf(),
         source,
     };
     let file = fs::File::open(path).map_err(io)?;
-    let mut bytes = Vec::new();
     let bound = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+    let size = file.metadata().map_err(io)?.len().min(bound);
+    let mut bytes = Zeroizing::new(Vec::with_capacity(usize::try_from(size).unwrap_or(limit)));
     let count = file.take(bound).read_to_end(&mut bytes).map_err(io)?;
     if count > limit {
         return Err(Error::TooLarge {
@@ -84,15 +90,14 @@ fn pkinit_env_location(relation: &'static str, name: &str) -> Result<Location, E
 }
 
 /// The files of `relation` in `realm`: `FILE:` paths, the files of `DIR:`
-/// directories with `suffix` (sorted), through `ENV:` references.
+/// directories with `suffix` (sorted, at most `limit` per directory), through
+/// `ENV:` references.
 ///
 /// # Errors
-/// Returns [`Error::UnsupportedLocation`] and [`Error::Io`].
+/// Returns [`Error::UnsupportedLocation`], [`Error::Io`] and [`Error::TooMany`].
 fn pkinit_location_files(
-    config: &Config,
-    realm: &str,
-    relation: &'static str,
-    suffix: &str,
+    (config, realm, relation): (&Config, &str, &'static str),
+    (suffix, limit): (&str, usize),
 ) -> Result<Vec<String>, Error> {
     let Some(Value::Locations(locations)) = self::relation(config, realm, relation) else {
         return Ok(Vec::new());
@@ -102,7 +107,7 @@ fn pkinit_location_files(
         let resolved = pkinit_resolved_location(relation, location)?;
         match resolved {
             Location::File(path) => out.push(path),
-            Location::Directory(path) => out.extend(directory(Path::new(&path), suffix)?),
+            Location::Directory(path) => out.extend(directory(Path::new(&path), (suffix, limit))?),
             Location::Pkcs11(_) => return Err(unsupported(relation, "PKCS11")),
             Location::Pkcs12(_) => return Err(unsupported(relation, "PKCS12")),
             Location::Environment(_) => return Err(unsupported(relation, "nested ENV")),
@@ -137,8 +142,8 @@ fn unsupported(relation: &'static str, location: &str) -> Error {
 /// The regular files of `path` ending in `suffix` (any file when empty), sorted.
 ///
 /// # Errors
-/// Returns [`Error::Io`] and [`Error::TooLarge`] past [`MAX_DIRECTORY_FILES`].
-fn directory(path: &Path, suffix: &str) -> Result<Vec<String>, Error> {
+/// Returns [`Error::Io`] and [`Error::TooMany`] past `limit` files.
+fn directory(path: &Path, (suffix, limit): (&str, usize)) -> Result<Vec<String>, Error> {
     let io = |source| Error::Io {
         path: path.to_path_buf(),
         source,
@@ -151,10 +156,10 @@ fn directory(path: &Path, suffix: &str) -> Result<Vec<String>, Error> {
         if regular && matches {
             names.push(name.to_string_lossy().into_owned());
         }
-        if names.len() > MAX_DIRECTORY_FILES {
-            return Err(Error::TooLarge {
+        if names.len() > limit {
+            return Err(Error::TooMany {
                 structure: "directory",
-                limit: MAX_DIRECTORY_FILES,
+                limit,
             });
         }
     }
@@ -162,10 +167,10 @@ fn directory(path: &Path, suffix: &str) -> Result<Vec<String>, Error> {
     Ok(names)
 }
 
-/// The DER items of the PEM files of `relation`.
+/// The DER items of the PEM files of `relation`: at most [`MAX_TRUSTED`] of them.
 ///
 /// # Errors
-/// Returns the location, file and PEM errors.
+/// Returns the location, file and PEM errors and [`Error::TooMany`].
 fn pkinit_pem_files(
     config: &Config,
     realm: &str,
@@ -173,13 +178,19 @@ fn pkinit_pem_files(
     crls: bool,
 ) -> Result<Vec<Vec<u8>>, Error> {
     let mut out = Vec::new();
-    for path in pkinit_location_files(config, realm, relation, "")? {
+    for path in pkinit_location_files((config, realm, relation), ("", MAX_TRUSTED))? {
         let bytes = read(Path::new(&path), MAX_CRL_BYTES)?;
         out.extend(if crls {
             ops::pem_crls(&bytes)?
         } else {
-            ops::pem_certificates(&bytes)?
+            ops::pem_certificates(&bytes, MAX_TRUSTED)?
         });
+        if out.len() > MAX_TRUSTED {
+            return Err(Error::TooMany {
+                structure: relation,
+                limit: MAX_TRUSTED,
+            });
+        }
     }
     Ok(out)
 }
@@ -212,7 +223,7 @@ pub(super) fn pkinit_cert_rules(config: &Config, realm: &str) -> Option<Vec<Stri
 /// and for `DIR:` each `*.crt` with its `*.key` (MIT `pkinit_get_certs_dir`).
 ///
 /// # Errors
-/// Returns the location and directory errors and [`Error::TooLarge`] for more
+/// Returns the location and directory errors and [`Error::TooMany`] for more
 /// than [`MAX_IDENTITIES`] identities.
 pub(super) fn pkinit_identity_files(
     config: &Config,
@@ -230,7 +241,7 @@ pub(super) fn pkinit_identity_files(
                 None => (PathBuf::from(text), None),
             }),
             Location::Directory(path) => {
-                for certificate in directory(Path::new(&path), ".crt")? {
+                for certificate in directory(Path::new(&path), (".crt", MAX_DIRECTORY_FILES))? {
                     let key = certificate
                         .strip_suffix(".crt")
                         .map(|stem| PathBuf::from(format!("{stem}.key")));
@@ -245,7 +256,7 @@ pub(super) fn pkinit_identity_files(
         }
     }
     if out.len() > MAX_IDENTITIES {
-        return Err(Error::TooLarge {
+        return Err(Error::TooMany {
             structure: "pkinit_identities",
             limit: MAX_IDENTITIES,
         });

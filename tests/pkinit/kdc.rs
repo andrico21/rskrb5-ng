@@ -113,8 +113,8 @@ pub(crate) enum Behaviour {
     Modp(ModpValue),
     /// As `Signer`, naming the signer by its subject key identifier.
     SignerByKeyId(&'static [u8], &'static [u8]),
-    /// As `Signer`, with the PEM certificate `decoy` in the certificate set too.
-    SignerWithDecoy(&'static [u8], &'static [u8], &'static [u8]),
+    /// As `Signer`, with this many copies of the PEM certificate `decoy` in the certificate set too.
+    SignerWithDecoys(&'static [u8], &'static [u8], &'static [u8], usize),
     /// A PA-PK-AS-REP of this many `0x30` bytes instead of the real one.
     ReplyBytes(usize),
 }
@@ -544,7 +544,7 @@ impl Kdc {
         let (pem, key): (&[u8], &[u8]) = match self.behaviour {
             Behaviour::Signer(pem, key)
             | Behaviour::SignerByKeyId(pem, key)
-            | Behaviour::SignerWithDecoy(pem, key, _) => (pem, key),
+            | Behaviour::SignerWithDecoys(pem, key, _, _) => (pem, key),
             Behaviour::Modp(_) | Behaviour::ReplyBytes(_) => {
                 (fixture!("kdc.pem"), fixture!("kdc.key"))
             }
@@ -606,11 +606,10 @@ impl Kdc {
             )
         };
         let mut set = vec![CertificateChoices::Certificate(certificate)];
-        if let Behaviour::SignerWithDecoy(_, _, decoy) = self.behaviour {
+        if let Behaviour::SignerWithDecoys(_, _, decoy, count) = self.behaviour {
             let (_, decoy_der) = pem::decode_vec(decoy)?;
-            set.push(CertificateChoices::Certificate(Certificate::from_der(
-                &decoy_der,
-            )?));
+            let copy = CertificateChoices::Certificate(Certificate::from_der(&decoy_der)?);
+            set.extend(vec![copy; count]);
         }
         let signer = SignerInfo {
             version,
