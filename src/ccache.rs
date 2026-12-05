@@ -1383,13 +1383,12 @@ impl Credential {
         let client = Principal::parse(bytes, offset, version, endian)?;
         let server = Principal::parse(bytes, offset, version, endian)?;
 
-        // Version 3 stores the encryption type twice; the second copy wins.
-        let first_etype = read_i16(bytes, offset, endian)?;
-        let etype = if version == 3 {
-            read_i16(bytes, offset, endian)?
-        } else {
-            first_etype
-        };
+        // Version 3 stores the encryption type twice; the first copy wins and the
+        // second is skipped (MIT `ccmarshal.c`, `unmarshal_keyblock`).
+        let etype = read_i16(bytes, offset, endian)?;
+        if version == 3 {
+            let _second_copy = read_i16(bytes, offset, endian)?;
+        }
         let key = EncryptionKey {
             etype: i32::from(etype),
             value: read_data(bytes, offset, endian)?.into(),

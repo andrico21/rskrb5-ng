@@ -34,7 +34,7 @@ mod tests {
     use rskrb5_ng::{
         ccache::{
             AuthorizationDataEntry, CCache, CacheName, Credential, CredentialTimes, EncryptionKey,
-            HeaderField, HostAddress, Principal,
+            HeaderField, HostAddress, Principal, stores::CacheVersion,
         },
         error::Ccache as Error,
     };
@@ -227,6 +227,48 @@ mod tests {
         let bytes = hex::decode(CCACHE_TEST)?;
         let cache = CCache::parse(&bytes).context("ccache fixture parses")?;
         assert_eq!(cache.to_bytes().context("ccache serializes")?, bytes);
+        Ok(())
+    }
+
+    /// A version 3 cache stores the key type twice; the reader keeps the first copy and
+    /// ignores the second, like MIT (`ccmarshal.c`, `get16` after `kb->enctype`).
+    #[test]
+    fn version_three_reads_the_first_enctype_copy() -> Result<(), TestError> {
+        let client = Principal::new("EXAMPLE.COM", 1, vec!["alice".to_owned()]);
+        let server = Principal::new("EXAMPLE.COM", 1, vec!["service".to_owned()]);
+        let credential = Credential::new(
+            client.clone(),
+            server,
+            EncryptionKey::new(18, vec![0x41; 32]),
+            CredentialTimes::default(),
+            [0; 4],
+            vec![0x52; 16].into(),
+        );
+        let mut cache = CCache::new(client);
+        cache.set_version(CacheVersion::new(3)?);
+        cache.credentials_mut().push(credential);
+        let mut bytes = cache.to_bytes()?;
+        // Version 3 is big endian: the key type 18 appears twice in a row.
+        let copies = [0_u8, 18, 0, 18];
+        let at = bytes
+            .windows(copies.len())
+            .position(|window| window == copies)
+            .context("the two enctype copies are present")?;
+        *bytes
+            .get_mut(at + 3)
+            .context("the second copy is in range")? = 17;
+
+        let parsed = CCache::parse(&bytes).context("the cache parses")?;
+
+        assert_eq!(
+            parsed
+                .credentials()
+                .first()
+                .context("the credential is present")?
+                .key()
+                .etype(),
+            18_i32
+        );
         Ok(())
     }
 
