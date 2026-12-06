@@ -14,8 +14,8 @@ use std::{process, sync::mpsc, thread};
 use rskrb5_ng::{ccache::kcm::seam::KcmTransport as _, error::Kcm};
 
 use super::{
-    MachTransport, Port, RIGHT_RECEIVE, SHORTENED, Service, WORDS, bytes, call, look_up,
-    mach_port_get_refs, mach_task_self_, message, receive_right, words,
+    MachTransport, Port, RIGHT_RECEIVE, SHORTENED, Service, buffer_of, call, look_up,
+    mach_port_get_refs, mach_task_self_, message, receive_right,
 };
 use crate::{Secret, error::Platform, mig};
 
@@ -105,15 +105,15 @@ fn refs(name: Port, right: u32) -> Result<u32, Platform> {
 
 /// Receive one request and answer it with a message that is not a reply.
 fn serve_garbage(service: &Service) -> Result<(), Platform> {
-    let mut buffer = vec![0_u32; WORDS];
+    let mut buffer = buffer_of(&[])?;
     message(&mut buffer, None, Some(&service.0))?;
-    let (reply_port, _body) = mig::decode_request(&bytes(&buffer))?;
-    let mut encoded = mig::reply(reply_port, 0, &[], 0)?;
+    let (reply_port, _body) = mig::decode_request(buffer.as_slice())?;
+    let mut encoded = mig::reply(reply_port, 0, &[], 0)?.to_vec();
     let id = encoded
         .get_mut(20..24)
         .ok_or(Platform::MachRpc { code: INVALID_NAME })?;
     id.copy_from_slice(&0x2a_u32.to_le_bytes());
-    let mut out = words(&encoded);
+    let mut out = buffer_of(&encoded)?;
     message(&mut out, Some(encoded.len()), None)
 }
 

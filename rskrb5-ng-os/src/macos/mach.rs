@@ -17,7 +17,7 @@ use rskrb5_ng::{
     error::{Kcm, KcmStage},
 };
 
-use crate::{Secret, error::Platform, mig};
+use crate::{Secret, error::Platform, message_buffer::MessageBuffer, mig};
 
 /// The Mach client against test services: its bounds, rights and failure paths.
 #[cfg(test)]
@@ -51,6 +51,8 @@ pub(crate) const TIMEOUT_MS: u32 = 30_000;
 /// The receive buffer in words: a full reply (`REPLY_FIXED` 64 + 2048
 /// in-band bytes) and the largest trailer (68 bytes).
 const WORDS: usize = 545;
+/// The alignment of a Mach message, in bytes.
+const ALIGN: usize = 4;
 /// The largest out-of-line reply accepted, in bytes.
 const OUTBAND_MAX: u32 = 0x0100_0000;
 
@@ -58,9 +60,11 @@ const OUTBAND_MAX: u32 = 0x0100_0000;
 // `<mach/message.h>`, `<mach/vm_map.h>` and `<servers/bootstrap.h>` with
 // their C types (`mach_port_t` and `mach_msg_size_t` are `u32`,
 // `kern_return_t` is `i32`, `vm_address_t`/`vm_size_t` are `usize`). The
-// two statics are written once by libSystem before `main` and only read
-// here, so reading them is safe; the port functions only take port names,
-// which the kernel validates, so they are declared safe.
+// message pointers are declared as byte pointers: the message buffer is bytes
+// at a 4-aligned address. The two statics are written once by libSystem
+// before `main` and only read here, so reading them is safe; the port
+// functions only take port names, which the kernel validates, so they are
+// declared safe.
 #[expect(unsafe_code, reason = "the Mach FFI declarations")]
 unsafe extern "C" {
     safe static mach_task_self_: Port;
@@ -74,7 +78,7 @@ unsafe extern "C" {
     safe fn mach_port_mod_refs(task: Port, name: Port, right: u32, delta: i32) -> Kern;
     safe fn mach_port_deallocate(task: Port, name: Port) -> Kern;
     fn mach_msg(
-        msg: *mut u32,
+        msg: *mut u8,
         option: i32,
         send_size: u32,
         rcv_size: u32,
@@ -82,7 +86,7 @@ unsafe extern "C" {
         timeout: u32,
         notify: Port,
     ) -> Kern;
-    fn mach_msg_destroy(msg: *mut u32);
+    fn mach_msg_destroy(msg: *mut u8);
     fn vm_deallocate(task: Port, address: usize, size: usize) -> Kern;
 }
 
@@ -147,23 +151,15 @@ fn receive_right() -> Result<ReceiveRight, Platform> {
     }
 }
 
-/// Words of `bytes` (a whole number of words) in a receive-sized buffer.
-fn words(bytes: &[u8]) -> Vec<u32> {
-    let mut buffer = vec![0_u32; WORDS];
-    for (word, chunk) in buffer.iter_mut().zip(bytes.as_chunks::<4>().0) {
-        *word = u32::from_le_bytes(*chunk);
-    }
-    buffer
-}
-
-/// The bytes of a received buffer.
-fn bytes(buffer: &[u32]) -> Secret {
-    Secret::from(
-        buffer
-            .iter()
-            .flat_map(|word| word.to_le_bytes())
-            .collect::<Vec<u8>>(),
-    )
+/// A receive-sized, 4-aligned, erasing buffer that starts with `prefix` (a
+/// message to send; empty to receive only).
+/// # Errors
+/// Returns [`Platform::MachRpc`] for a prefix longer than the buffer.
+fn buffer_of(prefix: &[u8]) -> Result<MessageBuffer, Platform> {
+    let refused = || Platform::MachRpc { code: INVALID };
+    let mut buffer = MessageBuffer::new(WORDS.saturating_mul(ALIGN), ALIGN).ok_or_else(refused)?;
+    buffer.write(prefix).ok_or_else(refused)?;
+    Ok(buffer)
 }
 
 std::thread_local! {
@@ -181,7 +177,7 @@ fn timeout_ms() -> u32 {
 /// # Errors
 /// Returns [`Platform::MachRpc`] with the `mach_msg` result.
 fn message(
-    buffer: &mut [u32],
+    buffer: &mut MessageBuffer,
     send: Option<usize>,
     receive: Option<&ReceiveRight>,
 ) -> Result<(), Platform> {
@@ -195,17 +191,19 @@ fn message(
     };
     let send_size = u32::try_from(send.unwrap_or_default())
         .map_err(|_size| Platform::MachRpc { code: INVALID })?;
-    let receive_size = u32::try_from(buffer.len().saturating_mul(4))
-        .map_err(|_size| Platform::MachRpc { code: INVALID })?;
+    let window = buffer.as_mut_slice();
+    let receive_size =
+        u32::try_from(window.len()).map_err(|_size| Platform::MachRpc { code: INVALID })?;
     let name = receive.map_or(0, |right| right.0);
-    // SAFETY: `buffer` is a writable, 4-aligned buffer of `receive_size`
-    // bytes that holds `send_size` bytes of a well-formed message whose
-    // out-of-line region (if any) the caller keeps mapped; the kernel writes
-    // at most `receive_size` bytes back into it.
+    // SAFETY: `window` is a writable buffer of `receive_size` bytes at a
+    // 4-aligned address (`MessageBuffer::new(.., ALIGN)`) that holds
+    // `send_size` bytes of a well-formed message whose out-of-line region (if
+    // any) the caller keeps mapped; the kernel writes at most `receive_size`
+    // bytes back into it.
     #[expect(unsafe_code, reason = "FFI call")]
     let code = unsafe {
         mach_msg(
-            buffer.as_mut_ptr(),
+            window.as_mut_ptr(),
             option,
             send_size,
             receive_size,
@@ -256,14 +254,15 @@ fn take_region(region: mig::Region) -> Result<Secret, Platform> {
 }
 
 /// Release the rights and memory of a received message that failed checks.
-fn destroy(buffer: &mut [u32]) {
+fn destroy(buffer: &mut MessageBuffer) {
     #[cfg(test)]
     tests::count_destroyed();
-    // SAFETY: `buffer` holds a message the kernel delivered; destroying it
-    // releases the rights and out-of-line memory it carries exactly once.
+    // SAFETY: `buffer` holds a message the kernel delivered, at a 4-aligned
+    // address; destroying it releases the rights and out-of-line memory it
+    // carries exactly once.
     #[expect(unsafe_code, reason = "FFI call")]
     unsafe {
-        mach_msg_destroy(buffer.as_mut_ptr());
+        mach_msg_destroy(buffer.as_mut_slice().as_mut_ptr());
     }
 }
 
@@ -276,10 +275,11 @@ fn call(service: &str, request: &[u8]) -> Result<Secret, Platform> {
     let reply = receive_right()?;
     let address = u64::try_from(request.as_ptr().expose_provenance()).unwrap_or_default();
     let encoded = mig::request((server.0, reply.0), request, address)?;
-    let mut buffer = words(&encoded);
-    message(&mut buffer, Some(encoded.len()), Some(&reply))?;
-    let received = bytes(&buffer);
-    let (code, (inband, region)) = match mig::decode_reply(&received) {
+    let mut buffer = buffer_of(&encoded)?;
+    let sent = encoded.len();
+    drop(encoded);
+    message(&mut buffer, Some(sent), Some(&reply))?;
+    let (code, (inband, region)) = match mig::decode_reply(buffer.as_slice()) {
         Ok(decoded) => decoded,
         Err(error) => {
             destroy(&mut buffer);
@@ -290,11 +290,7 @@ fn call(service: &str, request: &[u8]) -> Result<Secret, Platform> {
     if code != 0_i32 {
         return Err(Platform::Kcm { code });
     }
-    Ok(if region.1 == 0 {
-        Secret::from(inband)
-    } else {
-        outband
-    })
+    Ok(if region.1 == 0 { inband } else { outband })
 }
 
 /// The KCM transport over Mach RPC to a named service (`kcm_mach_service`,
@@ -307,8 +303,11 @@ fn call(service: &str, request: &[u8]) -> Result<Secret, Platform> {
 ///
 /// # Security
 ///
-/// The reply leaves the zeroizing buffer as the transport signature's
-/// `Vec<u8>` and is wrapped again by its caller before it is parsed.
+/// The request and reply messages, and the body they carry, live in erasing
+/// owners until the reply leaves [`call`] as the transport signature's
+/// `Vec<u8>`, which its caller wraps again before it parses it. The kernel's
+/// own copies are not erased: the out-of-line region of a large reply is
+/// unmapped, not overwritten, after it is copied.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct MachTransport(String);
 
@@ -412,19 +411,18 @@ impl Service {
     where
         F: FnOnce(&[u8]) -> Secret,
     {
-        let mut buffer = vec![0_u32; WORDS];
+        let mut buffer = buffer_of(&[])?;
         message(&mut buffer, None, Some(&self.0))?;
-        let received = bytes(&buffer);
-        let (reply_port, (inband, region)) = mig::decode_request(&received)?;
+        let (reply_port, (inband, region)) = mig::decode_request(buffer.as_slice())?;
         let request = if region.1 == 0 {
-            Secret::from(inband)
+            inband
         } else {
             take_region(region)?
         };
         let answer = handler(&request);
         let address = u64::try_from(answer.as_ptr().expose_provenance()).unwrap_or_default();
         let encoded = mig::reply(reply_port, status, &answer, address)?;
-        let mut out = words(&encoded);
+        let mut out = buffer_of(&encoded)?;
         message(&mut out, Some(encoded.len()), None)
     }
 }

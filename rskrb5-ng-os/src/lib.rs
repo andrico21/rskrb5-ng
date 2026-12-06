@@ -62,6 +62,8 @@ mod lsa_wire;
 pub mod macos;
 #[cfg(all(unix, test))]
 mod marshal;
+#[cfg(any(target_os = "macos", windows, test))]
+mod message_buffer;
 #[cfg(any(target_os = "macos", test))]
 mod mig;
 #[cfg(any(target_os = "macos", test))]

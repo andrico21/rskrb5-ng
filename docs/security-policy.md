@@ -273,6 +273,16 @@ Named residuals of the parity work, disclosed and not erased:
   `Bytes` copy of the KDC-PROXY-MESSAGE, which `hyper` does not zeroize; the
   crate's own copy is a zeroizing owner and TLS encrypts the body on the wire
   (`docs/dependency-admission.md`, record `hyper`).
+- **Platform transports** (`rskrb5-ng-os`, FU-OSS-P10). The Mach and LSA
+  request and reply messages, the KRB-CRED a submit carries and the body of a
+  Mach reply live in zeroizing owners (a crate-private aligned buffer for the
+  messages the operating system reads or fills in place), erased on success and
+  on error. The operating system's own copies are not erased: the LSA frees
+  its reply buffer without overwriting it, a large Mach reply's out-of-line
+  region is unmapped, not overwritten, after it is copied, and the kernel holds
+  a message while it is in flight. The Mach transport returns the reply as the
+  `Vec<u8>` that `KcmTransport::call` declares; the KCM client wraps it in a
+  zeroizing owner before it parses it.
 
 ## Set-uid and set-gid processes
 

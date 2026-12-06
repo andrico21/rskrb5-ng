@@ -10,6 +10,8 @@
 #[cfg(test)]
 use rskrb5_ng::ccache::Credential;
 
+use crate::Secret;
+
 /// Parsing of the response buffers.
 pub(crate) mod parse;
 
@@ -194,7 +196,10 @@ pub(crate) fn purge(base: u64, template: &CacheInfo) -> Vec<u8> {
 /// `KERB_SUBMIT_TKT_REQUEST` followed by the KRB-CRED and the key that
 /// encrypts its `enc-part` (MIT `KerbSubmitTicket`, `cc_mslsa.c:730-843`).
 /// Returns `None` when a length does not fit 32 bits.
-pub(crate) fn submit(krb_cred: &[u8], key_type: i32, key: &[u8]) -> Option<Vec<u8>> {
+///
+/// The KRB-CRED and the key are copied once, into room made for them before
+/// they are copied, and the request is an erasing owner from then on.
+pub(crate) fn submit(krb_cred: &[u8], key_type: i32, key: &[u8]) -> Option<Secret> {
     let cred_size = u32::try_from(krb_cred.len()).ok()?;
     let key_size = u32::try_from(key.len()).ok()?;
     let key_offset = u32::try_from(SUBMIT_SIZE.checked_add(krb_cred.len())?).ok()?;
@@ -208,9 +213,12 @@ pub(crate) fn submit(krb_cred: &[u8], key_type: i32, key: &[u8]) -> Option<Vec<u
     ] {
         put(&mut request.out, at, &value);
     }
+    request
+        .out
+        .reserve_exact(krb_cred.len().checked_add(key.len())?);
     request.out.extend_from_slice(krb_cred);
     request.out.extend_from_slice(key);
-    Some(request.out)
+    Some(Secret::from(request.out))
 }
 
 #[cfg(test)]

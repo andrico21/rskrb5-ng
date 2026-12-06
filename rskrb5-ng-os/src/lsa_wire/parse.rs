@@ -198,20 +198,24 @@ pub(crate) fn credential(
     }
     let ticket_length =
         usize::try_from(view.u32(size_at)?).map_err(|_length| malformed("ticket length"))?;
-    let ticket = view
-        .pointed(align(size_at.saturating_add(4), POINTER), ticket_length)?
-        .to_vec();
     let mut times = CredentialTimes::default();
     times.start_time = unix_time(view.i64(times_at.saturating_add(8))?);
     times.end_time = unix_time(view.i64(times_at.saturating_add(16))?);
     times.renew_till = unix_time(view.i64(times_at.saturating_add(24))?);
-    Ok(Some(Credential::new(
+    let (client, server) = (
         view.name(2 * POINTER, client_realm)?,
         view.name(0, &server_realm)?,
+    );
+    let flags = view.u32(flags_at)?.to_be_bytes();
+    // Last: nothing after the copy can fail, so it never drops unerased.
+    let ticket = view.pointed(align(size_at.saturating_add(4), POINTER), ticket_length)?;
+    Ok(Some(Credential::new(
+        client,
+        server,
         EncryptionKey::new(key_type, key.to_vec()),
         times,
-        view.u32(flags_at)?.to_be_bytes(),
-        ticket.into(),
+        flags,
+        ticket.to_vec().into(),
     )))
 }
 
