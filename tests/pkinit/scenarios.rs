@@ -53,7 +53,7 @@ pub(crate) fn client() -> Principal {
 }
 
 /// A certificate exchange under `policy`.
-fn exchange(policy: CertificatePolicy) -> Result<Exchange, TestError> {
+pub(crate) fn exchange(policy: CertificatePolicy) -> Result<Exchange, TestError> {
     Ok(Exchange::new(
         Identity::from_pem(CLIENT_PEM, CLIENT_KEY)?,
         KdcTrust::from_pem(CA_EC)?,

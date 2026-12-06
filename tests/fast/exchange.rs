@@ -30,7 +30,7 @@ use rskrb5_ng::{
 use super::kdc::{CLIENT, Kdc, REALM, Tamper, TestError};
 
 /// The client's keytab.
-fn keytab(kdc: &Kdc) -> Keytab {
+pub(crate) fn keytab(kdc: &Kdc) -> Keytab {
     let mut keys = Keytab::new();
     for realm in [REALM, OTHER] {
         keys.entries_mut().push(Entry::new(

@@ -15,7 +15,7 @@ use rasn_kerberos::PaData;
 use super::{
     ENCRYPTED_TIMESTAMP, Error, ExchangeStep, InitCreds, InitCredsOptions,
     KDC_ERR_PREAUTH_REQUIRED, KdcError, PA_ENC_TIMESTAMP, Principal, SPAKE, State, build_as_req,
-    encode, order, permits, preauth_retry_options, process_kdc_error,
+    order, permits, preauth_retry_options, process_kdc_error,
 };
 use crate::{
     error::Spake as SpakeError,
@@ -156,7 +156,7 @@ fn advance(
         super::service(engine),
         options.clone(),
     )?;
-    let body = encode("KDC-REQ-BODY", &unanswered.message.0.req_body)?;
+    let body = super::sent_body(engine, &unanswered)?;
     let first = round.first.clone();
     let step = round
         .client

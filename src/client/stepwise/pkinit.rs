@@ -16,7 +16,7 @@ use rasn_kerberos::PaData;
 
 use super::{
     BuiltAsReq, Error, ExchangeStep, InitCreds, KDC_ERR_PREAUTH_REQUIRED, State, build_as_req,
-    decode, encode, padata_contains, preauth_retry_options, process_as_rep, process_kdc_error,
+    decode, padata_contains, preauth_retry_options, process_as_rep, process_kdc_error,
 };
 use crate::{
     crypto::Use,
@@ -98,7 +98,7 @@ pub(super) fn offer(
     let options = preauth_retry_options(engine.options.request.clone(), offers);
     let client = engine.client.clone();
     let unanswered = build_as_req(client.clone(), super::service(engine), options.clone())?;
-    let body = encode("KDC-REQ-BODY", &unanswered.message.0.req_body)?;
+    let body = super::sent_body(engine, &unanswered)?;
     let time = match at {
         Some(kdc_time) => kdc_time,
         None => super::now()?,
@@ -120,7 +120,7 @@ pub(super) fn offer(
         value: value.into(),
     });
     let request = build_as_req(client, super::service(engine), answered)?;
-    if encode("KDC-REQ-BODY", &request.message.0.req_body)? != body {
+    if super::sent_body(engine, &request)? != body {
         return Err(Error::Pkinit(Pkinit::Unexpected {
             reason: "the request body differs from the checksummed one",
         }));
