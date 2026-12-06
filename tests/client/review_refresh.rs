@@ -10,7 +10,7 @@ use super::*;
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
     use alloc::sync::Arc;
-    use core::sync::atomic::{AtomicBool, Ordering};
+    use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Instant as WallInstant;
 
     use rasn::{der, types::Integer};
@@ -169,6 +169,133 @@ mod tests {
                 // Then the failure was traced, and the task is still retrying.
                 assert!(!renewal.is_finished());
                 drop(renewal);
+                Ok(())
+            })
+    }
+
+    /// A sink that counts the exchanges that began and the failures reported.
+    struct CountExchanges {
+        /// `ExchangeStarted` events.
+        started: Arc<AtomicUsize>,
+        /// `Failed` events.
+        failed: Arc<AtomicUsize>,
+    }
+
+    impl Sink for CountExchanges {
+        fn write(&self, event: &Event<'_>, _text: &str) -> Result<(), TraceError> {
+            if matches!(
+                event,
+                Event::ExchangeStarted {
+                    kind: _,
+                    client: _,
+                    service: _
+                }
+            ) {
+                let _: usize = self.started.fetch_add(1, Ordering::SeqCst);
+            }
+            if matches!(
+                event,
+                Event::Failed {
+                    kind: _,
+                    kdc_error: _,
+                    reason: _
+                }
+            ) {
+                let _: usize = self.failed.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(())
+        }
+    }
+
+    /// A login that fails inside the renewal task is reported once, by the exchange that failed.
+    ///
+    /// The task adds a report only for the failures no exchange traced.
+    #[test]
+    fn a_failed_login_in_the_renewal_task_is_traced_once() -> Result<(), TestError> {
+        Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()?
+            .block_on(async {
+                // Given a client with a credential, an unusable primary and no KDC to log in to.
+                let started = Arc::new(AtomicUsize::new(0));
+                let failed = Arc::new(AtomicUsize::new(0));
+                let guard = Guard::new(
+                    CountExchanges {
+                        started: Arc::clone(&started),
+                        failed: Arc::clone(&failed),
+                    },
+                    Options::new(),
+                );
+                let client = Arc::new(Mutex::new(
+                    Tokio::from_tgt_session(Config::new(), KdcProtocol::Tcp, invalid_tgt()?)
+                        .with_password_credential(TESTUSER_PASSWORD)
+                        .with_trace(guard),
+                ));
+                // When the renewal task's first login fails.
+                let renewal = Tokio::spawn_auto_renewal(Arc::clone(&client));
+                let wall_start = WallInstant::now();
+                while failed.load(Ordering::SeqCst) == 0 {
+                    if wall_start.elapsed() >= Duration::from_secs(5) {
+                        return Err("the failed login was not traced".into());
+                    }
+                    yield_now().await;
+                }
+                // Then the failure was reported once for the one exchange that began.
+                assert_eq!(
+                    (
+                        started.load(Ordering::SeqCst),
+                        failed.load(Ordering::SeqCst)
+                    ),
+                    (1, 1),
+                    "exchanges started and failures reported"
+                );
+                drop(renewal);
+                Ok(())
+            })
+    }
+
+    /// A service ticket that fails for want of a TGT credential is reported once, by its own exchange.
+    ///
+    /// The refresh path reports the failures no exchange traced; the TGT lookup that a ticket
+    /// exchange makes does not report a second time.
+    #[test]
+    fn a_service_ticket_without_a_tgt_credential_is_traced_once() -> Result<(), TestError> {
+        Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()?
+            .block_on(async {
+                // Given a cache-only client with an unusable primary and a counting sink.
+                let started = Arc::new(AtomicUsize::new(0));
+                let failed = Arc::new(AtomicUsize::new(0));
+                let guard = Guard::new(
+                    CountExchanges {
+                        started: Arc::clone(&started),
+                        failed: Arc::clone(&failed),
+                    },
+                    Options::new(),
+                );
+                let mut client =
+                    Tokio::from_tgt_session(Config::new(), KdcProtocol::Tcp, invalid_tgt()?)
+                        .with_trace(guard);
+                // When it asks for a service ticket.
+                let outcome = client
+                    .get_service_ticket(Principal::user("TEST.GOKRB5", "service"))
+                    .await;
+                // Then the ticket exchange failed once.
+                assert!(
+                    matches!(outcome, Err(Error::NoClientCredentials)),
+                    "no credential to log in with"
+                );
+                assert_eq!(
+                    (
+                        started.load(Ordering::SeqCst),
+                        failed.load(Ordering::SeqCst)
+                    ),
+                    (1, 1),
+                    "exchanges started and failures reported"
+                );
                 Ok(())
             })
     }

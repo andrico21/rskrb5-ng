@@ -74,12 +74,20 @@ pub enum AcceptStep {
 /// a `NegTokenInit` without a token (the offered mechanism list, the selected
 /// mechanism and whether a `mechListMIC` is required) until the next
 /// `NegTokenResp` reaches it, whichever initiator sends that. Give every
-/// negotiation its own acceptor; a second `NegTokenInit` replaces the first
-/// one's state, and a `NegTokenResp` that finds none is refused with
-/// [`crate::error::Spnego::NegotiationRequiresState`]. Replay detection is not lost
-/// by that: acceptors built over credentials that name the same `rcache` store
-/// key (`memory:<name>` or `file2:<path>`, see
-/// [`gss::Credential::acquire_cred_from`]) share one replay cache.
+/// negotiation its own acceptor; a second `NegTokenInit` without a token
+/// replaces the first one's state, and a `NegTokenResp` that finds none is
+/// refused with [`crate::error::Spnego::NegotiationRequiresState`]. Replay
+/// detection is not lost by that when the acceptors share replay evidence, and
+/// evidence is shared only through a replay store the credential names with its
+/// `rcache` store key (see [`gss::Credential::acquire_cred_from`]): acceptors
+/// built over ONE credential that names `rcache = memory:` share that
+/// credential's store, and credentials that name the same `file2:<path>` (or
+/// `dfl:`) cache file share that file. `memory:` names no cache, so
+/// credentials acquired per negotiation do not share evidence through it. A
+/// credential without an `rcache` key (including one from
+/// [`gss::Credential::from_keytab`]) has no store: every acceptor built over it
+/// owns an empty in-process cache and does not detect a replay presented to
+/// another acceptor.
 #[non_exhaustive]
 pub struct Acceptor<'keytab> {
     /// The Kerberos acceptor.

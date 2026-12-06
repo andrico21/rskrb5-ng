@@ -1079,7 +1079,12 @@ impl<'keytab> Validator<'keytab> {
     /// [`Error::BadClientAddress`], [`Error::RequiredClientAddressMissing`],
     /// [`Error::ClientPrincipalMismatch`], [`Error::ClockSkew`] and
     /// [`Error::Replay`]. A poisoned shared replay cache returns
-    /// [`Error::ReplayCachePoisoned`]. Unchecked cross-realm transit, or an
+    /// [`Error::ReplayCachePoisoned`]. [`Error::ReplayCacheClockRollback`],
+    /// [`Error::ReplayCacheCapacityExceeded`] and [`Error::ReplayStore`] mean
+    /// that the cache or store cannot admit the authenticator: they are faults
+    /// of the server, see `http::is_internal_fault` (feature `http`), and
+    /// [`Error::ReplayCacheSkewExceeded`] means that the validator's skew
+    /// exceeds the cache's policy. Unchecked cross-realm transit, or an
     /// unchecked nonempty same-realm path, without an approving caller policy
     /// returns [`Error::TransitPolicyRejected`].
     #[inline]
@@ -1100,8 +1105,12 @@ impl<'keytab> Validator<'keytab> {
     /// # Errors
     ///
     /// Returns [`Error::Replay`] when the replay key or the authenticator
-    /// digest was already recorded, and [`Error::ReplayCachePoisoned`] when the
-    /// shared cache's lock is poisoned.
+    /// digest was already recorded, [`Error::ReplayCachePoisoned`] when the
+    /// shared cache's lock is poisoned, and [`Error::ReplayCacheClockRollback`],
+    /// [`Error::ReplayCacheCapacityExceeded`], [`Error::ReplayCacheSkewExceeded`]
+    /// and [`Error::ReplayStore`] when the cache or store cannot admit the
+    /// authenticator: all but the skew are faults of the server, see
+    /// `http::is_internal_fault` (feature `http`).
     fn record_replay(
         &mut self,
         replay_key: ReplayKey,

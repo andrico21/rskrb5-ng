@@ -72,6 +72,9 @@ REQUIRED: Final = (
     "lint-migration src tests examples fuzz",
 )
 RELEASE_WORKFLOWS: Final = ("release.yml", "publish.yml")
+# GitHub Actions runs both spellings; any other file in the directory is refused.
+WORKFLOW_SUFFIXES: Final = (".yml", ".yaml")
+WORKFLOW_SUFFIX_PROBLEM: Final = "{name}: a workflow file must end in .yml or .yaml"
 USES: Final = re.compile(r"([\w.-]+/[\w./-]+)@([^\s]+)(?:\s+#\s*(\S+))?")
 
 SELF_TEST_LOOP: Final = REQUIRED[0] + " || exit 1; done"
@@ -293,10 +296,19 @@ def member_doc_errors(ci: str) -> list[str]:
 
 
 def check(root: Path) -> list[str]:
+    files = sorted(
+        path for path in (root / ".github/workflows").iterdir() if path.is_file()
+    )
     workflows = {
         path.name: path.read_text(encoding="utf-8")
-        for path in sorted((root / ".github/workflows").glob("*.yml"))
+        for path in files
+        if path.suffix in WORKFLOW_SUFFIXES
     }
+    suffix_errors = [
+        WORKFLOW_SUFFIX_PROBLEM.format(name=path.name)
+        for path in files
+        if path.suffix not in WORKFLOW_SUFFIXES
+    ]
     link_errors = []
     try:
         ci = workflows.get("ci.yml", "")
@@ -321,7 +333,8 @@ def check(root: Path) -> list[str]:
     except RuntimeError as error:
         link_errors.append(str(error))
     return (
-        link_errors
+        suffix_errors
+        + link_errors
         + setid_errors(workflows.get("ci.yml", ""))
         + member_doc_errors(workflows.get("ci.yml", ""))
         + wiring_errors(
@@ -605,6 +618,22 @@ def self_test() -> int:
         with redirect_stdout(StringIO()):
             assert main(["--root", str(root)]) == 0
             assert main(["--enforce", "--root", str(root)]) == 1
+    # C30-U6-01: Actions runs `.yaml` workflows too, and any other suffix is refused.
+    unpinned = "      - uses: actions/checkout@v7\n"
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / ".github/workflows").mkdir(parents=True)
+        (root / ".github/workflows/ci.yml").write_text(actual_ci)
+        (root / "prek.toml").write_text(actual_hook)
+        assert check(root) == []
+        (root / ".github/workflows/hostile.yaml").write_text(unpinned)
+        assert check(root) == [
+            "hostile.yaml:1: actions/checkout is not pinned to a commit SHA"
+        ]
+        (root / ".github/workflows/hostile.yaml").rename(
+            root / ".github/workflows/hostile.yxml"
+        )
+        assert check(root) == [WORKFLOW_SUFFIX_PROBLEM.format(name="hostile.yxml")]
     print(
         "workflow_gate self-test: ok (dropped and advisory wiring, split and release pins, unpinned action)"
     )

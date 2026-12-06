@@ -309,8 +309,17 @@ impl AcceptorOptions {
 ///
 /// The SPNEGO wrapper [`crate::spnego::Acceptor`] keeps the state of one
 /// negotiation, so a server that negotiates concurrently builds one acceptor
-/// per negotiation and shares the replay cache through the credential's
-/// `rcache` store key ([`Credential::acquire_cred_from`]).
+/// per negotiation. Replay evidence is shared only through a replay store that
+/// the credential names with its `rcache` store key
+/// ([`Credential::acquire_cred_from`]): acceptors built over ONE credential
+/// that names `rcache = memory:` share that credential's in-process store (each
+/// acceptor clones its handle), and credentials that name the same
+/// `file2:<path>` (or `dfl:`) cache file share the file. `memory:` names no
+/// cache, so every separately acquired credential opens its own store. A
+/// credential without an `rcache` key, including one from
+/// [`Credential::from_keytab`], has no replay store: every [`Acceptor::new`]
+/// over it owns an empty in-process cache and does not detect a replay that was
+/// presented to another acceptor.
 #[non_exhaustive]
 pub struct Acceptor<'keytab> {
     /// The AP-REQ validator.

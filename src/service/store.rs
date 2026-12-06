@@ -10,7 +10,7 @@ use crate::{
 
 /// Map a store error onto the service error: the four errors the in-memory
 /// cache has always returned keep their variants, the rest travel as
-/// [`Error::Store`].
+/// [`Error::ReplayStore`].
 pub(super) fn legacy(error: Replay) -> Error {
     match &error {
         Replay::Poisoned => Error::ReplayCachePoisoned,

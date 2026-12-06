@@ -14,7 +14,7 @@
 //!
 //! Every field is checked as MIG's `__MIG_check__Reply__call_t` checks it.
 
-use crate::error::Platform;
+use crate::{Secret, error::Platform};
 
 /// The largest in-band body (`k5_kcm_inband_msg`).
 pub(crate) const INBAND_MAX: usize = 2048;
@@ -55,7 +55,7 @@ pub(crate) type Region = (u64, u32);
 
 /// A decoded body: the in-band bytes and the out-of-line region, which is
 /// `(0, 0)` when the body is in band.
-pub(crate) type Body = (Vec<u8>, Region);
+pub(crate) type Body = (Secret, Region);
 
 /// The ports of a message header: destination, then reply port.
 pub(crate) type Ports = (u32, u32);
@@ -103,6 +103,10 @@ fn head(out: &mut Vec<u8>, bits: u32, size: u32, ports: Ports, id: u32, region: 
 
 /// Encode a complex message: header, descriptor, NDR, the return value
 /// when given, the in-band count and body, then the out-of-line count.
+///
+/// Every length is checked before the buffer exists, and the buffer has its
+/// final size from the start, so the body is copied once, into an allocation
+/// that an erasing owner takes over.
 /// # Errors
 /// Returns [`Platform::TooLarge`] for a payload above 4 GiB.
 fn message(
@@ -111,7 +115,7 @@ fn message(
     id: u32,
     code: Option<i32>,
     body: (&[u8], u64),
-) -> Result<Vec<u8>, Platform> {
+) -> Result<Secret, Platform> {
     let (payload, address) = body;
     let (inband, region) = if payload.len() <= INBAND_MAX {
         (payload, (0, 0))
@@ -124,23 +128,24 @@ fn message(
         REQUEST_FIXED
     };
     let size = fixed.saturating_add(padded(inband.len()));
+    let (size_field, count_field) = (length(size)?, length(inband.len())?);
     let mut out = Vec::with_capacity(size);
-    head(&mut out, bits, length(size)?, ports, id, region);
+    head(&mut out, bits, size_field, ports, id, region);
     if let Some(value) = code {
         out.extend_from_slice(&value.to_le_bytes());
     }
-    word(&mut out, length(inband.len())?);
+    word(&mut out, count_field);
     out.extend_from_slice(inband);
     out.resize(size.saturating_sub(4), 0);
     word(&mut out, region.1);
-    Ok(out)
+    Ok(Secret::from(out))
 }
 
 /// Encode a `call` request whose body is `payload`, in band when it fits,
 /// else out of line at `address` (which must stay mapped for the call).
 /// # Errors
 /// Returns [`Platform::TooLarge`] for a payload above 4 GiB.
-pub(crate) fn request(ports: Ports, payload: &[u8], address: u64) -> Result<Vec<u8>, Platform> {
+pub(crate) fn request(ports: Ports, payload: &[u8], address: u64) -> Result<Secret, Platform> {
     message(REQUEST_BITS, ports, REQUEST_ID, None, (payload, address))
 }
 
@@ -154,7 +159,7 @@ pub(crate) fn reply(
     code: i32,
     payload: &[u8],
     address: u64,
-) -> Result<Vec<u8>, Platform> {
+) -> Result<Secret, Platform> {
     message(
         REPLY_BITS,
         (reply_port, 0),
@@ -190,10 +195,12 @@ fn body(message: &[u8], count_at: usize) -> Result<Body, Platform> {
         return Err(malformed("in-band count disagrees with the size"));
     }
     let start = count_at.saturating_add(4);
-    let inband = message
-        .get(start..start.saturating_add(count))
-        .ok_or_else(|| malformed("in-band body is truncated"))?
-        .to_vec();
+    let inband = Secret::from(
+        message
+            .get(start..start.saturating_add(count))
+            .ok_or_else(|| malformed("in-band body is truncated"))?
+            .to_vec(),
+    );
     let address_bytes = message
         .get(28..36)
         .and_then(|slice| <[u8; 8]>::try_from(slice).ok())
@@ -254,7 +261,9 @@ pub(crate) fn decode_request(message: &[u8]) -> Result<(u32, Body), Platform> {
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
-    use super::{INBAND_MAX, NDR, Platform, Ports, decode_reply, decode_request, reply, request};
+    use super::{
+        INBAND_MAX, NDR, Platform, Ports, Secret, decode_reply, decode_request, reply, request,
+    };
 
     /// The ports of the test messages.
     const PORTS: Ports = (0x1103, 0x2207);
@@ -287,10 +296,13 @@ mod tests {
             &[5, 0, 0, 0, 2, 0, 0, 20, 7, 0, 0, 0, 0, 0, 0, 0],
         ]
         .concat();
-        assert_eq!(message, expected);
+        assert_eq!(message.as_slice(), expected.as_slice());
         let (port, body) = decode_request(&delivered(&message))?;
         assert_eq!(port, PORTS.1, "the sender's reply port");
-        assert_eq!(body, (vec![2_u8, 0, 0, 20, 7], (0_u64, 0_u32)));
+        assert_eq!(
+            body,
+            (Secret::from(vec![2_u8, 0, 0, 20, 7]), (0_u64, 0_u32))
+        );
         Ok(())
     }
 
@@ -305,11 +317,11 @@ mod tests {
         // Then only the descriptor names it and the in-band count is zero.
         assert_eq!(message.len(), 60);
         let (_, body) = decode_request(&delivered(&message))?;
-        assert_eq!(body, (Vec::new(), (0x1000_u64, 2049_u32)));
+        assert_eq!(body, (Secret::from(Vec::new()), (0x1000_u64, 2049_u32)));
         let (code, reply_body) = decode_reply(&delivered(&answer))?;
         assert_eq!(
             (code, reply_body),
-            (0_i32, (Vec::new(), (0x2000_u64, 2049_u32)))
+            (0_i32, (Secret::from(Vec::new()), (0x2000_u64, 2049_u32)))
         );
         Ok(())
     }
@@ -322,7 +334,10 @@ mod tests {
         // When it and corrupted copies are decoded.
         let decoded = decode_reply(&delivered(&answer))?;
         // Then the checks of `__MIG_check__Reply__call_t` apply.
-        assert_eq!(decoded, (-5_i32, (vec![1_u8, 2, 3], (0_u64, 0_u32))));
+        assert_eq!(
+            decoded,
+            (-5_i32, (Secret::from(vec![1_u8, 2, 3]), (0_u64, 0_u32)))
+        );
         assert_eq!(answer.len(), 68);
         let error = |status: i32| {
             [

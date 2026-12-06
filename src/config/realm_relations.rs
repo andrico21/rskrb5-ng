@@ -8,7 +8,7 @@ pub(crate) const REALM_RELATIONS: [(&str, &str, &str, &str, &str, &str); 28] = [
         "admin_server",
         "endpoint list",
         "unset",
-        "Realm::parse kpasswd fallback; kadm5::admin_server (RemoteAdminClient::connect)",
+        "Config::configured_kpasswd_servers; kadm5::admin_server (RemoteAdminClient::connect)",
         "Effective: the port-464 kpasswd fallback, and the remote kadm5 client's server (the first value, host, host:port or [address]:port, port 749 when none; no DNS, as MIT's kadm5 client)",
         "admin_server",
     ),
@@ -65,7 +65,7 @@ pub(crate) const REALM_RELATIONS: [(&str, &str, &str, &str, &str, &str); 28] = [
         "endpoint list",
         "DNS, the kadmin locators, then admin_server and DNS _kerberos-adm on port 464",
         "Config::configured_kpasswd_servers",
-        "Effective configured password endpoint selection; a password change asks this relation first, then DNS _kpasswd, then the registered kadmin locators and admin_server (port 464, Realm::kpasswd_from_admin); https:// entries go through the MS-KKDCP KDC proxy with outcome-unknown kept",
+        "Effective configured password endpoint selection; a password change asks the registered kpasswd locators, then this relation, then DNS _kpasswd, then the registered kadmin locators, admin_server (port 464) and DNS _kerberos-adm; https:// entries go through the MS-KKDCP KDC proxy with outcome-unknown kept",
         "kpasswd_server",
     ),
     (

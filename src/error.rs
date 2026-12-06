@@ -47,7 +47,7 @@ mod credential_debug;
 #[non_exhaustive]
 pub enum ApRep {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -98,7 +98,7 @@ pub enum ApRep {
 #[non_exhaustive]
 pub enum ApReq {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -267,7 +267,7 @@ pub enum Ccache {
 #[non_exhaustive]
 pub enum Client {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -286,7 +286,7 @@ pub enum Client {
     #[error("invalid Kerberos string: {0}")]
     InvalidString(#[from] Utf8Error),
     /// A Kerberos string value could not be constructed.
-    #[error("invalid Kerberos string value: {0}")]
+    #[error("invalid Kerberos string value: {0:?}")]
     InvalidKerberosString(String),
     /// A human-readable Kerberos principal name was invalid.
     #[error("invalid Kerberos principal name {value:?}: {reason}")]
@@ -388,7 +388,7 @@ pub enum Client {
         actual: SystemTime,
     },
     /// The KDC-REP client principal did not match the KDC-REQ.
-    #[error("KDC-REP client {actual} does not match requested client {expected}")]
+    #[error("KDC-REP client {actual:?} does not match requested client {expected:?}")]
     PrincipalMismatch {
         /// Expected request client.
         expected: String,
@@ -396,7 +396,7 @@ pub enum Client {
         actual: String,
     },
     /// The KDC-REP service principal did not match the KDC-REQ.
-    #[error("KDC-REP service {actual} does not match requested service {expected}")]
+    #[error("KDC-REP service {actual:?} does not match requested service {expected:?}")]
     ServicePrincipalMismatch {
         /// Expected request service.
         expected: String,
@@ -452,13 +452,13 @@ pub enum Client {
     Routing(#[from] Routing),
     /// A TGS referral named a realm the exchange already visited (MIT 1.22.2
     /// `get_creds.c:612-614`).
-    #[error("cross-realm referral loop through {realm}")]
+    #[error("cross-realm referral loop through {realm:?}")]
     ReferralLoop {
         /// The realm referred to a second time.
         realm: String,
     },
     /// A TGS referral reply did not contain a usable `krbtgt/<realm>` service.
-    #[error("invalid TGS referral ticket service: {service}")]
+    #[error("invalid TGS referral ticket service: {service:?}")]
     InvalidReferralTicket {
         /// Referral ticket service name.
         service: String,
@@ -468,7 +468,7 @@ pub enum Client {
     #[error("cached session client does not match the configured client identity")]
     CacheClientMismatch,
     /// A renewal helper expected a `krbtgt/<realm>` TGT session.
-    #[error("expected a TGT session, got service {service}")]
+    #[error("expected a TGT session, got service {service:?}")]
     InvalidTgtSession {
         /// Actual session service name.
         service: String,
@@ -589,7 +589,7 @@ pub enum Client {
     ///
     /// [`Tokio::with_dns_server`]: crate::client::transport::Tokio::with_dns_server
     #[cfg(feature = "tokio")]
-    #[error("DNS SRV lookup failed for {realm} over {protocol:?}: {message}")]
+    #[error("DNS SRV lookup failed for {realm:?} over {protocol:?}: {message:?}")]
     DnsSrvLookup {
         /// Realm being discovered.
         realm: String,
@@ -609,7 +609,7 @@ pub enum Client {
     },
     /// A root SRV target declares the service named in `service` unavailable.
     #[cfg(feature = "tokio")]
-    #[error("DNS service {service} is unavailable for {realm}")]
+    #[error("DNS service {service} is unavailable for {realm:?}")]
     DnsServiceUnavailable {
         /// Queried service label.
         service: String,
@@ -618,7 +618,7 @@ pub enum Client {
     },
     /// No KDC endpoints were discovered for a realm.
     #[cfg(feature = "tokio")]
-    #[error("no KDC endpoints discovered for {realm} over {protocol:?}")]
+    #[error("no KDC endpoints discovered for {realm:?} over {protocol:?}")]
     NoKdcEndpoints {
         /// Realm being discovered.
         realm: String,
@@ -636,7 +636,7 @@ pub enum Client {
     ///
     /// [`Tokio::with_dns_server`]: crate::client::transport::Tokio::with_dns_server
     #[cfg(feature = "tokio")]
-    #[error("all KDC endpoints for {realm} over {protocol:?} failed: {failures:?}")]
+    #[error("all KDC endpoints for {realm:?} over {protocol:?} failed: {failures:?}")]
     KdcEndpointFailures {
         /// Realm being contacted.
         realm: String,
@@ -740,7 +740,7 @@ pub enum Client {
     /// Encrypted timestamp is disabled for the client realm
     /// (`[realms] disable_encrypted_timestamp`) or excluded by
     /// `[plugins] clpreauth`, and the KDC offered no other usable mechanism.
-    #[error("encrypted timestamp is disabled for realm {realm}")]
+    #[error("encrypted timestamp is disabled for realm {realm:?}")]
     EncryptedTimestampDisabled {
         /// The client realm.
         realm: String,
@@ -910,13 +910,13 @@ pub enum Config {
     #[error("invalid realms section: {0}")]
     InvalidRealmsSection(String),
     /// The requested realm is absent.
-    #[error("realm not configured: {0}")]
+    #[error("realm not configured: {0:?}")]
     NoRealm(String),
     /// The requested realm has no configured KDCs.
-    #[error("realm has no configured KDCs: {0}")]
+    #[error("realm has no configured KDCs: {0:?}")]
     NoKdc(String),
     /// The requested realm has no configured password-change servers.
-    #[error("realm has no configured kpasswd servers: {0}")]
+    #[error("realm has no configured kpasswd servers: {0:?}")]
     NoKpasswdServer(String),
     /// Include or subsection nesting reached past [`crate::config::MAX_INCLUDE_DEPTH`].
     #[error("include or subsection nesting reached depth {depth}, past the limit of {limit}")]
@@ -1191,13 +1191,13 @@ pub enum Extensions {
 #[non_exhaustive]
 pub enum Fast {
     /// FAST is required and no armor ticket for the realm is available.
-    #[error("FAST is required but no armor ticket for realm {realm} is available")]
+    #[error("FAST is required but no armor ticket for realm {realm:?} is available")]
     ArmorUnavailable {
         /// The realm of the request.
         realm: String,
     },
     /// The armor ticket is not the ticket-granting ticket of the request's realm.
-    #[error("the armor ticket is for {actual}, not the TGS of realm {realm}")]
+    #[error("the armor ticket is for {actual:?}, not the TGS of realm {realm:?}")]
     ArmorTicket {
         /// The realm of the request.
         realm: String,
@@ -1268,7 +1268,7 @@ pub enum Fast {
     #[error("the exchange ran without FAST armor")]
     NotArmored,
     /// A DER encoding or decoding failed.
-    #[error("failed to {action} {target}: {message}")]
+    #[error("failed to {action} {target}: {message:?}")]
     Codec {
         /// `encode` or `decode`.
         action: &'static str,
@@ -1470,7 +1470,7 @@ pub enum Kadmin {
         text_raw: Vec<u8>,
     },
     /// DER decoding failed for a framed Kerberos message.
-    #[error("{target} decode failed: {message}")]
+    #[error("{target} decode failed: {message:?}")]
     Decode {
         /// Kerberos message being decoded.
         target: &'static str,
@@ -1486,7 +1486,7 @@ pub enum Kadmin {
         message: String,
     },
     /// A Kerberos string value could not be constructed.
-    #[error("invalid Kerberos string value: {0}")]
+    #[error("invalid Kerberos string value: {0:?}")]
     InvalidKerberosString(String),
     /// Encoded AP-REQ is too large for the two-byte kpasswd length field.
     #[error("encoded AP-REQ is too large: {actual} bytes")]
@@ -1669,7 +1669,7 @@ pub enum KdcProxy {
     },
     /// The realm sets no `http_anchors` and the transport has no configured
     /// roots: there is no implicit trust store.
-    #[error("no trust anchors for the KDC proxy of realm {realm}")]
+    #[error("no trust anchors for the KDC proxy of realm {realm:?}")]
     NoAnchors {
         /// The realm.
         realm: String,
@@ -1704,7 +1704,7 @@ pub enum KdcProxy {
 #[non_exhaustive]
 pub enum KdcRep {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -1765,7 +1765,7 @@ pub enum KdcRep {
 #[non_exhaustive]
 pub enum KdcReq {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -1902,7 +1902,9 @@ pub enum Keytab {
     #[error("crypto error: {0}")]
     Crypto(#[from] Crypto),
     /// Key lookup did not find a matching entry.
-    #[error("matching key not found in keytab for {principal}@{realm}, kvno {kvno}, etype {etype}")]
+    #[error(
+        "matching key not found in keytab for {principal:?}@{realm:?}, kvno {kvno}, etype {etype}"
+    )]
     NoMatchingKey {
         /// Principal components joined by `/`.
         principal: String,
@@ -1920,7 +1922,7 @@ pub enum Keytab {
 #[non_exhaustive]
 pub enum KrbCred {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -1939,7 +1941,7 @@ pub enum KrbCred {
     #[error("invalid Kerberos string: {0}")]
     InvalidString(#[from] Utf8Error),
     /// A string could not be encoded as a Kerberos `GeneralString`.
-    #[error("invalid Kerberos string: {0}")]
+    #[error("invalid Kerberos string: {0:?}")]
     InvalidKerberosString(String),
     /// Message field did not contain the expected value.
     #[error("invalid {field}: expected {expected}, got {actual}")]
@@ -2010,7 +2012,7 @@ pub enum KrbErrorCodec {
     #[error("policy error: {0}")]
     Policy(#[from] Policy),
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -2064,7 +2066,7 @@ pub enum KrbErrorCodec {
 #[non_exhaustive]
 pub enum KrbPriv {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -2115,7 +2117,7 @@ pub enum KrbPriv {
 #[non_exhaustive]
 pub enum KrbSafe {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -2170,7 +2172,7 @@ pub enum Messages {
     #[error("policy error: {0}")]
     Policy(#[from] Policy),
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -2393,7 +2395,7 @@ pub enum Pac {
     },
     /// PAC authorization data failed DER decoding.
     #[cfg(feature = "messages")]
-    #[error("PAC authorization-data DER decode failed: {0}")]
+    #[error("PAC authorization-data DER decode failed: {0:?}")]
     DerDecode(String),
     /// The ticket could not be DER-encoded for its PAC ticket signature.
     #[cfg(feature = "messages")]
@@ -2565,7 +2567,7 @@ pub enum Service {
     #[error("cross-realm transit policy rejected the ticket")]
     TransitPolicyRejected,
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -2650,7 +2652,7 @@ pub enum Service {
     #[error("PAC client metadata does not match ticket client")]
     PacClientMismatch,
     /// Ticket has not become valid or carries the invalid ticket flag.
-    #[error("ticket for {service}@{realm} is not yet valid")]
+    #[error("ticket for {service:?}@{realm:?} is not yet valid")]
     TicketNotYetValid {
         /// Service principal.
         service: String,
@@ -2658,7 +2660,7 @@ pub enum Service {
         realm: String,
     },
     /// Ticket has expired.
-    #[error("ticket for {service}@{realm} has expired")]
+    #[error("ticket for {service:?}@{realm:?} has expired")]
     TicketExpired {
         /// Service principal.
         service: String,
@@ -2675,7 +2677,7 @@ pub enum Service {
         actual: String,
     },
     /// Ticket client and authenticator client do not match.
-    #[error("authenticator client {authenticator} does not match ticket client {ticket}")]
+    #[error("authenticator client {authenticator:?} does not match ticket client {ticket:?}")]
     ClientPrincipalMismatch {
         /// Ticket client principal (`name@realm`).
         ticket: String,
@@ -2712,7 +2714,7 @@ pub enum Service {
         actual: SystemTime,
     },
     /// Ticket client address list did not include the observed client address.
-    #[error("client address not accepted for ticket {service}@{realm}")]
+    #[error("client address not accepted for ticket {service:?}@{realm:?}")]
     BadClientAddress {
         /// Service principal.
         service: String,
@@ -2720,7 +2722,7 @@ pub enum Service {
         realm: String,
     },
     /// The service requires client addresses but the ticket is addressless.
-    #[error("ticket for {service}@{realm} does not contain required client addresses")]
+    #[error("ticket for {service:?}@{realm:?} does not contain required client addresses")]
     RequiredClientAddressMissing {
         /// Service principal.
         service: String,
@@ -2758,7 +2760,7 @@ pub enum Spake {
         group: i32,
     },
     /// A PA-SPAKE value is not a valid DER message or exceeds a bound.
-    #[error("malformed PA-SPAKE message: {message}")]
+    #[error("malformed PA-SPAKE message: {message:?}")]
     Malformed {
         /// What is wrong, without message bytes.
         message: String,
@@ -2813,7 +2815,7 @@ pub enum Otp {
         limit: usize,
     },
     /// The challenge is not a valid RFC 6560 message.
-    #[error("malformed PA-OTP-CHALLENGE: {message}")]
+    #[error("malformed PA-OTP-CHALLENGE: {message:?}")]
     Malformed {
         /// What is wrong, without message bytes.
         message: String,
@@ -2873,7 +2875,7 @@ pub enum Pkinit {
     /// No trust anchor is configured.
     ///
     /// MIT: "No `pkinit_anchors` supplied".
-    #[error("no pkinit_anchors are configured for realm {realm}")]
+    #[error("no pkinit_anchors are configured for realm {realm:?}")]
     NoAnchors {
         /// The realm.
         realm: String,
@@ -2987,7 +2989,7 @@ pub enum Pkinit {
     ///
     /// Neither the realm's TGS nor a configured `pkinit_kdc_hostname` (MIT
     /// `KRB5KDC_ERR_KDC_NAME_MISMATCH`).
-    #[error("the KDC certificate does not name the KDC of realm {realm}")]
+    #[error("the KDC certificate does not name the KDC of realm {realm:?}")]
     KdcName {
         /// The realm.
         realm: String,
@@ -3255,7 +3257,7 @@ pub enum Spnego {
     #[error("base64 decode error: {0}")]
     Base64(#[source] base64::DecodeError),
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -3271,7 +3273,7 @@ pub enum Spnego {
         message: String,
     },
     /// A Kerberos string value could not be constructed.
-    #[error("invalid Kerberos string value: {0}")]
+    #[error("invalid Kerberos string value: {0:?}")]
     InvalidKerberosString(String),
     /// A Kerberos integer could not fit in the expected Rust type.
     #[error("integer field {field} is out of range: {value}")]
@@ -3334,7 +3336,7 @@ pub enum Spnego {
 #[non_exhaustive]
 pub enum Ticket {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -3390,7 +3392,7 @@ pub enum Routing {
     #[error("no cross-realm path from a realm to itself")]
     SameRealm,
     /// A configured path names a realm twice or an endpoint as an intermediate.
-    #[error("realm path loops through {realm}")]
+    #[error("realm path loops through {realm:?}")]
     PathLoop {
         /// The realm the path reaches a second time.
         realm: String,

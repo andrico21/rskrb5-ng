@@ -63,7 +63,7 @@ the lineage is in [`PROVENANCE.md`](PROVENANCE.md).
 
 ### Parity features
 
-The parity work (plan 2) adds the capabilities of the MIT krb5 1.22.2 client
+The parity work adds the capabilities of the MIT krb5 1.22.2 client
 libraries and of gokrb5 v8.4.4 that the manifests
 [`docs/mit-krb5-parity.md`](docs/mit-krb5-parity.md) and
 [`docs/gokrb5-parity.md`](docs/gokrb5-parity.md) list, each row with its
@@ -215,7 +215,7 @@ GSS-API, service and messages:
   store key takes the same names (FU-RPL-P01, FU-RPL-P03).
 - The authenticated message API `messages::AuthContext` for KRB-SAFE,
   KRB-PRIV and KRB-CRED; a plaintext KRB-CRED travels only over a channel the
-  caller vouches for (FU-RPL-P02, FU-RPL-P04).
+  caller vouches for (FU-RPL-P02).
 
 Local authorization and HTTP:
 
@@ -281,7 +281,10 @@ Configuration diagnostics:
   (FU-CLI-R29, FU-CLI-R34, FU-CLI-R37): `_kpasswd._udp` and `_kpasswd._tcp` are both queried and form one list, a
   root SRV target adds no server and the other records of its set are kept (MIT
   1.22.2 never aborts on one), and the `_kerberos-adm._tcp` hosts (port 464,
-  both protocols) are used only when neither set held a record; with root
+  both protocols) are used only when no earlier stage named a server (the
+  registered `kpasswd` locators, the `kpasswd_server` relation, the two
+  `_kpasswd` sets, the registered `kadmin` locators and the `admin_server`
+  relation come first); with root
   targets only the call fails with `DnsServiceUnavailable` before any request
   is sent to a password server; a published set none of whose targets resolves
   (with `Tokio::with_dns_server`) counts as published, and when no endpoint is
@@ -348,9 +351,10 @@ These are breaking; the migration guide maps each one.
   (`Never`, `Always`, `Fallback`), so
   `if cfg.libdefaults.dns_canonicalize_hostname` no longer compiles and the
   profile value `fallback`, which v0.2.2 rejected as `InvalidBoolean`, is valid.
-  Six new `Toggle` options join them: `allow_rc4`, `allow_des3`,
-  `dns_uri_lookup`, `enforce_ok_as_delegate`, `client_aware_channel_bindings`
-  and `permitted_enctypes_explicit` (FU-DOC-R39).
+  Seven new `Toggle` options join them: `allow_rc4`, `allow_des3`,
+  `dns_uri_lookup`, `enforce_ok_as_delegate`, `client_aware_channel_bindings`,
+  `permitted_enctypes_explicit` and `verify_ap_req_nofail_explicit`, which has a
+  `with_verify_ap_req_nofail_explicit` builder (FU-DOC-R39).
 - `config::Realm::realm` is `name`. Several functions borrow their option
   structs, group arguments into parameter structs
   (`client::TgsRequestParts`, `kadmin::PasswordEncryption`) or become
@@ -466,8 +470,9 @@ These are breaking; the migration guide maps each one.
   keep their case.
 - `[libdefaults] clockskew` reaches the `Config`-driven acceptors
   (`service::Validator::from_default_keytab_name`/`from_default_keytab`,
-  `NegotiateLayer::from_default_keytab_name`/`from_default_keytab`). The plain
-  constructors keep the 300 s default.
+  `NegotiateLayer::from_default_keytab_name`/`from_default_keytab`, and the
+  `NegotiateService` wrappers of the same names). The plain constructors keep
+  the 300 s default.
 - `[domain_realm]` lookups fold the DNS name to lower case (realm values stay
   case-sensitive).
 - A bare `[domain_realm]` tag covers its subdomains, as MIT krb5.conf(5)
@@ -555,9 +560,18 @@ Service acceptor and HTTP layer:
   (RSK-7D80FA41, run-2
   lead `ReplayCache:indefinite-entry-retention`).
 - Ticket and authenticator authorization data are validated before success:
-  unknown critical elements and unsupported AD-KDCIssued or AD-AND-OR are
-  rejected, within eight wrappers and 1 MiB of decoded payload (RFC 4120
-  §5.2.6) (RSK-D1D6BDC3, run-2 lead `mandatory-authorization-data-discarded`).
+  unknown critical elements are rejected, within eight wrappers and 1 MiB of
+  decoded payload (RFC 4120 §5.2.6) (RSK-D1D6BDC3, run-2 lead
+  `mandatory-authorization-data-discarded`). An AD-KDC-ISSUED element is
+  accepted only in a ticket, and only when its checksum verifies under the
+  ticket session key with key usage 19; in an authenticator, where the client
+  could have written it, it is `UnsupportedAuthorizationData`. An AD-AND-OR
+  element is refused as `UnsupportedAuthorizationData` unless the application
+  attaches a `ConditionEvaluator` with `Validator::with_authorization_conditions`;
+  with one, the element passes when at least its condition count of its
+  conditions are satisfied, a condition the evaluator does not understand never
+  counts, and a count below one or above the number of conditions is refused
+  (RFC 4120 §5.2.6.2; FU-RPL-P04).
 - A cross-realm ticket without TRANSITED-POLICY-CHECKED is rejected unless a
   caller-supplied `TransitValidator` accepts its path (RFC 4120 §§2.7,
   3.3.3.2) (RSK-3E3C2278, run-2 lead `unchecked-cross-realm-transit`).
@@ -777,6 +791,10 @@ Ccache, keytab and credential files:
   `KRB5CCNAME=FILE:...`) with `CacheNotFound`; MIT asks the
   `com.apple.GSSCred` service for the primary cache instead, which this store
   does not do. (FU-OSS-P08).
+- On macOS the `API:` collection listing fails with `CacheNotFound` when CCAPI
+  reports a default cache name that carries a cache type (for example
+  `KRB5CCNAME=FILE:...` or a configured `default_ccache_name`), like `resolve`
+  of the empty residual and the primary cache. (FU-OSS-P09).
 
 Release workflow, CI docs and fixture scripts:
 
@@ -823,7 +841,7 @@ Release workflow, CI docs and fixture scripts:
 - Explicit `auth_to_local_names` maps, empty ones included, select the
   local-authorization consumer: effective with the `localauth` leaf, and
   without it `FeatureUnavailable`, which fails Strict parsing; they reported
-  the WP-17 deferred diagnostic before the parity work (FU-CFG-R14).
+  a deferred diagnostic before the parity work (FU-CFG-R14).
 
 - Local principal mapping keys under `[realms]/<realm>/auth_to_local_names`
   may spell prohibited protocol selectors without selecting those protocols;
@@ -831,7 +849,7 @@ Release workflow, CI docs and fixture scripts:
 
 - A local principal named `module` in an exact
   `[realms]/<realm>/auth_to_local_names` map is mapping data (case-sensitive,
-  first value wins, one WP-17 diagnostic); real module declarations are rejected as
+  first value wins, one deferred diagnostic); real module declarations are rejected as
   `UnsupportedDynamicModule`
   (FU-CFG-R16).
 
@@ -867,7 +885,7 @@ Release workflow, CI docs and fixture scripts:
   (FU-SPN-R20).
 
 - Local principals named `include` or `includedir` retain their scalar mapping
-  values with ordinary assignment spacing and one WP-17 diagnostic; real include
+  values with ordinary assignment spacing and one deferred diagnostic; real include
   directives inside a map expand independently (FU-CFG-R17).
 
 Each fixed row of the follow-up review of `6586b7a` with a behaviour or API
@@ -913,6 +931,34 @@ Security fail-closed parsing and verification:
   name or realm, and `Kadmin::PasswordChangeFailed` shows only the result
   code; its `text` and `text_raw` fields still hold the server text.
   (FU-ERR-P01).
+- The `Display` text of `error::Keytab::NoMatchingKey`, of
+  `error::Service::{ClientPrincipalMismatch, TicketExpired, TicketNotYetValid,
+  BadClientAddress, RequiredClientAddressMissing}`, of
+  `error::Client::{PrincipalMismatch, ServicePrincipalMismatch, ReferralLoop,
+  InvalidReferralTicket, InvalidTgtSession, DnsSrvLookup}`, of
+  `error::Fast::ArmorTicket` and of `error::Routing::PathLoop` escapes the
+  peer-controlled names and text, as `Service::WrongPrincipal` does, so a name
+  with control characters cannot forge a log line. (FU-ERR-P02).
+- The `Display` text of the `Decode` variants of the message and file error
+  enums (`ApRep`, `ApReq`, `AuthData`, `Client`, `Kadmin`, `KdcRep`, `KdcReq`,
+  `KrbCred`, `KrbErrorCodec`, `KrbPriv`, `KrbSafe`, `Messages`, `Service`,
+  `Spnego`, `Ticket`), of `Fast::Codec`, `Pac::DerDecode`, `Spake::Malformed`
+  and `Otp::Malformed`, and of `InvalidKerberosString` of `Client`, `Kadmin`,
+  `KrbCred` and `Spnego` now prints the decoder text or the failed value in
+  the quoted, escaped debug form, so a malformed `KerberosTime` in an
+  unauthenticated KRB-ERROR can no longer forge a log line; the fields keep
+  the text as received. (FU-ERR-P03).
+- `error::AuthMessage::CredentialOwner` prints the client of a received
+  KRB-CRED and the identity the context is bound to in the quoted, escaped
+  debug form, so the sender of a KRB-CRED cannot forge a log line through a
+  refused credential owner; the fields keep the names. (FU-ERR-P04).
+- The `Display` text of `Config::{NoRealm, NoKdc, NoKpasswdServer}`,
+  `Client::{DnsSrvLookup, DnsServiceUnavailable, NoKdcEndpoints,
+  KdcEndpointFailures, EncryptedTimestampDisabled}`,
+  `Fast::{ArmorUnavailable, ArmorTicket}`, `KdcProxy::NoAnchors` and
+  `Pkinit::{NoAnchors, KdcName}` prints the realm in the quoted, escaped debug
+  form, because a referral realm chosen by a KDC becomes the realm of the next
+  request; the fields keep the text. (FU-ERR-P05).
 
 - PAC NTLM hashes and credential payloads have private storage and borrowed
   accessors; replacement setters erase old bytes and maintain size/validity
@@ -1328,6 +1374,13 @@ Crypto policy:
 - RC4-HMAC decryption of a TGS-REP encrypted with the authenticator subkey
   (usage 9) also accepts MIT's message type 9, so RC4 replies from an MIT KDC
   decrypt; encryption is unchanged. (FU-CRY-P10).
+- The pre-authentication table of `iana::padata_type` reports the RFC or draft
+  of eleven rows (`PA-GET-FROM-TYPED-DATA`, `TD-PADATA`, `PA-SAM-ETYPE-INFO`,
+  `PA-EXTRA-TGT`, `TD-KRB-PRINCIPAL`, `TD-KRB-REALM`, `TD-APP-DEFINED-ERROR`,
+  `TD-REQ-NONCE`, `TD-REQ-SEQ`, `PA-EPAK-AS-REQ`, `PA-EPAK-AS-REP`) instead of
+  a note, and the constant `PA_OTP_CONFIRM_OBSOLETED` is renamed
+  `PA_OTP_CONFIRM` (the entry is named `PA-OTP-CONFIRM` and flagged
+  deprecated). (FU-CRY-P11).
 
 Configuration:
 
@@ -1483,6 +1536,10 @@ Configuration:
   b"`, `disable = pkinit encrypted_timestamp`, `disable = ""`) is an
   `InvalidLine`, where MIT keeps it as one module name that matches nothing and
   loads the file; a comma form such as `disable = a,b` is one name, as in MIT.
+  The `InvalidLine` for a repeated `[plugins]` `disable` or `enable_only`
+  relation or a `[capaths]` relation names the line of the offending value, or
+  for a route that mixes `.` with realm names the first value of the other
+  kind, not the first line of the relation (FU-CFG-R37).
   A `module` relation in `[plugins]` or any other section is
   `UnsupportedDynamicModule` (`localauth = { module =
   sssd:/usr/lib64/sssd/modules/x.so }`) (FU-DOC-R102).
@@ -1539,8 +1596,8 @@ Configuration:
   `docs/config-relations.md`).
 - Escaped permanently rejected protocol selectors are rejected before finalized
   or unknown profile scopes can discard them (FU-CFG-R06).
-- Runtime/serde timestamp-restriction errors now identify preauthentication
-  work package WP-07, matching text parsing (FU-CFG-R07; the restriction is
+- Runtime/serde timestamp-restriction errors now identify the preauthentication
+  timestamp relations, matching text parsing (FU-CFG-R07; the restriction is
   effective since the parity work and no such error remains).
 - Next-line profile subsection braces give the same result as the inline form
   in every section, in Compatible and Strict mode (FU-CFG-R08). In realms,
@@ -1603,9 +1660,13 @@ Service and replay cache:
 - Cloned HTTP services reject replay-cache attachment incompatible with the
   actual shared validator; lowering a cloned layer's skew does not shorten
   its siblings' replay retention (FU-HTTP-R04).
-- Config-backed HTTP layer and service constructors now reject unsupported realm
-  and client-preauthentication restrictions before keytab discovery, matching
-  direct validators (FU-HTTP-R07).
+- Config-backed HTTP layer and service constructors check the configuration
+  before keytab discovery, as direct validators do: an enabled removed-protocol
+  selector in a realm is a `Policy::RejectedFeature`, a setting the library
+  cannot apply (a non-Boolean `disable_encrypted_timestamp`, a malformed
+  `default_rcache_name`, an unknown permitted enctype) is
+  `Policy::InvalidConfiguration`, and the `[plugins]` `clpreauth` controls are
+  admitted (FU-HTTP-R07).
 - Service validation rejects duplicate ticket PACs, including nested siblings,
   with `UnsupportedAuthorizationData { kind: 128 }` before replay admission
   instead of interpreting only the first PAC (FU-SVC-R05).
@@ -1624,8 +1685,18 @@ Service and replay cache:
   received over a protected channel, as MIT krb5 does, so a following KRB-PRIV
   or KRB-SAFE is accepted in order. (FU-MSG-P01).
 - The `dfl` replay cache refuses a symlink at its file name before it opens
-  the file, so a dangling symlink no longer makes the acceptor create the
-  symlink target. (FU-RPL-P10).
+  the file and never creates its file through a symlink: it opens an existing
+  name without `O_CREAT` and creates an absent one with `O_CREAT | O_EXCL`, so
+  a dangling symlink, or one that appears while the file is opened, no longer
+  makes the acceptor create the symlink target. (FU-RPL-P10, FU-RPL-P11).
+- `http::is_internal_fault` also reports a failing replay store
+  (`ServiceError::ReplayStore`: a full, corrupt, unsafe or failing replay
+  file) as a fault of the server, so `NegotiateService` and a handler built on
+  `accept_request` answer 500 instead of 401. (FU-HTC-P14).
+- An expired cookie of a rotated-away session generation no longer revokes
+  the live rotated session: `http::sessions::SessionManager::resume` refuses
+  it as expired and removes the session only when the cookie's generation is
+  the current one. (FU-HTC-P15).
 
 Client:
 
@@ -1725,6 +1796,27 @@ Client:
   `kadm5::ServerCode` (new, with `from_wire` and `description`) is returned by
   `error::Kadm5::server_code`, and the error text carries the MIT message next
   to the number. (FU-KAD-P07).
+- An armored exchange that asks for canonicalization binds registered
+  preauthentication mechanisms, PKINIT checksums and the SPAKE key derivation
+  to the request body the KDC receives, with the `canonicalize` option the
+  armor sets, so those mechanisms no longer fail under FAST with
+  `canonicalize`. (FU-CLI-P18).
+- A failed login inside the Tokio auto-renewal task is reported to the client
+  trace guard once instead of twice; `refresh_tgt_if_needed` reports the
+  failures no exchange traced (a policy refusal, a renewal error without a
+  credential to log in with, a missing credential). (FU-CLI-P19).
+- A password-change KRB-ERROR whose e-data is present but empty is read as one
+  without e-data, as in MIT krb5, so `error::Kadmin::KrbErrorWithoutResult`
+  keeps the KRB-ERROR code instead of the call failing with
+  `ResponseTooShort`. (FU-KPW-P08).
+- A registered preauthentication mechanism is started afresh, with its round
+  count reset, when the stepwise AS exchange starts over after
+  `KDC_ERR_PREAUTH_EXPIRED`, as in MIT krb5; before, it kept the state of the
+  failed try. (FU-CLI-P20).
+- An armored exchange that does not expose its armor key binds the registered
+  preauthentication mechanisms to the request body the armor actually sent:
+  the engine reads the `canonicalize` option from the request the armor
+  returns instead of predicting it. (FU-CLI-P21).
 
 Transport:
 
@@ -1739,14 +1831,18 @@ Transport:
 - New `client::transport::kdc_tcp_record_length` (FU-FUZ-02).
 - Full-message kadmin AP-REQ/AP-REP adapters retain typed crypto and randomness
   causes instead of classifying them as string-only decode failures (FU-TRN-R05).
-- Configured transport password/keytab AS logins now reject unsupported realm
-  and clpreauth restrictions before request construction or network I/O,
-  preserving the named configuration error (FU-TRN-R06).
-- Configured checked AS exchange rejects realm and clpreauth restrictions
-  before sending preauthentication, matching configured login (FU-TRN-R07).
-- `client::transport::Tokio::discover_kdcs` applies whole-configuration
-  restriction admission first: unsupported default, realm and `clpreauth`
-  plugin restrictions fail before configured endpoint selection or DNS (FU-TRN-R11).
+- Configured transport password and keytab AS logins admit the configuration
+  before request construction or network I/O: an enabled removed-protocol
+  selector (a policy refusal), a malformed `default_rcache_name` and a
+  non-Boolean `disable_encrypted_timestamp` fail with the named configuration
+  error, while the `[plugins]` `clpreauth` controls and a realm's
+  `disable_encrypted_timestamp = true` are admitted and honoured by the
+  exchange engine (FU-TRN-R06).
+- The configured checked AS exchange admits the configuration the same way
+  before it sends preauthentication, matching configured login (FU-TRN-R07).
+- `client::transport::Tokio::discover_kdcs` applies the same
+  whole-configuration admission first, so those failures come before
+  configured endpoint selection or DNS (FU-TRN-R11).
 - The same discovery rejects non-Boolean realm timestamp restrictions (text,
   choice, list or locations values) with `Client::Config(InvalidBoolean)` naming
   the relation; a typed disabled value discovers the configured endpoint
@@ -1757,10 +1853,11 @@ Transport:
 - The client asks the next KDC of the realm when a KDC answers
   `KDC_ERR_SVC_UNAVAILABLE`, as MIT krb5 does, and returns that error only
   when no KDC answers otherwise. (FU-CLI-P16).
-- A password change searches DNS `_kpasswd` records before the realm
-  `admin_server` and asks the registered `kadmin` locators first, in MIT krb5
-  order; the new public field `Realm::kpasswd_from_admin` marks a
-  `kpasswd_server` derived from `admin_server`. (FU-DSC-P20).
+- A password change asks its servers in the MIT krb5 order: the registered
+  `kpasswd` locators, the explicit `kpasswd_server`, DNS `_kpasswd` records,
+  the registered `kadmin` locators, the `admin_server` hosts on port 464 and
+  DNS `_kerberos-adm` records; the `admin_server` fallback is derived when it
+  is read, and no field stores it. (FU-DSC-P20).
 - With `KdcProtocol::Auto` the registered server locator that answered the UDP
   lookup is asked for the TCP servers, and a locator that declined UDP is not
   asked for TCP, as in MIT krb5. (FU-DSC-P21).
@@ -1768,6 +1865,21 @@ Transport:
   (connect and TLS, request and response) by a timeout, 5 seconds by default
   and set with `RustlsTransport::with_timeout`; before, a silent server hung
   the client for ever. (FU-HTC-P13).
+- `Realm::kpasswd_server` holds only the configured relation, and the
+  `admin_server` fallback of the password-server order is derived when it is
+  read, so the order holds for a configuration restored through serde and for
+  a `kpasswd_server` assigned in code; `Config::configured_kpasswd_servers`
+  (public since v0.2.2) now returns `Result<Vec<String>, Error>` instead of
+  `Result<&[String], Error>`. (FU-DSC-P22).
+- `ServerLocator::locate` for the password-change role asks the registry
+  passed to it for the `kadmin` locators as well as the `kpasswd` ones, and no
+  registry when given `None`, as its documentation says. (FU-DSC-P23).
+- The port-464 password server derived from an `admin_server` entry keeps the
+  host text as written and rewrites only the port, so a zoned IPv6 address
+  (`[fe80::1%eth0]:749`, `[fe80::1%2]:749` or `fe80::1%eth0`) gives
+  `[fe80::1%eth0]:464` (with its zone) from `Config::configured_kpasswd_servers`;
+  before, the zone was dropped or the value was cut to a malformed
+  `[fe80:464`. (FU-DSC-P24).
 
 Gates, tests and CI:
 

@@ -1050,10 +1050,31 @@ impl Tokio {
         realm: &str,
         protocol: KdcProtocol,
     ) -> Result<Vec<KdcEndpoint>, Error> {
+        self.discover_kpasswd_servers_in(self.registry(), config, realm, protocol)
+            .await
+    }
+
+    /// [`Self::discover_kpasswd_servers`] with the `kadmin` locators of `registry` rather
+    /// than those of this transport's registry.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::discover_kpasswd_servers`].
+    ///
+    /// # Cancel safety
+    ///
+    /// cancel-safe: it takes `&self` and only reads `config`, `registry` and DNS.
+    pub(crate) async fn discover_kpasswd_servers_in(
+        &self,
+        registry: Option<&Registry>,
+        config: &Config,
+        realm: &str,
+        protocol: KdcProtocol,
+    ) -> Result<Vec<KdcEndpoint>, Error> {
         let this = self.with_request_budget(config.libdefaults.request_timeout);
         let endpoints = this
             .within_budget(Box::pin(password_discovery::discover(
-                &this, config, realm, protocol,
+                &this, registry, config, realm, protocol,
             )))
             .await?;
         events::located(realm, protocol, endpoints.len());
@@ -1202,9 +1223,11 @@ impl Tokio {
     /// `_kpasswd._tcp` are both queried and form one list, a root SRV target
     /// adds no server and the other records of its set are kept, and the
     /// `_kerberos-adm._tcp` hosts (port 464, both protocols) are used only when
-    /// neither set held a record. A published set none of whose targets
-    /// resolves counts as published, and when, with [`Self::with_dns_server`], no
-    /// endpoint is left the call fails with [`Error::KdcEndpointFailures`] naming
+    /// no earlier stage named a server: the registered `kpasswd` locators, the
+    /// `kpasswd_server` relation, the two `_kpasswd` sets, the registered
+    /// `kadmin` locators and the `admin_server` relation come first. A published
+    /// set none of whose targets resolves counts as published, and when, with
+    /// [`Self::with_dns_server`], no endpoint is left the call fails with [`Error::KdcEndpointFailures`] naming
     /// every such set; the system resolver keeps target names, so such a set
     /// gives endpoints that fail when they are contacted (see there). Every TCP
     /// endpoint is then tried before any UDP endpoint, and

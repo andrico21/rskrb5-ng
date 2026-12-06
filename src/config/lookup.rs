@@ -102,16 +102,70 @@ pub(super) fn configured_kdcs<'config>(
 /// # Errors
 /// Returns [`Error::NoRealm`] when the realm is not configured, and
 /// [`Error::NoKpasswdServer`] when it lists no password-change server.
-pub(super) fn configured_kpasswd_servers<'config>(
-    this: &'config Config,
-    realm: &str,
-) -> Result<&'config [String], Error> {
+pub(super) fn configured_kpasswd_servers(this: &Config, realm: &str) -> Result<Vec<String>, Error> {
     restrictions::config(this)?;
     let realm_entry = this
         .realm(realm)
         .ok_or_else(|| Error::NoRealm(realm.to_owned()))?;
-    if realm_entry.kpasswd_server.is_empty() {
+    let servers = effective_kpasswd_servers(realm_entry);
+    if servers.is_empty() {
         return Err(Error::NoKpasswdServer(realm.to_owned()));
     }
-    Ok(&realm_entry.kpasswd_server)
+    Ok(servers)
+}
+
+/// The password-change servers a realm stands for: its `kpasswd_server` relation or, when
+/// it names none, its `admin_server` hosts on port 464.
+pub(super) fn effective_kpasswd_servers(realm: &Realm) -> Vec<String> {
+    if realm.kpasswd_server.is_empty() {
+        admin_kpasswd_servers(realm)
+    } else {
+        realm.kpasswd_server.clone()
+    }
+}
+
+/// The `admin_server` hosts of a realm on the password port: the servers a password
+/// change falls back to when the realm names no `kpasswd_server` (MIT `locate_kpasswd`,
+/// `src/lib/krb5/os/changepw.c:66-85`).
+pub(super) fn admin_kpasswd_servers(realm: &Realm) -> Vec<String> {
+    realm
+        .admin_server
+        .iter()
+        .map(|admin| kpasswd_fallback(admin))
+        .collect()
+}
+
+/// The kpasswd server an `admin_server` entry stands for when the realm names
+/// no `kpasswd_server` (MIT `locate_kpasswd`, `src/lib/krb5/os/changepw.c:66-85`):
+/// the same host on port 464.
+///
+/// Only the port is rewritten: the host text stays as written, an IPv6 zone
+/// (`[fe80::1%eth0]:749`) included, as MIT keeps the host of the entry
+/// (`changepw.c:76-84`). The host of a value that starts with `[` is the text up
+/// to the first `]`; a value that holds more than one `:` (an IPv6 address)
+/// is a bare host; otherwise the host is the text before the single `:`.
+///
+/// An `https://` entry (MIT `parse_uri_if_https`, `locate_kdc.c:217-230`) stays
+/// the complete KDC proxy URL, port and path included: the proxy forwards the
+/// password change, and the proxy URL parser (`transport::proxy::Url::parse`)
+/// validates it where the endpoint is used. MIT also rewrites a proxy entry's
+/// port to 464 (`changepw.c:76-84`), which names an HTTPS origin nobody
+/// configured; this keeps the configured origin instead.
+fn kpasswd_fallback(admin: &str) -> String {
+    if admin.starts_with("https://") {
+        return admin.to_owned();
+    }
+    let host = match admin
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+    {
+        Some((host, _)) => host,
+        None if admin.matches(':').count() > 1 => admin,
+        None => admin.split_once(':').map_or(admin, |(host, _)| host),
+    };
+    if host.contains(':') {
+        format!("[{host}]:464")
+    } else {
+        format!("{host}:464")
+    }
 }

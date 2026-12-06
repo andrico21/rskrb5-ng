@@ -181,14 +181,18 @@ impl PaS4uX509User {
 /// own enctype is accepted. MIT's `not_newer` branch, which verifies a checksum
 /// of any type (an unkeyed MD4 one included) and cross-checks the S4U element
 /// of the reply's encrypted `PA-DATA`, is not implemented: a reply with an
-/// unkeyed checksum is refused with [`Error::S4uReplyModified`] and the
+/// unkeyed or weak legacy checksum type (1-10 and 14) is refused with the
+/// [`Crypto`] policy error `UnauthenticatedChecksum`, any other checksum type
+/// that is not the key's own with [`Error::S4uReplyModified`], and the
 /// encrypted `PA-DATA` is never read.
 ///
 /// # Errors
 ///
 /// Returns [`Error::S4uReplyModified`] for a missing element when the request
-/// asked for one, a nonce mismatch, an invalid checksum or an empty user name,
-/// and the decode errors of [`PaS4uX509User::decode_der`].
+/// asked for one, a nonce mismatch, a checksum type that is not the key's own,
+/// an invalid checksum or an empty user name, [`Error::Crypto`] for an unkeyed
+/// or weak legacy checksum type, and the decode errors of
+/// [`PaS4uX509User::decode_der`].
 #[inline]
 pub fn verify_reply(request: &UserId, reply: &[u8], key: &EncryptionKey) -> Result<UserId, Error> {
     let element = PaS4uX509User::decode_der(reply)?;

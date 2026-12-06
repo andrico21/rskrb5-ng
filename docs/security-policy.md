@@ -273,6 +273,16 @@ Named residuals of the parity work, disclosed and not erased:
   `Bytes` copy of the KDC-PROXY-MESSAGE, which `hyper` does not zeroize; the
   crate's own copy is a zeroizing owner and TLS encrypts the body on the wire
   (`docs/dependency-admission.md`, record `hyper`).
+- **Platform transports** (`rskrb5-ng-os`, FU-OSS-P10). The Mach and LSA
+  request and reply messages, the KRB-CRED a submit carries and the body of a
+  Mach reply live in zeroizing owners (a crate-private aligned buffer for the
+  messages the operating system reads or fills in place), erased on success and
+  on error. The operating system's own copies are not erased: the LSA frees
+  its reply buffer without overwriting it, a large Mach reply's out-of-line
+  region is unmapped, not overwritten, after it is copied, and the kernel holds
+  a message while it is in flight. The Mach transport returns the reply as the
+  `Vec<u8>` that `KcmTransport::call` declares; the KCM client wraps it in a
+  zeroizing owner before it parses it.
 
 ## Set-uid and set-gid processes
 
@@ -344,7 +354,7 @@ serialize only through the atomic rename. `switch` accepts only a cache of the
 collection. `MEMORY` caches and keytabs live in one store or table value and
 its clones, never in a process-wide table; removed, replaced and destroyed
 credentials and keys are erased as they drop. `ccache_type` selects the format
-version of new caches and must be 1 to 4. The plan-2 register rows FU-STO-P01
+version of new caches and must be 1 to 4. The parity-register rows FU-STO-P01
 to P06 list where this differs from MIT 1.22.2.
 
 A `KCM:` daemon socket must be a socket, not a symbolic link, owned by root, by

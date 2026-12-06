@@ -4,7 +4,7 @@
 #[non_exhaustive]
 pub enum AuthData {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,

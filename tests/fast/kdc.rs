@@ -103,6 +103,11 @@ pub(crate) struct Kdc {
     inner_padata: Vec<Vec<i32>>,
     /// The nonce of every inner request.
     inner_nonces: Vec<u32>,
+    /// The DER of the body of every inner request.
+    inner_bodies: Vec<Vec<u8>>,
+    /// A PA type that `PREAUTH_REQUIRED` offers besides the built-in ones, and that an
+    /// inner request carrying it authenticates.
+    extra_offer: Option<i32>,
     /// The salt of the password key when the KDC answers a request without preauthentication.
     unauthenticated_salt: Option<String>,
 }
@@ -125,6 +130,8 @@ impl Kdc {
             timestamp_offered: true,
             inner_padata: Vec::new(),
             inner_nonces: Vec::new(),
+            inner_bodies: Vec::new(),
+            extra_offer: None,
             unauthenticated_salt: None,
         }
     }
@@ -169,6 +176,20 @@ impl Kdc {
             timestamp_offered: false,
             ..Self::new()
         }
+    }
+
+    /// A KDC whose `PREAUTH_REQUIRED` also offers `pa_type` and which answers an inner
+    /// request that carries it, whatever its value.
+    pub(crate) fn offering(pa_type: i32) -> Self {
+        Self {
+            extra_offer: Some(pa_type),
+            ..Self::new()
+        }
+    }
+
+    /// The DER of the body of every inner request received.
+    pub(crate) fn inner_bodies(&self) -> &[Vec<u8>] {
+        &self.inner_bodies
     }
 
     /// The padata types of every inner request received.
@@ -293,6 +314,7 @@ impl Kdc {
         self.inner_padata
             .push(inner.padata.iter().map(|entry| entry.r#type).collect());
         self.inner_nonces.push(inner.req_body.nonce);
+        self.inner_bodies.push(der::encode(&inner.req_body)?);
         let context = Context {
             armor_key,
             nonce: inner.req_body.nonce,
@@ -328,6 +350,12 @@ impl Kdc {
                 self.as_rep(&context, &inner)
             }
             None if self.unauthenticated_salt.is_some() => self.as_rep(&context, &inner),
+            None if self.extra_offer.is_some_and(|offered| {
+                inner.padata.iter().any(|entry| entry.r#type == offered)
+            }) =>
+            {
+                self.as_rep(&context, &inner)
+            }
             None => self.preauth_required(&context, &inner),
         }
     }
@@ -370,6 +398,7 @@ impl Kdc {
             pa(PA_ENC_TIMESTAMP, Vec::new()),
             pa(PA_FX_COOKIE, cookie),
         ];
+        padata.extend(self.extra_offer.map(|offered| pa(offered, Vec::new())));
         if !self.challenge_offered {
             padata.retain(|entry| entry.r#type != PA_ENCRYPTED_CHALLENGE);
         }

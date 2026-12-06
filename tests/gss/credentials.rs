@@ -181,6 +181,44 @@ fn rcache_names_select_shared_or_no_replay_evidence() -> Result<(), TestError> {
     Ok(())
 }
 
+/// `memory:` replay evidence belongs to one acquired credential.
+///
+/// Acceptors built over ONE credential share its in-process store, so the
+/// second refuses what the first accepted. Two credentials that name the same
+/// `memory:app` each open their own empty store: `memory:` names no cache, so
+/// the second credential accepts the replayed token.
+#[test]
+fn memory_rcache_evidence_is_shared_by_one_credential_only() -> Result<(), TestError> {
+    let directory = scratch("rcache-memory")?;
+    let keytab_path = directory.join("service.keytab");
+    keytab(&[HOST]).save(&keytab_path)?;
+    let cache_path = directory.join("client.ccache");
+    cache(vec![cached(&ticket_for(HOST, &[])?)?]).save(&cache_path)?;
+    let client = CredStore::new().with("ccache", &format!("FILE:{}", cache_path.display()))?;
+    let initiator = Credential::acquire_cred_from(None, CredentialUsage::Initiate, &client)?;
+    let mut init = Initiator::new(target(HOST)?, InitiatorOptions::new());
+    let InitStep::Continue(token) = init.init_sec_context(&initiator, None)? else {
+        return Err("mutual authentication sends a token and waits".into());
+    };
+    let named = CredStore::new()
+        .with("keytab", &format!("FILE:{}", keytab_path.display()))?
+        .with("rcache", "memory:app")?;
+    let first = Credential::acquire_cred_from(None, CredentialUsage::Accept, &named)?;
+    let second = Credential::acquire_cred_from(None, CredentialUsage::Accept, &named)?;
+
+    // Given two acceptors over one credential, the second refuses the replay.
+    drop(Acceptor::new(&first, AcceptorOptions::new())?.accept_sec_context(&token)?);
+    assert!(matches!(
+        Acceptor::new(&first, AcceptorOptions::new())?.accept_sec_context(&token),
+        Err(Gss::Service(Service::Replay))
+    ));
+
+    // Given a second credential with the same `memory:` name, it has its own store.
+    drop(Acceptor::new(&second, AcceptorOptions::new())?.accept_sec_context(&token)?);
+    fs::remove_dir_all(&directory)?;
+    Ok(())
+}
+
 /// The `client_keytab` and `password` keys need the desired name.
 ///
 /// They make an initiator credential for it, which acquires its tickets from

@@ -626,6 +626,92 @@ mod tests {
         Ok(der::encode(&error)?)
     }
 
+    /// What a [`Counting`] mechanism saw: how often it was started and the round of each call.
+    type Seen = Arc<Mutex<(usize, Vec<usize>)>>;
+
+    /// A registered mechanism for PA type 1000 that counts its starts and records its rounds.
+    struct Counting(Seen);
+
+    impl PreauthState for Counting {
+        fn process(
+            &mut self,
+            input: &PreauthInput<'_>,
+        ) -> Result<Vec<rasn_kerberos::PaData>, ProviderError> {
+            self.0
+                .lock()
+                .map_err(|_poisoned| ProviderError::from("the counter is poisoned"))?
+                .1
+                .push(input.round);
+            Ok(vec![rasn_kerberos::PaData {
+                r#type: input.pa_type,
+                value: b"counted".to_vec().into(),
+            }])
+        }
+    }
+
+    impl ClientPreauth for Counting {
+        fn id(&self) -> &'static str {
+            "counting"
+        }
+
+        fn pa_types(&self) -> &[i32] {
+            &[1000]
+        }
+
+        fn start(&self) -> Box<dyn PreauthState> {
+            if let Ok(mut seen) = self.0.lock() {
+                seen.0 = seen.0.saturating_add(1);
+            }
+            Box::new(Self(Arc::clone(&self.0)))
+        }
+    }
+
+    /// A `KDC_ERR_PREAUTH_EXPIRED` starts the registered mechanisms afresh.
+    ///
+    /// MIT frees and re-creates the per-request module state on the restart
+    /// (`get_in_tkt.c:803-804`, `k5_preauth_request_context_fini` and `_init`), so a mechanism
+    /// is started again and its rounds count from one.
+    #[test]
+    fn an_expired_preauthentication_restarts_the_registered_mechanisms() -> Result<(), TestError> {
+        let seen = Seen::default();
+        let config = Config::new();
+        let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
+        let mut registry = Registry::new();
+        registry.register(Extension::ClientPreauth(Arc::new(Counting(Arc::clone(
+            &seen,
+        )))))?;
+        let options =
+            InitCredsOptions::new(as_options()?).with_preferred_preauth_types(vec![1000_i32]);
+        let password = Password::from_vec(TESTUSER_PASSWORD.to_vec());
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(password),
+            options,
+        )
+        .with_preauth(registry.preauth_session(&config, &policy));
+        let mut template: rasn_kerberos::KrbError =
+            der::decode(&synthetic_preauth_required_error()?)?;
+        template.error_code = 90_i32;
+        let expired = der::encode(&template)?;
+        drop(outbound(exchange.step(StepInput::Start)?)?);
+        // When the mechanism answers, the preauthenticated request is refused as expired, and
+        // the restarted exchange is challenged again.
+        drop(outbound(exchange.step(StepInput::Reply(
+            &challenge_offering_the_marker()?,
+        ))?)?);
+        drop(outbound(exchange.step(StepInput::Reply(&expired))?)?);
+        drop(outbound(exchange.step(StepInput::Reply(
+            &challenge_offering_the_marker()?,
+        ))?)?);
+        // Then the mechanism was started twice and counted its rounds from one each time.
+        let counted = seen
+            .lock()
+            .map_err(|_poisoned| "the counter is poisoned")?
+            .clone();
+        assert_eq!(counted, (2, vec![1, 1]));
+        Ok(())
+    }
+
     /// `preferred_preauth_types` decides between a registered mechanism and
     /// encrypted timestamp: the preferred mechanism answers, else the built-in one.
     #[test]
@@ -755,6 +841,104 @@ mod tests {
                 "ArmorRequest {{ request_bytes: {request_bytes}, body_bytes: {body_bytes}, cookie: false, canonicalize: false }}"
             )
         );
+        Ok(())
+    }
+
+    /// The bodies a [`BodyRecorder`] was asked to bind to.
+    type Bodies = Arc<Mutex<Vec<Vec<u8>>>>;
+
+    /// A registered mechanism for PA type 1000 that records the request body it is given.
+    struct BodyRecorder(Bodies);
+
+    impl PreauthState for BodyRecorder {
+        fn process(
+            &mut self,
+            input: &PreauthInput<'_>,
+        ) -> Result<Vec<rasn_kerberos::PaData>, ProviderError> {
+            self.0
+                .lock()
+                .map_err(|_poisoned| ProviderError::from("the recorder is poisoned"))?
+                .push(input.request_body.to_vec());
+            Ok(vec![rasn_kerberos::PaData {
+                r#type: input.pa_type,
+                value: b"recorded".to_vec().into(),
+            }])
+        }
+    }
+
+    impl ClientPreauth for BodyRecorder {
+        fn id(&self) -> &'static str {
+            "body-recorder"
+        }
+
+        fn pa_types(&self) -> &[i32] {
+            &[1000]
+        }
+
+        fn start(&self) -> Box<dyn PreauthState> {
+            Box::new(Self(Arc::clone(&self.0)))
+        }
+    }
+
+    /// An armor that sends the request as it is and unwraps nothing.
+    struct PassThrough;
+
+    impl ArmoredExchange for PassThrough {
+        fn armor_request(
+            &mut self,
+            request: &ArmorRequest<'_>,
+        ) -> Result<Zeroizing<Vec<u8>>, ProviderError> {
+            Ok(Zeroizing::new(request.request.to_vec()))
+        }
+
+        fn unwrap_reply(&mut self, reply: &[u8]) -> Result<ArmoredReply, ProviderError> {
+            Ok(ArmoredReply::new(
+                Zeroizing::new(reply.to_vec()),
+                None,
+                None,
+            ))
+        }
+    }
+
+    /// An armor that sends no `canonicalize` option leaves the bound body without it.
+    ///
+    /// The caller asked for canonicalization, but the engine binds to the body the armor sent,
+    /// and this armor sent the request unchanged.
+    #[test]
+    fn a_pass_through_armor_binds_to_the_body_without_canonicalize() -> Result<(), TestError> {
+        let bodies = Bodies::default();
+        let config = Config::new();
+        let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
+        let mut registry = Registry::new();
+        registry.register(Extension::ClientPreauth(Arc::new(BodyRecorder(
+            Arc::clone(&bodies),
+        ))))?;
+        let options =
+            InitCredsOptions::new(as_options()?.with_kdc_option_bits(KDC_OPTION_CANONICALIZE))
+                .with_preferred_preauth_types(vec![1000_i32]);
+        let password = Password::from_vec(TESTUSER_PASSWORD.to_vec());
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(password),
+            options,
+        )
+        .with_armor(PassThrough)
+        .with_preauth(registry.preauth_session(&config, &policy));
+        drop(outbound(exchange.step(StepInput::Start)?)?);
+
+        drop(outbound(exchange.step(StepInput::Reply(
+            &challenge_offering_the_marker()?,
+        ))?)?);
+
+        let recorded = bodies
+            .lock()
+            .map_err(|_poisoned| "the recorder is poisoned")?
+            .clone();
+        let [bound] = recorded.as_slice() else {
+            return Err("the mechanism answers once".into());
+        };
+        let body: rasn_kerberos::KdcReqBody = der::decode(bound)?;
+        assert_eq!(body.kdc_options.0.get(15).as_deref(), Some(&false));
         Ok(())
     }
 

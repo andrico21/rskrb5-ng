@@ -134,7 +134,8 @@ impl<'config> ServerLocator<'config> {
     /// The locators registered in `registry` are asked first, as MIT asks its locator
     /// modules before the profile; `None` skips that step. An empty list means that no step knows a server. For
     /// [`EndpointRole::Kpasswd`] the profile and DNS steps are those of
-    /// [`Tokio::discover_kpasswd_servers`].
+    /// [`Tokio::discover_kpasswd_servers`], and `registry` is the one asked for the `kadmin`
+    /// locators of its administrative stage as well.
     ///
     /// # Security
     ///
@@ -168,7 +169,7 @@ impl<'config> ServerLocator<'config> {
         if role == EndpointRole::Kpasswd {
             return self
                 .transport
-                .discover_kpasswd_servers(self.config, realm, protocol)
+                .discover_kpasswd_servers_in(registry, self.config, realm, protocol)
                 .await;
         }
         if let Some(found) = self.configured(realm, role, protocol)? {

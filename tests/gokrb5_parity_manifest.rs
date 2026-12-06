@@ -90,7 +90,7 @@ mod tests {
 
     use alloc::collections::BTreeSet;
     use core::error;
-    use std::{fs, path::Path};
+    use std::{env, fs, path::Path, process};
 
     use toml::{Table, Value};
 
@@ -382,21 +382,40 @@ mod tests {
 
     /// The names of every workflow file in `.github/workflows`, sorted.
     fn workflow_files() -> Result<Vec<String>, TestError> {
-        let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+        workflow_names(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows"))
+    }
+
+    /// The names of the workflow files in `directory`, sorted: GitHub Actions
+    /// runs both the `yml` and the `yaml` spelling, so both are scanned.
+    fn workflow_names(directory: &Path) -> Result<Vec<String>, TestError> {
         let mut names = Vec::new();
-        for entry in fs::read_dir(&directory)
+        for entry in fs::read_dir(directory)
             .map_err(|error| format!("read {}: {error}", directory.display()))?
         {
             let name = entry?.file_name().to_string_lossy().into_owned();
             if Path::new(&name)
                 .extension()
-                .is_some_and(|extension| extension == "yml")
+                .is_some_and(|extension| extension == "yml" || extension == "yaml")
             {
                 names.push(name);
             }
         }
         names.sort();
         Ok(names)
+    }
+
+    /// A workflow in a `.yaml` file is scanned like one in a `.yml` file.
+    #[test]
+    fn workflow_files_lists_both_yaml_spellings() -> Result<(), TestError> {
+        let directory = env::temp_dir().join(format!("rskrb5-workflows-{}", process::id()));
+        fs::create_dir_all(&directory)?;
+        for name in ["a.yml", "b.yaml", "c.txt", "d.yxml"] {
+            fs::write(directory.join(name), "jobs: {}\n")?;
+        }
+        let names = workflow_names(&directory);
+        fs::remove_dir_all(&directory)?;
+        assert_eq!(names?, ["a.yml", "b.yaml"]);
+        Ok(())
     }
 
     /// Body of the shell function `name` in `scripts/release-publish.sh`.

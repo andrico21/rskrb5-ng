@@ -186,6 +186,26 @@ assert!(excluded.diagnostics().iter().any(|diagnostic| matches!(
 leaf takes each account's home directory from the caller's `AccountResolver`,
 never from the environment (FU-LAU-P04).
 
+`Config::configured_kpasswd_servers` returns `Result<Vec<String>, Error>`
+(0.2.2: `Result<&[String], Error>`) and is the effective list: the realm's
+`kpasswd_server` relation, or, when it names none, its `admin_server` hosts
+on port 464 (the host text, an IPv6 zone included, is kept and only the port
+changes). `Realm::kpasswd_server` holds the relation only: 0.2.2 stored the
+derived `admin_server` hosts in it, so a caller that read the field to learn
+where a password change goes now reads the accessor (FU-DSC-P22).
+
+```rust
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use rskrb5_ng::config::Config;
+
+let config = Config::parse("[realms]\n A = {\n admin_server = adm.example:749\n }\n")?;
+assert!(config.realm("A").ok_or("no realm")?.kpasswd_server.is_empty());
+let servers: Vec<String> = config.configured_kpasswd_servers("A")?;
+assert_eq!(servers, ["adm.example:464"]);
+# Ok(())
+# }
+```
+
 ## New configuration keys
 
 `client::options::AsReq::from_libdefaults` and `TgsReq::from_libdefaults` now
@@ -320,8 +340,8 @@ The client-keytab default is the template
 (v0.2.2 filled in the `UID` environment variable when the value was built, so
 an unset variable gave `/usr/local/var/krb5/user/0/client.keytab`), and
 `k5login_directory` defaults to empty (FU-DOC-R72).
-`LibDefaults::from_env()` reads no environment variable either: since WP-17 it
-equals `LibDefaults::new()`, and the `localauth` leaf takes an account's home
+`LibDefaults::from_env()` reads no environment variable either: since the `localauth` leaf took over
+the account lookup it equals `LibDefaults::new()`, and the `localauth` leaf takes an account's home
 from its `AccountResolver`, never from `HOME`.
 The `*_without_env` twins were removed ("Removed configuration twins"). Remaining
 configuration/credential discovery entry points document `# Ambient input`.
@@ -354,8 +374,10 @@ explicit address TCP, then UDP), as MIT's `changepw.c` does, and
 `udp_preference_limit` does not apply to it. With DNS the servers are
 discovered once for both protocols (`_kpasswd._udp` and `_kpasswd._tcp` both
 queried into one list, a root SRV target adds no server and the other records
-of its set are kept, `_kerberos-adm._tcp` hosts at port 464 only when neither
-set held a record, root targets only fail with `DnsServiceUnavailable`, and a
+of its set are kept, `_kerberos-adm._tcp` hosts at port 464 only when no
+earlier stage named a server (the registered `kpasswd` locators, the
+`kpasswd_server` relation, the `_kpasswd` records, the registered `kadmin`
+locators and the `admin_server` relation come first), root targets only fail with `DnsServiceUnavailable`, and a
 published set none of whose targets resolves (with `Tokio::with_dns_server`;
 the system resolver keeps target names and looks them up when they are
 contacted), with no endpoint left, fails with
@@ -535,8 +557,16 @@ Service acceptance now scans all ticket and authenticator authorization data,
 independently of first-PAC extraction, before replay admission. Unknown critical
 elements return `error::Service::UnsupportedAuthorizationData { kind }`.
 AD-IF-RELEVANT permits unknown direct children; AD-MANDATORY-FOR-KDC contents
-are interpreted with criticality restored. Unsupported AD-KDCIssued and
-AD-AND-OR containers fail closed, including inside optional wrappers. Ticket
+are interpreted with criticality restored. An AD-KDC-ISSUED element is accepted
+only in a ticket, and only when its checksum verifies under the ticket session
+key with key usage 19; in an authenticator, where the client could have written
+it, it is `UnsupportedAuthorizationData`. An AD-AND-OR element is
+`UnsupportedAuthorizationData` unless the application attaches an
+`authdata::ConditionEvaluator` with `Validator::with_authorization_conditions`;
+with one, the element passes when at least its condition count of its
+conditions are satisfied, a condition the evaluator does not understand never
+counts, and a count below one or above the number of conditions is refused.
+Both rules apply inside optional wrappers too. Ticket
 PACs retain their existing server-checksum verification; authenticator PACs
 are not treated as KDC-authenticated authorization evidence.
 
@@ -762,8 +792,9 @@ High-level password changes now reject invalid KRB-PRIV response controls with
 `error::Client::KpasswdReplyControl`. If AP-REP negotiates a server sequence,
 the result must carry that sequence (not the client's starting sequence).
 Otherwise a timestamp/usec pair is required. Supplied times must be whole-second
-KerberosTime plus 0..=999999 microseconds and within 300 seconds of the request
-metadata. `RequestOptions::recipient_address`, when present, pins the response
+KerberosTime plus 0..=999999 microseconds and within the profile `clockskew` of
+the request metadata (300 seconds by default, and for
+`exchange_kpasswd_result`, which takes no configuration). `RequestOptions::recipient_address`, when present, pins the response
 sender; absent that option, the sender must have valid IPv4/IPv6 encoding but
 is not bound to the transport endpoint. A supplied response recipient must
 match `RequestOptions::sender_address`. Raw `Reply::decrypt_result` remains a
@@ -1093,8 +1124,9 @@ subkey.
 ### Password-derivation minimums (FU-CRY-01)
 
 A KDC-supplied string-to-key iteration count below **4096** (AES-SHA1) or
-**32768** (AES-SHA2) is rejected before PBKDF2 with
-`error::Policy::S2kIterationsTooLow`. Trusted code can lower a minimum with
+**32768** (AES-SHA2 and Camellia) is rejected before PBKDF2 with
+`error::Policy::S2kIterationsTooLow`. Trusted code can lower the minimum of one
+family (`Family::AesSha1`, `Family::AesSha2` or `Family::Camellia`) with
 `LibDefaults::with_min_s2k_iterations(crypto::s2k::Family, u32) ->
 Result<Self, error::Policy>` (1 to 2^24); this weakens resistance to offline
 guessing. Text configuration and serde cannot set it; deserialization
@@ -1162,7 +1194,7 @@ drop(validator);
 `Config::new`, `Config::parse` and `LibDefaults::new` are environment-free, so
 their `*_without_env` twins are gone. Named ambient discovery remains explicit:
 `Config::load_from_env` and `Config::load_default` read `KRB5_CONFIG`;
-`LibDefaults::from_env` reads nothing since WP-17 (it equals
+`LibDefaults::from_env` reads nothing since the `localauth` leaf (it equals
 `LibDefaults::new`).
 
 | Removed | Use |
@@ -1209,7 +1241,8 @@ Configuration now follows MIT profile semantics; the details are in
   consumer is not compiled in produces `ConfigDiagnostic::FeatureUnavailable`,
   and a permanently excluded one `ConfigDiagnostic::OutOfScope`, in compatible
   mode; both replaced the `NotYetEffective` diagnostic of earlier 0.3.0 text,
-  which is removed. Unsupported tightening values fail in both modes. Strict
+  which is removed. A permanently rejected setting (`allow_weak_crypto = true`, an
+  enabled removed-protocol selector) is an error in both modes. Strict
   mode rejects every diagnostic; the [relation catalogue](config-relations.md) identifies each case.
 - **`[appdefaults]`, `[capaths]`, `[plugins]`.** v0.2.2 skipped these sections.
   They are now parsed into `Config::applications`, `Config::capaths` and
@@ -1595,7 +1628,7 @@ for ` = {`. MIT rejects ` = X` (a line that starts with `=`,
 `prof_parse.c:152`) but accepts `* = A`: it strips the `*` and stores a node
 with an empty name that nothing matches (`prof_parse.c:203`). This crate rejects
 every empty name, a deliberate rule stricter than MIT because its data model
-cannot represent one (todo 92 decision).
+cannot represent one.
 
 Repeated realms (FU-DOC-R66): a realm defined twice merges. In one `[realms]`
 section `A = {` with `kdc = k1` followed by a second `A = {` with `kdc = k2`
@@ -1691,8 +1724,8 @@ Permanent rejection checks the decoded scalar before composition discards it.
 
 Timestamp restriction diagnostics (FU-CFG-R07): `disable_encrypted_timestamp`
 is effective in every exchange (FU-SPK-P01), and the plugin `disable` and
-`enable_only` controls are effective too (FU-EXT-P07, FU-EXT-P08), so the
-deferred packages WP-07 and WP-16 that earlier text named no longer apply.
+`enable_only` controls are effective too (FU-EXT-P07, FU-EXT-P08), so earlier
+text that called either control deferred no longer applies.
 
 Profile braces (FU-CFG-R08): `name =` followed by `{` has the same subsection
 meaning as `name = {` in every section, matching MIT's generic profile grammar.
@@ -1871,9 +1904,10 @@ policy before cryptography or transport. Malformed or trailing DER in those two
 types now fails. PA cookies and unknown PA types stay opaque.
 
 Public KDC discovery (FU-TRN-R11, FU-TRN-R12): `transport::Tokio::discover_kdcs`
-now applies the same whole-configuration admission as login, so unsupported
-restrictions and non-Boolean realm timestamp restrictions fail before endpoint
-selection or DNS.
+now applies the same whole-configuration admission as login, so an enabled
+removed-protocol selector, a malformed `default_rcache_name` and a non-Boolean
+realm timestamp restriction fail before endpoint selection or DNS; the
+`[plugins]` `clpreauth` controls are admitted.
 
 Checked kpasswd transport now enforces crypto policy before delivery and on
 authenticated replies (FU-TRN-R01). `RequestOptions.crypto_policy` is optional
@@ -1944,11 +1978,14 @@ Use `Validator::from_keytab(keytab)` for an owning service, as the Axum example
 now does (FU-HTTP-R06). Do not leak a keytab merely to obtain a static validator.
 
 HTTP configuration admission (FU-HTTP-R07): `NegotiateLayer` and
-`NegotiateService` constructors taking `Config` now return
-`Policy::InvalidConfiguration` for unsupported restrictive realm or clpreauth
-settings, before discovering or loading a keytab. Programmatic configuration
-has the same fail-closed admission as direct validators; do not rely on these
-constructors silently ignoring a restriction.
+`NegotiateService` constructors taking `Config` check the configuration before
+discovering or loading a keytab, as the direct validators do. An enabled
+removed-protocol selector in a realm returns `Policy::RejectedFeature` with its
+feature, and a setting the library cannot apply (a non-Boolean
+`disable_encrypted_timestamp`, a malformed `default_rcache_name`, an unknown
+permitted enctype) returns `Policy::InvalidConfiguration`. The `[plugins]`
+`clpreauth` `disable` and `enable_only` controls and a realm's
+`disable_encrypted_timestamp = true` are effective and are admitted.
 
 Encrypted message padding (FU-MSG-R01): complete decryptors require exact DER
 for AES and RC4, and accept only fewer than eight zero padding bytes for DES3.
@@ -2324,7 +2361,7 @@ readable and writable; the types named under "Credential field privacy" and in
 | `client::PreauthKeyInfo` | `new(etype)`; `with_salt`, `with_s2kparams` |
 | `client::KdcError` | `new(stime, susec, error_code, service)`; `with_ctime`, `with_cusec`, `with_text`, `with_client`, `with_e_data`, `with_method_data`, `with_preauth_key_info` |
 | `client::PrunedSessions` | Existing `Default`; `with_primary_tgt`, `with_tgt_sessions`, `with_service_tickets` |
-| `config::LibDefaults` | `Default` and `new` are environment-free (`new_without_env` was removed); `from_env()` equals `new()` since WP-17 and reads no `HOME`. Use `with_<field>` for public fields, or the derived ID methods described above. |
+| `config::LibDefaults` | `Default` and `new` are environment-free (`new_without_env` was removed); `from_env()` equals `new()` since the `localauth` leaf and reads no `HOME`. Use `with_<field>` for public fields, or the derived ID methods described above. |
 | `config::Config` | Existing `new`/`Default` or config parsing; modify public fields after construction |
 | `config::Realm` | `Realm::new(realm) -> Result` (new; rejects an empty name; v0.2.2 had no public constructor) or config parsing; modify public fields after construction |
 | `service::ApRepOptions` | Existing `Default`; `with_subkey`, `with_sequence_number`, `with_kvno` |
@@ -2489,12 +2526,14 @@ FU-DOC-R56):
   (`bool` in v0.2.2, where the profile value `fallback` was an `InvalidBoolean`
   error), is the enum `config::hostname::Canonicalization` with `Never`,
   `Always` and `Fallback`, so `if cfg.libdefaults.dns_canonicalize_hostname` no
-  longer compiles. Six new `Toggle` options join them: `allow_rc4`,
+  longer compiles. Seven new `Toggle` options join them: `allow_rc4`,
   `allow_des3`, `dns_uri_lookup`, `enforce_ok_as_delegate`,
-  `client_aware_channel_bindings` and `permitted_enctypes_explicit`
-  (FU-DOC-R39).
+  `client_aware_channel_bindings`, `permitted_enctypes_explicit` and
+  `verify_ap_req_nofail_explicit`, which has a `with_verify_ap_req_nofail_explicit`
+  builder (FU-DOC-R39).
   Both direct serde and gokrb5 JSON snapshots retain boolean representations; a
-  missing `permitted_enctypes_explicit` means disabled.
+  missing `permitted_enctypes_explicit` or `verify_ap_req_nofail_explicit` means
+  disabled.
 - `config::Realm::realm` is now `name`. Serialized field names remain unchanged.
 - `client::{kpasswd::build_kpasswd_request, kpasswd::build_kpasswd_request_with_confounders}` borrow
   their `RequestOptions`; `service::ValidatedApReq::build_ap_rep_with_confounder`

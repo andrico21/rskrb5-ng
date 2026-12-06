@@ -143,6 +143,24 @@ fn a_rotated_session_refuses_its_old_cookie() -> Result<(), TestError> {
     Ok(())
 }
 
+/// An old cookie of a rotated session has no effect on the live session, also
+/// when it is presented after its own expiry (it is refused as expired).
+#[test]
+fn an_expired_old_cookie_does_not_end_the_rotated_session() -> Result<(), TestError> {
+    let (manager, clock) = manager();
+    let (identity, old) = manager.issue(&alice())?;
+    clock.store(START + 60, Ordering::SeqCst);
+    let (rotated, new) = manager.rotate(&identity)?;
+    clock.store(START + 3600, Ordering::SeqCst);
+    let refused = manager.resume(&value_of(&old)?);
+    assert!(matches!(refused, Err(SessionError::Expired)), "{refused:?}");
+    assert_eq!(manager.resume(&value_of(&new)?)?, rotated);
+    clock.store(START + 3660, Ordering::SeqCst);
+    let expired = manager.resume(&value_of(&new)?);
+    assert!(matches!(expired, Err(SessionError::Expired)), "{expired:?}");
+    Ok(())
+}
+
 /// A revoked session is refused whatever its cookie says; revoking twice is harmless.
 #[test]
 fn a_revoked_session_is_refused() -> Result<(), TestError> {

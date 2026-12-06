@@ -58,3 +58,21 @@ mod profile;
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "spake/wire_bounds.rs"]
 mod wire_bounds;
+
+/// An armor that sets `canonicalize` in the body it sends.
+#[cfg(test)]
+#[cfg(feature = "spake")]
+#[path = "support/body_armor.rs"]
+mod body_armor;
+
+/// The request body that the derived SPAKE key binds to under an armor.
+#[cfg(test)]
+#[cfg(feature = "spake")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "spake/body_binding.rs"]
+mod body_binding;

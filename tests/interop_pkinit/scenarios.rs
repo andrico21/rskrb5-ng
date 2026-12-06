@@ -37,7 +37,10 @@ use rskrb5_ng::{
 };
 use tokio::runtime::{Builder, Runtime};
 
-use crate::harness::{self, Fixture, assert_negotiated_padata};
+use crate::{
+    harness::{self, Fixture, assert_negotiated_padata},
+    refusal::refused_by_kdc,
+};
 
 /// The TEST.RSKRB5 KDC (fixture `mit-kdc`).
 const MIT_KDC: Fixture = Fixture::new("mit-kdc", "INTEROP_MIT_KDC");
@@ -411,7 +414,7 @@ fn certificate_rules_pick_the_identity_the_kdc_accepts() -> Result<(), Box<dyn E
         let refused = matched_login(&["<SUBJECT>^O=RSKRB5 Test,CN=client$"], 9).await;
         let refusal = refused.err().ok_or("the untrusted identity logged in")?;
         assert!(
-            pkinit_error(refusal.as_ref()).is_none(),
+            refused_by_kdc(refusal.as_ref()),
             "the KDC refused it, not the selection: {refusal}"
         );
         let rsa = matched_login(&["<SUBJECT>^CN=pkinitrsa$"], 10).await;
