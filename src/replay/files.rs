@@ -28,8 +28,12 @@ impl FileSystem for OsFileSystem {
         let _: &mut OpenOptions = options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
         let _: &mut OpenOptions = options.mode(0o600);
-        if private_file && names_symlink(path) {
-            return Err(not_regular());
+        if private_file {
+            if names_symlink(path) {
+                return Err(not_regular());
+            }
+            #[cfg(test)]
+            identity_tests::before_create(path);
         }
         let file = options.open(path)?;
         if private_file {

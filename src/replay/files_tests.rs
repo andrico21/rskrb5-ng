@@ -1,5 +1,21 @@
 //! The ownership and identity checks of an opened replay cache file ([`super::check_private`]).
 
+use core::cell::Cell;
+use std::path::Path;
+
+std::thread_local! {
+    /// What a test runs just before a private open creates the file (the window of a race with
+    /// a symlink that appears at the name).
+    pub(super) static BEFORE_CREATE: Cell<Option<fn(&Path)>> = const { Cell::new(None) };
+}
+
+/// Run the hook of the current thread, if any.
+pub(super) fn before_create(path: &Path) {
+    if let Some(hook) = BEFORE_CREATE.get() {
+        hook(path);
+    }
+}
+
 /// The file an open descriptor holds against the file its path names.
 #[cfg(test)]
 #[cfg(unix)]
