@@ -1,14 +1,16 @@
 //! The owners of CCAPI objects against fake objects: the release each makes.
 
 use core::{
-    ffi::c_char,
+    ffi::{CStr, c_char},
     ptr,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
+use rskrb5_ng::error::Ccache;
+
 use super::{
     CacheObject, Code, Context, ContextFunctions, ContextObject, IteratorFunctions, Object, Owned,
-    Release, next, owned,
+    Release, StringObject, next, owned,
 };
 use crate::error::Platform;
 
@@ -125,23 +127,22 @@ fn a_context_without_the_function_slots_is_refused() -> Result<(), Platform> {
     };
     let context: Context = owned(ptr::from_mut(&mut object))?;
     // When each call that goes through a slot is made.
+    let default_name = context.default_name().err();
     let refusals = (
-        context.default_name().err(),
         context.open("API:x").err(),
         context.create("API:x", "user@EXAMPLE").err(),
         context.create_new().err(),
         context.names().err(),
     );
     // Then each is the failure -1.
+    assert!(
+        matches!(&default_name, Some(Ccache::Io(error))
+            if error.get_ref().and_then(|inner| inner.downcast_ref::<Platform>()) == Some(&REFUSED)),
+        "default_name: {default_name:?}"
+    );
     assert_eq!(
         refusals,
-        (
-            Some(REFUSED),
-            Some(REFUSED),
-            Some(REFUSED),
-            Some(REFUSED),
-            Some(REFUSED)
-        )
+        (Some(REFUSED), Some(REFUSED), Some(REFUSED), Some(REFUSED))
     );
     Ok(())
 }
@@ -175,5 +176,98 @@ fn an_iterator_without_a_next_slot_is_refused() -> Result<(), Platform> {
     // When its next element is asked for.
     // Then the call is refused.
     assert_eq!(next(&iterator).err(), Some(REFUSED));
+    Ok(())
+}
+
+/// The function table of the fake `cc_string_d`: only `release`.
+static STRING_TABLE: Release<StringObject> = Some(release_string);
+
+/// The `release` of the fake strings: frees what [`hand_out`] allocated.
+extern "C" fn release_string(object: *mut StringObject) -> Code {
+    // SAFETY: `object` came from `Box::into_raw` in `hand_out` and is released once.
+    #[expect(unsafe_code, reason = "freeing a fake CCAPI string")]
+    drop(unsafe { Box::from_raw(object) });
+    0
+}
+
+/// Answer a `get_default_ccache_name` call with the string `text`.
+fn hand_out(text: &'static CStr, name: *mut *mut StringObject) -> Code {
+    let object = Box::into_raw(Box::new(StringObject {
+        data: text.as_ptr(),
+        functions: ptr::from_ref(&STRING_TABLE),
+    }));
+    // SAFETY: `name` is the valid out pointer that `default_name` passes.
+    #[expect(unsafe_code, reason = "writing the out parameter of a fake CCAPI call")]
+    unsafe {
+        name.write(object);
+    }
+    0
+}
+
+/// The default name CCAPI answers when the environment sets `KRB5CCNAME`.
+extern "C" fn typed_default_name(
+    _context: *mut ContextObject,
+    name: *mut *mut StringObject,
+) -> Code {
+    hand_out(c"FILE:/tmp/krb5cc_501", name)
+}
+
+/// The default name CCAPI answers for its own primary cache.
+extern "C" fn bare_default_name(
+    _context: *mut ContextObject,
+    name: *mut *mut StringObject,
+) -> Code {
+    hand_out(c"0A1B2C3D-E29E-4000-8000-000000000001", name)
+}
+
+/// A context table whose default name is `FILE:/tmp/krb5cc_501`.
+static TYPED_NAME_CONTEXT: ContextFunctions = ContextFunctions {
+    get_default_ccache_name: Some(typed_default_name),
+    ..BARE_CONTEXT
+};
+
+/// A context table whose default name is a CCAPI cache name.
+static BARE_NAME_CONTEXT: ContextFunctions = ContextFunctions {
+    get_default_ccache_name: Some(bare_default_name),
+    ..BARE_CONTEXT
+};
+
+/// A default name that carries a cache type is not a CCAPI cache name: the
+/// context refuses it for every caller (`resolve("")`, `primary` and the
+/// collection listing).
+#[test]
+fn a_typed_default_name_is_refused_by_the_context() -> Result<(), Platform> {
+    // Given a fake context whose default name comes from the environment.
+    let mut object = ContextObject {
+        functions: ptr::from_ref(&TYPED_NAME_CONTEXT),
+        vector_functions: ptr::null(),
+    };
+    let context: Context = owned(ptr::from_mut(&mut object))?;
+    // When the default name is asked for.
+    let refusal = context.default_name();
+    // Then it is a missing cache that names it.
+    assert!(
+        matches!(&refusal, Err(Ccache::CacheNotFound { name }) if name == "FILE:/tmp/krb5cc_501"),
+        "{refusal:?}"
+    );
+    Ok(())
+}
+
+/// A bare CCAPI cache name is the default name as it is.
+#[test]
+fn a_bare_default_name_is_passed_on() -> Result<(), Platform> {
+    // Given a fake context whose default name is a CCAPI cache name.
+    let mut object = ContextObject {
+        functions: ptr::from_ref(&BARE_NAME_CONTEXT),
+        vector_functions: ptr::null(),
+    };
+    let context: Context = owned(ptr::from_mut(&mut object))?;
+    // When the default name is asked for.
+    let name = context.default_name();
+    // Then it is returned unchanged.
+    assert!(
+        matches!(&name, Ok(found) if found == "0A1B2C3D-E29E-4000-8000-000000000001"),
+        "{name:?}"
+    );
     Ok(())
 }

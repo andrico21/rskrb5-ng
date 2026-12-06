@@ -15,7 +15,9 @@ use core::{
     ptr::{self, NonNull},
 };
 
-use crate::error::Platform;
+use rskrb5_ng::error::Ccache;
+
+use crate::{ccapi_name, error::Platform};
 
 /// `cc_int32` results.
 type Code = i32;
@@ -337,17 +339,22 @@ pub(crate) fn take_string(raw: *mut StringObject) -> Result<String, Platform> {
 }
 
 impl Context {
-    /// The default (primary) cache name.
+    /// The default (primary) cache name, when it is a CCAPI cache name.
+    ///
+    /// It is the one owner of the default name CCAPI gives, so every caller
+    /// (`resolve("")`, `primary` and the collection listing) refuses a name
+    /// that comes from the environment or the configuration.
     /// # Errors
-    /// Returns the CCAPI failure.
-    pub(crate) fn default_name(&self) -> Result<String, Platform> {
+    /// Returns the CCAPI failure, or [`Ccache::CacheNotFound`] for a default
+    /// name that is not a bare CCAPI cache name (see [`ccapi_name::bare`]).
+    pub(crate) fn default_name(&self) -> Result<String, Ccache> {
         let function = self.table()?.get_default_ccache_name.ok_or(failure(-1))?;
         let mut name = ptr::null_mut();
         // SAFETY: the context is live and `name` a valid out pointer.
         #[expect(unsafe_code, reason = "FFI call")]
         let code = unsafe { function(self.raw(), &raw mut name) };
         check(code)?;
-        take_string(name)
+        ccapi_name::bare(take_string(name)?)
     }
 
     /// Open the cache `name`.
