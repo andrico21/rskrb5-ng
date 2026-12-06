@@ -1,6 +1,6 @@
 # Profile composition, typed relations and name expansion
 
-WP-01 (todo 15) delivers MIT profile composition, explicit-context credential-name
+This page documents MIT profile composition, explicit-context credential-name
 expansion, bounded readers, typed relations and diagnostics. The generated
 [relation catalogue](config-relations.md) covers 43 libdefaults, 28 realm and six
 section rows. No row is deferred: each relation has an effective consumer (with
@@ -426,7 +426,8 @@ clears a conflicting raw KDC-options bit. `Config::realm_for_host` selects a
 domain mapping before `default_realm`, and the high-level service-realm lookup
 uses it before its existing client-realm fallback. Explicit service realms
 retain precedence. Clockskew reaches reply-validation and acceptor
-options; enctype expressions and default-name loaders have WP-02/B2 consumers.
+options; enctype expressions are consumed by the runtime encryption policy and
+default-name loaders by the credential-name expansion.
 
 ### MIT references and deliberate grammar differences
 
@@ -465,8 +466,8 @@ of the v0.2.2 test, with lower-case names.
 
 `RELATIONS` has **43 rows**, with six columns and one
 production classifier. `relations_match_todo_15_item_2` compares its ordered
-names and count with an independent literal checklist copied from todo 15
-item 2. `tests/config/relations_c2.rs` provides one named table-driven test
+names and count with an independent literal checklist of the relations that
+the test keeps apart from the table. `tests/config/relations_c2.rs` provides one named table-driven test
 per additional relation. Realm/section decoding and generated documentation are
 also delivered, as described below.
 
@@ -511,7 +512,7 @@ through their catalogue consumers. SPAKE group and preauth preference lists are
 not requirements to use a mechanism. `preferred_preauth_types` orders the KDC's
 offers (v0.2.2 had no diagnostics); the draft-9 IDs 14/15 are removed from the
 default (v0.2.2: `[17, 16, 15, 14]`) and diagnosed individually.
-`permitted_enctypes` is an effective cryptographic policy (WP-02).
+`permitted_enctypes` is an effective cryptographic policy (the runtime encryption policy).
 
 `proxiable` now reaches both AS/TGS option consumers and the encoded AS request;
 false clears a conflicting raw option bit, as for C1 forwardable. Existing
@@ -610,7 +611,7 @@ Every diagnostic becomes an error in Strict mode.
 Rule languages are retained as strings in typed lists. `auth_to_local`
 checks its DEFAULT/RULE discriminator; certificate matching checks the initial
 MIT component discriminator. The `localauth` leaf compiles every `auth_to_local`
-rule with the linear-time `regex` engine when the mapper is built (WP-17), and
+rule with the linear-time `regex` engine when the mapper is built, and
 the `pkinit` leaf matches `pkinit_cert_match` rules on a bounded linear-time
 engine with MIT's `pkinit_matching.c` semantics
 (`ConfiguredIdentities::from_config`): a malformed rule is a typed error, never
@@ -727,7 +728,7 @@ UnknownRelation diagnostic).
 
 `/etc/krb5.conf.d/` was read and was **empty**. No real local crypto-policy
 include could be copied. `host-e.d/crypto-policies` is explicitly Fedora-shaped,
-using the secure AES+Camellia line already tested in todo 14—not a claim of a
+using the secure AES+Camellia line that `tests/config/compatibility_e.rs` reads, not a claim of a
 Fedora installation on this host. Both the host-plus-include fixture and the
 independent snippet parse in Compatible with diagnostics and AES IDs 20/19/18/17.
 TEST.RSKRB5 disable_encrypted_timestamp=true is admitted in both modes without a
