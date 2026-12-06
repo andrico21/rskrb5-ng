@@ -113,13 +113,19 @@ fn framed_unsigned_rejection_is_not_definitive() -> Result<(), Box<dyn StdError>
     unsigned_rejection(true)
 }
 
-/// A KRB-ERROR without e-data keeps its error code (MIT `chpw.c` `get_error_edata` returns the
-/// KRB-ERROR number as the error when there is no e-data), whichever wire profile carried it.
+/// A KRB-ERROR without e-data, or with a zero-length one, keeps its error code, whichever wire
+/// profile carried it.
+///
+/// MIT `chpw.c` `get_error_edata` returns the KRB-ERROR number as the error when there is no
+/// e-data, and its ASN.1 decoder reads a zero-length e-data as none.
 #[test]
 fn krb_error_without_edata_keeps_its_code() -> Result<(), Box<dyn StdError>> {
-    for framed in [false, true] {
-        // Given a KRB-ERROR (KRB_AP_ERR_SKEW) with no e-data.
-        let (reply, built, options) = unsigned_reply(framed, 37_i32, None)?;
+    for (framed, e_data) in [false, true]
+        .into_iter()
+        .flat_map(|framed| [None, Some(Vec::new())].map(|e_data| (framed, e_data)))
+    {
+        // Given a KRB-ERROR (KRB_AP_ERR_SKEW) with no e-data, or a zero-length one.
+        let (reply, built, options) = unsigned_reply(framed, 37_i32, e_data.clone())?;
         // When the checked validator consumes it.
         let result = validated_result(
             &reply,
@@ -135,7 +141,7 @@ fn krb_error_without_edata_keeps_its_code() -> Result<(), Box<dyn StdError>> {
                     code: 37_i32
                 }))
             ),
-            "framed {framed}: {:?}",
+            "framed {framed}, e-data {e_data:?}: {:?}",
             result.map(|_result| ())
         );
     }

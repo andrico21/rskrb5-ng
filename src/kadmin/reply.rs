@@ -93,11 +93,7 @@ impl Reply {
         if bytes.first() == Some(&0x7e)
             && let Ok(krb_error) = krb_error::decode(bytes)
         {
-            let result = krb_error
-                .e_data
-                .as_ref()
-                .map(|data| ChangePasswordResult::parse(data.as_ref()))
-                .transpose()?;
+            let result = error_result(&krb_error)?;
             return Ok(Self {
                 message_length: u16::try_from(bytes.len()).map_err(|_overflow| {
                     Error::FrameTooLarge {
@@ -119,11 +115,7 @@ impl Reply {
 
         if frame.payload_length == 0 {
             let krb_error = krb_error::decode(frame.body).map_err(krb_error_error)?;
-            let result = krb_error
-                .e_data
-                .as_ref()
-                .map(|data| ChangePasswordResult::parse(data.as_ref()))
-                .transpose()?;
+            let result = error_result(&krb_error)?;
             return Ok(Self {
                 message_length: frame.message_length,
                 version: frame.version,
@@ -275,4 +267,24 @@ impl Reply {
         frame.extend_from_slice(&encoded_krb_priv);
         Ok(frame)
     }
+}
+
+/// The result a KRB-ERROR's e-data carries; an empty e-data is no e-data.
+///
+/// MIT `chpw.c` `get_error_edata` reads the missing e-data as the KRB-ERROR number, and the
+/// ASN.1 decoder turns a zero-length octet string into none (`asn1_encode.c`
+/// `k5_asn1_decode_bytestring`).
+///
+/// # Errors
+///
+/// Returns the [`ChangePasswordResult::parse`] error of non-empty e-data.
+fn error_result(
+    krb_error: &rasn_kerberos::KrbError,
+) -> Result<Option<ChangePasswordResult>, Error> {
+    krb_error
+        .e_data
+        .as_ref()
+        .filter(|data| !data.is_empty())
+        .map(|data| ChangePasswordResult::parse(data.as_ref()))
+        .transpose()
 }
