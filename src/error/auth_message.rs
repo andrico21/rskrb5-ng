@@ -51,7 +51,7 @@ pub enum AuthMessage {
         capacity: usize,
     },
     /// A credential belongs to another identity than the one the context is bound to.
-    #[error("credential of {found} where the context is bound to {expected}")]
+    #[error("credential of {found:?} where the context is bound to {expected:?}")]
     CredentialOwner {
         /// The identity the context is bound to.
         expected: String,
