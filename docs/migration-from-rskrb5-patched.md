@@ -1219,7 +1219,8 @@ Configuration now follows MIT profile semantics; the details are in
   consumer is not compiled in produces `ConfigDiagnostic::FeatureUnavailable`,
   and a permanently excluded one `ConfigDiagnostic::OutOfScope`, in compatible
   mode; both replaced the `NotYetEffective` diagnostic of earlier 0.3.0 text,
-  which is removed. Unsupported tightening values fail in both modes. Strict
+  which is removed. A permanently rejected setting (`allow_weak_crypto = true`, an
+  enabled removed-protocol selector) is an error in both modes. Strict
   mode rejects every diagnostic; the [relation catalogue](config-relations.md) identifies each case.
 - **`[appdefaults]`, `[capaths]`, `[plugins]`.** v0.2.2 skipped these sections.
   They are now parsed into `Config::applications`, `Config::capaths` and
