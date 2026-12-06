@@ -409,7 +409,12 @@ impl SessionManager {
         let now = self.now();
         self.with_registry(|registry| {
             if now >= fields.expires {
-                let _ended = registry.remove(&fields.id);
+                if registry
+                    .get(&fields.id)
+                    .is_some_and(|entry| entry.generation == fields.generation)
+                {
+                    let _ended = registry.remove(&fields.id);
+                }
                 return Err(Error::Expired);
             }
             let entry = registry.get(&fields.id).ok_or(Error::Revoked)?;
