@@ -787,6 +787,10 @@ Ccache, keytab and credential files:
   `KRB5CCNAME=FILE:...`) with `CacheNotFound`; MIT asks the
   `com.apple.GSSCred` service for the primary cache instead, which this store
   does not do. (FU-OSS-P08).
+- On macOS the `API:` collection listing fails with `CacheNotFound` when CCAPI
+  reports a default cache name that carries a cache type (for example
+  `KRB5CCNAME=FILE:...` or a configured `default_ccache_name`), like `resolve`
+  of the empty residual and the primary cache. (FU-OSS-P09).
 
 Release workflow, CI docs and fixture scripts:
 
@@ -923,6 +927,14 @@ Security fail-closed parsing and verification:
   name or realm, and `Kadmin::PasswordChangeFailed` shows only the result
   code; its `text` and `text_raw` fields still hold the server text.
   (FU-ERR-P01).
+- The `Display` text of `error::Keytab::NoMatchingKey`, of
+  `error::Service::{ClientPrincipalMismatch, TicketExpired, TicketNotYetValid,
+  BadClientAddress, RequiredClientAddressMissing}`, of
+  `error::Client::{PrincipalMismatch, ServicePrincipalMismatch, ReferralLoop,
+  InvalidReferralTicket, InvalidTgtSession, DnsSrvLookup}`, of
+  `error::Fast::ArmorTicket` and of `error::Routing::PathLoop` escapes the
+  peer-controlled names and text, as `Service::WrongPrincipal` does, so a name
+  with control characters cannot forge a log line. (FU-ERR-P02).
 
 - PAC NTLM hashes and credential payloads have private storage and borrowed
   accessors; replacement setters erase old bytes and maintain size/validity
@@ -1338,6 +1350,13 @@ Crypto policy:
 - RC4-HMAC decryption of a TGS-REP encrypted with the authenticator subkey
   (usage 9) also accepts MIT's message type 9, so RC4 replies from an MIT KDC
   decrypt; encryption is unchanged. (FU-CRY-P10).
+- The pre-authentication table of `iana::padata_type` reports the RFC or draft
+  of eleven rows (`PA-GET-FROM-TYPED-DATA`, `TD-PADATA`, `PA-SAM-ETYPE-INFO`,
+  `PA-EXTRA-TGT`, `TD-KRB-PRINCIPAL`, `TD-KRB-REALM`, `TD-APP-DEFINED-ERROR`,
+  `TD-REQ-NONCE`, `TD-REQ-SEQ`, `PA-EPAK-AS-REQ`, `PA-EPAK-AS-REP`) instead of
+  a note, and the constant `PA_OTP_CONFIRM_OBSOLETED` is renamed
+  `PA_OTP_CONFIRM` (the entry is named `PA-OTP-CONFIRM` and flagged
+  deprecated). (FU-CRY-P11).
 
 Configuration:
 
@@ -1646,6 +1665,10 @@ Service and replay cache:
   name without `O_CREAT` and creates an absent one with `O_CREAT | O_EXCL`, so
   a dangling symlink, or one that appears while the file is opened, no longer
   makes the acceptor create the symlink target. (FU-RPL-P10, FU-RPL-P11).
+- `http::is_internal_fault` also reports a failing replay store
+  (`ServiceError::ReplayStore`: a full, corrupt, unsafe or failing replay
+  file) as a fault of the server, so `NegotiateService` and a handler built on
+  `accept_request` answer 500 instead of 401. (FU-HTC-P14).
 
 Client:
 
@@ -1745,6 +1768,19 @@ Client:
   `kadm5::ServerCode` (new, with `from_wire` and `description`) is returned by
   `error::Kadm5::server_code`, and the error text carries the MIT message next
   to the number. (FU-KAD-P07).
+- An armored exchange that asks for canonicalization binds registered
+  preauthentication mechanisms, PKINIT checksums and the SPAKE key derivation
+  to the request body the KDC receives, with the `canonicalize` option the
+  armor sets, so those mechanisms no longer fail under FAST with
+  `canonicalize`. (FU-CLI-P18).
+- A failed login inside the Tokio auto-renewal task is reported to the client
+  trace guard once instead of twice; `refresh_tgt_if_needed` reports the
+  failures no exchange traced (a policy refusal, a renewal error without a
+  credential to log in with, a missing credential). (FU-CLI-P19).
+- A password-change KRB-ERROR whose e-data is present but empty is read as one
+  without e-data, as in MIT krb5, so `error::Kadmin::KrbErrorWithoutResult`
+  keeps the KRB-ERROR code instead of the call failing with
+  `ResponseTooShort`. (FU-KPW-P08).
 
 Transport:
 
@@ -1777,10 +1813,11 @@ Transport:
 - The client asks the next KDC of the realm when a KDC answers
   `KDC_ERR_SVC_UNAVAILABLE`, as MIT krb5 does, and returns that error only
   when no KDC answers otherwise. (FU-CLI-P16).
-- A password change searches DNS `_kpasswd` records before the realm
-  `admin_server` and asks the registered `kadmin` locators first, in MIT krb5
-  order; the new public field `Realm::kpasswd_from_admin` marks a
-  `kpasswd_server` derived from `admin_server`. (FU-DSC-P20).
+- A password change asks its servers in the MIT krb5 order: the registered
+  `kpasswd` locators, the explicit `kpasswd_server`, DNS `_kpasswd` records,
+  the registered `kadmin` locators, the `admin_server` hosts on port 464 and
+  DNS `_kerberos-adm` records; the `admin_server` fallback is derived when it
+  is read, and no field stores it. (FU-DSC-P20).
 - With `KdcProtocol::Auto` the registered server locator that answered the UDP
   lookup is asked for the TCP servers, and a locator that declined UDP is not
   asked for TCP, as in MIT krb5. (FU-DSC-P21).
@@ -1788,6 +1825,15 @@ Transport:
   (connect and TLS, request and response) by a timeout, 5 seconds by default
   and set with `RustlsTransport::with_timeout`; before, a silent server hung
   the client for ever. (FU-HTC-P13).
+- `Realm::kpasswd_server` holds only the configured relation, and the
+  `admin_server` fallback of the password-server order is derived when it is
+  read, so the order holds for a configuration restored through serde and for
+  a `kpasswd_server` assigned in code; `Config::configured_kpasswd_servers`
+  (public since v0.2.2) now returns `Result<Vec<String>, Error>` instead of
+  `Result<&[String], Error>`. (FU-DSC-P22).
+- `ServerLocator::locate` for the password-change role asks the registry
+  passed to it for the `kadmin` locators as well as the `kpasswd` ones, and no
+  registry when given `None`, as its documentation says. (FU-DSC-P23).
 
 Gates, tests and CI:
 
