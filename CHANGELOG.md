@@ -215,7 +215,7 @@ GSS-API, service and messages:
   store key takes the same names (FU-RPL-P01, FU-RPL-P03).
 - The authenticated message API `messages::AuthContext` for KRB-SAFE,
   KRB-PRIV and KRB-CRED; a plaintext KRB-CRED travels only over a channel the
-  caller vouches for (FU-RPL-P02, FU-RPL-P04).
+  caller vouches for (FU-RPL-P02).
 
 Local authorization and HTTP:
 
@@ -348,9 +348,10 @@ These are breaking; the migration guide maps each one.
   (`Never`, `Always`, `Fallback`), so
   `if cfg.libdefaults.dns_canonicalize_hostname` no longer compiles and the
   profile value `fallback`, which v0.2.2 rejected as `InvalidBoolean`, is valid.
-  Six new `Toggle` options join them: `allow_rc4`, `allow_des3`,
-  `dns_uri_lookup`, `enforce_ok_as_delegate`, `client_aware_channel_bindings`
-  and `permitted_enctypes_explicit` (FU-DOC-R39).
+  Seven new `Toggle` options join them: `allow_rc4`, `allow_des3`,
+  `dns_uri_lookup`, `enforce_ok_as_delegate`, `client_aware_channel_bindings`,
+  `permitted_enctypes_explicit` and `verify_ap_req_nofail_explicit`, which has a
+  `with_verify_ap_req_nofail_explicit` builder (FU-DOC-R39).
 - `config::Realm::realm` is `name`. Several functions borrow their option
   structs, group arguments into parameter structs
   (`client::TgsRequestParts`, `kadmin::PasswordEncryption`) or become
@@ -555,9 +556,18 @@ Service acceptor and HTTP layer:
   (RSK-7D80FA41, run-2
   lead `ReplayCache:indefinite-entry-retention`).
 - Ticket and authenticator authorization data are validated before success:
-  unknown critical elements and unsupported AD-KDCIssued or AD-AND-OR are
-  rejected, within eight wrappers and 1 MiB of decoded payload (RFC 4120
-  §5.2.6) (RSK-D1D6BDC3, run-2 lead `mandatory-authorization-data-discarded`).
+  unknown critical elements are rejected, within eight wrappers and 1 MiB of
+  decoded payload (RFC 4120 §5.2.6) (RSK-D1D6BDC3, run-2 lead
+  `mandatory-authorization-data-discarded`). An AD-KDC-ISSUED element is
+  accepted only in a ticket, and only when its checksum verifies under the
+  ticket session key with key usage 19; in an authenticator, where the client
+  could have written it, it is `UnsupportedAuthorizationData`. An AD-AND-OR
+  element is refused as `UnsupportedAuthorizationData` unless the application
+  attaches a `ConditionEvaluator` with `Validator::with_authorization_conditions`;
+  with one, the element passes when at least its condition count of its
+  conditions are satisfied, a condition the evaluator does not understand never
+  counts, and a count below one or above the number of conditions is refused
+  (RFC 4120 §5.2.6.2; FU-RPL-P04).
 - A cross-realm ticket without TRANSITED-POLICY-CHECKED is rejected unless a
   caller-supplied `TransitValidator` accepts its path (RFC 4120 §§2.7,
   3.3.3.2) (RSK-3E3C2278, run-2 lead `unchecked-cross-realm-transit`).
@@ -1483,6 +1493,10 @@ Configuration:
   b"`, `disable = pkinit encrypted_timestamp`, `disable = ""`) is an
   `InvalidLine`, where MIT keeps it as one module name that matches nothing and
   loads the file; a comma form such as `disable = a,b` is one name, as in MIT.
+  The `InvalidLine` for a repeated `[plugins]` `disable` or `enable_only`
+  relation or a `[capaths]` relation names the line of the offending value, or
+  for a route that mixes `.` with realm names the first value of the other
+  kind, not the first line of the relation (FU-CFG-R37).
   A `module` relation in `[plugins]` or any other section is
   `UnsupportedDynamicModule` (`localauth = { module =
   sssd:/usr/lib64/sssd/modules/x.so }`) (FU-DOC-R102).
@@ -1603,9 +1617,13 @@ Service and replay cache:
 - Cloned HTTP services reject replay-cache attachment incompatible with the
   actual shared validator; lowering a cloned layer's skew does not shorten
   its siblings' replay retention (FU-HTTP-R04).
-- Config-backed HTTP layer and service constructors now reject unsupported realm
-  and client-preauthentication restrictions before keytab discovery, matching
-  direct validators (FU-HTTP-R07).
+- Config-backed HTTP layer and service constructors check the configuration
+  before keytab discovery, as direct validators do: an enabled removed-protocol
+  selector in a realm is a `Policy::RejectedFeature`, a setting the library
+  cannot apply (a non-Boolean `disable_encrypted_timestamp`, a malformed
+  `default_rcache_name`, an unknown permitted enctype) is
+  `Policy::InvalidConfiguration`, and the `[plugins]` `clpreauth` controls are
+  admitted (FU-HTTP-R07).
 - Service validation rejects duplicate ticket PACs, including nested siblings,
   with `UnsupportedAuthorizationData { kind: 128 }` before replay admission
   instead of interpreting only the first PAC (FU-SVC-R05).

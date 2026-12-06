@@ -9,9 +9,10 @@
 Every `fixed` row of `docs/review/followup-6586b7a.md` and of
 `docs/review/parity-register.md` whose "Behaviour change" cell does not
 declare no change (it begins with `none`, is `no`, or begins with
-`new API only` or `Test infrastructure only`) must name its register ID in
-`CHANGELOG.md`, so an observable change cannot ship without a release-record
-entry. Only the ID is matched (as a whole token, a range `FU-X-P10 to
+`new API only` or `Test infrastructure only`; a `none for ...` or
+`none that ...` cell scopes the absence to a subset, so it declares a
+change outside that subset) must name its register ID in `CHANGELOG.md`, so
+an observable change cannot ship without a release-record entry. Only the ID is matched (as a whole token, a range `FU-X-P10 to
 FU-X-P15` names every row between): the wording is free.
 """
 
@@ -32,7 +33,7 @@ REGISTERS: Final = (REGISTER, "docs/review/parity-register.md")
 CHANGELOG: Final = "CHANGELOG.md"
 ROW_ID: Final = re.compile(r"FU-[A-Z]+-[RP]?\d+")
 NO_CHANGE: Final = re.compile(
-    r"(?:none(?![a-z])|no(?: \(|\.?$)|new API only(?![a-z])|Test infrastructure only(?![a-z]))",
+    r"(?:none(?![a-z])(?! (?:for|that)\b)|no(?: \(|\.?$)|new API only(?![a-z])|Test infrastructure only(?![a-z]))",
     re.IGNORECASE,
 )
 ID_RANGE: Final = re.compile(r"(?<![\w-])(FU-[A-Z]+-[RP]?)(\d+) to \1(\d+)(?![\w-])")
@@ -139,6 +140,24 @@ def self_test() -> int:
             ("- All (FU-CLI-R1, FU-CLI-R15, FU-CLI-R16, FU-KDP-P07, FU-KDP-P10 to FU-KDP-P11).\n", ["FU-KDP-P01"]),
             ("- All (FU-CLI-R1, FU-CLI-R15, FU-CLI-R16, FU-KDP-P01, FU-KDP-P10 to FU-KDP-P11).\n", ["FU-KDP-P07"]),
             ("- All (FU-CLI-R1, FU-CLI-R15, FU-CLI-R16, FU-KDP-P01, FU-KDP-P07, FU-KDP-P10).\n", ["FU-KDP-P11"]),
+        ):
+            (root / CHANGELOG).write_text(changelog, encoding="utf-8")
+            found = [ROW_ID.search(problem)[0] for problem in check(root)]
+            assert found == expected, (changelog, found)
+        scoped = header + "".join(
+            f"| {row} | minor | t | fixed | p | {change} | e |\n"
+            for row, change in (
+                ("FU-KDP-P20", "none for valid tickets; tickets with X are now accepted"),
+                ("FU-KDP-P21", "none that a caller relied on: a new variant"),
+                ("FU-KDP-P22", "none; documentation only"),
+            )
+        )
+        (root / REGISTERS[0]).write_text(header, encoding="utf-8")
+        (root / REGISTERS[1]).write_text(scoped, encoding="utf-8")
+        for changelog, expected in (
+            ("", ["FU-KDP-P20", "FU-KDP-P21"]),
+            ("- Tickets (FU-KDP-P20).\n", ["FU-KDP-P21"]),
+            ("- Tickets (FU-KDP-P20 to FU-KDP-P21).\n", []),
         ):
             (root / CHANGELOG).write_text(changelog, encoding="utf-8")
             found = [ROW_ID.search(problem)[0] for problem in check(root)]

@@ -54,8 +54,9 @@ are noted in the classification. See [profile semantics](config-profile.md)
 and [security policy](security-policy.md) for explicit divergences and limits.
 Compatible mode reports unknown policy, relations whose consumer needs a leaf
 Cargo feature this build lacks (`FeatureUnavailable`) and relations an owner
-decision excludes (`OutOfScope`); Strict rejects every diagnostic. Settings that
-would tighten current behavior beyond what the library provides fail in both
+decision excludes (`OutOfScope`) as diagnostics; Strict makes every diagnostic
+an error. A permanently rejected feature (`Policy::RejectedFeature`: a true
+`allow_weak_crypto`, an enabled removed-protocol selector) is an error in both
 modes. A parsed value takes effect only where its consumer is compiled in.
 
 Anonymous credentials are an API option, not a profile relation: request
