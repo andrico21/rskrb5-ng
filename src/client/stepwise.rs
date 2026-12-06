@@ -880,7 +880,9 @@ pub trait ArmoredExchange: Send {
 pub struct ArmorRequest<'request> {
     /// The DER-encoded unarmored AS-REQ.
     pub request: &'request [u8],
-    /// The DER-encoded KDC-REQ-BODY the armor's checksum covers.
+    /// The DER-encoded KDC-REQ-BODY of the unarmored request. It never carries the
+    /// `canonicalize` option; an armor that sets the option in the body it sends checksums that
+    /// body, not this one.
     pub body: &'request [u8],
     /// The KDC's last cookie (PA-FX-COOKIE value), echoed in the armored request.
     pub cookie: Option<&'request [u8]>,
