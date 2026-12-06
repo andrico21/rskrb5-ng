@@ -24,12 +24,33 @@ mod iana_tables {
     /// The registry snapshot the tables were generated from (Last Updated 2024-12-06).
     const SNAPSHOT: &str = include_str!("fixtures/iana/kerberos-parameters-2024-12-06.txt");
 
+    /// The reference of a row: the first `[...]` group of `after_name` that names a document
+    /// (`RFC`, `draft-` or `MSKILE`), else the first group, else nothing.
+    fn row_reference(after_name: &str) -> &str {
+        let groups: Vec<&str> = after_name
+            .split('[')
+            .skip(1)
+            .filter_map(|tail| tail.split_once(']'))
+            .map(|(inside, _)| inside)
+            .collect();
+        groups
+            .iter()
+            .copied()
+            .find(|group| {
+                ["RFC", "draft-", "MSKILE"]
+                    .iter()
+                    .any(|document| group.contains(document))
+            })
+            .or_else(|| groups.first().copied())
+            .unwrap_or_default()
+    }
+
     /// The `(number, name, reference)` rows of the snapshot section from `title` to `stop`.
     ///
     /// The name is the first word after the number plus a parenthetical marker that follows it
-    /// directly (except `(deprecated)`, which the tables flag instead) and the reference is the
-    /// first `[...]` group after the name, with the one diacritic of the snapshot (r with caron,
-    /// in two contact names) folded to ASCII as the tables fold it.
+    /// directly (except `(deprecated)` and `(OBSOLETED)`, which the tables flag instead) and the
+    /// reference is [`row_reference`] of the text after the name, with the one diacritic of the
+    /// snapshot (r with caron, in two contact names) folded to ASCII as the tables fold it.
     fn snapshot_rows(title: &str, stop: &str) -> Result<Vec<(i32, String, String)>, TestError> {
         let lines: Vec<&str> = SNAPSHOT.lines().collect();
         let start = lines
@@ -63,7 +84,7 @@ mod iana_tables {
                 .and_then(|tail| tail.split_once(')'))
                 .map(|(inside, _)| inside);
             let name = match marker {
-                Some("deprecated") | None => word.to_owned(),
+                Some("deprecated" | "OBSOLETED") | None => word.to_owned(),
                 Some(other) => format!("{word} ({other})"),
             };
             let lowered = name.to_ascii_lowercase();
@@ -74,11 +95,11 @@ mod iana_tables {
             {
                 continue;
             }
-            let reference = after_word
-                .split_once('[')
-                .and_then(|(_, tail)| tail.split_once(']'))
-                .map_or("", |(inside, _)| inside);
-            rows.push((number, name, reference.replace("\u{159}", "r")));
+            rows.push((
+                number,
+                name,
+                row_reference(after_word).replace("\u{159}", "r"),
+            ));
         }
         Ok(rows)
     }
@@ -144,7 +165,7 @@ mod iana_tables {
     }
 
     /// Pins that the registered names of the legacy types resolve, and that no name of an
-    /// IANA-hosted table carries a reference, a size or a blank before its parenthetical marker.
+    /// IANA-hosted table carries a reference, a size, a blank or a marker other than `(unkeyed)`.
     #[test]
     fn registered_names_resolve() -> Result<(), TestError> {
         let triple = (
@@ -169,21 +190,30 @@ mod iana_tables {
             second_factor_type::REGISTRY,
         ] {
             for entry in registry.entries() {
+                let name = entry.name();
+                let bare = name.strip_suffix(" (unkeyed)").unwrap_or(name);
                 assert!(
-                    !entry
-                        .name()
-                        .split(" (")
-                        .next()
-                        .unwrap_or_default()
-                        .contains(|character: char| {
-                            character.is_whitespace() || character == '[' || character == ']'
-                        }),
+                    !bare.contains(|character: char| {
+                        character.is_whitespace() || matches!(character, '[' | ']' | '(' | ')')
+                    }),
                     "{} names {:?}",
                     registry.title(),
                     entry.name()
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Pins that an obsoleted registry row keeps its bare name, its constant and a deprecation flag.
+    #[test]
+    fn an_obsoleted_row_is_flagged_not_renamed() -> Result<(), TestError> {
+        assert_eq!(padata_type::PA_OTP_CONFIRM, 143_i32);
+        let entry = padata_type::REGISTRY
+            .get(143_i32)
+            .context("PA-OTP-CONFIRM")?;
+        assert_eq!(entry.name(), "PA-OTP-CONFIRM");
+        assert!(entry.is_deprecated());
         Ok(())
     }
 

@@ -112,8 +112,8 @@ pub const PA_ENCRYPTED_CHALLENGE: i32 = 138_i32;
 pub const PA_OTP_CHALLENGE: i32 = 141_i32;
 /// `PA-OTP-REQUEST` (142).
 pub const PA_OTP_REQUEST: i32 = 142_i32;
-/// `PA-OTP-CONFIRM (OBSOLETED)` (143).
-pub const PA_OTP_CONFIRM_OBSOLETED: i32 = 143_i32;
+/// `PA-OTP-CONFIRM` (143).
+pub const PA_OTP_CONFIRM: i32 = 143_i32;
 /// `PA-OTP-PIN-CHANGE` (144).
 pub const PA_OTP_PIN_CHANGE: i32 = 144_i32;
 /// `PA-EPAK-AS-REQ` (145).
@@ -212,11 +212,16 @@ pub const REGISTRY: Registry = Registry::new(
         Entry::new(
             PA_GET_FROM_TYPED_DATA,
             "PA-GET-FROM-TYPED-DATA",
-            "(embedded in typed data)",
+            "RFC 4120",
             false,
         ),
-        Entry::new(TD_PADATA, "TD-PADATA", "(embeds padata)", false),
-        Entry::new(PA_SAM_ETYPE_INFO, "PA-SAM-ETYPE-INFO", "(sam/otp)", false),
+        Entry::new(TD_PADATA, "TD-PADATA", "RFC 4120", false),
+        Entry::new(
+            PA_SAM_ETYPE_INFO,
+            "PA-SAM-ETYPE-INFO",
+            "draft-ietf-krb-wg-kerberos-sam-03",
+            false,
+        ),
         Entry::new(
             PA_ALT_PRINC,
             "PA-ALT-PRINC",
@@ -241,15 +246,15 @@ pub const REGISTRY: Registry = Registry::new(
             "draft-ietf-krb-wg-kerberos-sam-03",
             false,
         ),
-        Entry::new(PA_EXTRA_TGT, "PA-EXTRA-TGT", "Reserved extra TGT", false),
+        Entry::new(PA_EXTRA_TGT, "PA-EXTRA-TGT", "RFC 6113", false),
         Entry::new(
             TD_PKINIT_CMS_CERTIFICATES,
             "TD-PKINIT-CMS-CERTIFICATES",
             "RFC 4556",
             false,
         ),
-        Entry::new(TD_KRB_PRINCIPAL, "TD-KRB-PRINCIPAL", "PrincipalName", false),
-        Entry::new(TD_KRB_REALM, "TD-KRB-REALM", "Realm", false),
+        Entry::new(TD_KRB_PRINCIPAL, "TD-KRB-PRINCIPAL", "RFC 6113", false),
+        Entry::new(TD_KRB_REALM, "TD-KRB-REALM", "RFC 6113", false),
         Entry::new(
             TD_TRUSTED_CERTIFIERS,
             "TD-TRUSTED-CERTIFIERS",
@@ -265,11 +270,11 @@ pub const REGISTRY: Registry = Registry::new(
         Entry::new(
             TD_APP_DEFINED_ERROR,
             "TD-APP-DEFINED-ERROR",
-            "Application specific",
+            "RFC 6113",
             false,
         ),
-        Entry::new(TD_REQ_NONCE, "TD-REQ-NONCE", "INTEGER", false),
-        Entry::new(TD_REQ_SEQ, "TD-REQ-SEQ", "INTEGER", false),
+        Entry::new(TD_REQ_NONCE, "TD-REQ-NONCE", "RFC 6113", false),
+        Entry::new(TD_REQ_SEQ, "TD-REQ-SEQ", "RFC 6113", false),
         Entry::new(TD_DH_PARAMETERS, "TD_DH_PARAMETERS", "RFC 4556", false),
         Entry::new(
             TD_CMS_DIGEST_ALGORITHMS,
@@ -311,25 +316,10 @@ pub const REGISTRY: Registry = Registry::new(
         ),
         Entry::new(PA_OTP_CHALLENGE, "PA-OTP-CHALLENGE", "RFC 6560", false),
         Entry::new(PA_OTP_REQUEST, "PA-OTP-REQUEST", "RFC 6560", false),
-        Entry::new(
-            PA_OTP_CONFIRM_OBSOLETED,
-            "PA-OTP-CONFIRM (OBSOLETED)",
-            "RFC 6560",
-            false,
-        ),
+        Entry::new(PA_OTP_CONFIRM, "PA-OTP-CONFIRM", "RFC 6560", true),
         Entry::new(PA_OTP_PIN_CHANGE, "PA-OTP-PIN-CHANGE", "RFC 6560", false),
-        Entry::new(
-            PA_EPAK_AS_REQ,
-            "PA-EPAK-AS-REQ",
-            "(sshock@gmail.com)",
-            false,
-        ),
-        Entry::new(
-            PA_EPAK_AS_REP,
-            "PA-EPAK-AS-REP",
-            "(sshock@gmail.com)",
-            false,
-        ),
+        Entry::new(PA_EPAK_AS_REQ, "PA-EPAK-AS-REQ", "RFC 6113", false),
+        Entry::new(PA_EPAK_AS_REP, "PA-EPAK-AS-REP", "RFC 6113", false),
         Entry::new(PA_PKINIT_KX, "PA_PKINIT_KX", "RFC 8062", false),
         Entry::new(PA_PKU2U_NAME, "PA_PKU2U_NAME", "draft-zhu-pku2u-09", false),
         Entry::new(PA_REQ_ENC_PA_REP, "PA-REQ-ENC-PA-REP", "RFC 6806", false),

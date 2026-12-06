@@ -10,7 +10,7 @@
 //! (`CCache::load_name` and `save_name`, `file_store::resolve` and
 //! `collection`, the client's named and default cache lookups).
 //!
-//! `KCM:` is a built-in cache type of `rskrb5-ng` (plan todo 12), so this
+//! `KCM:` is a built-in cache type of `rskrb5-ng`, so this
 //! crate never registers it. On macOS it supplies the Mach transport of that
 //! store: `install_kcm_transport` (macOS only) installs a transport factory
 //! (`rskrb5_ng::ccache::kcm::seam::install_transport_factory`), and every

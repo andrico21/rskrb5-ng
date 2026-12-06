@@ -823,7 +823,7 @@ Release workflow, CI docs and fixture scripts:
 - Explicit `auth_to_local_names` maps, empty ones included, select the
   local-authorization consumer: effective with the `localauth` leaf, and
   without it `FeatureUnavailable`, which fails Strict parsing; they reported
-  the WP-17 deferred diagnostic before the parity work (FU-CFG-R14).
+  a deferred diagnostic before the parity work (FU-CFG-R14).
 
 - Local principal mapping keys under `[realms]/<realm>/auth_to_local_names`
   may spell prohibited protocol selectors without selecting those protocols;
@@ -831,7 +831,7 @@ Release workflow, CI docs and fixture scripts:
 
 - A local principal named `module` in an exact
   `[realms]/<realm>/auth_to_local_names` map is mapping data (case-sensitive,
-  first value wins, one WP-17 diagnostic); real module declarations are rejected as
+  first value wins, one deferred diagnostic); real module declarations are rejected as
   `UnsupportedDynamicModule`
   (FU-CFG-R16).
 
@@ -867,7 +867,7 @@ Release workflow, CI docs and fixture scripts:
   (FU-SPN-R20).
 
 - Local principals named `include` or `includedir` retain their scalar mapping
-  values with ordinary assignment spacing and one WP-17 diagnostic; real include
+  values with ordinary assignment spacing and one deferred diagnostic; real include
   directives inside a map expand independently (FU-CFG-R17).
 
 Each fixed row of the follow-up review of `6586b7a` with a behaviour or API
@@ -1539,8 +1539,8 @@ Configuration:
   `docs/config-relations.md`).
 - Escaped permanently rejected protocol selectors are rejected before finalized
   or unknown profile scopes can discard them (FU-CFG-R06).
-- Runtime/serde timestamp-restriction errors now identify preauthentication
-  work package WP-07, matching text parsing (FU-CFG-R07; the restriction is
+- Runtime/serde timestamp-restriction errors now identify the preauthentication
+  timestamp relations, matching text parsing (FU-CFG-R07; the restriction is
   effective since the parity work and no such error remains).
 - Next-line profile subsection braces give the same result as the inline form
   in every section, in Compatible and Strict mode (FU-CFG-R08). In realms,

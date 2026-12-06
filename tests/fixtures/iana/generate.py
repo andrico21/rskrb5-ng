@@ -33,13 +33,15 @@ def rows(lines, split):
         body = m.group(2).strip()
         # The name is the first word plus a parenthetical marker (`(deprecated)`, `(unkeyed)`, `(OBSOLETED)`) that
         # follows it after one space (a name that fills its column leaves no wider gap); the reference is the
-        # first `[...]` group after it.
+        # first `[...]` group after it that names a document (`RFC`, `draft-`, `MSKILE`), else the first group
+        # (the registry lists a note such as `[(embeds padata)]` before the RFC of some rows).
         name_match = re.match(r"\S+(?: \([^)]*\))?" if split == "wide" else r"\S+", body)
         if not name_match:
             continue
         name = name_match.group(0)
-        reference_match = re.search(r"\[[^\]]*\]", body[len(name):])
-        reference = reference_match.group(0) if reference_match else ""
+        groups = re.findall(r"\[[^\]]*\]", body[len(name):])
+        documented = [group for group in groups if re.search(r"RFC|draft-|MSKILE", group)]
+        reference = (documented or groups or [""])[0]
         if name.lower().startswith(("unassigned", "reserved")) or name.startswith("["):
             continue
         found.append((number, name, reference))
@@ -47,7 +49,7 @@ def rows(lines, split):
 
 
 def const_name(name):
-    base = re.sub(r"\s*\((?:deprecated|unkeyed)\)", lambda m: "_UNKEYED" if "unkeyed" in m.group(0) else "", name)
+    base = re.sub(r"\s*\((?:deprecated|unkeyed|OBSOLETED)\)", lambda m: "_UNKEYED" if "unkeyed" in m.group(0) else "", name)
     base = re.sub(r"[^A-Za-z0-9]+", "_", base).strip("_").upper()
     return base if not base[0].isdigit() else "N" + base
 
@@ -84,8 +86,8 @@ def emit(title, module, entries, kind_doc, source):
         if const in seen:
             const = f"{const}_{number}"
         seen[const] = number
-        deprecated = "deprecated" in name.lower()
-        clean = re.sub(r"\s*\(deprecated\)", "", name)
+        deprecated = re.search(r"\((?:deprecated|OBSOLETED)\)", name) is not None
+        clean = re.sub(r"\s*\((?:deprecated|OBSOLETED)\)", "", name)
         ref = unicodedata.normalize("NFKD", reference.strip("[]")).encode("ascii", "ignore").decode("ascii")
         lines.append(f"/// `{clean}` ({number}).")
         lines.append(f"pub const {const}: i32 = {literal(number)};")
