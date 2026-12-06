@@ -2499,12 +2499,14 @@ FU-DOC-R56):
   (`bool` in v0.2.2, where the profile value `fallback` was an `InvalidBoolean`
   error), is the enum `config::hostname::Canonicalization` with `Never`,
   `Always` and `Fallback`, so `if cfg.libdefaults.dns_canonicalize_hostname` no
-  longer compiles. Six new `Toggle` options join them: `allow_rc4`,
+  longer compiles. Seven new `Toggle` options join them: `allow_rc4`,
   `allow_des3`, `dns_uri_lookup`, `enforce_ok_as_delegate`,
-  `client_aware_channel_bindings` and `permitted_enctypes_explicit`
-  (FU-DOC-R39).
+  `client_aware_channel_bindings`, `permitted_enctypes_explicit` and
+  `verify_ap_req_nofail_explicit`, which has a `with_verify_ap_req_nofail_explicit`
+  builder (FU-DOC-R39).
   Both direct serde and gokrb5 JSON snapshots retain boolean representations; a
-  missing `permitted_enctypes_explicit` means disabled.
+  missing `permitted_enctypes_explicit` or `verify_ap_req_nofail_explicit` means
+  disabled.
 - `config::Realm::realm` is now `name`. Serialized field names remain unchanged.
 - `client::{kpasswd::build_kpasswd_request, kpasswd::build_kpasswd_request_with_confounders}` borrow
   their `RequestOptions`; `service::ValidatedApReq::build_ap_rep_with_confounder`

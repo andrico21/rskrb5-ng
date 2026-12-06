@@ -348,9 +348,10 @@ These are breaking; the migration guide maps each one.
   (`Never`, `Always`, `Fallback`), so
   `if cfg.libdefaults.dns_canonicalize_hostname` no longer compiles and the
   profile value `fallback`, which v0.2.2 rejected as `InvalidBoolean`, is valid.
-  Six new `Toggle` options join them: `allow_rc4`, `allow_des3`,
-  `dns_uri_lookup`, `enforce_ok_as_delegate`, `client_aware_channel_bindings`
-  and `permitted_enctypes_explicit` (FU-DOC-R39).
+  Seven new `Toggle` options join them: `allow_rc4`, `allow_des3`,
+  `dns_uri_lookup`, `enforce_ok_as_delegate`, `client_aware_channel_bindings`,
+  `permitted_enctypes_explicit` and `verify_ap_req_nofail_explicit`, which has a
+  `with_verify_ap_req_nofail_explicit` builder (FU-DOC-R39).
 - `config::Realm::realm` is `name`. Several functions borrow their option
   structs, group arguments into parameter structs
   (`client::TgsRequestParts`, `kadmin::PasswordEncryption`) or become
