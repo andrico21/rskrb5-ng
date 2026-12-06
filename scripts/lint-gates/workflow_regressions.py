@@ -24,9 +24,14 @@ def self_test() -> int:
         scratch = Path(directory)
         workflows = scratch / ".github/workflows"
         workflows.mkdir(parents=True)
-        for path in (root / ".github/workflows").glob("*.yml"):
+        for path in (root / ".github/workflows").iterdir():
             (workflows / path.name).write_text(path.read_text())
         (scratch / "prek.toml").write_text(prek)
+        assert workflow_gate.check(scratch) == []
+        for name in ("hostile.yaml", "hostile.yxml"):
+            (workflows / name).write_text("      - uses: actions/checkout@v7\n")
+            assert workflow_gate.check(scratch), f"{name} admitted"
+            (workflows / name).unlink()
         assert workflow_gate.check(scratch) == []
         for before, after in (
             ("  docs-validate:\n", "  docs-validate:\n    if: false\n"),

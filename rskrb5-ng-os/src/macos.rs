@@ -16,7 +16,7 @@ use rskrb5_ng::{
     extensions::StoreProvider,
 };
 
-use crate::{ccapi_name, error::Platform, principal_text};
+use crate::{error::Platform, principal_text};
 
 /// CCAPI bindings.
 mod ccapi;
@@ -46,7 +46,8 @@ mod tests;
 /// `get_primary_name`). This store has no XPC: it takes CCAPI's default name,
 /// and refuses one that is not a bare CCAPI cache name (`KRB5CCNAME=FILE:...`,
 /// `default_ccache_name = KCM:...`) with `CacheNotFound`, for the empty
-/// residual and for the collection's primary cache. Name the cache to use
+/// residual, for the collection's primary cache and for the collection's
+/// listing (whose first cache is the primary one). Name the cache to use
 /// `API:` under such a setting.
 ///
 /// # Security
@@ -92,7 +93,7 @@ impl CredentialStore for ApiStore {
     #[inline]
     fn resolve(&self, residual: &str) -> Result<Box<dyn CacheHandle>, Error> {
         let name = if residual.is_empty() {
-            ccapi_name::bare(ccapi::context()?.default_name()?)?
+            ccapi::context()?.default_name()?
         } else {
             residual.to_owned()
         };
