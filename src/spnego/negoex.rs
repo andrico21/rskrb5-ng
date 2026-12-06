@@ -232,7 +232,8 @@ pub struct Acceptor {
     state: State,
     /// Whether the `NegoEx` OID was named in an answer already.
     announced: bool,
-    /// Whether the initiator's list put another mechanism first, which asks for a `mechListMIC`.
+    /// Whether the initiator's list put another mechanism first, or the peer sent a
+    /// `mechListMIC`: either asks for the MIC exchange this module cannot do.
     mic_required: bool,
 }
 
