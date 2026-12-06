@@ -388,7 +388,7 @@ pub enum Client {
         actual: SystemTime,
     },
     /// The KDC-REP client principal did not match the KDC-REQ.
-    #[error("KDC-REP client {actual} does not match requested client {expected}")]
+    #[error("KDC-REP client {actual:?} does not match requested client {expected:?}")]
     PrincipalMismatch {
         /// Expected request client.
         expected: String,
@@ -396,7 +396,7 @@ pub enum Client {
         actual: String,
     },
     /// The KDC-REP service principal did not match the KDC-REQ.
-    #[error("KDC-REP service {actual} does not match requested service {expected}")]
+    #[error("KDC-REP service {actual:?} does not match requested service {expected:?}")]
     ServicePrincipalMismatch {
         /// Expected request service.
         expected: String,
@@ -452,13 +452,13 @@ pub enum Client {
     Routing(#[from] Routing),
     /// A TGS referral named a realm the exchange already visited (MIT 1.22.2
     /// `get_creds.c:612-614`).
-    #[error("cross-realm referral loop through {realm}")]
+    #[error("cross-realm referral loop through {realm:?}")]
     ReferralLoop {
         /// The realm referred to a second time.
         realm: String,
     },
     /// A TGS referral reply did not contain a usable `krbtgt/<realm>` service.
-    #[error("invalid TGS referral ticket service: {service}")]
+    #[error("invalid TGS referral ticket service: {service:?}")]
     InvalidReferralTicket {
         /// Referral ticket service name.
         service: String,
@@ -468,7 +468,7 @@ pub enum Client {
     #[error("cached session client does not match the configured client identity")]
     CacheClientMismatch,
     /// A renewal helper expected a `krbtgt/<realm>` TGT session.
-    #[error("expected a TGT session, got service {service}")]
+    #[error("expected a TGT session, got service {service:?}")]
     InvalidTgtSession {
         /// Actual session service name.
         service: String,
@@ -589,7 +589,7 @@ pub enum Client {
     ///
     /// [`Tokio::with_dns_server`]: crate::client::transport::Tokio::with_dns_server
     #[cfg(feature = "tokio")]
-    #[error("DNS SRV lookup failed for {realm} over {protocol:?}: {message}")]
+    #[error("DNS SRV lookup failed for {realm} over {protocol:?}: {message:?}")]
     DnsSrvLookup {
         /// Realm being discovered.
         realm: String,
@@ -1197,7 +1197,7 @@ pub enum Fast {
         realm: String,
     },
     /// The armor ticket is not the ticket-granting ticket of the request's realm.
-    #[error("the armor ticket is for {actual}, not the TGS of realm {realm}")]
+    #[error("the armor ticket is for {actual:?}, not the TGS of realm {realm}")]
     ArmorTicket {
         /// The realm of the request.
         realm: String,
@@ -1902,7 +1902,9 @@ pub enum Keytab {
     #[error("crypto error: {0}")]
     Crypto(#[from] Crypto),
     /// Key lookup did not find a matching entry.
-    #[error("matching key not found in keytab for {principal}@{realm}, kvno {kvno}, etype {etype}")]
+    #[error(
+        "matching key not found in keytab for {principal:?}@{realm:?}, kvno {kvno}, etype {etype}"
+    )]
     NoMatchingKey {
         /// Principal components joined by `/`.
         principal: String,
@@ -2650,7 +2652,7 @@ pub enum Service {
     #[error("PAC client metadata does not match ticket client")]
     PacClientMismatch,
     /// Ticket has not become valid or carries the invalid ticket flag.
-    #[error("ticket for {service}@{realm} is not yet valid")]
+    #[error("ticket for {service:?}@{realm:?} is not yet valid")]
     TicketNotYetValid {
         /// Service principal.
         service: String,
@@ -2658,7 +2660,7 @@ pub enum Service {
         realm: String,
     },
     /// Ticket has expired.
-    #[error("ticket for {service}@{realm} has expired")]
+    #[error("ticket for {service:?}@{realm:?} has expired")]
     TicketExpired {
         /// Service principal.
         service: String,
@@ -2675,7 +2677,7 @@ pub enum Service {
         actual: String,
     },
     /// Ticket client and authenticator client do not match.
-    #[error("authenticator client {authenticator} does not match ticket client {ticket}")]
+    #[error("authenticator client {authenticator:?} does not match ticket client {ticket:?}")]
     ClientPrincipalMismatch {
         /// Ticket client principal (`name@realm`).
         ticket: String,
@@ -2712,7 +2714,7 @@ pub enum Service {
         actual: SystemTime,
     },
     /// Ticket client address list did not include the observed client address.
-    #[error("client address not accepted for ticket {service}@{realm}")]
+    #[error("client address not accepted for ticket {service:?}@{realm:?}")]
     BadClientAddress {
         /// Service principal.
         service: String,
@@ -2720,7 +2722,7 @@ pub enum Service {
         realm: String,
     },
     /// The service requires client addresses but the ticket is addressless.
-    #[error("ticket for {service}@{realm} does not contain required client addresses")]
+    #[error("ticket for {service:?}@{realm:?} does not contain required client addresses")]
     RequiredClientAddressMissing {
         /// Service principal.
         service: String,
@@ -3390,7 +3392,7 @@ pub enum Routing {
     #[error("no cross-realm path from a realm to itself")]
     SameRealm,
     /// A configured path names a realm twice or an endpoint as an intermediate.
-    #[error("realm path loops through {realm}")]
+    #[error("realm path loops through {realm:?}")]
     PathLoop {
         /// The realm the path reaches a second time.
         realm: String,

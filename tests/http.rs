@@ -1,7 +1,6 @@
 //! HTTP Negotiate helper, client wrapper and Tower layer tests against the gokrb5 vectors.
 #![cfg(feature = "http")]
 
-#[cfg(any(feature = "tokio", feature = "tower"))]
 extern crate alloc;
 #[path = "support/context.rs"]
 mod context;
@@ -20,6 +19,7 @@ mod env;
 mod tests {
     #[cfg(feature = "tokio")]
     use alloc::rc::Rc;
+    use alloc::sync::Arc;
     #[cfg(feature = "tokio")]
     use core::cell::{Cell, RefCell};
     #[cfg(feature = "tokio")]
@@ -33,12 +33,15 @@ mod tests {
     #[cfg(feature = "tower")]
     use core::task::{Context, Poll, Waker};
     use core::time::Duration;
-    use std::time::{SystemTime, UNIX_EPOCH};
     #[cfg(feature = "tower")]
     use std::{
         env::{temp_dir, var},
         fs,
+    };
+    use std::{
+        io,
         path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
     };
 
     use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -67,9 +70,10 @@ mod tests {
     use rskrb5_ng::{
         ap_req,
         client::{AsRepSession, principal::Principal},
-        error::{Http as HttpError, Service as ServiceError, Spnego as SpnegoError},
+        error::{Http as HttpError, Replay, Service as ServiceError, Spnego as SpnegoError},
         http as krb_http,
         keytab::{EncryptionKey, Keytab},
+        replay::{Admission, Evidence, Store},
         service::{ApRepOptions, Validator, VerifiedApRep},
         spnego::{
             self, AcceptedContext, InitiatorContextOptions, Krb5MechToken, MicToken, NegTokenInit,
@@ -351,6 +355,13 @@ mod tests {
             ServiceError::ReplayCachePoisoned,
             ServiceError::ReplayCacheClockRollback,
             ServiceError::ReplayCacheCapacityExceeded { capacity: 7 },
+            ServiceError::ReplayStore(Replay::FileFull { maximum_bytes: 1 }),
+            ServiceError::ReplayStore(Replay::Io {
+                operation: "write",
+                path: PathBuf::from("replay.rcache2"),
+                source: io::Error::other("disk"),
+            }),
+            ServiceError::ReplayStore(Replay::TimeOutOfRange),
         ] {
             assert!(
                 krb_http::is_internal_fault(&SpnegoError::Service(fault)),
@@ -385,12 +396,46 @@ mod tests {
         Ok(())
     }
 
+    /// A replay store that cannot prove freshness: every authenticator is refused with a
+    /// store fault.
+    #[derive(Debug)]
+    struct FullStore;
+
+    impl Store for FullStore {
+        fn admit(&self, _evidence: &Evidence) -> Result<Admission, Replay> {
+            Err(Replay::FileFull { maximum_bytes: 1 })
+        }
+    }
+
+    /// A valid AP-REQ over a validator whose replay store fails is refused with a fault of the
+    /// server, which `accept_request` hands to a handler as a typed cause.
+    #[test]
+    fn a_failing_replay_store_is_an_internal_fault() -> Result<(), TestError> {
+        let keytab = keytab()?;
+        let mut validator = Validator::new(&keytab)
+            .with_now(timestamp(1_893_553_447)?)
+            .with_replay_store(Arc::new(FullStore))?;
+        let mut request = Request::new(());
+        krb_http::set_authorization_header(&mut request, &valid_authorization_header()?)?;
+        let rejected = krb_http::accept_request(&mut validator, &mut request)
+            .err()
+            .context("a request whose replay store failed was accepted")?;
+        assert!(
+            matches!(
+                &rejected,
+                HttpError::Spnego(cause @ SpnegoError::Service(ServiceError::ReplayStore(
+                    Replay::FileFull { maximum_bytes: 1 }
+                ))) if krb_http::is_internal_fault(cause)
+            ),
+            "unexpected rejection: {rejected}"
+        );
+        Ok(())
+    }
+
     /// Runtime replay-cache faults are opaque internal faults, not credential rejection.
     #[cfg(feature = "tower")]
     #[test]
     fn runtime_replay_faults_return_500() -> Result<(), TestError> {
-        use alloc::sync::Arc;
-
         /// One fault: the shared cache, the time its first admission is
         /// recorded (if any), the service's clock and the expected cause.
         struct Fault {

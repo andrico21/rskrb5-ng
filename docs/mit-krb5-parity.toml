@@ -478,7 +478,7 @@ test_names = [
   "tests/interop_replay/scenarios.rs::two_rust_acceptor_processes_share_one_cache_file",
 ]
 feature_flags = ["messages"]
-security_divergence = "Retention is three times the validator skew where MIT file2 keeps one skew (a future-dated authenticator cannot be replayed inside P+2s); a corrupt, truncated or unwritable cache file fails closed where MIT overwrites or ignores it; dfl checks the owner and symlink after open, not with O_NOFOLLOW; memory: is an addition; none: is an explicit opt-out only."
+security_divergence = "Retention is three times the validator skew where MIT file2 keeps one skew (a future-dated authenticator cannot be replayed inside P+2s); a corrupt, truncated or unwritable cache file fails closed where MIT overwrites or ignores it; dfl creates its file with O_EXCL and never creates through a symlink, then checks the owner and symlink after open, not with O_NOFOLLOW; memory: is an addition; none: is an explicit opt-out only."
 disposition = "WP-20"
 closing_plan = 2
 closing_todo = 27

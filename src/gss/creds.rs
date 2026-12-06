@@ -205,7 +205,7 @@ impl Credential {
     /// switched and never stands in for another client. Failing `ccache`,
     /// `client_keytab` or `password` with `desired_name` make one that acquires
     /// its tickets when used. An acceptor credential comes from `keytab`; `rcache` names its
-    /// replay cache (`dfl:`, `file2:<path>`, `memory:<name>`), or `none:` to
+    /// replay cache (`dfl:`, `file2:<path>`, `memory:`), or `none:` to
     /// switch replay detection off by name.
     ///
     /// # Errors

@@ -1624,8 +1624,10 @@ Service and replay cache:
   received over a protected channel, as MIT krb5 does, so a following KRB-PRIV
   or KRB-SAFE is accepted in order. (FU-MSG-P01).
 - The `dfl` replay cache refuses a symlink at its file name before it opens
-  the file, so a dangling symlink no longer makes the acceptor create the
-  symlink target. (FU-RPL-P10).
+  the file and never creates its file through a symlink: it opens an existing
+  name without `O_CREAT` and creates an absent one with `O_CREAT | O_EXCL`, so
+  a dangling symlink, or one that appears while the file is opened, no longer
+  makes the acceptor create the symlink target. (FU-RPL-P10, FU-RPL-P11).
 
 Client:
 
