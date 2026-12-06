@@ -205,128 +205,57 @@ fn path_loop_escapes_the_realm() -> Result<(), TestError> {
     })
 }
 
+/// The `Display` text of `FORGED` as the decoder text of `$owner::Decode`, per owner.
+macro_rules! decode_texts {
+    ($($owner:ident),+ $(,)?) => {
+        vec![$((
+            stringify!($owner),
+            shown(&$owner::Decode {
+                target: "message",
+                message: FORGED.to_owned(),
+            })?,
+        )),+]
+    };
+}
+
 /// The decoder text of every message error: rasn echoes the peer's own bytes for a malformed date.
 #[test]
 fn every_decode_variant_escapes_the_decoder_text() -> Result<(), TestError> {
-    let decoded = || FORGED.to_owned();
-    let target = "message";
-    let mut texts = vec![
-        (
-            "ApRep",
-            shown(&ApRep::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "ApReq",
-            shown(&ApReq::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "AuthData",
-            shown(&AuthData::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "Client",
-            shown(&Client::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "Fast",
-            shown(&Fast::Codec {
-                action: "decode",
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "Kadmin",
-            shown(&Kadmin::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "KdcRep",
-            shown(&KdcRep::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "KdcReq",
-            shown(&KdcReq::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "KrbCred",
-            shown(&KrbCred::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "KrbErrorCodec",
-            shown(&KrbErrorCodec::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "KrbPriv",
-            shown(&KrbPriv::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "KrbSafe",
-            shown(&KrbSafe::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "Messages",
-            shown(&Messages::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "Service",
-            shown(&Service::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        (
-            "Ticket",
-            shown(&Ticket::Decode {
-                target,
-                message: decoded(),
-            })?,
-        ),
-        ("Pac", shown(&Pac::DerDecode(decoded()))?),
-        ("Spake", shown(&Spake::Malformed { message: decoded() })?),
-        ("Otp", shown(&Otp::Malformed { message: decoded() })?),
+    let mut texts: Vec<(&str, String)> = decode_texts![
+        ApRep,
+        ApReq,
+        AuthData,
+        Client,
+        Kadmin,
+        KdcRep,
+        KdcReq,
+        KrbCred,
+        KrbErrorCodec,
+        KrbPriv,
+        KrbSafe,
+        Messages,
+        Service,
+        Ticket,
     ];
-    #[cfg(feature = "spnego")]
     texts.push((
-        "Spnego",
-        shown(&Spnego::Decode {
-            target,
-            message: decoded(),
+        "Fast",
+        shown(&Fast::Codec {
+            action: "decode",
+            target: "message",
+            message: FORGED.to_owned(),
+        })?,
+    ));
+    texts.push(("Pac", shown(&Pac::DerDecode(FORGED.to_owned()))?));
+    texts.push((
+        "Spake",
+        shown(&Spake::Malformed {
+            message: FORGED.to_owned(),
+        })?,
+    ));
+    texts.push((
+        "Otp",
+        shown(&Otp::Malformed {
+            message: FORGED.to_owned(),
         })?,
     ));
     let raw: Vec<&str> = texts
@@ -341,7 +270,17 @@ fn every_decode_variant_escapes_the_decoder_text() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A DER KRB-ERROR whose `stime` GeneralizedTime holds `FORGED_TIME` instead of a date.
+/// The SPNEGO error carries decoder text of the same kind.
+#[cfg(feature = "spnego")]
+#[test]
+fn spnego_decode_escapes_the_decoder_text() -> Result<(), TestError> {
+    assert_escaped(&Spnego::Decode {
+        target: "message",
+        message: FORGED.to_owned(),
+    })
+}
+
+/// A DER KRB-ERROR whose `stime` `GeneralizedTime` holds `FORGED_TIME` instead of a date.
 fn krb_error_with_forged_stime() -> Result<Vec<u8>, TestError> {
     /// gokrb5 KRB-ERROR fixture without optional fields; its `stime` is `19940610060317Z`.
     const FIXTURE: &str = concat!(
@@ -357,7 +296,9 @@ fn krb_error_with_forged_stime() -> Result<Vec<u8>, TestError> {
         .windows(date.len())
         .position(|window| window == date)
         .ok_or("the fixture holds its stime")?;
-    wire[at..at + date.len()].copy_from_slice(FORGED_TIME);
+    wire.get_mut(at..at.saturating_add(date.len()))
+        .ok_or("the stime lies inside the fixture")?
+        .copy_from_slice(FORGED_TIME);
     Ok(wire)
 }
 
@@ -381,7 +322,7 @@ fn a_malformed_kerberos_time_is_escaped_in_the_client_decode_error() -> Result<(
     assert_escaped(&error)
 }
 
-/// An S4U2Self user named by the KDC that no GeneralString holds comes back in the error.
+/// An `S4U2Self` user named by the KDC that no `GeneralString` holds comes back in the error.
 #[test]
 fn invalid_kerberos_string_escapes_the_value() -> Result<(), TestError> {
     assert_escaped(&Client::InvalidKerberosString(FORGED.to_owned()))?;
