@@ -626,6 +626,89 @@ mod tests {
         Ok(der::encode(&error)?)
     }
 
+    /// What a [`Counting`] mechanism saw: how often it was started and the round of each call.
+    type Seen = Arc<Mutex<(usize, Vec<usize>)>>;
+
+    /// A registered mechanism for PA type 1000 that counts its starts and records its rounds.
+    struct Counting(Seen);
+
+    impl PreauthState for Counting {
+        fn process(
+            &mut self,
+            input: &PreauthInput<'_>,
+        ) -> Result<Vec<rasn_kerberos::PaData>, ProviderError> {
+            self.0
+                .lock()
+                .map_err(|_poisoned| ProviderError::from("the counter is poisoned"))?
+                .1
+                .push(input.round);
+            Ok(vec![rasn_kerberos::PaData {
+                r#type: input.pa_type,
+                value: b"counted".to_vec().into(),
+            }])
+        }
+    }
+
+    impl ClientPreauth for Counting {
+        fn id(&self) -> &'static str {
+            "counting"
+        }
+
+        fn pa_types(&self) -> &[i32] {
+            &[1000]
+        }
+
+        fn start(&self) -> Box<dyn PreauthState> {
+            if let Ok(mut seen) = self.0.lock() {
+                seen.0 += 1;
+            }
+            Box::new(Self(Arc::clone(&self.0)))
+        }
+    }
+
+    /// A `KDC_ERR_PREAUTH_EXPIRED` starts the registered mechanisms afresh.
+    ///
+    /// MIT frees and re-creates the per-request module state on the restart
+    /// (`get_in_tkt.c:803-804`, `k5_preauth_request_context_fini` and `_init`), so a mechanism
+    /// is started again and its rounds count from one.
+    #[test]
+    fn an_expired_preauthentication_restarts_the_registered_mechanisms() -> Result<(), TestError> {
+        let seen = Seen::default();
+        let config = Config::new();
+        let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
+        let mut registry = Registry::new();
+        registry.register(Extension::ClientPreauth(Arc::new(Counting(Arc::clone(
+            &seen,
+        )))))?;
+        let options =
+            InitCredsOptions::new(as_options()?).with_preferred_preauth_types(vec![1000_i32]);
+        let password = Password::from_vec(TESTUSER_PASSWORD.to_vec());
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(password),
+            options,
+        )
+        .with_preauth(registry.preauth_session(&config, &policy));
+        let mut expired: rasn_kerberos::KrbError =
+            der::decode(&synthetic_preauth_required_error()?)?;
+        expired.error_code = 90_i32;
+        let expired = der::encode(&expired)?;
+        drop(outbound(exchange.step(StepInput::Start)?)?);
+        // When the mechanism answers, the preauthenticated request is refused as expired, and
+        // the restarted exchange is challenged again.
+        drop(outbound(exchange.step(StepInput::Reply(
+            &challenge_offering_the_marker()?,
+        ))?)?);
+        drop(outbound(exchange.step(StepInput::Reply(&expired))?)?);
+        drop(outbound(exchange.step(StepInput::Reply(
+            &challenge_offering_the_marker()?,
+        ))?)?);
+        // Then the mechanism was started twice and counted its rounds from one each time.
+        let seen = seen.lock().map_err(|_poisoned| "the counter is poisoned")?;
+        assert_eq!((seen.0, seen.1.clone()), (2, vec![1, 1]));
+        Ok(())
+    }
+
     /// `preferred_preauth_types` decides between a registered mechanism and
     /// encrypted timestamp: the preferred mechanism answers, else the built-in one.
     #[test]

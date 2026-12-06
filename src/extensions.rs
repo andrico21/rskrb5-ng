@@ -342,6 +342,16 @@ impl PreauthSession<'_> {
     ) -> Result<Option<Vec<rasn_kerberos::PaData>>, Error> {
         preauth::respond(self, pa_type, method_data, request_body)
     }
+
+    /// Start every mechanism afresh and count rounds from zero again, as the exchange does
+    /// when it starts over (MIT frees and re-creates the per-request module state in
+    /// `restart_init_creds_loop`, `get_in_tkt.c:803-804`).
+    pub(crate) fn restart(&mut self) {
+        for (_, state) in &mut self.mechanisms {
+            *state = None;
+        }
+        self.rounds = 0;
+    }
 }
 
 /// Selector priority: authoritative selectors run before heuristic ones

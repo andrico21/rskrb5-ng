@@ -257,8 +257,9 @@ const fn expects_reply(state: &State) -> bool {
 /// Start the exchange over after `KDC_ERR_PREAUTH_EXPIRED`, once.
 ///
 /// The KDC refused a cookie or freshness token that outlived its lifetime, so the first
-/// request is sent again with a new nonce and none of the state the failed try built (MIT
-/// `get_in_tkt.c` restarts the init-creds loop on it). A second one is an error of the
+/// request is sent again with a new nonce and none of the state the failed try built, the registered
+/// mechanisms' state included (MIT `get_in_tkt.c` restarts the init-creds loop on it, and
+/// `restart_init_creds_loop` re-creates the per-request preauthentication context). A second one is an error of the
 /// exchange.
 ///
 /// # Errors
@@ -270,6 +271,9 @@ fn restart(engine: &mut InitCreds<'_>) -> Result<ExchangeStep, Error> {
     engine.cookie = None;
     engine.strengthen_key = None;
     engine.pkinit_pending = None;
+    if let Some(session) = engine.preauth.as_mut() {
+        session.restart();
+    }
     engine
         .options
         .request
