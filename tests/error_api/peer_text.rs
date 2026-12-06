@@ -12,7 +12,7 @@ use rskrb5_ng::error::{Iakerb, Spnego};
 use rskrb5_ng::{
     client::process_kdc_error,
     error::{
-        ApRep, ApReq, AuthData, Client, Fast, Kadmin, KdcRep, KdcReq, Keytab, KrbCred,
+        ApRep, ApReq, AuthData, AuthMessage, Client, Fast, Kadmin, KdcRep, KdcReq, Keytab, KrbCred,
         KrbErrorCodec, KrbPriv, KrbSafe, Messages, Otp, Pac, Routing, Service, Spake, Ticket,
     },
     krb_error,
@@ -389,4 +389,13 @@ fn invalid_kerberos_string_escapes_the_value() -> Result<(), TestError> {
     #[cfg(feature = "spnego")]
     assert_escaped(&Spnego::InvalidKerberosString(FORGED.to_owned()))?;
     Ok(())
+}
+
+/// The client of a RECEIVED KRB-CRED is chosen by its sender.
+#[test]
+fn credential_owner_escapes_the_received_client() -> Result<(), TestError> {
+    assert_escaped(&AuthMessage::CredentialOwner {
+        expected: FORGED.to_owned(),
+        found: FORGED.to_owned(),
+    })
 }
