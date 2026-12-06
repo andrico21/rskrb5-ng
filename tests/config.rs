@@ -171,6 +171,35 @@ mod tests {
         Ok(())
     }
 
+    /// The `admin_server` fallback keeps the host and names the password port, whatever form the
+    /// host is written in; an `https://` entry stays the complete proxy URL.
+    #[test]
+    fn the_admin_server_fallback_names_port_464_for_every_host_form() -> Result<(), TestError> {
+        for (admin, expected) in [
+            ("adm.example", "adm.example:464"),
+            ("adm.example:749", "adm.example:464"),
+            ("192.0.2.7", "192.0.2.7:464"),
+            ("192.0.2.7:749", "192.0.2.7:464"),
+            ("2001:db8::1", "[2001:db8::1]:464"),
+            ("[2001:db8::1]:749", "[2001:db8::1]:464"),
+            ("[fe80::1%eth0]", "[fe80::1%eth0]:464"),
+            (
+                "https://adm.example:8443/kpx",
+                "https://adm.example:8443/kpx",
+            ),
+        ] {
+            let config = Config::parse(&format!(
+                "[realms]\n A = {{\n admin_server = {admin}\n }}\n"
+            ))?;
+            assert_eq!(
+                config.configured_kpasswd_servers("A")?,
+                [expected],
+                "{admin}"
+            );
+        }
+        Ok(())
+    }
+
     /// Attaches a description to a failure, as `expect` would, but as an error
     /// that `?` propagates.
     trait Context<T> {
