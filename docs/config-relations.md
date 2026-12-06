@@ -70,7 +70,7 @@ them per exchange with `client::stepwise::InitCredsOptions::with_anonymous`
 
 | Section | Relation | Typed value | MIT default | Effective consumer / package | Fail-closed classification | Test |
 | --- | --- | --- | --- | --- | --- | --- |
-| realms | admin_server | endpoint list | unset | Realm::parse kpasswd fallback; kadm5::admin_server (RemoteAdminClient::connect) | Effective: the port-464 kpasswd fallback, and the remote kadm5 client's server (the first value, host, host:port or [address]:port, port 749 when none; no DNS, as MIT's kadm5 client) | admin_server |
+| realms | admin_server | endpoint list | unset | Config::configured_kpasswd_servers; kadm5::admin_server (RemoteAdminClient::connect) | Effective: the port-464 kpasswd fallback, and the remote kadm5 client's server (the first value, host, host:port or [address]:port, port 749 when none; no DNS, as MIT's kadm5 client) | admin_server |
 | realms | auth_to_local | rule list | DEFAULT | LocalNameMapper::from_config (leaf localauth) | Effective with the localauth leaf: values in order, DEFAULT when none, malformed or over-bound rules rejected; without the leaf FeatureUnavailable and no mapping | auth_to_local |
 | realms | auth_to_local_names | case-sensitive string map | unset | LocalNameMapper::from_config (leaf localauth) | Effective with the localauth leaf: the name without realm of a default-realm principal is the key (MIT also maps foreign realms); without the leaf FeatureUnavailable and no mapping | auth_to_local_names |
 | realms | default_domain | string | unset | out of scope: D2 | Inert metadata: Kerberos 4 name conversion is never performed (D2); OutOfScope diagnostic, Strict rejects | default_domain |
