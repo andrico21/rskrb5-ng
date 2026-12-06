@@ -1254,6 +1254,7 @@ impl Realm {
 
     /// The `admin_server` hosts on the password port, the password-change fallback of a
     /// realm that names no `kpasswd_server`.
+    #[cfg(feature = "tokio")]
     pub(crate) fn admin_kpasswd_servers(&self) -> Vec<String> {
         lookup::admin_kpasswd_servers(self)
     }
