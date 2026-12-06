@@ -138,6 +138,25 @@ mod tests {
         Ok(())
     }
 
+    /// The hook of the losing create: another process creates the cache file at the name.
+    fn create_regular(path: &Path) {
+        let _ignored = fs::write(path, b"");
+    }
+
+    /// A file that another process creates after the open found nothing there is opened, not
+    /// refused: the create fails with `AlreadyExists` and one more plain open takes the file.
+    #[test]
+    fn a_private_open_takes_the_file_another_process_created() -> Result<(), Box<dyn Error>> {
+        let directory = fixture()?;
+        let name = directory.join("cache");
+        super::BEFORE_CREATE.set(Some(create_regular));
+        let opened = OsFileSystem.open_locked(&name, true);
+        super::BEFORE_CREATE.set(None);
+        assert!(opened.is_ok(), "the private open refused a regular file");
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
     /// A private open of an absent name creates a private regular file.
     #[test]
     fn a_private_open_creates_an_absent_file_with_mode_0600() -> Result<(), Box<dyn Error>> {
