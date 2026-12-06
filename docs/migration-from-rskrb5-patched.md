@@ -1101,8 +1101,9 @@ subkey.
 ### Password-derivation minimums (FU-CRY-01)
 
 A KDC-supplied string-to-key iteration count below **4096** (AES-SHA1) or
-**32768** (AES-SHA2) is rejected before PBKDF2 with
-`error::Policy::S2kIterationsTooLow`. Trusted code can lower a minimum with
+**32768** (AES-SHA2 and Camellia) is rejected before PBKDF2 with
+`error::Policy::S2kIterationsTooLow`. Trusted code can lower the minimum of one
+family (`Family::AesSha1`, `Family::AesSha2` or `Family::Camellia`) with
 `LibDefaults::with_min_s2k_iterations(crypto::s2k::Family, u32) ->
 Result<Self, error::Policy>` (1 to 2^24); this weakens resistance to offline
 guessing. Text configuration and serde cannot set it; deserialization
