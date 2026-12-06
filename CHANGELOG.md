@@ -215,7 +215,7 @@ GSS-API, service and messages:
   store key takes the same names (FU-RPL-P01, FU-RPL-P03).
 - The authenticated message API `messages::AuthContext` for KRB-SAFE,
   KRB-PRIV and KRB-CRED; a plaintext KRB-CRED travels only over a channel the
-  caller vouches for (FU-RPL-P02, FU-RPL-P04).
+  caller vouches for (FU-RPL-P02).
 
 Local authorization and HTTP:
 
@@ -555,9 +555,18 @@ Service acceptor and HTTP layer:
   (RSK-7D80FA41, run-2
   lead `ReplayCache:indefinite-entry-retention`).
 - Ticket and authenticator authorization data are validated before success:
-  unknown critical elements and unsupported AD-KDCIssued or AD-AND-OR are
-  rejected, within eight wrappers and 1 MiB of decoded payload (RFC 4120
-  §5.2.6) (RSK-D1D6BDC3, run-2 lead `mandatory-authorization-data-discarded`).
+  unknown critical elements are rejected, within eight wrappers and 1 MiB of
+  decoded payload (RFC 4120 §5.2.6) (RSK-D1D6BDC3, run-2 lead
+  `mandatory-authorization-data-discarded`). An AD-KDC-ISSUED element is
+  accepted only in a ticket, and only when its checksum verifies under the
+  ticket session key with key usage 19; in an authenticator, where the client
+  could have written it, it is `UnsupportedAuthorizationData`. An AD-AND-OR
+  element is refused as `UnsupportedAuthorizationData` unless the application
+  attaches a `ConditionEvaluator` with `Validator::with_authorization_conditions`;
+  with one, the element passes when at least its condition count of its
+  conditions are satisfied, a condition the evaluator does not understand never
+  counts, and a count below one or above the number of conditions is refused
+  (RFC 4120 §5.2.6.2; FU-RPL-P04).
 - A cross-realm ticket without TRANSITED-POLICY-CHECKED is rejected unless a
   caller-supplied `TransitValidator` accepts its path (RFC 4120 §§2.7,
   3.3.3.2) (RSK-3E3C2278, run-2 lead `unchecked-cross-realm-transit`).
@@ -1483,6 +1492,10 @@ Configuration:
   b"`, `disable = pkinit encrypted_timestamp`, `disable = ""`) is an
   `InvalidLine`, where MIT keeps it as one module name that matches nothing and
   loads the file; a comma form such as `disable = a,b` is one name, as in MIT.
+  The `InvalidLine` for a repeated `[plugins]` `disable` or `enable_only`
+  relation or a `[capaths]` relation names the line of the offending value, or
+  for a route that mixes `.` with realm names the first value of the other
+  kind, not the first line of the relation (FU-CFG-R37).
   A `module` relation in `[plugins]` or any other section is
   `UnsupportedDynamicModule` (`localauth = { module =
   sssd:/usr/lib64/sssd/modules/x.so }`) (FU-DOC-R102).
