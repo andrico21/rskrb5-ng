@@ -660,7 +660,7 @@ mod tests {
 
         fn start(&self) -> Box<dyn PreauthState> {
             if let Ok(mut seen) = self.0.lock() {
-                seen.0 += 1;
+                seen.0 = seen.0.saturating_add(1);
             }
             Box::new(Self(Arc::clone(&self.0)))
         }
@@ -689,10 +689,10 @@ mod tests {
             options,
         )
         .with_preauth(registry.preauth_session(&config, &policy));
-        let mut expired: rasn_kerberos::KrbError =
+        let mut template: rasn_kerberos::KrbError =
             der::decode(&synthetic_preauth_required_error()?)?;
-        expired.error_code = 90_i32;
-        let expired = der::encode(&expired)?;
+        template.error_code = 90_i32;
+        let expired = der::encode(&template)?;
         drop(outbound(exchange.step(StepInput::Start)?)?);
         // When the mechanism answers, the preauthenticated request is refused as expired, and
         // the restarted exchange is challenged again.
@@ -704,8 +704,11 @@ mod tests {
             &challenge_offering_the_marker()?,
         ))?)?);
         // Then the mechanism was started twice and counted its rounds from one each time.
-        let seen = seen.lock().map_err(|_poisoned| "the counter is poisoned")?;
-        assert_eq!((seen.0, seen.1.clone()), (2, vec![1, 1]));
+        let counted = seen
+            .lock()
+            .map_err(|_poisoned| "the counter is poisoned")?
+            .clone();
+        assert_eq!(counted, (2, vec![1, 1]));
         Ok(())
     }
 
@@ -927,10 +930,11 @@ mod tests {
             &challenge_offering_the_marker()?,
         ))?)?);
 
-        let bodies = bodies
+        let recorded = bodies
             .lock()
-            .map_err(|_poisoned| "the recorder is poisoned")?;
-        let [bound] = bodies.as_slice() else {
+            .map_err(|_poisoned| "the recorder is poisoned")?
+            .clone();
+        let [bound] = recorded.as_slice() else {
             return Err("the mechanism answers once".into());
         };
         let body: rasn_kerberos::KdcReqBody = der::decode(bound)?;

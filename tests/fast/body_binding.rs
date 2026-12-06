@@ -108,11 +108,11 @@ fn bound_and_received(
     )))))?;
     let options: InitCredsOptions =
         options(canonicalize).with_preferred_preauth_types(vec![MECHANISM_TYPE]);
-    let exchange = InitCreds::with_keytab(Principal::user(REALM, CLIENT), keytab(&kdc), options);
+    let unarmored = InitCreds::with_keytab(Principal::user(REALM, CLIENT), keytab(&kdc), options);
     let mut exchange = if keyless {
-        exchange.with_armor(Keyless(&mut fast))
+        unarmored.with_armor(Keyless(&mut fast))
     } else {
-        exchange.with_armor(&mut fast)
+        unarmored.with_armor(&mut fast)
     }
     .with_preauth(registry.preauth_session(&config, &policy));
     drop(drive(&mut kdc, &mut exchange)?);
