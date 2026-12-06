@@ -1,7 +1,5 @@
 //! Read-only lookups over a parsed configuration: realms, routes, endpoints and appdefaults.
 
-use core::net::{IpAddr, SocketAddr};
-
 use super::{Config, ConfigDiagnostic, Realm, restrictions, section_values};
 use crate::error::Config as Error;
 
@@ -141,6 +139,12 @@ pub(super) fn admin_kpasswd_servers(realm: &Realm) -> Vec<String> {
 /// no `kpasswd_server` (MIT `locate_kpasswd`, `src/lib/krb5/os/changepw.c:66-85`):
 /// the same host on port 464.
 ///
+/// Only the port is rewritten: the host text stays as written, an IPv6 zone
+/// (`[fe80::1%eth0]:749`) included, as MIT keeps the host of the entry
+/// (`changepw.c:76-84`). The host of a value that starts with `[` is the text up
+/// to the first `]`; a value that holds more than one `:` (an IPv6 address)
+/// is a bare host; otherwise the host is the text before the single `:`.
+///
 /// An `https://` entry (MIT `parse_uri_if_https`, `locate_kdc.c:217-230`) stays
 /// the complete KDC proxy URL, port and path included: the proxy forwards the
 /// password change, and the proxy URL parser (`transport::proxy::Url::parse`)
@@ -151,15 +155,14 @@ fn kpasswd_fallback(admin: &str) -> String {
     if admin.starts_with("https://") {
         return admin.to_owned();
     }
-    if let Ok(address) = admin.parse::<SocketAddr>() {
-        return SocketAddr::new(address.ip(), 464).to_string();
-    }
-    if let Ok(address) = admin.parse::<IpAddr>() {
-        return SocketAddr::new(address, 464).to_string();
-    }
-    let host = admin
-        .strip_circumfix('[', ']')
-        .unwrap_or_else(|| admin.split_once(':').map_or(admin, |(host, _)| host));
+    let host = match admin
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+    {
+        Some((host, _)) => host,
+        None if admin.matches(':').count() > 1 => admin,
+        None => admin.split_once(':').map_or(admin, |(host, _)| host),
+    };
     if host.contains(':') {
         format!("[{host}]:464")
     } else {
