@@ -12,7 +12,7 @@ use rasn::{der, types::Integer};
 use zeroize::Zeroizing;
 
 use super::{
-    super::{KDC_ERR_PREAUTH_REQUIRED, PA_ETYPE_INFO2, Password, options::AsReq},
+    super::{KDC_ERR_PREAUTH_REQUIRED, PA_ENC_TIMESTAMP, PA_ETYPE_INFO2, Password, options::AsReq},
     Answer, ArmorRequest, ArmoredExchange, ArmoredReply, ExchangeStep, InitCreds, InitCredsOptions,
     Principal, StepInput,
     init::State,
@@ -21,6 +21,7 @@ use super::{
 use crate::{
     error::Client as ClientError,
     extensions::ProviderError,
+    iana::error_code::KDC_ERR_PREAUTH_EXPIRED,
     keytab::{self, EncryptionKey, Keytab, key_bytes::EVENTS as KEY_EVENTS},
 };
 
@@ -34,8 +35,15 @@ fn kerberos_time(seconds: u64) -> Result<rasn_kerberos::KerberosTime, Box<dyn Er
     ))
 }
 
-/// A `PREAUTH_REQUIRED` error offering AES256 with the MIT default salt.
+/// A `PREAUTH_REQUIRED` error offering AES256 with the MIT default salt and the encrypted
+/// timestamp.
 fn preauth_required() -> Result<Vec<u8>, Box<dyn Error>> {
+    preauth_required_offering(&[PA_ETYPE_INFO2, PA_ENC_TIMESTAMP])
+}
+
+/// A `PREAUTH_REQUIRED` error whose METHOD-DATA holds the PA types `offered` (the
+/// ETYPE-INFO2 carries AES256 with the MIT default salt; the others are empty).
+fn preauth_required_offering(offered: &[i32]) -> Result<Vec<u8>, Box<dyn Error>> {
     let info = rasn_kerberos::EtypeInfo2::from([rasn_kerberos::EtypeInfo2Entry {
         etype: 18,
         salt: Some(rasn_kerberos::KerberosString::try_from(
@@ -43,10 +51,20 @@ fn preauth_required() -> Result<Vec<u8>, Box<dyn Error>> {
         )?),
         s2kparams: None,
     }]);
-    let offers = rasn_kerberos::MethodData::from([rasn_kerberos::PaData {
-        r#type: PA_ETYPE_INFO2,
-        value: der::encode(&info)?.into(),
-    }]);
+    let offers = offered
+        .iter()
+        .map(|pa_type| {
+            Ok(rasn_kerberos::PaData {
+                r#type: *pa_type,
+                value: if *pa_type == PA_ETYPE_INFO2 {
+                    der::encode(&info)?.into()
+                } else {
+                    Vec::new().into()
+                },
+            })
+        })
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+    let method_data = rasn_kerberos::MethodData::from(offers);
     let realm = rasn_kerberos::KerberosString::try_from("TEST.GOKRB5".to_owned())?;
     let tgs = rasn_kerberos::PrincipalName {
         r#type: 2,
@@ -68,7 +86,7 @@ fn preauth_required() -> Result<Vec<u8>, Box<dyn Error>> {
         realm,
         sname: tgs,
         e_text: None,
-        e_data: Some(der::encode(&offers)?.into()),
+        e_data: Some(der::encode(&method_data)?.into()),
     })?)
 }
 
@@ -160,6 +178,36 @@ fn a_password_answer_is_refused_when_none_is_awaited() -> Result<(), Box<dyn Err
     Ok(())
 }
 
+/// A `PREAUTH_REQUIRED` that does not offer the encrypted timestamp is not answered with one.
+///
+/// Whether the password is known or still to be prompted, the exchange ends with the KDC's
+/// error and neither a request nor a prompt follows (MIT `preauth2.c` `process_pa_data`).
+#[test]
+fn an_unoffered_encrypted_timestamp_is_not_answered() -> Result<(), Box<dyn Error>> {
+    for password in [Some(Password::from_vec(b"passwordvalue".to_vec())), None] {
+        // Given an exchange whose first request met a challenge offering only the etype info.
+        let client = Principal::user("TEST.GOKRB5", "testuser1");
+        let request = AsReq::new(UNIX_EPOCH, 7).with_etypes(vec![18_i32]);
+        let prompted = password.is_none();
+        let mut exchange =
+            InitCreds::with_password(client, password, InitCredsOptions::new(request));
+        assert!(matches!(
+            exchange.step(StepInput::Start)?,
+            ExchangeStep::Outbound(_)
+        ));
+        // When the challenge arrives.
+        let offered = preauth_required_offering(&[PA_ETYPE_INFO2])?;
+        let refusal = exchange.step(StepInput::Reply(&offered));
+        // Then the KDC's error ends the exchange (no timestamp request, no password prompt).
+        assert!(
+            matches!(&refusal, Err(ClientError::Kdc(error)) if error.error_code() == KDC_ERR_PREAUTH_REQUIRED),
+            "prompted={prompted}: {:?}",
+            refusal.map(|_step| ())
+        );
+    }
+    Ok(())
+}
+
 /// The PA types of `offers` in the order `preferred` puts them.
 fn types_in_order(offers: &[rasn_kerberos::PaData], preferred: &[i32]) -> Vec<i32> {
     order::sorted(offers, preferred)
@@ -240,12 +288,8 @@ impl ArmoredExchange for ScriptedArmor {
     }
 }
 
-/// The FAST seam threads the KDC's newest cookie into the next armored request,
-/// and a newer strengthen key erases the one it replaces.
-#[test]
-fn armored_replies_thread_cookies_and_erase_replaced_strengthen_keys() -> Result<(), Box<dyn Error>>
-{
-    let client = Principal::user("TEST.GOKRB5", "testuser1");
+/// A keytab with the AES256 key of `testuser1@TEST.GOKRB5`.
+fn testuser1_keytab() -> Keytab {
     let mut keytab = Keytab::new();
     keytab.entries_mut().push(keytab::Entry::new(
         keytab::Principal::new("TEST.GOKRB5", 1, ["testuser1"]),
@@ -254,6 +298,16 @@ fn armored_replies_thread_cookies_and_erase_replaced_strengthen_keys() -> Result
         EncryptionKey::new(18, vec![7_u8; 32]),
         1,
     ));
+    keytab
+}
+
+/// The FAST seam threads the KDC's newest cookie into the next armored request,
+/// and a newer strengthen key erases the one it replaces.
+#[test]
+fn armored_replies_thread_cookies_and_erase_replaced_strengthen_keys() -> Result<(), Box<dyn Error>>
+{
+    let client = Principal::user("TEST.GOKRB5", "testuser1");
+    let keytab = testuser1_keytab();
     let echoed = Arc::new(Mutex::new(Vec::new()));
     let armor = ScriptedArmor {
         echoed: Arc::clone(&echoed),
@@ -301,6 +355,75 @@ fn armored_replies_thread_cookies_and_erase_replaced_strengthen_keys() -> Result
             "the replaced 16-byte strengthen key is erased once: {events:?}"
         );
         assert!(events.iter().all(|event| event.1), "{events:?}");
+    });
+    Ok(())
+}
+
+/// A `KDC_ERR_PREAUTH_EXPIRED` error answering the exchange.
+fn preauth_expired() -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut error: rasn_kerberos::KrbError = der::decode(&preauth_required()?)?;
+    error.error_code = KDC_ERR_PREAUTH_EXPIRED;
+    Ok(der::encode(&error)?)
+}
+
+/// A restart after `KDC_ERR_PREAUTH_EXPIRED` erases the reply key and the strengthen key the
+/// failed try built, and drops its cookie.
+#[test]
+fn restart_erases_the_reply_key_and_the_strengthen_key() -> Result<(), Box<dyn Error>> {
+    // Given an armored keytab exchange whose preauthenticated request is out: the reply key
+    // (32 bytes), a strengthen key (20 bytes) and a cookie are held.
+    let echoed = Arc::new(Mutex::new(Vec::new()));
+    let armor = ScriptedArmor {
+        echoed: Arc::clone(&echoed),
+        replies: vec![
+            (
+                b"expired-cookie".to_vec(),
+                EncryptionKey::new(17, vec![9_u8; 24]),
+            ),
+            (
+                b"first-cookie".to_vec(),
+                EncryptionKey::new(17, vec![8_u8; 20]),
+            ),
+        ],
+    };
+    let request = AsReq::new(UNIX_EPOCH, 7).with_etypes(vec![18_i32]);
+    let mut exchange = InitCreds::with_keytab(
+        Principal::user("TEST.GOKRB5", "testuser1"),
+        testuser1_keytab(),
+        InitCredsOptions::new(request),
+    )
+    .with_armor(armor);
+    assert!(matches!(
+        exchange.step(StepInput::Start)?,
+        ExchangeStep::Outbound(_)
+    ));
+    assert!(matches!(
+        exchange.step(StepInput::Reply(&preauth_required()?))?,
+        ExchangeStep::Outbound(_)
+    ));
+    KEY_EVENTS.with_borrow_mut(Vec::clear);
+    // When the KDC answers it with PREAUTH_EXPIRED, which a new strengthen key (24 bytes) and
+    // cookie accompany.
+    let restarted = exchange.step(StepInput::Reply(&preauth_expired()?))?;
+    // Then the exchange starts over with no cookie, and every key it held was erased as it was
+    // dropped: the old strengthen key it replaced, the reply key, and the new strengthen key
+    // as the exchange's copy and as the armored reply's.
+    assert!(matches!(restarted, ExchangeStep::Outbound(_)));
+    assert_eq!(
+        *echoed.lock().map_err(|_poisoned| "poisoned")?,
+        [None, Some(b"first-cookie".to_vec()), None]
+    );
+    KEY_EVENTS.with_borrow(|events| {
+        let erased = |length: usize| {
+            events
+                .iter()
+                .filter(|event| **event == (length, true))
+                .count()
+        };
+        assert!(events.iter().all(|event| event.1), "{events:?}");
+        assert_eq!(erased(20), 1, "the replaced strengthen key: {events:?}");
+        assert_eq!(erased(24), 2, "the new strengthen key's copies: {events:?}");
+        assert_eq!(erased(32), 1, "the reply key: {events:?}");
     });
     Ok(())
 }

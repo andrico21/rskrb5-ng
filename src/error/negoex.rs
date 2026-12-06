@@ -122,6 +122,9 @@ pub enum Negoex {
 #[cfg(feature = "spnego")]
 impl Negoex {
     /// The RFC 2744 major status of this error (MIT `negoex_ctx.c`, `negoex_util.c`).
+    ///
+    /// [`Self::NoAvailableMechs`] is `GSS_S_FAILURE` at every MIT site that raises it
+    /// (`negoex_ctx.c:297-298`, `:384-385`, `:748-749`).
     #[inline]
     #[must_use]
     pub const fn major_status(&self) -> u32 {
@@ -156,12 +159,12 @@ impl Negoex {
             | Self::NoVerifyKey => 16,
             Self::InvalidChecksum => 6,
             Self::UnexpectedStep(_) | Self::MechListMicUnsupported => 8,
-            Self::NoAvailableMechs
-            | Self::InvalidMechanismOid
+            Self::InvalidMechanismOid
             | Self::UnregisteredMechanism(_)
             | Self::RejectedMechanism(_)
             | Self::DuplicateScheme(_) => 1,
-            Self::WrongMessageShape(_)
+            Self::NoAvailableMechs
+            | Self::WrongMessageShape(_)
             | Self::Provider(_)
             | Self::Policy(_)
             | Self::Crypto(_)

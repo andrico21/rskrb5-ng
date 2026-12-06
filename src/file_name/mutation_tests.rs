@@ -117,10 +117,10 @@ mod tests {
                 .env("RSKRB5_MUTATION_RELATIVE_WRITE", "1")
                 .current_dir(&directory)
                 .output()?;
+            let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
-                output.status.success(),
-                "relative write failed: {}",
-                String::from_utf8(output.stdout)?
+                output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+                "relative write failed or the child ran no test: {stdout}"
             );
             fs::remove_dir_all(directory)?;
         }

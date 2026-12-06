@@ -357,9 +357,9 @@ dependencies = [
 
 [[package]]
 name = "compcol"
-version = "0.7.6"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "208aade4faee4333e1700258a40e04cf5a98f8f7e7b7c656352c08adfbbbdd35"
+checksum = "84c330b7f7245f93b23e795915fb19a6b8ed7cab7c4ae76eeccd3fd2e0c0ffc7"
 
 [[package]]
 name = "const-oid"
@@ -1856,9 +1856,9 @@ dependencies = [
 
 [[package]]
 name = "rasn"
-version = "0.29.0"
+version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c442ad572d02886fe3a24f770763cb39afb9b3dfe16e05fcdf133b3895e4a24"
+checksum = "8099261c639cababe4b27ab20fb3f9c7cef5e014a12bc63a0fc09a1b90d7751b"
 dependencies = [
  "bitvec",
  "bytes",
@@ -1878,9 +1878,9 @@ dependencies = [
 
 [[package]]
 name = "rasn-derive"
-version = "0.29.0"
+version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "261556388c573dde262717e06ad2c9a9ed78405418f16f2789a0dd8004793fba"
+checksum = "ffcc5d3631747eae0d97d3444c479135c037de13f0701a7ea60732a25eb7ac97"
 dependencies = [
  "proc-macro2",
  "rasn-derive-impl",
@@ -1889,9 +1889,9 @@ dependencies = [
 
 [[package]]
 name = "rasn-derive-impl"
-version = "0.29.0"
+version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e17b9360b511cde533e75baa711dc652f6f613457afe02a66c748ccd6c31ef7"
+checksum = "f55d80a38e4e6a8e435cf61e1144f62219fb7ea3c5bd682e216cb4c32c363114"
 dependencies = [
  "either",
  "itertools",
@@ -1903,9 +1903,9 @@ dependencies = [
 
 [[package]]
 name = "rasn-kerberos"
-version = "0.29.0"
+version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37f70f60b66aec97e10c911d925b29a4c9c6e45d3fdb13cdd37853f7b3f1e353"
+checksum = "91cc4170c731ddecbc1f4ecda41b1e82c48fe5311f350f8203cbc9c9a7b232c7"
 dependencies = [
  "rasn",
  "rasn-pkix",
@@ -1913,9 +1913,9 @@ dependencies = [
 
 [[package]]
 name = "rasn-pkix"
-version = "0.29.0"
+version = "0.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e0869fd5847184c93887f98eeb0aa2f70cc3f1eec1f0adf3ff8f0f867d60b4e"
+checksum = "19996a5f78f6a4196cbab57cc56cf8be96c6c8f0fb7ce4710c8e9f74b614e235"
 dependencies = [
  "rasn",
 ]

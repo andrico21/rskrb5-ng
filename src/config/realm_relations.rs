@@ -63,9 +63,9 @@ pub(crate) const REALM_RELATIONS: [(&str, &str, &str, &str, &str, &str); 28] = [
     (
         "kpasswd_server",
         "endpoint list",
-        "DNS then admin_server port 464",
+        "DNS, the kadmin locators, then admin_server and DNS _kerberos-adm on port 464",
         "Config::configured_kpasswd_servers",
-        "Effective configured password endpoint selection; https:// entries go through the MS-KKDCP KDC proxy with outcome-unknown kept",
+        "Effective configured password endpoint selection; a password change asks this relation first, then DNS _kpasswd, then the registered kadmin locators and admin_server (port 464, Realm::kpasswd_from_admin); https:// entries go through the MS-KKDCP KDC proxy with outcome-unknown kept",
         "kpasswd_server",
     ),
     (
@@ -113,7 +113,7 @@ pub(crate) const REALM_RELATIONS: [(&str, &str, &str, &str, &str, &str); 28] = [
         "location list",
         "unset",
         "KdcTrust::from_config; Exchange::from_config (leaf pkinit)",
-        "Effective: FILE, DIR and ENV anchors the KDC chain must reach; none configured is NoAnchors; without the pkinit leaf FeatureUnavailable and no PKINIT",
+        "Effective: FILE, DIR and ENV anchors (a CA bundle of up to 1,024 certificates and files) the KDC chain must reach; none configured is NoAnchors; without the pkinit leaf FeatureUnavailable and no PKINIT",
         "pkinit_anchors",
     ),
     (
@@ -161,7 +161,7 @@ pub(crate) const REALM_RELATIONS: [(&str, &str, &str, &str, &str, &str); 28] = [
         "location list",
         "unset",
         "KdcTrust::from_config (leaf pkinit)",
-        "Effective: FILE, DIR and ENV intermediates for chain building, bounded by MAX_CERTIFICATES",
+        "Effective: FILE, DIR and ENV intermediates for chain building, at most 1,024 certificates",
         "pkinit_pool",
     ),
     (
@@ -177,7 +177,7 @@ pub(crate) const REALM_RELATIONS: [(&str, &str, &str, &str, &str, &str); 28] = [
         "location list",
         "unset",
         "KdcTrust::from_config (leaf pkinit)",
-        "Effective: FILE, DIR and ENV CRLs applied to the KDC chain; a stale CRL fails as RevocationUnknown",
+        "Effective: FILE, DIR and ENV CRLs applied to the KDC chain; a stale CRL fails as RevocationUnknown; a CRL of an issuer without cRLSign, with an unprocessed critical extension (a delta CRL) or limited in scope never counts as the issuer's current CRL",
         "pkinit_revoke",
     ),
     (

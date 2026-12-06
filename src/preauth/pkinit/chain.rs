@@ -7,16 +7,19 @@
 //!
 //! Rules, each a refusal:
 //! - a path has at most [`MAX_CHAIN_LENGTH`] certificates and ends at a
-//!   configured anchor; at most [`MAX_CERTIFICATES`] candidates and a bounded
-//!   number of signature checks are spent on building it;
-//! - every certificate is valid at the time of the check;
+//!   configured anchor; a bounded number of signature checks is spent on
+//!   building it (the caller bounds the certificate sets);
+//! - every certificate is valid at the time of the check; an issuer that is not
+//!   valid is passed over for the next candidate, and the refusal names the
+//!   first one passed over when no path remains;
 //! - every issuer below the anchor is a CA (`basicConstraints cA`), allows
 //!   `keyCertSign` when it carries a key usage, and honours its path length;
 //! - the issuer name of each certificate is the subject of the next, byte for
 //!   byte, and its signature verifies under the next one's key;
 //! - an unknown critical extension fails the certificate;
 //! - a certificate listed by a valid CRL of its issuer is revoked; with CRL
-//!   checking required, a certificate whose issuer has no current CRL fails.
+//!   checking required, a certificate whose issuer has no current CRL fails
+//!   (the CRL rules are in [`super::crl`]).
 
 use core::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -34,8 +37,9 @@ use x509_cert::{
 };
 
 use super::{
-    CertificatePolicy, EkuChecking, MAX_CERTIFICATES, MAX_CHAIN_LENGTH,
+    CertificatePolicy, EkuChecking, MAX_CHAIN_LENGTH,
     asn1::Krb5PrincipalName,
+    crl,
     keys::{self, Hash, Kind},
 };
 use crate::error::Pkinit as Error;
@@ -134,7 +138,7 @@ fn usable(certificate: &Certificate, now: SystemTime) -> Result<(), Error> {
 }
 
 /// The time since the Unix epoch (zero before it).
-fn since_epoch(now: SystemTime) -> Duration {
+pub(super) fn since_epoch(now: SystemTime) -> Duration {
     now.duration_since(UNIX_EPOCH).unwrap_or_default()
 }
 
@@ -162,22 +166,17 @@ struct Search<'input> {
     now: SystemTime,
     /// Signature checks left.
     budget: usize,
+    /// The first refusal of an issuer that was passed over.
+    refused: Option<Error>,
 }
 
 impl Search<'_> {
     /// A path from `certificate` (at `depth`, with `below` CA levels under its
-    /// issuer) to an anchor, issuers first-found.
-    ///
-    /// # Errors
-    /// Returns the first hard failure; `Ok(None)` means no path.
-    fn path(
-        &mut self,
-        certificate: &Certificate,
-        depth: usize,
-    ) -> Result<Option<Vec<Certificate>>, Error> {
-        usable(certificate, self.now)?;
+    /// issuer) to an anchor, issuers first-found; an issuer that is not usable
+    /// is passed over.
+    fn path(&mut self, certificate: &Certificate, depth: usize) -> Option<Vec<Certificate>> {
         if depth >= MAX_CHAIN_LENGTH {
-            return Ok(None);
+            return None;
         }
         let issuer = certificate.tbs_certificate().issuer();
         let below = depth.saturating_sub(1);
@@ -185,9 +184,9 @@ impl Search<'_> {
             if anchor.certificate.tbs_certificate().subject() == issuer
                 && self.spend()
                 && signed_by(certificate, &anchor.certificate).is_ok()
+                && self.passes(&anchor.certificate)
             {
-                usable(&anchor.certificate, self.now)?;
-                return Ok(Some(vec![anchor.certificate.clone()]));
+                return Some(vec![anchor.certificate.clone()]);
             }
         }
         for candidate in self.candidates {
@@ -197,15 +196,29 @@ impl Search<'_> {
                 || !may_issue(parent, below)
                 || !self.spend()
                 || signed_by(certificate, parent).is_err()
+                || !self.passes(parent)
             {
                 continue;
             }
-            if let Some(mut rest) = self.path(parent, depth.saturating_add(1))? {
+            if let Some(mut rest) = self.path(parent, depth.saturating_add(1)) {
                 rest.insert(0, parent.clone());
-                return Ok(Some(rest));
+                return Some(rest);
             }
         }
-        Ok(None)
+        None
+    }
+
+    /// Whether `issuer` is usable now; the first refusal is kept for the error.
+    fn passes(&mut self, issuer: &Certificate) -> bool {
+        match usable(issuer, self.now) {
+            Ok(()) => true,
+            Err(error) => {
+                if self.refused.is_none() {
+                    self.refused = Some(error);
+                }
+                false
+            }
+        }
     }
 
     /// Take one signature check from the budget.
@@ -219,7 +232,8 @@ impl Search<'_> {
 /// Validate `leaf` against `anchors` through `candidates`, then apply `crls`.
 ///
 /// # Errors
-/// Returns [`Error::Certificate`] without a path, [`Error::Revoked`] and
+/// Returns [`Error::Certificate`] without a path (naming the first issuer that
+/// was not valid, if one was passed over), [`Error::Revoked`] and
 /// [`Error::RevocationUnknown`].
 pub(super) fn validate(
     leaf: &Certificate,
@@ -227,93 +241,28 @@ pub(super) fn validate(
     require_crl: bool,
     now: SystemTime,
 ) -> Result<(), Error> {
-    if candidates.len().saturating_add(anchors.len()) > MAX_CERTIFICATES {
-        return Err(Error::Certificate {
-            reason: "too many candidate certificates",
-        });
-    }
+    usable(leaf, now)?;
     if anchors.iter().any(|anchor| anchor.certificate == *leaf) {
-        return usable(leaf, now);
+        return Ok(());
     }
     let mut search = Search {
         candidates,
         anchors,
         now,
         budget: MAX_SIGNATURE_CHECKS,
+        refused: None,
     };
-    let issuers = search.path(leaf, 1)?.ok_or(Error::Certificate {
-        reason: "no path to a configured anchor",
+    let issuers = search.path(leaf, 1).ok_or_else(|| {
+        search.refused.take().unwrap_or(Error::Certificate {
+            reason: "no path to a configured anchor",
+        })
     })?;
     let mut subject = leaf;
     for issuer in &issuers {
-        revocation(subject, issuer, crls, (require_crl, now))?;
+        crl::revocation(subject, issuer, crls, (require_crl, now))?;
         subject = issuer;
     }
     Ok(())
-}
-
-/// The revocation status of `subject` from the CRLs of `issuer`.
-///
-/// # Errors
-/// Returns [`Error::Revoked`] when listed and [`Error::RevocationUnknown`]
-/// when CRL checking is required and no current CRL of `issuer` exists, or
-/// when the only CRLs of `issuer` are stale (OpenSSL fails then too).
-fn revocation(
-    subject: &Certificate,
-    issuer: &Certificate,
-    crls: &[CertificateList],
-    (required, now): (bool, SystemTime),
-) -> Result<(), Error> {
-    let mut stale = false;
-    let mut current = false;
-    for crl in crls {
-        let list = &crl.tbs_cert_list;
-        if list.issuer != *issuer.tbs_certificate().subject() || !crl_signed_by(crl, issuer) {
-            continue;
-        }
-        let at = since_epoch(now);
-        let fresh = list.this_update.to_unix_duration() <= at
-            && list
-                .next_update
-                .is_none_or(|next| at <= next.to_unix_duration());
-        if !fresh {
-            stale = true;
-            continue;
-        }
-        current = true;
-        let serial = subject.tbs_certificate().serial_number();
-        if list
-            .revoked_certificates
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .any(|entry| entry.serial_number == *serial)
-        {
-            return Err(Error::Revoked);
-        }
-    }
-    if !current && (required || stale) {
-        return Err(Error::RevocationUnknown);
-    }
-    Ok(())
-}
-
-/// Whether `issuer` signed `crl`.
-fn crl_signed_by(crl: &CertificateList, issuer: &Certificate) -> bool {
-    let Ok(algorithm) = keys::signature_algorithm(&crl.signature_algorithm.oid) else {
-        return false;
-    };
-    let (Ok(tbs), Some(signature)) = (crl.tbs_cert_list.to_der(), crl.signature.as_bytes()) else {
-        return false;
-    };
-    keys::verify(
-        issuer.tbs_certificate().subject_public_key_info(),
-        algorithm,
-        &tbs,
-        signature,
-        "CRL",
-    )
-    .is_ok()
 }
 
 /// Whether a SAN names the KDC: `krbtgt/REALM@REALM` in an `id-pkinit-san`,

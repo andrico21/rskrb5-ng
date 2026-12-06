@@ -1,5 +1,9 @@
 //! Configured skew and owned replay-cache compatibility.
 
+use alloc::sync::Arc;
+
+use rskrb5_ng::replay::MemoryReplayStore;
+
 use super::{Duration, TestError, VALID_AP_REQ, Validator, decode_hex, http_keytab, timestamp};
 
 /// Authenticator timestamps exactly at configured skew remain admissible.
@@ -39,6 +43,24 @@ fn shared_cache_rejects_wider_skew_in_reverse_builder_order() -> Result<(), Test
         Validator::new(&keytab).with_shared_replay_cache(super::SharedReplayCache::new())?;
     assert!(matches!(
         validator.with_max_clock_skew(Duration::from_secs(301)),
+        Err(super::Error::ReplayCacheSkewExceeded {
+            maximum: _,
+            requested: _
+        })
+    ));
+    Ok(())
+}
+
+/// Widening the window past an attached replay store's retention fails early.
+///
+/// It fails at configuration, not at the first AP-REQ.
+#[test]
+fn replay_store_rejects_wider_skew_in_forward_builder_order() -> Result<(), TestError> {
+    let keytab = http_keytab()?;
+    let validator =
+        Validator::new(&keytab).with_replay_store(Arc::new(MemoryReplayStore::new()))?;
+    assert!(matches!(
+        validator.with_max_clock_skew(Duration::from_secs(3_600)),
         Err(super::Error::ReplayCacheSkewExceeded {
             maximum: _,
             requested: _

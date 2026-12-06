@@ -84,8 +84,9 @@ mod unix {
             .env(OWNER, owner.to_string())
             .output()?;
         assert!(
-            output.status.success(),
-            "the child failed: {}",
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+            "the child did not pass exactly one test: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         Ok(())

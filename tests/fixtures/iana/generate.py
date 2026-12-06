@@ -31,13 +31,16 @@ def rows(lines, split):
             continue
         number = int(m.group(1))
         body = m.group(2).strip()
-        parts = re.split(r"\s{2,}", body) if split == "wide" else body.split(None, 1)[:1] + [""]
-        name = parts[0].strip()
-        reference = ""
-        for part in re.split(r"\s{2,}", body):
-            if part.startswith("["):
-                reference = part.split(";")[0].strip()
-        if not name or name.lower().startswith(("unassigned", "reserved")) or name.startswith("["):
+        # The name is the first word plus a parenthetical marker (`(deprecated)`, `(unkeyed)`, `(OBSOLETED)`) that
+        # follows it after one space (a name that fills its column leaves no wider gap); the reference is the
+        # first `[...]` group after it.
+        name_match = re.match(r"\S+(?: \([^)]*\))?" if split == "wide" else r"\S+", body)
+        if not name_match:
+            continue
+        name = name_match.group(0)
+        reference_match = re.search(r"\[[^\]]*\]", body[len(name):])
+        reference = reference_match.group(0) if reference_match else ""
+        if name.lower().startswith(("unassigned", "reserved")) or name.startswith("["):
             continue
         found.append((number, name, reference))
     return found

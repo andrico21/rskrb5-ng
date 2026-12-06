@@ -100,6 +100,18 @@ fn more_than_4096_buffers_are_refused() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// A header that declares no buffer is refused (MIT `krb5_pac_parse`, `pac.c:284`: `nbuffers < 1`).
+#[test]
+fn a_pac_without_buffers_is_refused() {
+    // Given an eight-byte PAC whose header declares zero buffers.
+    // When it is parsed.
+    // Then it is refused by count.
+    assert!(matches!(
+        Pac::parse(&[0; 8]),
+        Err(PacError::BufferCountLimit(0))
+    ));
+}
+
 /// The vectors' buffers are enumerated in table order (MIT `krb5_pac_get_types`).
 #[test]
 fn the_buffer_types_are_listed_in_table_order() -> Result<(), Box<dyn Error>> {

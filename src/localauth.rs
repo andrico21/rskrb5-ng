@@ -1,4 +1,4 @@
-//! Local authorization and name translation (WP-17, MIT `localauth`).
+//! Local authorization and name translation (MIT `localauth`).
 //!
 //! Two questions, as in MIT krb5 1.22.2 (`src/lib/krb5/os/localauth.c`):
 //!

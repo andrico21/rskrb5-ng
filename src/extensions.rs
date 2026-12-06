@@ -1032,6 +1032,35 @@ impl Registry {
         drivers::realms_from(self, id, query)
     }
 
+    /// Ask the server locators in order for the request's transport; the first answer
+    /// wins, and the identifier of that locator comes with it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::locate`].
+    #[cfg(feature = "tokio")]
+    pub(crate) fn locate_first(
+        &self,
+        request: &LocateRequest<'_>,
+    ) -> Result<Option<(&str, Vec<ServerAddress>)>, Error> {
+        drivers::locate_first(self, request)
+    }
+
+    /// Ask the server locator `id` alone (MIT `module_locate_server` asks the module
+    /// that answered UDP for TCP too); `None` when it declines or is not registered.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::locate`].
+    #[cfg(feature = "tokio")]
+    pub(crate) fn locate_from(
+        &self,
+        id: &str,
+        request: &LocateRequest<'_>,
+    ) -> Result<Option<Vec<ServerAddress>>, Error> {
+        drivers::locate_from(self, id, request)
+    }
+
     /// Ask the server locators in order; the first answer wins.
     ///
     /// # Errors

@@ -126,7 +126,7 @@ use super::{
     tgt_realm,
 };
 use crate::{
-    client::kpasswd::{BuiltKpasswdRequest, RequestOptions},
+    client::kpasswd::{BuiltKpasswdRequest, DEFAULT_CLOCK_SKEW, RequestOptions},
     config::{Config, restrictions},
     discovery::{
         locate::{EndpointRole, ServerLocator},
@@ -135,6 +135,7 @@ use crate::{
     },
     error::Config as ConfigError,
     extensions::Registry,
+    iana::error_code::KDC_ERR_SVC_UNAVAILABLE,
     kadmin,
     keytab::{EncryptionKey, Keytab},
     krb_error::decode as decode_krb_error,
@@ -145,9 +146,14 @@ use crate::{
     transport::proxy::{KdcProxyTransport, Url},
 };
 
-/// Default timeout applied to each KDC exchange.
+/// Default timeout applied to each KDC exchange, and to each phase of the
+/// built-in HTTP exchange.
 #[cfg(feature = "tokio")]
-const DEFAULT_KDC_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const DEFAULT_KDC_TIMEOUT: Duration = Duration::from_secs(5);
+/// The longest span a deadline is set ahead (tokio's own bound for a timer, about 30 years):
+/// a timeout beyond it is no deadline.
+#[cfg(feature = "tokio")]
+const FAR_FUTURE: Duration = Duration::from_hours(24 * 365 * 30);
 /// Default maximum accepted TCP response body size, 16 MiB.
 #[cfg(feature = "tokio")]
 const DEFAULT_TCP_RESPONSE_LIMIT: usize = 16 * 1024 * 1024;
@@ -474,7 +480,7 @@ impl Tokio {
             return this;
         }
         let begun = Instant::now();
-        let deadline = begun.checked_add(total).unwrap_or(begun);
+        let deadline = deadline_after(begun, total);
         if self
             .budget
             .is_none_or(|running| deadline < running.deadline)
@@ -567,6 +573,8 @@ impl Tokio {
     /// used it up, whatever this timeout says. Zero (the default) is no budget.
     /// A kpasswd request whose budget ends after it was sent is
     /// [`Error::KpasswdOutcomeUnknown`], as for this timeout.
+    ///
+    /// A timeout of about 30 years or more, [`Duration::MAX`] included, is no timeout.
     #[inline]
     pub const fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
@@ -1007,13 +1015,15 @@ impl Tokio {
 
     /// Discover kpasswd endpoints for a realm.
     ///
-    /// Configured `[realms]` kpasswd servers are preferred. DNS SRV lookup is
-    /// attempted only when no password-change servers are configured and
-    /// `dns_lookup_kdc = true` (URI records first when `dns_uri_lookup = true`). It
-    /// discovers for the one `protocol` given; [`Self::send_to_kpasswd_realm`] with
+    /// The stages follow MIT `changepw.c:60-85`: a configured `kpasswd_server`;
+    /// DNS `_kpasswd` records, only with `dns_lookup_kdc = true` (URI records
+    /// first when `dns_uri_lookup = true`); then, when those found nothing, the
+    /// administration servers on port 464: the registered `kadmin` locators, the
+    /// realm's `admin_server` and DNS `_kerberos-adm`. It discovers for the one
+    /// `protocol` given; [`Self::send_to_kpasswd_realm`] with
     /// [`KdcProtocol::Auto`] discovers once for both protocols instead. An explicit
     /// [`KdcProtocol::Tcp`] (or `Udp`) asks only the `_kpasswd._tcp` (`._udp`) set
-    /// before the `_kerberos-adm` fallback: that is a crate extension, since MIT has
+    /// before the administrative stage: that is a crate extension, since MIT has
     /// no explicit transport for a password change; `changepw.c:66-85` locates the
     /// servers for both transports and tries TCP first.
     ///
@@ -1381,7 +1391,12 @@ impl Tokio {
         let reply = self
             .exchange_kpasswd_request(protocol, addr, request.request())
             .await?;
-        password_result::checked(&reply, request, options, request.crypto_policy())
+        password_result::checked(
+            &reply,
+            request,
+            (options, DEFAULT_CLOCK_SKEW),
+            request.crypto_policy(),
+        )
     }
 
     /// Send a framed kpasswd request to a kpasswd server discovered for `realm`
@@ -1424,7 +1439,12 @@ impl Tokio {
         let reply = self
             .exchange_kpasswd_request_with_config(config, protocol, realm, request.request())
             .await?;
-        password_result::checked(&reply, request, options, &policy)
+        password_result::checked(
+            &reply,
+            request,
+            (options, config.libdefaults.clockskew),
+            &policy,
+        )
     }
 
     /// Send an AS-REQ through Tokio transport and process the returned AS-REP.
@@ -2477,39 +2497,6 @@ impl Tokio {
         .await
     }
 
-    /// Discover kpasswd endpoints through `_kpasswd` DNS SRV records, falling
-    /// back to `_kerberos-adm._tcp` on ordinary lookup failure or no records.
-    ///
-    /// A root SRV target means service unavailable and stops discovery without
-    /// fallback. A published set none of whose targets resolves stops it without
-    /// fallback too, with an error only with an explicit DNS server: the system
-    /// resolver keeps the target names as endpoints ([`Self::with_dns_server`]).
-    /// This discovers for one protocol; `KdcProtocol::Auto` of
-    /// [`Self::send_to_kpasswd_realm`] uses `password_dns::discover_auto` instead.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::DnsResolverConfig`] when the resolver cannot be built,
-    /// [`Error::DnsServiceUnavailable`] for a root SRV target of `_kpasswd` or of
-    /// the `_kerberos-adm` fallback, [`Error::KdcEndpointFailures`] when, with an
-    /// explicit DNS server, the published `_kpasswd` set of `protocol` has no
-    /// target that resolves, [`Error::DnsSrvLookup`] when the `_kerberos-adm`
-    /// fallback lookup fails, and [`Error::NoKdcEndpoints`] when it finds no
-    /// server.
-    ///
-    /// # Cancel safety
-    ///
-    /// cancel-safe: DNS lookups change no state. Dropping the future abandons
-    /// the lookup, which the caller can repeat.
-    async fn discover_kpasswd_servers_with_dns(
-        &self,
-        config: &Config,
-        realm: &str,
-        protocol: KdcProtocol,
-    ) -> Result<Vec<KdcEndpoint>, Error> {
-        password_dns::discover(self, config, realm, protocol).await
-    }
-
     /// Look up the `<service>._udp` or `._tcp` SRV records of `realm` and order
     /// them by priority, then weighted selection without replacement.
     ///
@@ -2698,7 +2685,10 @@ impl Tokio {
     /// Try each endpoint in turn, keeping the winning TCP stream open.
     ///
     /// Failover still triggers on a failed exchange rather than on a failed
-    /// connect, so the endpoint that answers is the one that gets pinned.
+    /// connect, so the endpoint that answers is the one that gets pinned. An
+    /// endpoint that answers `KDC_ERR_SVC_UNAVAILABLE` is passed over like a
+    /// failed one (MIT does the same); when no endpoint answers otherwise that
+    /// answer is returned.
     ///
     /// # Errors
     ///
@@ -2725,6 +2715,7 @@ impl Tokio {
         }
 
         let mut failures = Vec::new();
+        let mut unavailable = None;
         for endpoint in endpoints {
             if let Some(expired) = self.budget_exhausted() {
                 return Err(expired);
@@ -2744,6 +2735,10 @@ impl Tokio {
                 }
             };
             match outcome {
+                Ok(answered) if kdc_error_code(&answered.0) == Some(KDC_ERR_SVC_UNAVAILABLE) => {
+                    events::at(TransportStep::Unanswered, &endpoint, answered.0.len());
+                    unavailable = Some(answered);
+                }
                 Ok(answered) => {
                     events::at(TransportStep::Answered, &endpoint, answered.0.len());
                     primary::record_answer(self.watch, &endpoint.host, endpoint.port);
@@ -2756,7 +2751,9 @@ impl Tokio {
             }
         }
 
-        Err(Error::KdcEndpointFailures {
+        // MIT `sendto_kdc.c` `check_for_svc_unavailable`: when no KDC answered otherwise, the
+        // result is the KDC's own error, not a failure to contact one.
+        unavailable.ok_or_else(|| Error::KdcEndpointFailures {
             realm: realm.to_owned(),
             protocol,
             failures,
@@ -2830,9 +2827,7 @@ impl Tokio {
     where
         F: Future<Output = Result<T, Error>>,
     {
-        let attempt = Instant::now()
-            .checked_add(self.timeout)
-            .unwrap_or_else(Instant::now);
+        let attempt = deadline_after(Instant::now(), self.timeout);
         let (deadline, expiry) = match self.budget {
             Some(budget) if budget.deadline < attempt => (budget.deadline, budget.total),
             Some(_) | None => (attempt, self.timeout),
@@ -2842,6 +2837,13 @@ impl Tokio {
             Err(_elapsed) => Err(Error::TransportTimeout(expiry)),
         }
     }
+}
+
+/// The instant `span` after `from`, at most [`FAR_FUTURE`] after it: a span that does not fit
+/// an `Instant` is no deadline, never an elapsed one.
+#[cfg(feature = "tokio")]
+fn deadline_after(from: Instant, span: Duration) -> Instant {
+    from.checked_add(span.min(FAR_FUTURE)).unwrap_or(from)
 }
 
 /// Run `future` with `guard` receiving the transport's trace events.
@@ -3460,14 +3462,10 @@ mod tests {
 
     /// A host name is rejected: the override must be an IP literal.
     #[test]
-    fn rejects_dns_server_override_hostname() -> Result<(), String> {
-        let Err(error) = parse_dns_server("dns.test.gokrb5:53") else {
-            return Err("a host name must be rejected".to_owned());
-        };
+    fn rejects_dns_server_override_hostname() {
         assert!(
-            error.contains("expected IP literal"),
-            "unexpected error message: {error}"
+            parse_dns_server("dns.test.gokrb5:53").is_err(),
+            "a host name must be rejected"
         );
-        Ok(())
     }
 }

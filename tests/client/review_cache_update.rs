@@ -9,7 +9,7 @@ use super::*;
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
-    use std::fs;
+    use std::{fs, io::Write as _, sync::mpsc, thread};
 
     use rskrb5_ng::error::Ccache;
 
@@ -45,6 +45,62 @@ mod tests {
             "read errors precede cache conversion errors"
         );
         assert!(retained, "failed update must preserve the directory");
+        Ok(())
+    }
+
+    /// A write-back waits for the exclusive cache lock and keeps what another writer stored.
+    #[test]
+    fn update_waits_for_the_cache_lock() -> Result<(), TestError> {
+        // Given: a cache file that another writer holds locked and is rewriting.
+        let client =
+            Tokio::from_tgt_session(Config::new(), KdcProtocol::Tcp, sample_tgt_session()?);
+        let path = temp_client_ccache_file("update-lock")?;
+        client.update_ccache_file(&path)?;
+        let mut foreign = sample_tgt_session()?.to_ccache_credential()?;
+        foreign.set_client(ccache::Principal::new(
+            "OTHER.REALM",
+            1,
+            vec!["other".to_owned()],
+        ));
+        let mut stored = ccache::CCache::new(foreign.client().clone());
+        stored.credentials_mut().push(foreign);
+        let mut holder = fs::OpenOptions::new().read(true).write(true).open(&path)?;
+        holder.lock()?;
+
+        // When: the client writes back on another thread while the lock is held.
+        let (done, finished) = mpsc::channel();
+        let worker_path = path.clone();
+        let worker = thread::spawn(move || done.send(client.update_ccache_file(&worker_path)));
+        let waited = finished.recv_timeout(Duration::from_millis(200));
+        holder.set_len(0)?;
+        holder.write_all(&stored.to_bytes()?)?;
+        holder.unlock()?;
+        let outcome = finished.recv_timeout(Duration::from_secs(10));
+        let joined = worker.join();
+        let saved = ccache::CCache::load(&path);
+        fs::remove_file(&path)?;
+
+        // Then: the write-back waited, then merged into the other writer's contents.
+        assert!(
+            matches!(waited, Err(mpsc::RecvTimeoutError::Timeout)),
+            "the write-back must wait for the lock"
+        );
+        assert!(matches!(outcome, Ok(Ok(()))), "the write-back completes");
+        assert!(joined.is_ok(), "the writer thread does not panic");
+        let merged = saved?;
+        let clients: Vec<&str> = merged
+            .credentials()
+            .iter()
+            .map(|credential| credential.client().realm.as_str())
+            .collect();
+        assert!(
+            clients.contains(&"OTHER.REALM"),
+            "the other writer's credential survives"
+        );
+        assert!(
+            clients.contains(&"TEST.GOKRB5"),
+            "the client's credential is stored"
+        );
         Ok(())
     }
 

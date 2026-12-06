@@ -2,7 +2,7 @@
 
 use core::{future, time::Duration};
 
-use tokio::time::advance;
+use tokio::time::{advance, sleep};
 
 use super::{Error, Tokio};
 
@@ -96,5 +96,40 @@ async fn an_attempt_reports_the_timeout_that_ended_it() {
         expiries().await,
         [Some(secs(3)), Some(secs(10)), Some(secs(10))],
         "the budget first, the timeout first, both at the same instant"
+    );
+}
+
+/// Twenty-five years: far longer than any real timeout, shorter than the far future.
+const TWENTY_FIVE_YEARS: Duration = Duration::from_hours(24 * 365 * 25);
+
+/// Whether `transport` lets an attempt that needs twenty-five years of the clock finish.
+async fn lets_an_attempt_finish(transport: &Tokio) -> bool {
+    transport
+        .with_transport_timeout(async {
+            sleep(TWENTY_FIVE_YEARS).await;
+            Ok::<(), Error>(())
+        })
+        .await
+        .is_ok()
+}
+
+/// A transport timeout that does not fit an `Instant` is no deadline: the longest timeout
+/// does not end an attempt, however long.
+#[tokio::test(start_paused = true)]
+async fn the_longest_timeout_is_no_deadline() {
+    assert!(lets_an_attempt_finish(&Tokio::new().with_timeout(Duration::MAX)).await);
+}
+
+/// A request budget that does not fit an `Instant` is no deadline either (the attempt's own
+/// timeout is lifted, so only the budget could end it).
+#[tokio::test(start_paused = true)]
+async fn the_longest_budget_is_no_deadline() {
+    assert!(
+        lets_an_attempt_finish(
+            &Tokio::new()
+                .with_timeout(Duration::MAX)
+                .with_request_budget(Duration::MAX)
+        )
+        .await
     );
 }

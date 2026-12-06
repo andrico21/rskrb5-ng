@@ -90,10 +90,11 @@ impl RemoteAdminClient<TcpStream> {
     ///
     /// The server is the one `config` names (`[realms] <realm> admin_server`,
     /// see [`admin_server`]); then the `RPCSEC_GSS` context for
-    /// `kadmin/admin@<realm>` is created with `credential` and the API version
-    /// negotiated.
+    /// `kadmin/admin@<realm>` (or the options' service, see
+    /// [`Options::with_service_principal`]) is created with `credential` and
+    /// the API version negotiated.
     ///
-    /// `credential` must hold a live service ticket for `kadmin/admin@<realm>`
+    /// `credential` must hold a live service ticket for that service
     /// (`Credential::from_service_ticket` of an AS or TGS exchange, or a
     /// credential cache that holds one); MIT's `kadm5_init_with_password`
     /// gets it by an AS exchange for that service.
@@ -466,8 +467,7 @@ where
         check_keysalts(&self.options.crypto_policy, &options.keysalts)?;
         check_keys(&self.options.crypto_policy, keys)?;
         let head = wire::principal(wire::begin(self.version), principal)?.bool(options.keep_old);
-        let arguments =
-            wire::keyblocks(wire::keysalts(head, &options.keysalts)?, keys)?.finish();
+        let arguments = wire::keyblocks(wire::keysalts(head, &options.keysalts)?, keys)?.finish();
         self.done(Procedure::SetKeys3, &arguments).await
     }
 

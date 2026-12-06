@@ -1156,12 +1156,18 @@ mod harness {
             salt: Some(kerberos_string(TESTUSER_SALT)?),
             s2kparams: Some(vec![0_u8, 0_u8, 16_u8, 0_u8].into()),
         }]);
-        let method_data = rasn_kerberos::MethodData::from([rasn_kerberos::PaData {
-            r#type: PA_ETYPE_INFO2,
-            value: der::encode(&etype_info2)
-                .context("ETYPE-INFO2 encodes")?
-                .into(),
-        }]);
+        let method_data = rasn_kerberos::MethodData::from([
+            rasn_kerberos::PaData {
+                r#type: PA_ETYPE_INFO2,
+                value: der::encode(&etype_info2)
+                    .context("ETYPE-INFO2 encodes")?
+                    .into(),
+            },
+            rasn_kerberos::PaData {
+                r#type: PA_ENC_TIMESTAMP,
+                value: Vec::new().into(),
+            },
+        ]);
         let error = rasn_kerberos::KrbError {
             pvno: Integer::from(5_i32),
             msg_type: Integer::from(30_i32),

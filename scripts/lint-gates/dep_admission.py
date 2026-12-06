@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
@@ -371,6 +372,11 @@ def baseline_manifest_sets(
 
 
 def git_baseline(root: Path, paths: list[str]) -> dict[str, str] | None:
+    """The manifests at the baseline commit; `None` outside CI when the commit is absent.
+
+    CI's checkout fetches the full history (`GITHUB_ACTIONS` is set), so a missing
+    baseline there is an error: the baseline block would otherwise be trusted.
+    """
     texts = {}
     for path in paths:
         shown = subprocess.run(
@@ -380,6 +386,12 @@ def git_baseline(root: Path, paths: list[str]) -> dict[str, str] | None:
             check=False,
         )
         if shown.returncode != 0:
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                raise RuntimeError(
+                    f"the baseline commit {BASELINE} is not in the checkout "
+                    f"(`git show {BASELINE}:{path}`: {shown.stderr.strip()}); "
+                    "fetch the full history"
+                )
             return None
         texts[path] = shown.stdout
     return texts
@@ -468,6 +480,8 @@ def enforce(root: Path, offline: bool) -> list[str]:
 
 def self_test() -> int:
     import copy
+    import tempfile
+    from unittest import mock
 
     full = {field: "recorded" for field in FIELDS}
     records = {
@@ -589,6 +603,16 @@ def self_test() -> int:
     shown = {"Cargo.toml": '[package]\nname = "rskrb5-ng"\n[dependencies]\naes = "1"\n[dev-dependencies]\naxum = "1"\n'}
     assert baseline_manifest_sets(shown) == parse_baseline(markdown)
     assert baseline_manifest_sets(shown) != parse_baseline(markdown.replace("axum", "other"))
+    with tempfile.TemporaryDirectory() as directory:
+        subprocess.run(["git", "init", "-q", directory], check=True)
+        for ci, expected in (("true", "raises"), ("", "none")):
+            with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": ci}):
+                try:
+                    found = git_baseline(Path(directory), ["Cargo.toml"])
+                except RuntimeError as error:
+                    assert BASELINE in str(error), error
+                    found = "raises"
+                assert (found if found == "raises" else "none") == expected, (ci, found)
     locked = {"camellia": {"0.2.0"}}
     assert version_problems(base, baseline, records, locked) == []
     assert version_problems(base, baseline, records, {"camellia": {"0.3.0"}})

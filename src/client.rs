@@ -17,8 +17,6 @@ use core::{net::IpAddr, time::Duration};
 #[cfg(feature = "tokio")]
 use std::env;
 #[cfg(feature = "tokio")]
-use std::io;
-#[cfg(feature = "tokio")]
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1804,10 +1802,13 @@ impl Tokio {
     /// Load an existing ccache when present, update this client's entries, and save it.
     ///
     /// Missing files are created. Existing X-CACHECONF metadata and entries for
-    /// other clients are preserved.
+    /// other clients are preserved. The file is read, merged and replaced under the
+    /// exclusive lock the cache stores take, so a credential another writer that
+    /// honours the lock stored in the meantime is kept; the update waits for that
+    /// lock and refuses a symlink, a non-regular file and a file others may write.
     /// # Errors
     ///
-    /// Returns [`Error::CCache`] when an existing file cannot be read or parsed or the
+    /// Returns [`Error::CCache`] when an existing file cannot be locked, read or parsed or the
     /// file cannot be written, and [`Error::TimeOverflow`] when a session time does
     /// not fit the ccache time format.
     #[inline]
@@ -1815,21 +1816,7 @@ impl Tokio {
     where
         P: AsRef<Path>,
     {
-        let cache_path = path.as_ref();
-        let mut cache = match ccache::CCache::load(cache_path) {
-            Ok(cache) => cache,
-            Err(error::Ccache::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                let mut created = ccache::CCache::new(ccache_principal(&self.client));
-                created.set_version(ccache::stores::CacheVersion::from_libdefaults(
-                    &self.config.libdefaults,
-                )?);
-                created
-            }
-            Err(error) => return Err(error.into()),
-        };
-        self.update_ccache(&mut cache)?;
-        cache.save(cache_path)?;
-        Ok(())
+        cache_update::update_file(self, path.as_ref())
     }
     /// Load an existing ccache name, update this client's entries, and save it.
     ///
@@ -1963,6 +1950,10 @@ impl Tokio {
     ///
     /// Dropping or aborting the returned handle cancels the task. The client is
     /// shared explicitly so callers control the synchronization boundary.
+    ///
+    /// A refresh that fails is retried after the retry delay and reported as a failure
+    /// event to the client's trace guard ([`Self::with_trace`]), so that a renewal that
+    /// never succeeds can be observed.
     #[inline]
     pub fn spawn_auto_renewal(client: Arc<Mutex<Self>>) -> TokioClientAutoRenewal {
         Self::spawn_auto_renewal_with_retry(client, Duration::from_secs(60))
@@ -1993,6 +1984,9 @@ impl Tokio {
                 // example a cache-only, non-renewable ticket); pace that case
                 // too instead of spinning for the rest of the refresh band.
                 let refreshed = guard.refresh_tgt_if_needed().await.map(|_| ());
+                if let Err(error) = &refreshed {
+                    Tracer::new(guard.trace.clone(), ExchangeKind::Initial).failed(error);
+                }
                 let still_due = guard
                     .tgt
                     .as_ref()
@@ -3345,8 +3339,13 @@ impl Tokio {
         };
         // Delivery has occurred: unsigned refusals are unauthenticated diagnostics,
         // not proof of rollback. Wrap validator failures once, before ensure_success.
-        let result = validated_result(&reply, &request, &options, request.crypto_policy())
-            .map_err(|source| Error::KpasswdOutcomeUnknown(Box::new(source)))?;
+        let result = validated_result(
+            &reply,
+            &request,
+            (&options, self.config.libdefaults.clockskew),
+            request.crypto_policy(),
+        )
+        .map_err(|source| Error::KpasswdOutcomeUnknown(Box::new(source)))?;
         // An authenticated result, success or rejection, is a confirmed outcome.
         self.unresolved_password_change = false;
         result.ensure_success()?;
@@ -4991,6 +4990,10 @@ fn ticket_flags_contain_bits(flags: &rasn_kerberos::TicketFlags, bits: u32) -> b
 /// [`TgsFastRequestParts::authenticator_subkey`] as the reply key. The request
 /// retains usage 9 for that key; ordinary requests use the TGT key and usage 8
 /// (RFC 4120 sections 3.3 and 5.4.2).
+///
+/// A request that asked for `canonicalize` accepts the canonical server name an
+/// authenticated reply carries in both its ticket and its encrypted part; one that
+/// did not accepts only the requested name.
 /// # Errors
 ///
 /// Returns [`Error::Kdc`] for a KRB-ERROR reply, decode and decryption errors,
@@ -5015,6 +5018,17 @@ pub fn process_tgs_rep_with_referral(
     tgs_session_key: &EncryptionKey,
 ) -> Result<TgsRepSession, Error> {
     process_tgs_rep_inner(request, bytes, tgs_session_key, true)
+}
+
+/// Whether the request asked the KDC to canonicalize the server name (`canonicalize`).
+///
+/// The authenticated reply may then name another server than the one requested (MIT
+/// `gc_via_tkt.c` `check_reply_server`, `KDC_OPT_CANONICALIZE`).
+fn canonicalize_requested(request: &BuiltTgsReq) -> bool {
+    ticket_flags_contain_bits(
+        &rasn_kerberos::TicketFlags(request.message.0.req_body.kdc_options.0.clone()),
+        KDC_OPTION_CANONICALIZE,
+    )
 }
 
 /// Decrypt and validate a TGS-REP; `allow_referral` accepts a `krbtgt`
@@ -5087,7 +5101,10 @@ fn process_tgs_rep_inner(
     let referral = allow_referral
         && is_tgt_principal(&enc_part_service)
         && !principal_matches(&enc_part_service, &request.service);
-    if !principal_matches(&enc_part_service, &request.service) && !referral {
+    if !principal_matches(&enc_part_service, &request.service)
+        && !referral
+        && !canonicalize_requested(request)
+    {
         return Err(Error::ServicePrincipalMismatch {
             expected: request.service.name(),
             actual: enc_part_service.name(),
@@ -6426,6 +6443,29 @@ mod tests {
         );
     }
 
+    /// An outgoing PA-SPAKE or PA-PAC-OPTIONS that does not decode is refused by the policy.
+    ///
+    /// Both types are admitted through their typed decoders, so a malformed value never leaves
+    /// the client as opaque data.
+    #[test]
+    fn padata_policy_decodes_spake_and_pac_options() {
+        use crate::preauth::spake::PA_SPAKE;
+
+        for pa_type in [PA_SPAKE, super::PA_PAC_OPTIONS] {
+            assert!(
+                super::crypto_policy::padata(
+                    &super::CryptoPolicy::default(),
+                    &[rasn_kerberos::PaData {
+                        r#type: pa_type,
+                        value: vec![0xff_u8].into()
+                    }]
+                )
+                .is_err(),
+                "PA type {pa_type} admitted a malformed value"
+            );
+        }
+    }
+
     /// Principal matching rejects foreign realms and components while ignoring name type.
     #[test]
     fn principal_matching_preserves_identity() -> Result<(), Error> {
@@ -6619,11 +6659,14 @@ mod tests {
     }
 
     /// The request nonce keeps its top bit clear, so peers that decode it as a
-    /// signed 32-bit integer still see a positive value.
+    /// signed 32-bit integer still see a positive value: a single draw would pass
+    /// half the time without the mask, so 64 are drawn.
     #[test]
     fn random_nonce_keeps_the_sign_bit_clear() -> Result<(), Error> {
-        let nonce = random_nonce()?;
-        assert_eq!(nonce & 0x8000_0000, 0, "the nonce's top bit must be clear");
+        for _ in 0_u8..64 {
+            let nonce = random_nonce()?;
+            assert_eq!(nonce & 0x8000_0000, 0, "the nonce's top bit must be clear");
+        }
         Ok(())
     }
 

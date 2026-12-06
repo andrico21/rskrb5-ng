@@ -468,7 +468,9 @@ impl VerifiedApRep {
 /// new records, never evicts live replay evidence. The default total is 65,536;
 /// each client realm/components identity gets one eighth (minimum one), tunable
 /// with [`Self::with_principal_capacity`]. Size both limits for expected traffic.
-#[derive(Debug)]
+///
+/// Its `Debug` output holds the limits and the number of records, never the
+/// records: they name the clients that authenticated.
 pub struct ReplayCache {
     /// Immutable skew ceiling for every validator using this cache.
     max_clock_skew: Duration,
@@ -491,7 +493,6 @@ pub struct ReplayCache {
 }
 
 /// The digest-index record of one admitted key and digest pair.
-#[derive(Debug)]
 struct DigestRecord {
     /// Watermark when the pair was last seen.
     last_seen: SystemTime,
@@ -788,6 +789,9 @@ impl<'keytab> Validator<'keytab> {
     pub(crate) fn set_max_clock_skew(&mut self, requested: Duration) -> Result<(), Error> {
         if let Some(cache) = &self.shared_replay_cache {
             cache.check_skew(requested)?;
+        }
+        if let Some(store) = &self.replay_store {
+            store.ensure_skew(requested).map_err(store::legacy)?;
         }
         self.replay_cache
             .configure_owned_skew(requested)
@@ -1303,12 +1307,9 @@ impl Validator<'static> {
     /// Validate unchecked cross-realm transit with the profile's `[capaths]`
     /// (configured pairs only) when the profile has that section.
     fn with_profile_capaths(self, config: &Config) -> Self {
-        if config.capaths.is_empty() {
-            self
-        } else {
-            self.with_transit_validator(Arc::new(
-                CapathsTransit::from_config(config).configured_only(),
-            ))
+        match CapathsTransit::from_profile(config) {
+            Some(policy) => self.with_transit_validator(policy),
+            None => self,
         }
     }
 

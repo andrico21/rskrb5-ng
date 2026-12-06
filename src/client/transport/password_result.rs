@@ -1,5 +1,7 @@
 //! Password result consumption after a transport exchange.
 
+use core::time::Duration;
+
 use super::Error;
 use crate::{
     client::kpasswd::{BuiltKpasswdRequest, RequestOptions, validated_result},
@@ -15,10 +17,10 @@ use crate::{
 pub(super) fn checked(
     reply: &kadmin::Reply,
     request: &BuiltKpasswdRequest,
-    options: &RequestOptions,
+    freshness: (&RequestOptions, Duration),
     policy: &CryptoPolicy,
 ) -> Result<kadmin::ChangePasswordResult, Error> {
-    let result = validated_result(reply, request, options, policy)
+    let result = validated_result(reply, request, freshness, policy)
         .map_err(|source| Error::KpasswdOutcomeUnknown(Box::new(source)))?;
     result.ensure_success()?;
     Ok(result)

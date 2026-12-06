@@ -156,7 +156,7 @@ version = "4.6.9"
 criteria = "safe-to-deploy"
 
 [[exemptions.compcol]]
-version = "0.7.6"
+version = "0.8.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.const-oid]]
@@ -792,23 +792,23 @@ version = "0.5.0"
 criteria = "safe-to-run"
 
 [[exemptions.rasn]]
-version = "0.29.0"
+version = "0.30.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rasn-derive]]
-version = "0.29.0"
+version = "0.30.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rasn-derive-impl]]
-version = "0.29.0"
+version = "0.30.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rasn-kerberos]]
-version = "0.29.0"
+version = "0.30.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rasn-pkix]]
-version = "0.29.0"
+version = "0.30.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.rc4]]

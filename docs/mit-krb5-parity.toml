@@ -8,7 +8,7 @@ release_date = "2026-01-29"
 upstream_ref = "krb5-1.22.2-final"
 source_url = "https://github.com/krb5/krb5/tree/krb5-1.22.2-final"
 inventory_date = "2026-10-29"
-manifest_commit_base = "a6a1851"
+manifest_commit_base = "019ac6d"
 
 [summary]
 implemented = 153
@@ -161,7 +161,7 @@ test_names = [
   "tests/interop_routing_samba/scenarios.rs::service_referral_crosses_the_trust",
 ]
 feature_flags = []
-security_divergence = "Stricter than MIT 1.22.2: a configured path that names a realm twice or an endpoint as an intermediate is refused (MIT builds it, walk_rtree.c:229-291); paths hold at most 32 realms, a transited encoding at most 4,096 bytes and 64 realms of at most 512 bytes; a trailing escape, inner NUL bytes and non-UTF-8 names are refused (MIT chk_trans.c tolerates them). The profile-driven acceptor (Validator::from_default_keytab_name, from_default_keytab) admits unchecked transit only on the pairs [capaths] lists (CapathsTransit::configured_only), where MIT also accepts a hierarchical path (rd_req_dec.c:606-610); CapathsTransit::from_config keeps the MIT hierarchy fallback. The client crosses only the configured path or the direct one and follows KDC referrals, as MIT (walk_rtree.c:93-142, get_creds.c:561-977); a referral to a realm already reached is refused (get_creds.c:612-614). Transit is validated only by the acceptor, which decrypts the ticket; a client cannot see the path of a service ticket."
+security_divergence = "Stricter than MIT 1.22.2: a configured path that names a realm twice or an endpoint as an intermediate is refused (MIT builds it, walk_rtree.c:229-291); paths hold at most 32 realms, a transited encoding at most 4,096 bytes and 64 realms of at most 512 bytes; a trailing escape, inner NUL bytes and non-UTF-8 names are refused (MIT chk_trans.c tolerates them). The profile-driven acceptor (Validator::from_default_keytab_name, from_default_keytab) admits unchecked transit only on the pairs [capaths] lists (CapathsTransit::configured_only), where MIT also accepts a hierarchical path (rd_req_dec.c:606-610); CapathsTransit::from_config keeps the MIT hierarchy fallback. The client crosses only the configured path or the direct one and follows KDC referrals, as MIT (walk_rtree.c:123-172, get_creds.c:561-977); a referral to a realm already reached is refused (get_creds.c:612-614). Transit is validated only by the acceptor, which decrypts the ticket; a client cannot see the path of a service ticket."
 disposition = "WP-11"
 closing_plan = 2
 closing_todo = 17
@@ -192,7 +192,7 @@ test_names = [
   "tests/interop_routing_samba/scenarios.rs::delegation_workflow_reaches_the_rbcd_target_only",
 ]
 feature_flags = []
-security_divergence = "The impersonated user is bound to the decrypted evidence: the KDC's PA-S4U-X509-USER answer must echo the nonce under a keyed checksum and name a user (MIT verify_s4u2self_reply, s4u_creds.c:272-397), and the service's keytab must find that user in the ticket it decrypts (MIT trusts the reply's cname after the checksum). The certificate identity (routing::CertificateIdentity) is bounded to 64 KiB, parsed by nobody in the always-compiled path and checked before sending only through the CertificateInspector seam the pkinit leaf can implement; certificate S4U2Self is proven against the in-memory KDC of tests/routing (the pinned MIT KDC has no certificate mapping and Samba's was not exercised)."
+security_divergence = "The impersonated user is bound to the decrypted evidence: the KDC's PA-S4U-X509-USER answer must echo the nonce under a keyed checksum and name a user (MIT verify_s4u2self_reply, s4u_creds.c:272-397), and the service's keytab must find that user in the ticket it decrypts (MIT trusts the reply's cname after the checksum). For a pre-AES TGT session key (DES3 or RC4, opt-in through allow_des3 or allow_rc4) only the keyed checksum of the key's own enctype is accepted: MIT's not_newer branch of verify_s4u2self_reply, which verifies a checksum of any type (an unkeyed MD4 one included) and cross-checks the S4U element of the reply's encrypted-pa-data (request checksum followed by reply checksum), is not implemented, so a KDC that answers with an unkeyed checksum is refused as S4uReplyModified and the encrypted-pa-data element is never read. The certificate identity (routing::CertificateIdentity) is bounded to 64 KiB, parsed by nobody in the always-compiled path and checked before sending only through the CertificateInspector seam the pkinit leaf can implement; certificate S4U2Self is proven against the in-memory KDC of tests/routing (the pinned MIT KDC has no certificate mapping and Samba's was not exercised)."
 disposition = "WP-11"
 closing_plan = 2
 closing_todo = 17
@@ -295,7 +295,7 @@ test_names = [
   "tests/interop_exchange/scenarios.rs::profile_flags_reach_the_kdc_and_the_tgt_renews",
 ]
 feature_flags = []
-security_divergence = "`noaddresses = false` binds requests to `extra_addresses` only and fails closed with `NoRequestAddresses` when that list is empty; MIT adds the host interface addresses (`localaddr.c`), which this library does not enumerate. Unarmored AS requests never set `canonicalize`; the authenticated (FAST) canonicalization is plan 2 todo 7 (MIT-config-4, MIT-client-3)."
+security_divergence = "`noaddresses = false` binds requests to `extra_addresses` only and fails closed with `NoRequestAddresses` when that list is empty; MIT adds the host interface addresses (`localaddr.c`), which this library does not enumerate. Unarmored AS requests never set `canonicalize`; under FAST the armored AS request asks for canonicalization and a changed client is accepted only from `KrbFastFinished` (MIT-config-4, MIT-client-3)."
 disposition = "WP-04"
 closing_plan = 2
 closing_todo = 4
@@ -849,7 +849,7 @@ test_names = [
   "src/client/stepwise/tests.rs::armored_replies_thread_cookies_and_erase_replaced_strengthen_keys",
 ]
 feature_flags = []
-security_divergence = "The exchange consults the registered `ClientPreauth` mechanisms for the KDC's offers in `preferred_preauth_types` order; encrypted timestamp stays built in and cannot be disabled (FU-EXT-P01). The KDC cookie and strengthen key of an armored reply are threaded through the `ArmoredExchange` seam; the FAST armor itself is plan 2 todo 7. The kdcpreauth subpart is D1-excluded."
+security_divergence = "The exchange consults the registered `ClientPreauth` mechanisms for the KDC's offers in `preferred_preauth_types` order; encrypted timestamp stays built in, and `disable_encrypted_timestamp` or a `clpreauth` `disable`/`enable_only` control that excludes it makes the engine refuse it (MIT-config-49, MIT-config-54). The KDC cookie and strengthen key of an armored reply are threaded through the `ArmoredExchange` seam; the FAST armor itself is MIT-preauth-2. The kdcpreauth subpart is D1-excluded."
 disposition = "WP-16"
 closing_plan = 2
 closing_todo = 4
@@ -964,12 +964,13 @@ missing = ""
 rust_symbols = ["crypto::Rc4HmacEtype", "error::RejectedFeature::Rc4Export"]
 test_names = [
   "tests/crypto_rc4.rs::rc4_hmac_message_encryption_matches_gokrb5_vector",
+  "tests/crypto_rc4.rs::an_mit_style_usage_9_message_decrypts",
   "tests/policy/acceptor.rs::default_acceptor_rejects_rc4_ticket",
   "tests/policy/expressions.rs::insecure_names_are_typed_rejections",
   "tests/policy/selection.rs::numeric_selection_is_typed",
 ]
 feature_flags = []
-security_divergence = "RC4-HMAC needs allow_rc4 = true. RC4-EXP (etype 24) is permanently rejected as RejectedFeature::Rc4Export, even with both legacy flags set."
+security_divergence = "RC4-HMAC needs allow_rc4 = true. RC4-EXP (etype 24) is permanently rejected as RejectedFeature::Rc4Export, even with both legacy flags set. Key usage 9 (a TGS-REP encrypted with the authenticator subkey) is message type 8 here and in RFC 4757, Heimdal and gokrb5 but 9 in MIT (enc_rc4.c, krb5int_arcfour_translate_usage): encryption keeps type 8, decryption tries type 8 and then type 9, and both attempts are authenticated by the integrity hash."
 disposition = "WP-02"
 closing_plan = 1
 closing_todo = 14
@@ -1021,7 +1022,7 @@ test_names = [
   "tests/config/relations_c2.rs::permitted_enctypes",
 ]
 feature_flags = []
-security_divergence = "The permitted list applies to every use, including acceptor keys and imported credentials. The crate default is AES only (SHA2 first). Camellia names are a diagnostic in Compatible mode and an error in Strict mode until Camellia exists (MIT-crypto-3, plan-2 todo 5)."
+security_divergence = "The permitted list applies to every use, including acceptor keys and imported credentials. The crate default is AES only (SHA2 first). Camellia names are a diagnostic in Compatible mode and an error in Strict mode when the `camellia` Cargo feature is not compiled in (MIT-crypto-3); with it they select the Camellia enctypes."
 disposition = "WP-02"
 closing_plan = 1
 closing_todo = 14
@@ -1045,7 +1046,7 @@ test_names = [
   "tests/policy/expressions.rs::empty_results_fail_closed",
 ]
 feature_flags = []
-security_divergence = "MIT 1.22.2's parser (init_ctx.c) recognizes DEFAULT, aes, des3, rc4 and camellia selectors; ALL is an unknown token here as there. DEFAULT expands to the secure AES list, never DES3/RC4; Camellia remains unimplemented. Unknown tokens, forbidden positive terms and empty results are errors."
+security_divergence = "MIT 1.22.2's parser (init_ctx.c) recognizes DEFAULT, aes, des3, rc4 and camellia selectors; ALL is an unknown token here as there. DEFAULT expands to the secure AES list, never DES3, RC4 or Camellia (MIT-crypto-3); a Camellia selector selects the Camellia enctypes only when the `camellia` Cargo feature is compiled in, and is a diagnostic in Compatible mode and an error in Strict mode without it. Unknown tokens, forbidden positive terms and empty results are errors."
 disposition = "WP-02"
 closing_plan = 1
 closing_todo = 14
@@ -1272,7 +1273,7 @@ test_names = [
   "tests/store_registry.rs::taken_and_malformed_prefixes_are_refused",
 ]
 feature_flags = []
-security_divergence = "The daemon socket must be a socket (not a symbolic link) owned by root, by this process's effective user or by a trusted user, and the Tokio client also checks the peer's user id; MIT connects to whatever the path holds (`cc_kcm.c:301-342`). Replies are decoded strictly (no trailing bytes, a terminated name, no payload on an empty reply), where MIT ignores trailing bytes (`cc_kcm.c:495-541`), and every request has a deadline, which MIT lacks. A residual with a NUL byte or over 4096 bytes is refused; `KCM:<uid>:<name>` otherwise goes to the daemon unchanged. `store` of a credential for a client and server already in the cache reads the cache and replaces it with `REPLACE` (or `INITIALIZE` and `STORE` for a daemon without it, as MIT does, `cc_kcm.c:1280-1314`), and `remove` rewrites the cache the same way, where MIT sends `REMOVE_CRED` (SSSD 2.10.1 answers it with `KRB5_FCC_INTERNAL`). `RETRIEVE` is not used. The built-in `KCM` cache type is reserved (no store provider can claim it) and reaches the daemon through the socket, or through the process-wide `KcmTransport` an application installed first (MIT `kcmio_call` replaced by the macOS Mach service in `cc_kcm.c`; the Mach transport itself is todo 14's)."
+security_divergence = "The daemon socket must be a socket (not a symbolic link) owned by root, by this process's effective user or by a trusted user, and the Tokio client also checks the peer's user id; MIT connects to whatever the path holds (`cc_kcm.c:301-342`). Replies are decoded strictly (no trailing bytes, a terminated name, no payload on an empty reply), where MIT ignores trailing bytes (`cc_kcm.c:495-541`), and every request has a deadline, which MIT lacks. A residual with a NUL byte or over 4096 bytes is refused; `KCM:<uid>:<name>` otherwise goes to the daemon unchanged. `store` of a credential for a client and server already in the cache reads the cache and replaces it with `REPLACE` (or `INITIALIZE` and `STORE` for a daemon without it, as MIT does, `cc_kcm.c:1280-1314`), and `remove` rewrites the cache the same way, where MIT sends `REMOVE_CRED` (SSSD 2.10.1 answers it with `KRB5_FCC_INTERNAL`). `RETRIEVE` is not used. The built-in `KCM` cache type is reserved (no store provider can claim it) and reaches the daemon through the socket, or through the process-wide `KcmTransport` an application installed first (MIT `kcmio_call` replaced by the macOS Mach service in `cc_kcm.c`; the Mach transport itself is the macOS companion crate `rskrb5-ng-os`'s)."
 disposition = "WP-09"
 closing_plan = 2
 closing_todo = 12
@@ -1730,7 +1731,7 @@ area = "config"
 upstream_ref = "krb5-1.22.2-final"
 capability = "`default_rcache_name`"
 implementation_status = "implemented"
-evidence_status = "live-local"
+evidence_status = "unit"
 missing = ""
 rust_symbols = ["replay::RcacheName"]
 test_names = [
@@ -2256,7 +2257,7 @@ upstream_ref = "krb5-1.22.2-final"
 capability = "`plugin_base_dir`"
 implementation_status = "out-of-scope"
 evidence_status = "unit"
-missing = "Nothing in scope (D1): a C shared-library search path; D3 forbids a C loader. The relation is parsed as an inert template with a diagnostic; registered Rust providers are plan-2 todo 3."
+missing = "Nothing in scope (D1): a C shared-library search path; D3 forbids a C loader. The relation is parsed as an inert template with a diagnostic; registered Rust providers are the `extensions` module's (MIT-config-54)."
 rust_symbols = []
 test_names = ["tests/config/relations_c2.rs::plugin_base_dir"]
 feature_flags = []
@@ -3024,7 +3025,7 @@ test_names = [
   "tests/discovery/uri.rs::other_records_are_ignored",
 ]
 feature_flags = []
-security_divergence = "records for the MS-KKDCP transport are ignored until the proxy transport exists (todo 16)"
+security_divergence = "An MS-KKDCP URI record is used as a KDC proxy endpoint (MIT-dns-5 describes the transport): its target must be an `https://` URL, any other target is skipped (MIT locate_kdc.c:683-690), and a UDP-only request skips it."
 disposition = "WP-10"
 closing_plan = 2
 closing_todo = 15
@@ -3207,7 +3208,7 @@ test_names = [
   "tests/discovery/budget.rs::the_budget_is_shared_by_the_endpoints_and_cuts_the_wait_for_a_reply",
 ]
 feature_flags = []
-security_divergence = "the total budget covers DNS, connect, retries and read of each request (MIT's covers sendto only)"
+security_divergence = "the total budget covers DNS, connect, retries and read of each request (MIT's covers sendto only); a UDP request is sent once, where MIT sends it again in three passes at one-second steps, and Auto falls back to TCP after a failed or unanswered UDP attempt"
 disposition = "WP-10"
 closing_plan = 2
 closing_todo = 15
@@ -3247,7 +3248,7 @@ test_names = [
   "tests/interop_gss/mit_initiator.rs::mit_gss_initiator_is_accepted_by_the_rust_acceptor",
 ]
 feature_flags = []
-security_divergence = "Per-message tokens: a duplicate, old, out-of-sequence or gap token is refused and leaves the window unchanged, where MIT returns the message with a supplementary status (generic/util_seqstate.c:59-114). The acceptor requires the RFC 4121 0x8003 checksum and a sequence number, where MIT accepts a missing checksum and Samba's plain checksum (accept_sec_context.c:486-516). User-id names resolve through a caller-supplied resolver, never getpwuid (import_name.c:249-262); names take no ambient default realm or local hostname. DCE style is refused until P2-19."
+security_divergence = "Per-message tokens: a duplicate, old, out-of-sequence or gap token is refused and leaves the window unchanged, where MIT returns the message with a supplementary status (generic/util_seqstate.c:59-114). The acceptor requires the RFC 4121 0x8003 checksum and a sequence number, where MIT accepts a missing checksum and Samba's plain checksum (accept_sec_context.c:486-516). User-id names resolve through a caller-supplied resolver, never getpwuid (import_name.c:249-262); names take no ambient default realm or local hostname. DCE-style establishment and wrap tokens are MIT-client-14 and MIT-gss-12."
 disposition = "WP-12"
 closing_plan = 2
 closing_todo = 18
@@ -3863,7 +3864,7 @@ test_names = [
   "tests/pac_api/parsing.rs::more_than_4096_buffers_are_refused",
 ]
 feature_flags = []
-security_divergence = "Stricter than MIT 1.22.2: a PAC with two buffers of an interpreted type is refused at processing (MIT refuses it only when a caller looks that type up, pac.c:128-155), buffers that overlap each other are refused, and a header that declares more than 4,096 buffers is refused before its table is read (MIT pac.c:263-338 checks the same bounds and the offset against the header). A zero-length client or device claims buffer, which Samba 4.22 sends, is no claims and no error."
+security_divergence = "Stricter than MIT 1.22.2: a PAC with two buffers of an interpreted type is refused at processing (MIT refuses it only when a caller looks that type up, pac.c:128-155), buffers that overlap each other are refused, and a header that declares more than 4,096 buffers is refused before its table is read (MIT pac.c:263-338 checks the same bounds and the offset against the header); a header that declares no buffer is refused, as MIT does (`nbuffers < 1`, pac.c:284). A zero-length client or device claims buffer, which Samba 4.22 sends, is no claims and no error."
 disposition = "WP-14"
 closing_plan = 2
 closing_todo = 22
@@ -4603,7 +4604,7 @@ test_names = [
   "tests/interop_trace/scenarios.rs::krb5_trace_file_records_a_login_without_secrets",
 ]
 feature_flags = ["tracing"]
-security_divergence = "`KRB5_TRACE` names a file (MIT `trace.c:389`, `secure_getenv`: ignored in a set-id process), read only by `trace::Options::from_env` (an opt-in constructor, in the ambient-guard inventory); the file is opened for append, mode 0600 on Unix, and each line is `[pid] seconds.micros: text` (`trace.c:411`, `:449-464`). Divergences, all on the secure side or documented: nothing is traced unless the application attaches a `trace::Guard` (`with_trace` of the exchange, the Tokio client and the acceptor; no process-wide context, no global subscriber is ever installed); principals, realms and endpoints are withheld unless `with_identities(true)`; events carry counts, numeric codes and static names only (MIT prints key hashes and message contents), so no password, key, ticket, OTP or authorization header can reach a sink; output is bounded by event, per-event byte and total-byte caps; a failing sink is counted and never changes an exchange. Events: the stepwise AS and TGS exchanges (start, request, reply, prompt, completion, failure), the Tokio client login and service-ticket calls, extension-provider events and the acceptor decision. NOT traced yet: the transport endpoint attempts (resolution, per-endpoint send), whose files todo 15 owns in this wave (register FU-TRC-P01). The `tracing` leaf forwards the same text to the application subscriber at DEBUG, failures and rejections at WARN."
+security_divergence = "`KRB5_TRACE` names a file (MIT `trace.c:389`, `secure_getenv`: ignored in a set-id process), read only by `trace::Options::from_env` (an opt-in constructor, in the ambient-guard inventory); the file is opened for append, mode 0600 on Unix, and each line is `[pid] seconds.micros: text` (`trace.c:411`, `:449-464`). Divergences, all on the secure side or documented: nothing is traced unless the application attaches a `trace::Guard` (`with_trace` of the exchange, the Tokio client and the acceptor; no process-wide context, no global subscriber is ever installed); principals, realms and endpoints are withheld unless `with_identities(true)`; events carry counts, numeric codes and static names only (MIT prints key hashes and message contents), so no password, key, ticket, OTP or authorization header can reach a sink; output is bounded by event, per-event byte and total-byte caps; a failing sink is counted and never changes an exchange. Events: the stepwise AS and TGS exchanges (start, request, reply, prompt, completion, failure), the Tokio client login and service-ticket calls, the transport endpoint attempts (`trace::Event::Transport`), extension-provider events and the acceptor decision. The `tracing` leaf forwards the same text to the application subscriber at DEBUG, failures and rejections at WARN."
 disposition = "WP-18"
 closing_plan = 2
 closing_todo = 6
@@ -4669,7 +4670,7 @@ test_names = [
   "tests/policy/protocols.rs::enabling_protocol_relations_are_typed",
 ]
 feature_flags = []
-security_divergence = "RSA-mode PKINIT selections are rejected; RSA signatures on certificate chains are a separate matter for plan-2 PKINIT."
+security_divergence = "RSA-mode PKINIT selections are rejected; RSA signatures on certificate chains are not RSA-mode PKINIT and are not refused by this row (docs/security-policy.md, RSA-mode PKINIT)."
 disposition = "D2"
 closing_plan = 1
 closing_todo = 14

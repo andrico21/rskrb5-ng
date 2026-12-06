@@ -132,6 +132,29 @@ fn a_proven_channel_carries_an_unencrypted_credential() -> Result<(), TestError>
     Ok(())
 }
 
+/// Pins that a plain KRB-CRED over a vouched channel advances both sequence counters (MIT `rd_cred.c:181-186`), so the next KRB-PRIV is in order.
+#[test]
+fn a_plain_credential_keeps_the_sequence_counters_in_step() -> Result<(), TestError> {
+    let policy = || {
+        MessagePolicy::new()
+            .checking_time(false)
+            .checking_sequence(true)
+    };
+    let channel = ProtectedChannel::vouch("TLS with channel binding");
+    let mut sender = initiator(policy(), NOW)?.with_sequence(0, 0);
+    let mut receiver = acceptor(policy(), NOW)?.with_sequence(0, 0);
+
+    let wire = sender.mk_cred(&credentials()?, CredentialTransport::Protected(&channel))?;
+    let _delivered = receiver.rd_cred(&wire, CredentialTransport::Protected(&channel))?;
+    assert_eq!(receiver.remote_sequence(), sender.local_sequence());
+
+    let private = sender.mk_priv(b"after the credential")?;
+    let delivered = receiver.rd_priv(&private)?;
+    assert_eq!(delivered.content().as_slice(), b"after the credential");
+    assert_eq!(receiver.remote_sequence(), sender.local_sequence());
+    Ok(())
+}
+
 /// Pins that an imported credential whose session key the runtime policy does not permit is refused.
 #[test]
 fn credentials_with_forbidden_session_keys_are_refused() -> Result<(), TestError> {

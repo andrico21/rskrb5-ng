@@ -67,6 +67,19 @@ pub enum AcceptStep {
 ///
 /// Its contexts are [`gss::EstablishedContext`]s, and a `NegTokenInit` without
 /// an optimistic token is continued with the initiator's next `NegTokenResp`.
+///
+/// # Concurrency
+///
+/// One acceptor serves ONE negotiation at a time: it keeps the pending state of
+/// a `NegTokenInit` without a token (the offered mechanism list, the selected
+/// mechanism and whether a `mechListMIC` is required) until the next
+/// `NegTokenResp` reaches it, whichever initiator sends that. Give every
+/// negotiation its own acceptor; a second `NegTokenInit` replaces the first
+/// one's state, and a `NegTokenResp` that finds none is refused with
+/// [`crate::error::Spnego::NegotiationRequiresState`]. Replay detection is not lost
+/// by that: acceptors built over credentials that name the same `rcache` store
+/// key (`memory:<name>` or `file2:<path>`, see
+/// [`gss::Credential::acquire_cred_from`]) share one replay cache.
 #[non_exhaustive]
 pub struct Acceptor<'keytab> {
     /// The Kerberos acceptor.

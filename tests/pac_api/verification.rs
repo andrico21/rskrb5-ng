@@ -373,7 +373,7 @@ fn an_absent_required_buffer_is_named_by_its_type() -> Result<(), Box<dyn Error>
     // The acceptor's own buffers come first: server signature, then KDC signature, then client info.
     let acceptor = Verification::new(VerificationPolicy::acceptor());
     let signature = [16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    named(pac_with(&[])?, &acceptor, "ServerChecksum");
+    named(pac_with(&[(99, &[])])?, &acceptor, "ServerChecksum");
     named(pac_with(&[(6, &signature)])?, &acceptor, "KDCChecksum");
     named(
         pac_with(&[(6, &signature), (7, &signature)])?,

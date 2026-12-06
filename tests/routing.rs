@@ -65,6 +65,18 @@ mod forge;
 #[path = "routing/acceptor.rs"]
 mod acceptor;
 
+/// Profile-driven Tower acceptors and `[capaths]`.
+#[cfg(test)]
+#[cfg(feature = "tower")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "routing/acceptor_tower.rs"]
+mod acceptor_tower;
+
 /// A fake KDC for the sans-I/O TGS engine.
 #[cfg(test)]
 #[cfg(feature = "messages")]

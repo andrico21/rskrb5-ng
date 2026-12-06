@@ -28,6 +28,9 @@ impl FileSystem for OsFileSystem {
         let _: &mut OpenOptions = options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
         let _: &mut OpenOptions = options.mode(0o600);
+        if private_file && names_symlink(path) {
+            return Err(not_regular());
+        }
         let file = options.open(path)?;
         if private_file {
             check_private(&file, path)?;
@@ -35,6 +38,23 @@ impl FileSystem for OsFileSystem {
         file.lock()?;
         Ok(Box::new(LockedFile { file }))
     }
+}
+
+/// Whether `path` names a symlink.
+///
+/// MIT's `O_NOFOLLOW` open (`rc_dfl.c:open_file`) refuses a symlink without creating its
+/// target. Checked before the open; the checks after it still catch a symlink swapped in
+/// between.
+fn names_symlink(path: &Path) -> bool {
+    symlink_metadata(path).is_ok_and(|named| named.file_type().is_symlink())
+}
+
+/// The refusal of a cache file that is a symlink or not a regular file.
+fn not_regular() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "the replay cache file is a symlink or not a regular file",
+    )
 }
 
 /// MIT `dfl` safety (`rc_dfl.c:open_file`): the opened file is the regular
@@ -50,10 +70,7 @@ fn check_private(file: &File, path: &Path) -> io::Result<()> {
     let opened = file.metadata()?;
     let named = symlink_metadata(path)?;
     if named.file_type().is_symlink() || !opened.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the replay cache file is a symlink or not a regular file",
-        ));
+        return Err(not_regular());
     }
     if named.dev() != opened.dev() || named.ino() != opened.ino() {
         return Err(io::Error::new(
@@ -80,10 +97,7 @@ fn check_private(file: &File, path: &Path) -> io::Result<()> {
 #[cfg(not(unix))]
 fn check_private(file: &File, path: &Path) -> io::Result<()> {
     if symlink_metadata(path)?.file_type().is_symlink() || !file.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the replay cache file is a symlink or not a regular file",
-        ));
+        return Err(not_regular());
     }
     Ok(())
 }

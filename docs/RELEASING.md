@@ -101,7 +101,9 @@ and revoke the API token.
 
 1. Land the release commit on `main` with the version in `Cargo.toml` and a
    dated `## [0.3.0] - <date>` heading in `CHANGELOG.md`. Wait for CI on
-   `main` to go green.
+   `main` to go green. The live `interop` workflow is not part of the release
+   gate, which is one green `ci.yml` run at the tagged SHA; check it by hand
+   before tagging.
 2. Tag that exact commit (repository admins only) and push the tag:
 
    ```sh

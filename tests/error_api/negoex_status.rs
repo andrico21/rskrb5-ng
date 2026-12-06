@@ -16,7 +16,7 @@ fn negoex_errors_report_their_routine_error() {
         ]
         .map(|error| error.major_status()),
         [
-            0x0001_0000_u32,
+            0x000d_0000_u32,
             0x0006_0000,
             0x0008_0000,
             0x0009_0000,

@@ -8,10 +8,10 @@ use rskrb5_ng::{
     client::principal::Principal,
     config::Config,
     error::{Kadm5, Policy},
-    gss::{ChannelBindings, InitiatorOptions},
+    gss::{ChannelBindings, Credential, InitiatorOptions},
     kadm5::{
         KeySaltTuple, Options, PolicyMask, PolicyRecord, PrincipalRecord, Procedure,
-        RemoteAdminClient, SaltType,
+        RemoteAdminClient, SaltType, host_service_principal, service_principal,
     },
 };
 use tokio::{io::DuplexStream, task::JoinHandle};
@@ -234,4 +234,48 @@ fn every_procedure_has_its_mit_name() {
             .map(|(_procedure, name)| *name)
             .collect::<Vec<_>>()
     );
+}
+
+/// The service principal is configurable, `kadmin/admin` stays the default.
+///
+/// MIT falls back to `kadmin/<admin_server host>` when `kadmin/admin` is
+/// unknown (`client_init.c:412-421`).
+#[tokio::test]
+async fn the_service_principal_is_configurable() -> Result<(), TestError> {
+    // Given a credential that holds only the host-named service ticket,
+    let credential =
+        Credential::from_service_ticket(&support::ticket_for(&support::host_service())?);
+    // when the default target `kadmin/admin` is used, the context is refused,
+    let (stream, server) = server::spawn(canned(), Script::plain());
+    let refused = RemoteAdminClient::over_stream(stream, &credential, support::options()).await;
+    assert!(
+        refused.is_err(),
+        "no ticket for kadmin/admin: the default target stays kadmin/admin"
+    );
+    drop(server);
+    // and with the host-named service principal the context is established,
+    let options = support::options().with_service_principal(support::host_service());
+    assert_eq!(options.service(), &support::host_service());
+    assert_eq!(support::options().service(), &support::service());
+    let (host_stream, host_server) = server::spawn(canned(), Script::plain());
+    let client = RemoteAdminClient::over_stream(host_stream, &credential, options).await?;
+    drop(client);
+    // against an acceptor that saw the ticket of that service.
+    assert!(
+        !host_server.await??.bound,
+        "the context was created without bindings"
+    );
+    Ok(())
+}
+
+/// MIT's fallback service is `kadmin/<canonical admin_server host>`.
+///
+/// The host is lowercased and has no trailing dot (`krb5_expand_hostname`).
+#[test]
+fn the_host_service_principal_is_the_canonical_admin_server() {
+    assert_eq!(
+        host_service_principal(REALM, "Kadm.Example.COM."),
+        support::host_service()
+    );
+    assert_eq!(service_principal(REALM), support::service());
 }

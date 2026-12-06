@@ -47,16 +47,24 @@ pub(super) fn service() -> Principal {
     Principal::new(REALM, 1, ["kadmin", "admin"])
 }
 
-/// The loopback server's keytab: the `kadmin/admin` key.
+/// `kadmin/kadm.example.com@EXAMPLE.COM`, the host-named service of MIT's fallback.
+pub(super) fn host_service() -> Principal {
+    Principal::new(REALM, 1, ["kadmin", "kadm.example.com"])
+}
+
+/// The loopback server's keytab: the `kadmin/admin` key, and the same key for
+/// the host-named service.
 pub(super) fn keytab() -> Keytab {
     let mut keytab = Keytab::new();
-    keytab.entries_mut().push(keytab::Entry::new(
-        keytab::Principal::new(REALM, 1, ["kadmin", "admin"]),
-        0,
-        1,
-        service_key(),
-        1,
-    ));
+    for name in [["kadmin", "admin"], ["kadmin", "kadm.example.com"]] {
+        keytab.entries_mut().push(keytab::Entry::new(
+            keytab::Principal::new(REALM, 1, name),
+            0,
+            1,
+            service_key(),
+            1,
+        ));
+    }
     keytab
 }
 
@@ -96,6 +104,11 @@ fn time(at: SystemTime) -> Result<rasn_kerberos::KerberosTime, TestError> {
 
 /// The admin's live service ticket for `kadmin/admin`.
 pub(super) fn ticket() -> Result<TgsRepSession, TestError> {
+    ticket_for(&service())
+}
+
+/// The admin's live service ticket for `target`.
+pub(super) fn ticket_for(target: &Principal) -> Result<TgsRepSession, TestError> {
     let now = SystemTime::now();
     let start = whole(now.checked_sub(Duration::from_mins(1)).context("start")?)?;
     let end = whole(now.checked_add(Duration::from_hours(1)).context("end")?)?;
@@ -121,7 +134,14 @@ pub(super) fn ticket() -> Result<TgsRepSession, TestError> {
     };
     let der = ticket::encode_build_ticket_with_confounder(
         text(REALM)?,
-        name(1, &["kadmin", "admin"])?,
+        name(
+            1,
+            &target
+                .components
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+        )?,
         &part,
         &service_key(),
         Some(1),
@@ -129,7 +149,7 @@ pub(super) fn ticket() -> Result<TgsRepSession, TestError> {
     )?;
     Ok(TgsRepSession::new(
         admin(),
-        service(),
+        target.clone(),
         session,
         Zeroizing::new(der),
         [0; 4],

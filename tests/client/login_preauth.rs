@@ -85,7 +85,7 @@ mod tests {
             Some(&Principal::user("TEST.GOKRB5", "testuser1"))
         );
         assert_eq!(error.service(), &Principal::tgt_service("TEST.GOKRB5"));
-        assert_eq!(error.method_data().len(), 1);
+        assert_eq!(error.method_data().len(), 2);
         assert_eq!(
             error.preauth_key_info(),
             vec![

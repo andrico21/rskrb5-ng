@@ -27,14 +27,14 @@ against chrono, all versions (locked: 0.4.45): a maintenance notice, not a \
 vulnerability, with no CVE-class exposure. It does not describe a defect of this \
 crate: chrono is optional (feature `messages`, which `spnego`, `tokio`, `http`, \
 `tower` and the defaults enable), built with `default-features = false` and \
-`features = ["std"]`, and used only as the value type of rasn-kerberos 0.29.0's \
+`features = ["std"]`, and used only as the value type of rasn-kerberos 0.30.0's \
 `KerberosTime`, a newtype over `chrono::DateTime<FixedOffset>`: whole-second UTC \
 values are built from integer seconds (`from_timestamp`, `FixedOffset::east_opt(0)`: \
 src/client/time.rs, src/client.rs, src/service.rs, src/krb_cred/conversion.rs), read \
 back with `timestamp()` and `timestamp_subsec_nanos()`, and one RFC 3339 string is \
 formatted for the JSON ticket listing (src/client.rs `json_time`). No chrono text \
 parser, local-time clock or network code runs here; the wire format is parsed by \
-rasn. chrono also arrives through rasn 0.29.0 (ASN.1 codec, via rasn-kerberos and \
+rasn. chrono also arrives through rasn 0.30.0 (ASN.1 codec, via rasn-kerberos and \
 rasn-pkix), which cannot be replaced in this release. Upstream: no patched version \
 exists (https://github.com/chronotope/chrono/issues/1768; alternatives named by the \
 advisory: jiff, time); rasn 0.30.0 (2026-11-02) still requires chrono ^0.4.38; the \
@@ -80,7 +80,7 @@ highlight = "all"
 [[bans.skip]]
 name = "syn"
 version = "=2.0.119"
-reason = "rasn-derive 0.29.0 / rasn-derive-impl 0.29.0 / snafu-derive 0.8.9 via rasn 0.29.0, and zeroize_derive 1.5.0 via zeroize 1.9.1; syn 3.0.9 is used by every other proc-macro"
+reason = "rasn-derive 0.30.0 / rasn-derive-impl 0.30.0 / snafu-derive 0.8.9 via rasn 0.30.0, and zeroize_derive 1.5.0 via zeroize 1.9.1; syn 3.0.9 is used by every other proc-macro"
 
 # The two entries below are for Clippy's `multiple_crate_versions`, which
 # reads the feature-agnostic `cargo metadata` resolve: there the optional
@@ -90,7 +90,7 @@ reason = "rasn-derive 0.29.0 / rasn-derive-impl 0.29.0 / snafu-derive 0.8.9 via 
 [[bans.skip]]
 name = "getrandom"
 version = "=0.2.17"
-reason = "ring 0.17.14 -> hickory-proto 0.26.3 (optional edge, cargo metadata resolve only); getrandom 0.4.3 is the rskrb5-ng direct dependency and arrives via rand 0.10.3 (hickory-net/hickory-proto/hickory-resolver 0.26.3, picky-krb 0.13.1) and uuid 1.29.0 (moka 0.12.16, picky-krb 0.13.1, rasn-derive-impl 0.29.0)"
+reason = "ring 0.17.14 -> hickory-proto 0.26.3 (optional edge, cargo metadata resolve only); getrandom 0.4.3 is the rskrb5-ng direct dependency and arrives via rand 0.10.3 (hickory-net/hickory-proto/hickory-resolver 0.26.3, picky-krb 0.13.1) and uuid 1.29.0 (moka 0.12.16, picky-krb 0.13.1, rasn-derive-impl 0.30.0)"
 
 [[bans.skip]]
 name = "windows-sys"

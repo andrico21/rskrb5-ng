@@ -176,7 +176,7 @@ impl Reply {
     /// # Errors
     ///
     /// Returns [`Error::UnauthenticatedSuccess`] as above,
-    /// [`Error::MissingReplyResult`] for a KRB-ERROR reply without result data,
+    /// [`Error::KrbErrorWithoutResult`] for a KRB-ERROR reply without result data,
     /// [`Error::MissingKrbPriv`] for a reply without KRB-PRIV, the
     /// [`decrypt_krb_priv_enc_part`] errors, and the
     /// [`ChangePasswordResult::parse`] error of the decrypted data.
@@ -191,8 +191,10 @@ impl Reply {
             }
             return Ok(result.clone());
         }
-        if self.krb_error.is_some() {
-            return Err(Error::MissingReplyResult);
+        if let Some(krb_error) = &self.krb_error {
+            return Err(Error::KrbErrorWithoutResult {
+                code: krb_error.error_code,
+            });
         }
 
         let krb_priv = self.krb_priv.as_ref().ok_or(Error::MissingKrbPriv)?;

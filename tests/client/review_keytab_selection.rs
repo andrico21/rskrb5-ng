@@ -43,10 +43,16 @@ mod tests {
                         s2kparams: None,
                     })
                     .collect();
-                let data = vec![rasn_kerberos::PaData {
-                    r#type: PA_ETYPE_INFO2,
-                    value: der::encode(&hints)?.into(),
-                }];
+                let data = vec![
+                    rasn_kerberos::PaData {
+                        r#type: PA_ETYPE_INFO2,
+                        value: der::encode(&hints)?.into(),
+                    },
+                    rasn_kerberos::PaData {
+                        r#type: PA_ENC_TIMESTAMP,
+                        value: Vec::new().into(),
+                    },
+                ];
                 let mut error: rasn_kerberos::KrbError =
                     der::decode(&synthetic_preauth_required_error()?)?;
                 error.e_data = Some(der::encode(&data)?.into());

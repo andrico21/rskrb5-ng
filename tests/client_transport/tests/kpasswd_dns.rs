@@ -793,3 +793,125 @@ fn kpasswd_auto_tcp_pass_keeps_the_priority_order() -> Result<(), TestError> {
         Ok(())
     })
 }
+
+/// A realm that names only an `admin_server`, and DNS turned on.
+const ADMIN_PROFILE: &str = "[libdefaults]\ndns_lookup_kdc = true\n[realms]\nTEST.GOKRB5 = {\n admin_server = adm.test.gokrb5:749\n}\n";
+
+/// The `protocol host:port` of each discovered endpoint, in order.
+fn listed(found: Result<Vec<KdcEndpoint>, ClientError>) -> Result<Vec<String>, TestError> {
+    Ok(shown(found)?
+        .iter()
+        .map(|endpoint| {
+            format!(
+                "{:?} {}:{}",
+                endpoint.protocol, endpoint.host, endpoint.port
+            )
+        })
+        .collect())
+}
+
+/// A profile `admin_server` is the fallback of a published `_kpasswd` set, never ahead of it (MIT
+/// `changepw.c:66-70`): DNS is asked first, and the set's server is the first one tried.
+#[test]
+fn profile_admin_server_does_not_beat_a_published_kpasswd_set() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        let dns = Dns::start(vec![(
+            "_kpasswd._tcp.test.gokrb5.",
+            vec![(1464, "127.0.0.1.")],
+        )])
+        .await?;
+        let found = dns
+            .transport()?
+            .discover_kpasswd_servers(&Config::parse(ADMIN_PROFILE)?, REALM, KdcProtocol::Tcp)
+            .await;
+        let questions = dns.finish().await?;
+        assert_eq!(
+            listed(found)?,
+            ["Tcp 127.0.0.1:1464"],
+            "DNS questions: {questions:?}"
+        );
+        Ok(())
+    })
+}
+
+/// The same order holds for the Auto password change: the published set answers, the unresolvable
+/// `admin_server` of the profile is never contacted.
+#[test]
+fn auto_password_change_asks_the_published_kpasswd_set_before_the_admin_server()
+-> Result<(), TestError> {
+    runtime()?.block_on(async {
+        let (listener, _udp) = bind_tcp_and_udp_pair().await?;
+        let dns = Dns::start(vec![(
+            "_kpasswd._tcp.test.gokrb5.",
+            vec![(listener.local_addr()?.port(), "127.0.0.1.")],
+        )])
+        .await?;
+        let server = tokio::spawn(async move {
+            let (request, mut socket) = read_tcp_request(&listener).await?;
+            write_tcp_response(&mut socket, b"tcp-reply").await?;
+            Ok::<_, io::Error>(request)
+        });
+        let result = dns
+            .transport()?
+            .send_to_kpasswd_realm(
+                &Config::parse(ADMIN_PROFILE)?,
+                KdcProtocol::Auto,
+                REALM,
+                REQUEST,
+            )
+            .await;
+        let _questions = dns.finish().await?;
+        assert_eq!(shown(result)?, b"tcp-reply");
+        assert_eq!(
+            bounded(Duration::from_secs(10), "TCP peer", server).await???,
+            REQUEST
+        );
+        Ok(())
+    })
+}
+
+/// Without a published `_kpasswd` set the profile's `admin_server` is used on port 464, after the
+/// `_kpasswd` lookup and before DNS is asked for `_kerberos-adm`.
+#[test]
+fn profile_admin_server_comes_before_the_dns_admin_hosts() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        let dns = Dns::start(vec![(
+            "_kerberos-adm._tcp.test.gokrb5.",
+            vec![(749, "127.0.0.1.")],
+        )])
+        .await?;
+        let found = dns
+            .transport()?
+            .discover_kpasswd_servers(&Config::parse(ADMIN_PROFILE)?, REALM, KdcProtocol::Tcp)
+            .await;
+        let questions = dns.finish().await?;
+        assert_eq!(listed(found)?, ["Tcp adm.test.gokrb5:464"], "{questions:?}");
+        assert_eq!(asked(&questions, "_kpasswd._tcp"), 1, "{questions:?}");
+        assert_eq!(asked(&questions, "_kerberos-adm"), 0, "{questions:?}");
+        Ok(())
+    })
+}
+
+/// An explicit `kpasswd_server` is the first stage: DNS is not asked, whatever else the realm
+/// names.
+#[test]
+fn an_explicit_kpasswd_server_wins_over_dns_and_the_admin_server() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        let dns = Dns::start(vec![(
+            "_kpasswd._tcp.test.gokrb5.",
+            vec![(1464, "127.0.0.1.")],
+        )])
+        .await?;
+        let config = Config::parse(
+            "[libdefaults]\ndns_lookup_kdc = true\n[realms]\nTEST.GOKRB5 = {\n admin_server = adm.test.gokrb5:749\n kpasswd_server = kp.test.gokrb5:4464\n}\n",
+        )?;
+        let found = dns
+            .transport()?
+            .discover_kpasswd_servers(&config, REALM, KdcProtocol::Tcp)
+            .await;
+        let questions = dns.finish().await?;
+        assert_eq!(listed(found)?, ["Tcp kp.test.gokrb5:4464"]);
+        assert!(questions.is_empty(), "DNS questions: {questions:?}");
+        Ok(())
+    })
+}

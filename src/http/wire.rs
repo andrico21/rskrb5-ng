@@ -27,7 +27,10 @@
 //! An exchange sends exactly the request it is given and follows no redirect:
 //! the client owns redirect decisions, because only it knows which headers hold
 //! credentials. It must verify the server's certificate and host name for
-//! `https` and bound the response body. A [`TlsChannel`] must describe the peer
+//! `https` and bound the response body and its own running time: the client sets
+//! no timeout, and dropping its future leaves the outcome of a sent request
+//! unknown, so an exchange that waits for ever hangs the caller (the built-in
+//! exchange bounds each phase, `RustlsTransport::with_timeout`). A [`TlsChannel`] must describe the peer
 //! that the connection's TLS handshake authenticated, and a
 //! [`PreparedConnection`] must carry its request on that very connection.
 

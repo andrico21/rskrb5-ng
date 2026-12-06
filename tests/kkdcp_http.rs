@@ -35,6 +35,8 @@ mod tests {
         io::{AsyncReadExt as _, AsyncWriteExt as _},
         net::TcpListener,
         runtime::Builder,
+        select,
+        sync::oneshot,
         task::JoinHandle,
         time::timeout,
     };
@@ -47,9 +49,25 @@ mod tests {
             .join(name)
     }
 
-    /// The transport that trusts the test CA.
+    /// The transport that trusts the test CA. Its phase bound is far above the
+    /// default so that the multi-megabyte transfers of a debug build or a loaded
+    /// machine never meet it.
     fn trusting() -> Result<RustlsTransport, Box<dyn StdError>> {
-        Ok(RustlsTransport::new().with_pem_roots(&fs::read(fixture("ca.pem"))?)?)
+        Ok(RustlsTransport::new()
+            .with_pem_roots(&fs::read(fixture("ca.pem"))?)?
+            .with_timeout(Duration::from_mins(1)))
+    }
+
+    /// The TLS acceptor presenting `identity`.
+    fn acceptor(identity: &str) -> Result<TlsAcceptor, Box<dyn StdError>> {
+        let chain = CertificateDer::pem_file_iter(fixture(&format!("{identity}.pem")))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let key = PrivateKeyDer::from_pem_file(fixture(&format!("{identity}.key")))?;
+        let config = ServerConfig::builder_with_provider(Arc::new(rustls_rustcrypto::provider()))
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(chain, key)?;
+        Ok(TlsAcceptor::from(Arc::new(config)))
     }
 
     /// A one-connection TLS server presenting `identity` that answers `response`
@@ -58,14 +76,7 @@ mod tests {
         identity: &str,
         response: Vec<u8>,
     ) -> Result<(u16, JoinHandle<Option<String>>), Box<dyn StdError>> {
-        let chain = CertificateDer::pem_file_iter(fixture(&format!("{identity}.pem")))?
-            .collect::<Result<Vec<_>, _>>()?;
-        let key = PrivateKeyDer::from_pem_file(fixture(&format!("{identity}.key")))?;
-        let config = ServerConfig::builder_with_provider(Arc::new(rustls_rustcrypto::provider()))
-            .with_safe_default_protocol_versions()?
-            .with_no_client_auth()
-            .with_single_cert(chain, key)?;
-        let acceptor = TlsAcceptor::from(Arc::new(config));
+        let acceptor = acceptor(identity)?;
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let task = tokio::spawn(async move {
@@ -87,6 +98,42 @@ mod tests {
         Ok((port, task))
     }
 
+    /// A server that stalls until the returned sender is dropped.
+    ///
+    /// It accepts one TCP connection and, with `identity`, completes TLS and
+    /// reads the request head, then answers nothing. The task ends when the
+    /// sender is dropped, with whether a client had connected by then, so that
+    /// a client that never connects is a plain `false` and not a wait.
+    async fn stalled(
+        identity: Option<&str>,
+    ) -> Result<(u16, oneshot::Sender<()>, JoinHandle<bool>), Box<dyn StdError>> {
+        let acceptor = identity.map(acceptor).transpose()?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let port = listener.local_addr()?.port();
+        let (release, mut held) = oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let accepted = select! {
+                accepted = listener.accept() => accepted,
+                _ = &mut held => return false,
+            };
+            let Ok((tcp, _)) = accepted else {
+                return false;
+            };
+            if let Some(tls) = acceptor {
+                if let Ok(mut stream) = tls.accept(tcp).await {
+                    let mut chunk = [0_u8; 4096];
+                    drop(stream.read(&mut chunk).await);
+                    drop(held.await);
+                }
+            } else {
+                drop(held.await);
+                drop(tcp);
+            }
+            true
+        });
+        Ok((port, release, task))
+    }
+
     /// An HTTP response.
     fn http(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
         let mut response = format!(
@@ -103,13 +150,18 @@ mod tests {
         Ok(timeout(Duration::from_secs(10), task).await??)
     }
 
-    /// A `GET` for `https://localhost:<port>/<path>` with an Authorization header.
-    fn get(port: u16, path: &str) -> Result<Request<Vec<u8>>, Box<dyn StdError>> {
+    /// A `GET` for `https://<host>:<port>/<path>` with an Authorization header.
+    fn get_from(host: &str, port: u16, path: &str) -> Result<Request<Vec<u8>>, Box<dyn StdError>> {
         Ok(Request::builder()
             .method(Method::GET)
-            .uri(format!("https://localhost:{port}/{path}"))
+            .uri(format!("https://{host}:{port}/{path}"))
             .header(AUTHORIZATION, "Negotiate dG9rZW4=")
             .body(Vec::new())?)
+    }
+
+    /// A `GET` for `https://localhost:<port>/<path>` with an Authorization header.
+    fn get(port: u16, path: &str) -> Result<Request<Vec<u8>>, Box<dyn StdError>> {
+        get_from("localhost", port, path)
     }
 
     /// The response comes back whole: status, headers and body of a `401`, and
@@ -145,6 +197,18 @@ mod tests {
                 );
                 Ok(())
             })
+    }
+
+    /// The transport's `Debug` reports its roots and its phase bound, no key material.
+    #[test]
+    fn debug_reports_the_roots_and_the_timeout() -> Result<(), Box<dyn StdError>> {
+        let shown = format!(
+            "{:?}",
+            trusting()?.with_timeout(Duration::from_millis(1500))
+        );
+        assert!(shown.contains("roots: 1"), "{shown}");
+        assert!(shown.contains("timeout: 1.5s"), "{shown}");
+        Ok(())
     }
 
     /// A redirect is a response, never followed: the server is asked once.
@@ -286,6 +350,82 @@ mod tests {
                 let response = trusting()?.exchange(get(port, "big")?).await?;
                 assert_eq!(response.body().len(), LIMIT);
                 drop(timeout(Duration::from_secs(20), task).await);
+                Ok(())
+            })
+    }
+
+    /// How the request reaches a stalled server.
+    #[derive(Clone, Copy)]
+    enum Path {
+        /// `HttpExchange::exchange`.
+        OneShot,
+        /// `HttpExchange::connect`, then `PreparedConnection::send`.
+        Prepared,
+    }
+
+    /// The result of one request to a stalled server under a 200 ms phase bound,
+    /// ended by the bound and not by the 10 s test limit.
+    ///
+    /// The request goes to the IP literal the test certificate also vouches for
+    /// (`IP:127.0.0.1`, `tests/kkdcp/gen.sh`): the stalled server listens on
+    /// IPv4 only, and a `localhost` name tries `::1` first, which Windows
+    /// refuses only after two seconds, longer than the bound. The server is
+    /// released and joined on every path, and one that no client reached is a
+    /// failure naming what the exchange did.
+    async fn against_stalled(
+        identity: Option<&str>,
+        path: Path,
+    ) -> Result<Result<http_types::Response<Vec<u8>>, ExchangeError>, Box<dyn StdError>> {
+        let transport = trusting()?.with_timeout(Duration::from_millis(200));
+        let (port, release, task) = stalled(identity).await?;
+        let request = get_from("127.0.0.1", port, "")?;
+        let timed = timeout(Duration::from_secs(10), async {
+            match path {
+                Path::OneShot => transport.exchange(request).await,
+                Path::Prepared => transport.connect(request.uri()).await?.send(request).await,
+            }
+        })
+        .await;
+        drop(release);
+        let reached = timeout(Duration::from_secs(10), task)
+            .await
+            .map_err(|_late| "the stalled server outlived its release by 10 s")??;
+        let outcome = timed.map_err(|_late| "the exchange outlived the 10 s test limit")?;
+        if !reached {
+            return Err(format!(
+                "the stalled server was never reached; the exchange ended with {outcome:?}"
+            )
+            .into());
+        }
+        Ok(outcome)
+    }
+
+    /// A silent server ends the exchange at the transport's timeout.
+    ///
+    /// One that never completes the TLS handshake ends it as undelivered; one
+    /// that never answers the request ends it as possibly delivered, for the
+    /// one-shot exchange and for a prepared connection.
+    #[test]
+    fn a_silent_server_ends_the_exchange_at_the_timeout() -> Result<(), Box<dyn StdError>> {
+        Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                let handshake = against_stalled(None, Path::OneShot).await?;
+                assert!(
+                    matches!(handshake, Err(ExchangeError::NotDelivered(_))),
+                    "{handshake:?}"
+                );
+                let silent = against_stalled(Some("localhost"), Path::OneShot).await?;
+                assert!(
+                    matches!(silent, Err(ExchangeError::MaybeDelivered(_))),
+                    "{silent:?}"
+                );
+                let sent = against_stalled(Some("localhost"), Path::Prepared).await?;
+                assert!(
+                    matches!(sent, Err(ExchangeError::MaybeDelivered(_))),
+                    "{sent:?}"
+                );
                 Ok(())
             })
     }

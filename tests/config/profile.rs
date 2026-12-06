@@ -44,7 +44,8 @@ mod tests {
         }
     }
 
-    /// MIT permits an opening brace on the line after an empty assignment.
+    /// An opening brace on the line after an empty assignment parses as the inline form does,
+    /// in every section, with the same strict-mode refusal of unknown scopes.
     #[test]
     fn generic_next_line_braces_match_inline_grammar() -> Result<(), Box<dyn Error>> {
         for section in ["libdefaults", "domain_realm", "unknown", "logging"] {
@@ -68,7 +69,8 @@ mod tests {
         Ok(())
     }
 
-    /// MIT permits an opening brace on the line after an empty assignment.
+    /// A next-line brace keeps the scope of its section (`R*` finality, `appdefaults`, `plugins`)
+    /// and a missing brace is rejected.
     #[test]
     fn next_line_braces_preserve_scopes() -> Result<(), Box<dyn Error>> {
         let config = Config::parse(

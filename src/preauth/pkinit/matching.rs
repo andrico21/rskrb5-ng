@@ -247,7 +247,7 @@ impl CertificateRules {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::TooLarge`] for more than [`MAX_RULES`] rules and
+    /// Returns [`Error::TooMany`] for more than [`MAX_RULES`] rules and
     /// [`Error::CertificateRule`] for a rule that is malformed, over a bound
     /// or uses a pattern construct the bounded engine does not honour.
     #[inline]
@@ -256,7 +256,7 @@ impl CertificateRules {
         S: AsRef<str>,
     {
         if rules.len() > MAX_RULES {
-            return Err(Error::TooLarge {
+            return Err(Error::TooMany {
                 structure: "pkinit_cert_match",
                 limit: MAX_RULES,
             });
@@ -289,8 +289,8 @@ impl CertificateRules {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::TooLarge`] for more than [`MAX_CANDIDATES`]
-    /// certificates or past [`MAX_MATCH_BYTES`] of matched text,
+    /// Returns [`Error::TooMany`] for more than [`MAX_CANDIDATES`]
+    /// certificates, [`Error::TooLarge`] past [`MAX_MATCH_BYTES`] of matched text,
     /// [`Error::Malformed`] for a certificate that cannot be read,
     /// [`Error::AmbiguousCertificates`] when no rule selects exactly one and
     /// some rule matched several, and [`Error::NoMatchingCertificate`] when
@@ -298,7 +298,7 @@ impl CertificateRules {
     #[inline]
     pub fn select(&self, certificates: &[&[u8]]) -> Result<usize, Error> {
         if certificates.len() > MAX_CANDIDATES {
-            return Err(Error::TooLarge {
+            return Err(Error::TooMany {
                 structure: "pkinit_identities",
                 limit: MAX_CANDIDATES,
             });

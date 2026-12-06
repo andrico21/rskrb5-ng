@@ -16,7 +16,7 @@ use rskrb5_ng::{
     extensions::StoreProvider,
 };
 
-use crate::{error::Platform, principal_text};
+use crate::{ccapi_name, error::Platform, principal_text};
 
 /// CCAPI bindings.
 mod ccapi;
@@ -37,6 +37,17 @@ mod tests;
 ///
 /// A residual names a CCAPI cache (on current macOS a UUID); an empty one
 /// names the default cache.
+///
+/// # Divergence from MIT
+///
+/// MIT asks the `com.apple.GSSCred` service for the primary cache because
+/// CCAPI's default-name call is wrong when the default cache name comes from
+/// the environment or the configuration (`cc_api_macos.c:151-158`,
+/// `get_primary_name`). This store has no XPC: it takes CCAPI's default name,
+/// and refuses one that is not a bare CCAPI cache name (`KRB5CCNAME=FILE:...`,
+/// `default_ccache_name = KCM:...`) with `CacheNotFound`, for the empty
+/// residual and for the collection's primary cache. Name the cache to use
+/// `API:` under such a setting.
 ///
 /// # Security
 ///
@@ -73,10 +84,15 @@ impl CredentialStore for ApiStore {
     }
 
     /// An empty residual names the default cache (`api_macos_resolve`).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::CacheNotFound`] when the default name is not a bare CCAPI
+    /// cache name (see the type's divergence note).
     #[inline]
     fn resolve(&self, residual: &str) -> Result<Box<dyn CacheHandle>, Error> {
         let name = if residual.is_empty() {
-            ccapi::context()?.default_name()?
+            ccapi_name::bare(ccapi::context()?.default_name()?)?
         } else {
             residual.to_owned()
         };

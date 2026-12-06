@@ -165,7 +165,22 @@ pub(super) const CONTRACTS: &[(&str, &str, &str)] = &[
     (
         "src/client/stepwise/init.rs::advance",
         "cancellation_drops_every_secret",
-        "Each step moves the held reply and the reply key out of their slots and drops them once consumed, fills only empty slots and replaces the strengthen key through remember_cookie; erasure of the dropped values relies on the Zeroizing, Password and EncryptionKey Drop contracts, observed for the prompted password and the derived reply key when an exchange is abandoned.",
+        "Each step moves the held reply and the reply key out of their slots and drops them once consumed, fills only empty slots and replaces the strengthen key through remember_cookie, and starts over through restart or refresh_request, which carry their own proofs; erasure of the dropped values relies on the Zeroizing, Password and EncryptionKey Drop contracts, observed for the prompted password and the derived reply key when an exchange is abandoned.",
+    ),
+    (
+        "src/client/stepwise/init.rs::restart",
+        "restart_erases_the_reply_key_and_the_strengthen_key",
+        "Starts the exchange over after KDC_ERR_PREAUTH_EXPIRED by assigning none to the held reply (a Zeroizing buffer), the reply key and the strengthen key (EncryptionKey, ZeroizeOnDrop) and the pending PKINIT ephemeral value (a Zeroizing buffer inside Pending), so each is erased as it is dropped; the test observes the live bytes of the reply key and of both strengthen-key copies zero at drop. The PKINIT exchange itself (identity and trust anchors) is kept: start only reads it. The request template's PA-DATA is reset to the caller's initial copy: the dropped entries are rasn PA-DATA values (the caller's own and those a registered mechanism appended), the documented residual of security-policy residual copies, not erased here; the template's nonce and clock are public scalars.",
+    ),
+    (
+        "src/client/stepwise/init.rs::refresh_request",
+        "each_request_of_an_exchange_carries_a_fresh_nonce",
+        "Sets the request template's clock and, for a follow-up request, its nonce: a SystemTime and a u32, public values; no PA-DATA, key or credential is replaced or dropped.",
+    ),
+    (
+        "src/client/stepwise/init.rs::date_request",
+        "a_slow_prompt_does_not_age_the_request",
+        "Sets the request template's clock, a SystemTime: a public value; no PA-DATA, key or credential is replaced or dropped.",
     ),
     (
         "src/client/stepwise/init.rs::accept",

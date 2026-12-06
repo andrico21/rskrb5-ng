@@ -421,16 +421,17 @@ fn include_file_count_limit_is_named() -> Result<(), Box<dyn error::Error>> {
 }
 
 /// An `includedir` with more accepted names than the file cap is refused while
-/// the directory is scanned: its first entry cannot be read, and the cap is
-/// still what is reported, so no file was opened.
+/// the directory is listed, before any of its files is read: every file holds
+/// bytes that are not UTF-8 text, so reading the first one would fail with
+/// [`Error::IncludeFile`] instead of the cap.
 #[test]
 fn includedir_past_the_file_cap_is_refused_before_any_file_is_read()
 -> Result<(), Box<dyn error::Error>> {
     let dir = fixture_dir("count-early")?;
     let fragments = dir.join("fragments");
-    fs::create_dir_all(fragments.join("f00.conf"))?;
+    fs::create_dir_all(&fragments)?;
     for index in 1..=MAX_INCLUDE_FILES {
-        write_file(&fragments, &format!("f{index:02}.conf"), "[libdefaults]\n")?;
+        fs::write(fragments.join(format!("f{index:03}.conf")), [0xff_u8])?;
     }
     let root = write_fixture(
         &dir,
@@ -449,7 +450,7 @@ fn includedir_past_the_file_cap_is_refused_before_any_file_is_read()
                 limit: MAX_INCLUDE_FILES
             }
         ),
-        "the cap is reported before the unreadable first entry is opened: {error:?}"
+        "the cap is reported while listing, before the first file is read: {error:?}"
     );
     Ok(())
 }

@@ -351,7 +351,7 @@ impl Acceptor {
                             .map_or(Spnego::MissingMechTypes, Spnego::UnsupportedMechanism)
                     })?;
                 let first = position == 0;
-                self.mic_required = !first;
+                self.mic_required = !first || init.mech_list_mic.is_some();
                 let token = init
                     .mech_token
                     .as_ref()

@@ -3,8 +3,11 @@
 WP-01 (todo 15) delivers MIT profile composition, explicit-context credential-name
 expansion, bounded readers, typed relations and diagnostics. The generated
 [relation catalogue](config-relations.md) covers 43 libdefaults, 28 realm and six
-section rows. Each setting has an effective consumer or a diagnostic naming its
-deferred plan-2 package; unsupported restrictions fail closed.
+section rows. No row is deferred: each relation has an effective consumer (with
+its leaf Cargo feature where the catalogue names one; a build without the leaf
+reports `FeatureUnavailable`) or is excluded by an owner decision (`OutOfScope`).
+The catalogue is the current statement of every consumer; this page records the
+composition, syntax and divergence rules and the history of the stages below.
 
 The delivery index links the completed parts of this reference. Stage labels
 identify the implementation sequence, not outstanding work. The docs tests parse
@@ -39,7 +42,7 @@ a multi-valued profile relation. This crate refuses a `[plugins]` `disable` or
 it as one name (see the divergence list).
 
 The table below groups representative lookups; the generated catalogue lists
-every typed relation and its current consumer or deferred classification.
+every typed relation and its effective consumer or owner-decision exclusion.
 
 | Section | Relations | Lookup kind |
 | --- | --- | --- |
@@ -53,15 +56,16 @@ every typed relation and its current consumer or deferred classification.
 `admin_server` is multi-valued for **libkrb5 location and kpasswd fallback**:
 [locate_kdc.c:273–296,538–576](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/lib/krb5/os/locate_kdc.c#L273-L296),
 [changepw.c:60–89](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/lib/krb5/os/changepw.c#L60-L89).
-The separate kadm5 consumer selects a single string; this crate does not yet
-implement that consumer.
+The separate kadm5 consumer selects a single string: the kadm5 client
+(`kadm5::admin_server`, features `spnego` and `tokio`) takes the first value, `host`, `host:port` or
+`[address]:port`, with port 749 when none is given.
 
 Typed decoding preserves the distinction: `auth_to_local`, capaths
 intermediates, plugin `disable`/`enable_only`/`module`, and endpoint
 `primary_kdc` are multi-valued. Other libdefaults list syntax (for example
 `spake_preauth_groups`) is contained in a scalar relation. Unknown paths are
 retained during composition and reported by the diagnostic classifier. Typed
-decoding does not activate the deferred mechanism consumers.
+decoding hands each relation to the consumer the catalogue names.
 
 ## Sources, finals and syntax
 
@@ -118,8 +122,10 @@ value are value data.
   home directory
   ([prof_file.c:188–207](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/util/profile/prof_file.c#L188-L207)).
 - The environment variables that the functions with an `# Ambient input`
-  rustdoc section read on Unix (`KRB5_CONFIG`, `KRB5CCNAME`, `KRB5_KTNAME`,
-  `KRB5_CLIENT_KTNAME`, `TMPDIR` and `HOME`) are ignored in a process that the
+  rustdoc section read (`KRB5_CONFIG`, `KRB5CCNAME`, `KRB5_KTNAME`,
+  `KRB5_CLIENT_KTNAME`, `KRB5_TRACE`, `KRB5RCACHENAME`, `KRB5RCACHETYPE`,
+  `KRB5RCACHEDIR`, `TMPDIR` and `HOME` on Unix, `LOCALAPPDATA` elsewhere; not
+  the Windows-only `TEMP` and `APPDATA`) are ignored in a process that the
   secure-environment decision of `docs/security-policy.md` restricts (Linux:
   `AT_SECURE`; other Unix: differing real and effective ids), as MIT 1.22.2
   ignores them through `secure_getenv`
@@ -336,8 +342,10 @@ unchanged and a file limit of 256 (v0.2.2: 64).
 applies in `[plugins]` (there only for the exact lowercase `module`: `MODULE` is
 an unknown relation, as MIT never reads it), nested or ignored sections,
 finalized/discarded scopes, and included sources. No dynamic code is loaded.
-These cover MIT-config-54/55 refusal behavior, not the future WP-16
-registered-provider implementation.
+`Config::parse` and the other profile entry points therefore resolve no module.
+`extensions::Registry::parse_config` resolves a `module <id>:<path>` relation
+or directive to a registered provider of that interface and ignores the path;
+any other module stays `UnsupportedDynamicModule`.
 
 ## Effective default-name consumers (B2)
 
@@ -390,29 +398,28 @@ are `default_rcache_name`, `dns_uri_lookup`,
 
 `src/config/libdefaults/relations.rs::RELATIONS` is the machine-readable source
 for the generated catalogue. Its 43 literal rows contain six columns: relation,
-value kind, MIT default, consumer symbol or `plan 2 WP-xx`, fail-closed rationale,
-and named test. The initial group's tests are in `tests/config/relations_c1.rs`.
+value kind, MIT default, consumer symbol or `out of scope: <decision>`,
+fail-closed rationale, and named test. The initial group's tests are in `tests/config/relations_c1.rs`.
 Every libdefaults relation is a **scalar lookup**; list tokens are inside that
 first value. The generated catalogue is checked by the delivered step-F checker.
 
 The production classifier reads the same table after complete decoding and
-enctype resolution. `Config::diagnostics()` exposes its `NotYetEffective`
-diagnostics alongside enctype diagnostics. Strict mode rejects every
-selected deferred C1 relation. Compatible mode rejects explicit replay-store
-names other than `none:` (persistent/cross-process protection is unavailable,
-WP-20), and nonempty `extra_addresses` with `noaddresses=false` (address-bound
-requests unavailable, WP-04). `none:` does **not** disable current memory replay
-protection. With `noaddresses=true`, addresses are typed but only diagnosed.
-Absent deferred relations do not generate a diagnostic or activate a feature.
+enctype resolution. `Config::diagnostics()` exposes its `FeatureUnavailable` and
+`OutOfScope` diagnostics alongside the enctype diagnostics, and Strict mode
+rejects every diagnostic. The relations that this stage first typed are
+effective: `default_rcache_name` names the replay store
+(`replay::RcacheName::default_for`), `extra_addresses` are the request addresses
+when `noaddresses=false`, and `noaddresses=false` without `extra_addresses` fails
+a request with `error::Client::NoRequestAddresses` instead of issuing an
+addressless ticket. With `noaddresses=true` the addresses are ignored.
 
-No DNS canonicalization, TXT/URI discovery, GSS credential forwarding, acceptor
-name relaxation, error formatting, or cache-format selection is added. Those
-requests produce diagnostics: current behavior does not perform the requested
-relaxation. GSS context builders reject credential delegation. AS
-canonicalization is suppressed to preserve authenticated identity (v0.2.2 set
-the option on unarmored AS requests); TGS options still consume the flag. The
-table records that partial effectiveness
-as WP-04, not as completed AS canonicalization.
+DNS hostname canonicalization, TXT and URI discovery, delegation policy,
+acceptor-name relaxation, error formatting and cache-format selection each have
+the consumer named in the catalogue. AS canonicalization is suppressed on an
+unarmored AS request to preserve the authenticated identity (v0.2.2 set the
+option on unarmored AS requests); under FAST the armored request asks for it and
+a changed client is accepted only from `KrbFastFinished`; TGS options consume
+the flag.
 
 Existing consumers now apply `forwardable` to AS and TGS request bits; false
 clears a conflicting raw KDC-options bit. `Config::realm_for_host` selects a
@@ -426,9 +433,10 @@ options; enctype expressions and default-name loaders have WP-02/B2 consumers.
 - [1.22 krb5.conf relation defaults](https://web.mit.edu/kerberos/krb5-1.22/doc/admin/conf_files/krb5_conf.html#libdefaults).
   Build-time `DEFCCNAME`, `DEFCKTNAME`, `DEFKTNAME` are not universal paths.
   This crate uses its B2 defaults. DNS KDC lookup defaults false here rather
-  than MIT's true in DNS-enabled builds; URI discovery defaults false here
-  because it is unavailable. Replay-name storage is unset here, not a claim
-  that MIT's `dfl:` backend exists.
+  than MIT's true in DNS-enabled builds, and so does DNS URI discovery
+  (`dns_uri_lookup`, which only applies under `dns_lookup_kdc`). The replay-name
+  relation is unset in the profile and `replay::RcacheName::default_for` then
+  selects `dfl:`, as MIT does.
 - [prof_get.c](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/util/profile/prof_get.c):
   booleans include `on`, `off`, `nil`; historical `f` remains a gokrb5 extension.
   `ccache_type` is signed decimal i32, not a four-value parsing enum.
@@ -460,7 +468,7 @@ production classifier. `relations_match_todo_15_item_2` compares its ordered
 names and count with an independent literal checklist copied from todo 15
 item 2. `tests/config/relations_c2.rs` provides one named table-driven test
 per additional relation. Realm/section decoding and generated documentation are
-also delivered, as described below; deferred mechanism providers remain plan 2.
+also delivered, as described below.
 
 MIT defaults and relation types are sourced from the pinned
 [1.22.2 krb5.conf documentation, lines 274–420](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/doc/admin/conf_files/krb5_conf.rst#L274-L420).
@@ -469,36 +477,41 @@ true, matching MIT. With the `localauth` leaf both relations are effective
 (`localauth::LocalAuthorizer::from_config`); without it they are
 `FeatureUnavailable` diagnostics and nothing authorizes a login.
 
-New typed public fields preserve KCM service/socket names, the inert plugin
+New typed public fields preserve KCM service/socket names, the plugin
 directory template, optional shortname suffix, total request duration, SPAKE
 group names, and channel-binding-aware signaling. Empty shortname suffix is
 distinct from unset. SPAKE words are case-insensitive and canonicalized to
 `edwards25519`, `P-256`, `P-384`, `P-521`; empty lists remain empty. Unknown
-names fail instead of MIT's trace-and-skip behavior. No SPAKE operation,
-KCM connection, DNS qualification, or executable plugin loading occurs.
+names fail instead of MIT's trace-and-skip behavior. The KCM names, the
+shortname suffix and the SPAKE groups reach the consumers the catalogue names
+(`kcm::Store::from_libdefaults`, the host-name policy, and the `spake` leaf).
+`plugin_base_dir` stays an inert template: nothing expands it, discovers a module
+or loads code (`OutOfScope`, owner decision D1/D3).
 
-The remaining fail-closed rules apply in both modes:
+These rules apply in both modes:
 
-- `noaddresses=false` (including `no_addresses`) requires unavailable
-  address-bound requests and is rejected, even without extra addresses.
+- `noaddresses=false` (including `no_addresses`) binds the requests to
+  `extra_addresses` and fails closed with `error::Client::NoRequestAddresses`
+  when none is configured; interface addresses are not enumerated. Parsing
+  accepts the setting.
 - `request_timeout` is a total budget per KDC or password-change request over
-  DNS lookups, connects, endpoint retries and the wait for the reply (plan 2
-  WP-10a); `0` is no budget. A password-change request whose budget ends after
-  it was sent has an unknown outcome.
-- `verify_ap_req_nofail=true` requires unavailable initial-credential proof
-  orchestration and is rejected (WP-11).
-- `client_aware_channel_bindings=true` requires unavailable GSS signaling and
-  is rejected (WP-12).
+  DNS lookups, connects, endpoint retries and the wait for the reply; `0` is no
+  budget. A password-change request whose budget ends after it was sent has an
+  unknown outcome.
+- `verify_ap_req_nofail` is read by `client::Tokio::verify_init_creds`: unset or
+  true, a keytab without a host key is an error; false skips the verification
+  then; an invalid proof always fails.
+- `client_aware_channel_bindings=true` adds the MS-KILE
+  `KERB_AP_OPTIONS_CBT` authorization data of a GSS initiator, so an acceptor
+  with channel bindings refuses a token without matching ones.
 
-Zero/false values above are diagnostic; all explicitly selected deferred C2
-relations are errors in Strict mode. `rdns`, realm-domain probing, clock
-correction, shortname qualification, KCM and plugin settings cannot activate
-their missing behaviors. SPAKE group and preauth preference lists are not
-requirements to use a mechanism. `preferred_preauth_types` is diagnostic for
-ordering (v0.2.2 had no diagnostics); the draft-9 IDs 14/15 are removed from the
+In Strict mode every diagnostic is an error. `rdns`, `realm_try_domains`,
+`kdc_timesync`, `qualify_shortname`, the KCM names and the SPAKE groups act
+through their catalogue consumers. SPAKE group and preauth preference lists are
+not requirements to use a mechanism. `preferred_preauth_types` orders the KDC's
+offers (v0.2.2 had no diagnostics); the draft-9 IDs 14/15 are removed from the
 default (v0.2.2: `[17, 16, 15, 14]`) and diagnosed individually.
-`permitted_enctypes` remains an effective WP-02 cryptographic policy, not a
-deferred relation.
+`permitted_enctypes` is an effective cryptographic policy (WP-02).
 
 `proxiable` now reaches both AS/TGS option consumers and the encoded AS request;
 false clears a conflicting raw option bit, as for C1 forwardable. Existing
@@ -528,11 +541,12 @@ bypass Auto selection.
 Table-driven lib tests exercise this actual consumer, including limit 1 and cap
 boundaries.
 
-Three old fixture tests used `noaddresses=false`: each now asserts its typed
-WP-04 error on the same original input, then checks its existing loading,
-realm, and serialization behavior with an explicitly addressless copy. This
-is a deliberate policy change, not silently weakening those fixtures. The
-follow-up register records the behavior changes and their proofs.
+Three old fixture tests used `noaddresses=false`: each now asserts that the
+original input parses with `no_addresses` disabled (an exchange built from it
+needs `extra_addresses`), then checks its existing loading, realm, and
+serialization behavior with an explicitly addressless copy. This is a deliberate
+policy change, not silently weakening those fixtures. The follow-up register
+records the behavior changes and their proofs.
 
 <a id="relations-d"></a>
 ## D: typed realm and other profile sections
@@ -567,32 +581,40 @@ Repeated endpoints, authorization rules, certificate rules, trust locations,
 identities and hostnames retain source order. Scalars select their first value.
 `primary_kdc` metadata takes precedence over the legacy master list; the primary
 retry after a replica's failure is made by the password and keytab login
-functions of `client::transport::Tokio` (plan 2 WP-10a). KDC and kpasswd endpoint consumers keep their
+functions of `client::transport::Tokio`. KDC and kpasswd endpoint consumers keep their
 `host[:port]` syntax and the admin-server port-464 fallback, except that bare
 IPv6 literals keep their full address and an IPv6 `admin_server` yields
 `[addr]:464` (v0.2.2 cut `[::1]:749` to `[:464`; see CHANGELOG [0.3.0],
-"Transport, DNS, IPv6, SRV and kpasswd retry"). This does not add Unix socket or
-HTTPS proxy transport.
+"Transport, DNS, IPv6, SRV and kpasswd retry"). An `https://` entry of `kdc`,
+`primary_kdc`, `kpasswd_server` or an `admin_server` used as the kpasswd
+fallback is an MS-KKDCP proxy URL (`transport::proxy::Url`); a UDP-only request
+skips it, and `kadm5::admin_server` refuses it. Unix-socket entries are not
+supported.
 
-`disable_encrypted_timestamp=true` errors in both modes with
-`NotYetEffective { relation: "disable_encrypted_timestamp", package:
-"plan 2 WP-07" }`. False is diagnostic. PKINIT trust, EKU, CRL, freshness and
-identity policies are diagnostic because no PKINIT certificate is accepted
-today; no requested restriction is bypassed by a PKINIT exchange. Authorization
+`disable_encrypted_timestamp=true` is accepted in both modes without a
+diagnostic and takes effect in the exchange: the client never sends an
+encrypted timestamp, not even optimistically, and a request that would carry
+one is refused with `EncryptedTimestampDisabled`. The client-side PKINIT trust,
+EKU, CRL, hostname and identity relations are effective with the `pkinit` leaf
+and `FeatureUnavailable` diagnostics without it; the KDC-side PKINIT relations
+(`pkinit_identity`, `pkinit_allow_upn`, `pkinit_indicator`,
+`pkinit_require_freshness`) are `OutOfScope` diagnostics (D1). Authorization
 rules and names are effective with the `localauth` leaf; without it they are
 `FeatureUnavailable` diagnostics, because no local-login grant is performed.
 An admitted `auth_to_local_names` subsection emits one such diagnostic without
 the leaf, including an explicit empty map, and none with it; omission and
 discarded later scopes emit none.
 V4 and enabled draft-9 selectors keep todo-14's permanent typed rejection.
-Every deferred diagnostic becomes an error in Strict mode.
+Every diagnostic becomes an error in Strict mode.
 
-Rule languages are retained as inert strings in typed lists. `auth_to_local`
+Rule languages are retained as strings in typed lists. `auth_to_local`
 checks its DEFAULT/RULE discriminator; certificate matching checks the initial
 MIT component discriminator. The `localauth` leaf compiles every `auth_to_local`
-rule with the linear-time `regex` engine when the mapper is built (WP-17);
-the certificate-matching languages stay inert strings (WP-06), and no claim of
-complete semantic validation of them is made. Rule-valued relations preserve trailing
+rule with the linear-time `regex` engine when the mapper is built (WP-17), and
+the `pkinit` leaf matches `pkinit_cert_match` rules on a bounded linear-time
+engine with MIT's `pkinit_matching.c` semantics
+(`ConfiguredIdentities::from_config`): a malformed rule is a typed error, never
+skipped. Without the leaf the rules stay unread strings. Rule-valued relations preserve trailing
 `*` as regex syntax instead of treating it as the legacy value-final extension;
 MIT's `tag*` final marker is supported (v0.2.2 treated `A*` as part of a realm
 name and ignored `key* = value`).
@@ -610,21 +632,24 @@ it does not add an undocumented fifth lookup in `[realms]`.
 `Config::capath(client, server)` returns a typed `Route::Direct` for `.` or
 `Route::Via` for ordered intermediate realm names; absent pairs remain None.
 Mixed direct/intermediate values and empty/whitespace-containing realm tokens
-are rejected. Case, repetitions and profile finals are preserved. The graph
-is diagnostic WP-11 metadata, **not** active routing or transited validation.
-The acceptor requires explicit caller transit policy for
-cross-realm acceptance; callers do not acquire that policy by parsing capaths.
+are rejected. Case, repetitions and profile finals are preserved. The graph is
+consumed (catalogue row `capaths`): the client crosses the configured path
+farthest first (`routing::RealmPath`), and the acceptor admits an unchecked
+transit only on a listed pair's path (`service::CapathsTransit`, attached by
+`Validator::from_default_keytab` and `from_default_keytab_name` when the profile
+has a `[capaths]` section).
 
-`Config::plugins` holds per-interface repeated disable/enable_only names. No
-plugin registry or loading is introduced. Interface names and the control names
+`Config::plugins` holds per-interface repeated disable/enable_only names, which
+`extensions::Registry::enabled` applies; no code is loaded dynamically.
+Interface names and the control names
 `disable`, `enable_only` and `module` preserve case and match exactly, like MIT
 (`prof_tree.c` compares with `strcmp`): `CLPREAUTH` is an interface without a
 consumer, and `DISABLE` or `MODULE` under an interface is an unknown relation.
 The `[plugins]` header is case-sensitive too: `[Plugins]` is an unknown section.
-Controls that would disable the existing encrypted-timestamp mechanism
-(`clpreauth` disable encrypted_timestamp or enable_only excluding it) fail
-closed. Controls for unavailable mechanisms are diagnostic. `module` is
-`UnsupportedDynamicModule` in every mode. Server-only `[kdcdefaults]`,
+A `clpreauth` exchange built for a mechanism that a `disable` or `enable_only`
+control excludes (the encrypted timestamp included) fails closed. `module` is
+`UnsupportedDynamicModule` unless `extensions::Registry::parse_config` resolves
+it to a registered provider. Server-only `[kdcdefaults]`,
 `[dbmodules]`, `[logging]` headers, including empty sections, construct
 `ConfigDiagnostic::ServerOnly` in production and error in Strict mode. No server
 configuration is acted upon.
@@ -635,20 +660,20 @@ matches, as in MIT) and a bare tag covers its subdomains (v0.2.2 matched only
 the exact name and `.suffix` tags). `auth_to_local_names` mapping keys preserve
 principal case.
 Application paths serialize as ordered path/value pairs so nonempty hierarchical
-keys remain valid JSON. D adds no implicit ambient reads or plan-2 mechanism.
-The generic PKINIT libdefaults/realm-subsection override hierarchy is not added
-by this realm-section substep; its mechanism consumers remain WP-06.
+keys remain valid JSON. D adds no implicit ambient reads. The generic PKINIT
+libdefaults/realm-subsection override hierarchy is not added: the PKINIT
+relations are read from the realm section only.
 
 <a id="diagnostics"></a>
 ## E: complete diagnostic promotion and classification review
 
 `Config::diagnostics()` returns the diagnostics accumulated by profile parsing:
-UnknownSection, UnknownRelation, NotYetEffective, UnsupportedSecureEnctype,
-ServerOnly, and IgnoredPreauthType. Each is constructed in production and has
-a strict-mode error. The conversion is an exhaustive match, so adding another
-diagnostic requires an explicit error mapping. Strict parsing rejects **every**
-diagnostic, including removed draft-9 preferences before their additional
-NotYetEffective preference-ordering diagnostic can mask them.
+UnknownSection, UnknownRelation, ServerOnly, FeatureUnavailable, OutOfScope,
+IgnoredPreauthType and UnsupportedSecureEnctype. Each is constructed in
+production and has a strict-mode error. The conversion is an exhaustive match,
+so adding another diagnostic requires an explicit error mapping. Strict parsing
+rejects **every** diagnostic, including removed draft-9 preferences
+(`IgnoredPreauthType`).
 
 UnknownSection includes empty headers; unknown nested relations/subsections
 carry their full path. Unknown sections yield one section diagnostic rather
@@ -662,36 +687,16 @@ them, while Strict rejects them.
 
 ### Review of all three tables
 
-All **43 libdefaults + 28 realm + 6 section rows** were reviewed. Effective
-consumers and permanent protocol rejections have their tests/classification.
-`classification_e` iterates every deferred production-table row and requires
-an independently supplied boundary case: **25 libdefaults, 21 realm, 3 section
-rows**. It parses real profiles, not just classification predicates.
-
-Every deferred row has a satisfied/not-weaker value that returns its named
-diagnostic in Compatible and fails in Strict. Where a valid value asks for
-stricter behavior, both modes must fail with NotYetEffective:
-
-| Scope | Relation | Satisfied side | Stricter side rejected |
-| --- | --- | --- | --- |
-| libdefaults | default_rcache_name | none: (memory protection retained) | dfl: |
-| libdefaults | extra_addresses | list with noaddresses=true | nonempty list with noaddresses=false |
-| libdefaults | noaddresses | true | false |
-| libdefaults | verify_ap_req_nofail | false | true |
-| libdefaults | client_aware_channel_bindings | false | true |
-| realms | disable_encrypted_timestamp | false | true |
-| plugins / clpreauth | disable | absent mechanism such as pkinit | encrypted_timestamp |
-| plugins / clpreauth | enable_only | includes encrypted_timestamp | excludes encrypted_timestamp |
-
-Other deferred rows have **no valid stricter value against current behavior**;
-this is an explicit test-case decision, not an omitted negative test. Their
-per-row rationale records why: no certificate accepted, credential delegated,
-local-login grant, KCM/native module used, DNS rewriting, or a preference/
-presentation rather than a restriction. For example, CRL checking, delegation
-enforcement, and authoritative k5login are already satisfied by the absence of
-their corresponding acceptance/delegation/grant path. Capaths does not enable
-cross-realm acceptance or override caller transit policy; default rejection
-is stricter. Malformed values are not manufactured “tightening” examples.
+All **43 libdefaults + 28 realm + 6 section rows** were reviewed. No row defers
+its relation to a later change: each is effective (with its leaf, where the
+catalogue names one) or excluded by an owner decision. In
+`src/config/classification_e.rs`, `no_catalogue_row_is_deferred` asserts that no
+row of the three tables names a deferred consumer, and
+`every_permanent_scope_row_is_reviewed` parses a real profile for each of the
+six `OutOfScope` rows (`plugin_base_dir`, `default_domain`, `pkinit_identity`,
+`pkinit_allow_upn`, `pkinit_indicator`, `pkinit_require_freshness`): Compatible
+mode reports the decision as a diagnostic and Strict mode refuses it with the
+same decision.
 
 ### B2 unavailable facts: final disposition
 
@@ -709,8 +714,8 @@ not parse-time ambient discovery. Parsing retains templates; callers may
 supply facts via ExpansionContext. Tests cover all three name selectors with
 missing/supplied facts and the existing configured-cache consumer's causal
 Unavailable error. The three effective table rows record the decision. Inert
-plugin_base_dir containing `%{LIBDIR}` remains NotYetEffective: no module/path
-is loaded/resolved. No identity or environment discovery was added.
+plugin_base_dir containing `%{LIBDIR}` is an `OutOfScope` diagnostic (D1/D3): no
+module/path is loaded/resolved. No identity or environment discovery was added.
 
 ### Plan QA fixture provenance
 
@@ -725,7 +730,8 @@ include could be copied. `host-e.d/crypto-policies` is explicitly Fedora-shaped,
 using the secure AES+Camellia line already tested in todo 14—not a claim of a
 Fedora installation on this host. Both the host-plus-include fixture and the
 independent snippet parse in Compatible with diagnostics and AES IDs 20/19/18/17.
-TEST.RSKRB5 disable_encrypted_timestamp=true fails with the named WP-07 error.
+TEST.RSKRB5 disable_encrypted_timestamp=true is admitted in both modes without a
+diagnostic and honoured by the exchange engine.
 Tests read no host config at runtime and require no LF-only checkout or network.
 
 <a id="catalogue"></a>

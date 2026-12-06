@@ -204,3 +204,30 @@ fn legacy_contexts_have_no_iov_tokens() -> Result<(), TestError> {
     );
     Ok(())
 }
+
+/// A damaged DES3 token is refused as a bad signature whatever its padding says.
+///
+/// The checksum is checked before the padding, as MIT does
+/// (`k5unsealiov.c:216-243`), so the padding is no oracle.
+#[test]
+fn bad_padding_is_not_told_apart_from_a_bad_checksum() -> Result<(), TestError> {
+    let mut ends = establish_with(DES3, sequenced(), &legacy_policy()?)?;
+    let token = ends.initiator.wrap(b"sixteen byte msg", true)?;
+    // The plaintext is 8 confounder + 16 message + 8 padding bytes (0x08): four DES3 blocks.
+    let at = token.len().saturating_sub(9);
+    let mut told_apart = Vec::new();
+    for delta in 1_u8..=255 {
+        let mut forged = token.clone();
+        if let Some(byte) = forged.get_mut(at) {
+            *byte ^= delta;
+        }
+        if !matches!(ends.acceptor.unwrap(&forged), Err(Gss::BadSignature)) {
+            told_apart.push(delta);
+        }
+    }
+    assert!(
+        told_apart.is_empty(),
+        "refused otherwise than as a bad signature: {told_apart:?}"
+    );
+    Ok(())
+}

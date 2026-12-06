@@ -10,7 +10,7 @@ use core::{error::Error, time::Duration};
 
 use rskrb5_ng::{
     client::{
-        KRB_ERR_RESPONSE_TOO_BIG, PA_ETYPE_INFO2, build_tgt_as_req,
+        KRB_ERR_RESPONSE_TOO_BIG, PA_ENC_TIMESTAMP, PA_ETYPE_INFO2, build_tgt_as_req,
         options::AsReq,
         principal::Principal,
         transport::{KdcEndpoint, KdcEndpointSource, KdcProtocol, Tokio},
@@ -51,6 +51,8 @@ mod tests {
     };
     /// Configured preauthentication connection reuse.
     mod affinity;
+    /// A KDC that answers `KDC_ERR_SVC_UNAVAILABLE` is skipped.
+    mod failover;
     /// Live KDC probe exchange implementation.
     mod probe;
     use probe::probe_exchange;
@@ -1361,6 +1363,11 @@ mod tests {
 
     /// Encodes the KRB-ERROR `KRB_ERR_RESPONSE_TOO_BIG` that pushes a UDP client to TCP.
     fn response_too_big_error() -> Result<Vec<u8>, TestError> {
+        krb_error(KRB_ERR_RESPONSE_TOO_BIG)
+    }
+
+    /// Encodes a KRB-ERROR of `code` without text or data.
+    fn krb_error(code: i32) -> Result<Vec<u8>, TestError> {
         let error = KrbError {
             pvno: Integer::from(5_i32),
             msg_type: Integer::from(30_i32),
@@ -1368,12 +1375,12 @@ mod tests {
             cusec: None,
             stime: kerberos_time(1_893_553_440)?,
             susec: Integer::from(0_i32),
-            error_code: KRB_ERR_RESPONSE_TOO_BIG,
+            error_code: code,
             crealm: None,
             cname: None,
             realm: realm("TEST.GOKRB5")?,
             sname: rasn_principal(&["krbtgt", "TEST.GOKRB5"])?,
-            e_text: Some(kerberos_string("response too big")?),
+            e_text: None,
             e_data: None,
         };
         Ok(der::encode(&error).map_err(|cause| format!("KRB-ERROR encodes: {cause}"))?)
@@ -1752,12 +1759,18 @@ mod tests {
             salt: Some(kerberos_string("TEST.GOKRB5testuser1")?),
             s2kparams: None,
         }]);
-        let method_data = rasn_kerberos::MethodData::from([rasn_kerberos::PaData {
-            r#type: PA_ETYPE_INFO2,
-            value: der::encode(&etype_info2)
-                .map_err(|cause| format!("ETYPE-INFO2 encodes: {cause}"))?
-                .into(),
-        }]);
+        let method_data = rasn_kerberos::MethodData::from([
+            rasn_kerberos::PaData {
+                r#type: PA_ETYPE_INFO2,
+                value: der::encode(&etype_info2)
+                    .map_err(|cause| format!("ETYPE-INFO2 encodes: {cause}"))?
+                    .into(),
+            },
+            rasn_kerberos::PaData {
+                r#type: PA_ENC_TIMESTAMP,
+                value: Vec::new().into(),
+            },
+        ]);
         let error = KrbError {
             pvno: Integer::from(5_i32),
             msg_type: Integer::from(30_i32),

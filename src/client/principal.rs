@@ -44,7 +44,8 @@ impl Principal {
     /// Parse a single-component user principal in `user@REALM` form.
     ///
     /// Separator characters may be escaped with `\`, for example
-    /// `user\@name@REALM` parses as user component `user@name`.
+    /// `user\@name@REALM` parses as user component `user@name`; `\n`, `\t`, `\b` and
+    /// `\0` stand for the control characters, as in MIT `krb5_parse_name`.
     ///
     /// # Errors
     ///
@@ -289,6 +290,9 @@ fn split_unescaped(value: &str, separator: char) -> Vec<&str> {
 /// Remove the `\` escapes from one principal component; `value` is the full
 /// input, quoted in errors.
 ///
+/// `\n`, `\t`, `\b` and `\0` are the control characters, any other escaped character stands
+/// for itself (MIT `krb5_parse_name`, `parse.c`).
+///
 /// # Errors
 ///
 /// Returns [`Error::InvalidPrincipalName`] when the component ends with a
@@ -298,7 +302,13 @@ fn unescape_principal_component(value: &str, component: &str) -> Result<String, 
     let mut out = String::with_capacity(component.len());
     for ch in component.chars() {
         if escaped {
-            out.push(ch);
+            out.push(match ch {
+                'n' => '\n',
+                't' => '\t',
+                'b' => '\u{8}',
+                '0' => '\0',
+                other => other,
+            });
             escaped = false;
         } else if ch == '\\' {
             escaped = true;

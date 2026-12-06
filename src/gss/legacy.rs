@@ -549,8 +549,9 @@ pub(super) fn verify_mic(
 ///
 /// # Errors
 ///
-/// Returns the errors of [`receive`], [`Error::DefectiveToken`] for bad
-/// padding, [`Error::BadSignature`] and the window errors.
+/// Returns the errors of [`receive`], [`Error::BadSignature`],
+/// [`Error::DefectiveToken`] for bad padding under a good checksum, and the
+/// window errors.
 pub(super) fn unwrap(
     context: &mut EstablishedContext,
     (algorithm, key): (Algorithm, EncryptionKey),
@@ -570,6 +571,17 @@ pub(super) fn unwrap(
     } else {
         Zeroizing::new(received.payload.to_vec())
     };
+    let expected = checksum(
+        algorithm,
+        key.value(),
+        USAGE_SIGN,
+        &[received.head, &plain].concat(),
+    )?;
+    if !same(&expected, received.sum) {
+        return Err(Error::BadSignature);
+    }
+    // The padding is read only after the checksum holds (MIT `k5unsealiov.c:216-243`):
+    // refusing it first would tell an attacker what a damaged ciphertext decrypts to.
     let pad = usize::from(plain.last().copied().unwrap_or_default());
     let pad_ok = match algorithm {
         Algorithm::Des3 => (1..=8).contains(&pad),
@@ -582,15 +594,6 @@ pub(super) fn unwrap(
     let Some(end) = message_end.filter(|_| pad_ok) else {
         return Err(Error::DefectiveToken("bad legacy padding"));
     };
-    let expected = checksum(
-        algorithm,
-        key.value(),
-        USAGE_SIGN,
-        &[received.head, &plain].concat(),
-    )?;
-    if !same(&expected, received.sum) {
-        return Err(Error::BadSignature);
-    }
     context.window.admit(u64::from(received.sequence))?;
     Ok(Unwrapped {
         message: Zeroizing::new(plain.get(CONFOUNDER_LEN..end).unwrap_or_default().to_vec()),

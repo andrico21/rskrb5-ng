@@ -62,9 +62,11 @@ before cargo is called.
 - **Baseline.** The "added after the baseline" test uses the direct dependencies
   at `c790b57a21e0a681f1bbf8db41462bdf69f5c27f` (plan 1's accepted commit). They
   are grandfathered and need no record. The list below is that commit's direct
-  dependencies. The gate also compares it with `git show <baseline>:Cargo.toml`
-  when the commit is present; CI's checkout is shallow, so there it trusts the
-  committed list.
+  dependencies. The gate also compares it with `git show <baseline>:Cargo.toml`.
+  Locally it skips the comparison when the commit is absent; CI's `lint-gates`
+  checkout fetches the full history (`fetch-depth: 0`) and the gate fails there
+  when the commit is missing, so the committed list cannot be grown to admit a
+  dependency.
 - **Dev dependencies** added after the baseline need a record (not optionality),
   because the forbidden list and the vet policy apply to them.
 - **Fuzz graph.** It is resolved from its own ignored lock, so it follows the
@@ -276,7 +278,7 @@ other. The only dependency added outside a leaf is `rustix` (rule 2).
 - Version: 0.3.1
 - Leaf flags: pkinit
 - Licence: Apache-2.0 OR MIT (already on the allow list).
-- Source review: read on 2026-11-21 from the crates.io tarball (sha256 `e9f58ad685a2945c7c063f5d69b5c27105d75bb85c740380d8fc64e79a098417`, RustCrypto/formats, edition 2024, MSRV 1.87, `#![forbid(unsafe_code)]`, 6418 lines, no `build.rs`, no `links`). The paths used: `Certificate`/`TbsCertificate` (`src/certificate.rs`), `Validity`/`Time` (`src/time.rs`), `Name` (`src/name.rs`), `crl::CertificateList` (`src/crl.rs`) and the extension types `ext::pkix::{BasicConstraints, KeyUsage, ExtendedKeyUsage, SubjectAltName, name::GeneralName}`. Like `cms`, it only defines `der` structures and validates nothing: there is no path validation in the crate, so this crate writes a BOUNDED IN-CRATE VALIDATOR over it with documented rules (`src/preauth/pkinit/chain.rs`; the plan allows this in place of a third-party path validator): at most 8 certificates per chain and 64 candidates, signature verification of every link, validity at the current time, `basicConstraints cA` and `keyCertSign` for every issuer, path length constraints, issuer/subject name chaining, unknown critical extensions refused, the chain must end at a configured anchor, and CRLs from `pkinit_revoke` (or the SignedData) checked by signature, issuer, time and serial. No third-party path validator was admitted: `x509-verify` 0.4.8 only checks one signature and builds no path, and no maintained pure-Rust path builder on the `der` 0.8 generation exists at admission.
+- Source review: read on 2026-11-21 from the crates.io tarball (sha256 `e9f58ad685a2945c7c063f5d69b5c27105d75bb85c740380d8fc64e79a098417`, RustCrypto/formats, edition 2024, MSRV 1.87, `#![forbid(unsafe_code)]`, 6418 lines, no `build.rs`, no `links`). The paths used: `Certificate`/`TbsCertificate` (`src/certificate.rs`), `Validity`/`Time` (`src/time.rs`), `Name` (`src/name.rs`), `crl::CertificateList` (`src/crl.rs`) and the extension types `ext::pkix::{BasicConstraints, KeyUsage, ExtendedKeyUsage, SubjectAltName, name::GeneralName}`. Like `cms`, it only defines `der` structures and validates nothing: there is no path validation in the crate, so this crate writes a BOUNDED IN-CRATE VALIDATOR over it with documented rules (`src/preauth/pkinit/chain.rs`; the plan allows this in place of a third-party path validator): at most 8 certificates per chain, 64 received candidates and 1,024 each of anchors and pool certificates, signature verification of every link, validity at the current time, `basicConstraints cA` and `keyCertSign` for every issuer, path length constraints, issuer/subject name chaining, unknown critical extensions refused, the chain must end at a configured anchor, and CRLs from `pkinit_revoke` (or the SignedData) checked by signature, issuer, time and serial. No third-party path validator was admitted: `x509-verify` 0.4.8 only checks one signature and builds no path, and no maintained pure-Rust path builder on the `der` 0.8 generation exists at admission.
 - Constant-time and zeroization: not applicable (public certificates).
 - Cargo vet: `[[exemptions.x509-cert]]` 0.3.1, `safe-to-deploy`; an exemption, not an independent audit. `cargo vet --locked` passes.
 - Maintenance: RustCrypto/formats, 0.3.1 published 2026-11-20 (the newest stable release), about 30 million recent downloads (crates.io API, 2026-11-21). No RustSec advisory (`cargo audit` clean at admission).
@@ -395,7 +397,8 @@ So, per D11, the stores live in the workspace member `rskrb5-ng-os`:
 - its manifest takes the core lint profile with the one override of the
   vendored guidelines' unsafe-ffi overlay, `unsafe_code = "deny"`: every
   unsafe block and declaration carries `#[expect(unsafe_code, reason)]`, and
-  every unsafe block a `SAFETY` comment. The OS replies are copied out and
+  every unsafe block a `SAFETY` comment; `profile_eq.py` and
+  `completeness_check.py` hold that manifest equal to the core profile. The OS replies are copied out and
   parsed by safe code that Miri checks.
 
 ## Baseline
@@ -452,14 +455,17 @@ rskrb5-ng-fuzz normal rskrb5-ng
 `chrono` is reached through the `messages` feature (`rasn`, `rasn-kerberos`) and
 ignored as an informational "unmaintained" advisory in `deny.toml` and
 `.cargo/audit.toml`; `advisory_ignores.py` holds the two ignore sets equal.
-State on 2026-11-18 (read from crates.io and GitHub that day):
+State on 2026-12-05 (read from crates.io and GitHub that day; the tree locks
+`rasn` and `rasn-kerberos` 0.30.0 and `compcol` 0.8.1):
 
-- `rasn` 0.30.0 (2026-11-02), the latest release, still depends on `chrono ^0.4.38`
-  (`default-features = false`, feature `alloc`), as 0.29.0 does. `rasn-kerberos`
-  0.30.0 reaches it through `rasn`.
-- `librasn/rasn` issue 597, "Replace chrono in the ASN.1 time types", is open
-  with no comments; the default branch of that repository still declares
-  `chrono`. The commit log since 0.30.0 holds no replacement.
+- `rasn` 0.30.0 (2026-11-02), the latest release and the locked one, still depends
+  on `chrono ^0.4.38` (`default-features = false`, feature `alloc`), as 0.29.0
+  did (crates.io dependency list of 0.30.0; `Cargo.toml` of the default branch).
+  `rasn-kerberos` 0.30.0 reaches it through `rasn`.
+- `librasn/rasn` issue 597, "Replace chrono in the ASN.1 time types", is open with
+  two comments (2026-11-18 and 2026-11-20) that ask for `rasn`-owned time types
+  instead of `jiff`; no change is merged: the commits since 0.30.0 hold no
+  replacement and the default branch still declares `chrono`.
 - `chronotope/chrono` issue 1768, "Soft-deprecating chrono and chrono-tz", was
   closed as completed on 2026-11-17 once the advisory was filed; its maintainer
   recommends `jiff`. The latest `chrono` is 0.4.45; no patched version exists.
@@ -476,3 +482,22 @@ Remove the dependency, and the ignore from both files together, when a released
 exemption. The weekly scheduled CI run executes `upstream_issue.py`, which fails
 when that issue is closed. The exemption is then removed from `Cargo.toml`, the
 core and the allow set together.
+
+### Version currency of the ASN.1 and decompression crates
+
+The vendored core's Version Policy asks for the latest version past the
+dependency cooldown (3 days). State on 2026-12-05 (crates.io, read that day):
+
+| Crate | Requirement | Locked | Latest (published, UTC) | Cooldown |
+|---|---|---|---|---|
+| `rasn` | 0.30 | 0.30.0 | 0.30.0 (2026-11-02 09:56) | passed 2026-11-05 |
+| `rasn-kerberos` | 0.30 | 0.30.0 | 0.30.0 (2026-11-02 09:57) | passed 2026-11-05 |
+| `compcol` | 0.8 | 0.8.1 | 0.8.1 (2026-12-01 19:47) | passed 2026-12-04 19:47 |
+
+None of the three versions is yanked; `rasn` and `rasn-kerberos` are
+`MIT OR Apache-2.0`, `compcol` is `MIT` (all inside the `deny.toml` allow list);
+`cargo deny check` and `cargo audit` report no advisory against them.
+`Cargo.lock` moved only `rasn`, `rasn-derive`, `rasn-derive-impl`,
+`rasn-kerberos`, `rasn-pkix` (0.29.0 to 0.30.0) and `compcol` (0.7.6 to 0.8.1);
+no package was added or removed. `supply-chain/config.toml` holds the exact-version
+exemptions of the six packages.

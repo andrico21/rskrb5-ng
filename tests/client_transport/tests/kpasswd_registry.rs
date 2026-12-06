@@ -112,3 +112,105 @@ fn kpasswd_locator_answers_before_the_profile() -> Result<(), TestError> {
         Ok(())
     })
 }
+
+/// A locator that names one loopback port for every administration-server request only.
+struct Kadmin(u16);
+
+impl ServerLocator for Kadmin {
+    fn id(&self) -> &'static str {
+        "kadmin"
+    }
+
+    fn locate(
+        &self,
+        request: &LocateRequest<'_>,
+    ) -> Result<Option<Vec<ServerAddress>>, ProviderError> {
+        Ok((request.service == LocateService::Kadmin)
+            .then(|| vec![ServerAddress::new("127.0.0.1", self.0)]))
+    }
+}
+
+/// A transport whose registry holds a [`Kadmin`] locator for `port`.
+fn kadmin_located(port: u16) -> Result<Tokio, TestError> {
+    let mut registry = Registry::new();
+    registry.register(Extension::ServerLocator(Arc::new(Kadmin(port))))?;
+    Ok(Tokio::new().with_registry(Arc::new(registry)))
+}
+
+/// The `protocol host:port` of each endpoint a password change would try.
+async fn password_servers(
+    transport: &Tokio,
+    profile: &str,
+    protocol: KdcProtocol,
+) -> Result<Vec<String>, TestError> {
+    let config = Config::parse(profile)?;
+    Ok(transport
+        .discover_kpasswd_servers(&config, "TEST.GOKRB5", protocol)
+        .await?
+        .iter()
+        .map(|endpoint| {
+            format!(
+                "{:?} {}:{}",
+                endpoint.protocol, endpoint.host, endpoint.port
+            )
+        })
+        .collect())
+}
+
+/// A locator that answers only for the administration service is asked when the realm names no
+/// password server, and its hosts are offered on the password port (MIT `changepw.c:66-85`).
+#[test]
+fn kadmin_locator_is_asked_when_no_kpasswd_server_is_known() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        let transport = kadmin_located(749)?;
+        let profile = "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {\n}\n";
+        assert_eq!(
+            password_servers(&transport, profile, KdcProtocol::Tcp).await?,
+            ["Tcp 127.0.0.1:464"]
+        );
+        // The Auto password change tries the located host at the password port.
+        let result = transport
+            .with_timeout(Duration::from_millis(300))
+            .send_to_kpasswd_realm(
+                &Config::parse(profile)?,
+                KdcProtocol::Auto,
+                "TEST.GOKRB5",
+                REQUEST,
+            )
+            .await;
+        assert!(
+            matches!(&result, Err(ClientError::KdcEndpointFailures { realm: _, protocol: _, failures })
+                if failures.iter().any(|failure| failure.contains("127.0.0.1:464"))),
+            "expected an attempt at 127.0.0.1:464, got {}",
+            describe(&result)
+        );
+        Ok(())
+    })
+}
+
+/// The stages keep MIT's order: an explicit `kpasswd_server`, then the administration locators,
+/// then the profile's `admin_server`.
+#[test]
+fn the_password_server_stages_keep_mit_order() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        let transport = kadmin_located(749)?;
+        let admin = "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {\n admin_server = adm.test.gokrb5:749\n}\n";
+        let explicit = "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {\n admin_server = adm.test.gokrb5:749\n kpasswd_server = kp.test.gokrb5:4464\n}\n";
+        assert_eq!(
+            password_servers(&transport, explicit, KdcProtocol::Tcp).await?,
+            ["Tcp kp.test.gokrb5:4464"],
+            "explicit"
+        );
+        assert_eq!(
+            password_servers(&transport, admin, KdcProtocol::Tcp).await?,
+            ["Tcp 127.0.0.1:464"],
+            "the locator answers before the admin_server"
+        );
+        assert_eq!(
+            password_servers(&Tokio::new(), admin, KdcProtocol::Tcp).await?,
+            ["Tcp adm.test.gokrb5:464"],
+            "without a locator"
+        );
+        Ok(())
+    })
+}

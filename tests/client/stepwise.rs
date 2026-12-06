@@ -13,7 +13,7 @@ mod tests {
 
     use alloc::sync::Arc;
     use core::net::{IpAddr, Ipv4Addr};
-    use std::sync::Mutex;
+    use std::{sync::Mutex, thread::sleep};
 
     use rasn::der;
     use rskrb5_ng::{
@@ -65,6 +65,150 @@ mod tests {
             ));
         }
         Err(format!("expected an outbound request, got {step:?}").into())
+    }
+
+    /// Every request of an exchange carries a new nonce.
+    ///
+    /// A reply to one request then cannot be replayed to another of the conversation (RFC 6113
+    /// section 5.4.3; MIT draws one per try, `get_in_tkt.c` `init_creds_step_request`).
+    #[test]
+    fn each_request_of_an_exchange_carries_a_fresh_nonce() -> Result<(), TestError> {
+        // Given an exchange whose first request met a PREAUTH_REQUIRED.
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),
+            InitCredsOptions::new(as_options()?),
+        );
+        let (_, first, _) = outbound(exchange.step(StepInput::Start)?)?;
+        // When the preauthenticated retry is built.
+        let (_, retry, _) =
+            outbound(exchange.step(StepInput::Reply(&synthetic_preauth_required_error()?))?)?;
+        // Then the first request keeps the caller's nonce and the retry has another.
+        let nonce = |bytes: &[u8]| -> Result<u32, TestError> {
+            let rasn_kerberos::AsReq(message) = der::decode(bytes)?;
+            Ok(message.req_body.nonce)
+        };
+        assert_eq!(nonce(&first)?, 0x1122_3344);
+        assert_ne!(nonce(&retry)?, nonce(&first)?);
+        Ok(())
+    }
+
+    /// An exchange of the password-less client that has reached its password prompt: with
+    /// `assume` the first request waits for the password, else the challenge's retry does.
+    fn at_password_prompt(
+        assume: bool,
+        origin: SystemTime,
+    ) -> Result<InitCreds<'static>, TestError> {
+        let request = AsReq::new(origin, 0x1122_3344)
+            .with_etypes(vec![18_i32])
+            .with_assume_preauthentication(assume);
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            None,
+            InitCredsOptions::new(request),
+        );
+        let mut step = exchange.step(StepInput::Start)?;
+        if !assume {
+            drop(outbound(step)?);
+            step = exchange.step(StepInput::Reply(&synthetic_preauth_required_error()?))?;
+        }
+        assert!(matches!(step, ExchangeStep::Prompt(_)), "{step:?}");
+        Ok(exchange)
+    }
+
+    /// The requested end time (`till`) of the request built from the password answer.
+    fn till_after_the_answer(exchange: &mut InitCreds<'static>) -> Result<i64, TestError> {
+        let answer = Answer::Password(Password::from_vec(TESTUSER_PASSWORD.to_vec()));
+        let (_, request, _) = outbound(exchange.step(StepInput::Answer(answer))?)?;
+        let rasn_kerberos::AsReq(message) = der::decode(&request)?;
+        Ok(message.req_body.till.0.timestamp())
+    }
+
+    /// A password prompt that takes time does not age the request.
+    ///
+    /// The request clock follows the monotonic time elapsed since the exchange was created, so
+    /// the lifetime asked for and the reply start-time check count from the request, not from
+    /// the options (MIT `set_request_times` runs at the top of every `init_creds_step_request`).
+    /// Time is under test here, hence the one bounded wait.
+    #[test]
+    fn a_slow_prompt_does_not_age_the_request() -> Result<(), TestError> {
+        let origin = UNIX_EPOCH
+            + Duration::from_secs(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
+        // Given exchanges that answer at once (the control) and exchanges still at the prompt.
+        let mut control = Vec::new();
+        let mut waiting = Vec::new();
+        for assume in [false, true] {
+            control.push(till_after_the_answer(&mut at_password_prompt(
+                assume, origin,
+            )?)?);
+            waiting.push(at_password_prompt(assume, origin)?);
+        }
+        // When the prompts are answered after more than a second.
+        sleep(Duration::from_millis(1_100));
+        // Then each request asks for an end time at least a second later than the control's.
+        for (exchange, baseline) in waiting.iter_mut().zip(control) {
+            let till = till_after_the_answer(exchange)?;
+            assert!(
+                (baseline + 1..baseline + 5).contains(&till),
+                "till {till} against the control {baseline}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A `KDC_ERR_PREAUTH_EXPIRED` starts the exchange over once with a new first request.
+    ///
+    /// The error means a cookie or freshness token outlived its lifetime; a second one ends the
+    /// exchange with the KDC's error (MIT `get_in_tkt.c` restarts the init-creds loop on it).
+    #[test]
+    fn an_expired_preauthentication_restarts_the_exchange_once() -> Result<(), TestError> {
+        let mut template: rasn_kerberos::KrbError =
+            der::decode(&synthetic_preauth_required_error()?)?;
+        template.error_code = 90_i32;
+        let expired = der::encode(&template)?;
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),
+            InitCredsOptions::new(as_options()?),
+        );
+        let (_, first, _) = outbound(exchange.step(StepInput::Start)?)?;
+        let (_, retry, _) =
+            outbound(exchange.step(StepInput::Reply(&synthetic_preauth_required_error()?))?)?;
+        let request = |bytes: &[u8]| -> Result<rasn_kerberos::KdcReqBody, TestError> {
+            let rasn_kerberos::AsReq(message) = der::decode(bytes)?;
+            Ok(message.req_body)
+        };
+        // When the KDC answers the preauthenticated retry with PREAUTH_EXPIRED.
+        let (_, restarted, _) = outbound(
+            exchange
+                .step(StepInput::Reply(&expired))
+                .map_err(|error| error.to_string())?,
+        )?;
+        // Then the exchange starts over: a new first request, with a nonce of its own.
+        let nonces =
+            [&first, &retry, &restarted].map(|bytes| request(bytes).map(|body| body.nonce));
+        assert_eq!(nonces[0].as_ref().ok(), Some(&0x1122_3344));
+        assert_ne!(nonces[2].as_ref().ok(), nonces[1].as_ref().ok());
+        assert_ne!(nonces[2].as_ref().ok(), nonces[0].as_ref().ok());
+        let padata = |bytes: &[u8]| -> Result<Vec<i32>, TestError> {
+            let rasn_kerberos::AsReq(message) = der::decode(bytes)?;
+            Ok(message
+                .padata
+                .unwrap_or_default()
+                .iter()
+                .map(|entry| entry.r#type)
+                .collect())
+        };
+        assert!(padata(&retry)?.contains(&PA_ENC_TIMESTAMP));
+        assert!(!padata(&restarted)?.contains(&PA_ENC_TIMESTAMP));
+        // And a second PREAUTH_EXPIRED ends it with the KDC's error.
+        let refusal = exchange.step(StepInput::Reply(&expired));
+        assert!(
+            matches!(&refusal, Err(Error::Kdc(error)) if error.error_code() == 90_i32),
+            "{:?}",
+            refusal.map(|_step| ())
+        );
+        Ok(())
     }
 
     /// Multi-round password exchange: probe, prompt, preauthenticated request, AS-REP.
@@ -312,6 +456,35 @@ mod tests {
                 key = referral_key.clone();
             }
         }
+        Ok(())
+    }
+
+    /// A service ticket exchange that asked for `canonicalize` completes with the canonical
+    /// service name the KDC answers with (MIT `gc_via_tkt.c` `check_reply_server`).
+    #[test]
+    fn a_canonicalized_service_name_completes_the_ticket_exchange() -> Result<(), TestError> {
+        let tgt = sample_tgt_session()?;
+        let requested = Principal::new("TEST.GOKRB5", 2, ["HTTP", "web"]);
+        let canonical = Principal::new("TEST.GOKRB5", 2, ["HTTP", "web.test.gokrb5"]);
+        let options = TicketOptions::new(
+            TgsReq::new(timestamp(1_893_553_450)?, 0x7766_5544)
+                .with_etypes(vec![18_i32])
+                .with_kdc_option_bits(KDC_OPTION_CANONICALIZE),
+        );
+        let mut exchange = TicketCreds::new(tgt.clone(), requested, options)?;
+        let (_, wire, _) = outbound(exchange.step(StepInput::Start)?)?;
+        let decoded: rasn_kerberos::TgsReq = der::decode(&wire)?;
+        let mut built = built_tgs_request_from_der(decoded, &wire)?;
+        built.set_client(tgt.client().clone());
+        let reply =
+            synthetic_tgs_rep_with_service(&built, built.nonce(), tgt.session_key(), &canonical)?;
+        let step = exchange
+            .step(StepInput::Reply(&reply))
+            .map_err(|error| error.to_string())?;
+        let ExchangeStep::Complete(ticket) = step else {
+            return Err(format!("expected the ticket, got {step:?}").into());
+        };
+        assert_eq!(ticket.service(), &canonical);
         Ok(())
     }
 
@@ -655,6 +828,71 @@ mod tests {
         let (_, third, _) = outbound(exchange.step(StepInput::Reply(&refusal))?)?;
 
         assert_eq!(target_of(&third)?, format!("krbtgt/{second_hop}"));
+        Ok(())
+    }
+
+    /// A reply that names another server is not the result of a realm-path hop.
+    ///
+    /// `canonicalize` lets the authenticated reply name another server than the one asked for,
+    /// but the request for a TGT of the configured path is no request for the service: a
+    /// service ticket in its place is an error, not the exchange's ticket.
+    #[test]
+    fn a_service_ticket_answering_a_path_hop_is_refused() -> Result<(), TestError> {
+        use rskrb5_ng::{config::Config, routing::RealmPath};
+
+        let config = Config::parse("[capaths]\nTEST.GOKRB5 = {\nFINAL.GOKRB5 = MID1.GOKRB5\n}\n")?;
+        let path = RealmPath::client(&config.capaths, "TEST.GOKRB5", "FINAL.GOKRB5")?;
+        let tgt = sample_tgt_session()?;
+        let service = Principal::new("FINAL.GOKRB5", 2, ["HTTP", "host.final.gokrb5"]);
+        let options = TicketOptions::new(
+            TgsReq::new(timestamp(1_893_553_450)?, 0x7766_5544)
+                .with_etypes(vec![18_i32])
+                .with_kdc_option_bits(KDC_OPTION_CANONICALIZE),
+        )
+        .with_realm_path(path);
+        let mut exchange = TicketCreds::new(tgt.clone(), service, options)?;
+        let (_, first, _) = outbound(exchange.step(StepInput::Start)?)?;
+        let decoded: rasn_kerberos::TgsReq = der::decode(&first)?;
+        let built = built_tgs_request_from_der(decoded, &first)?;
+        let answer = synthetic_tgs_rep_with_service(
+            &built,
+            built.nonce(),
+            tgt.session_key(),
+            &Principal::new("TEST.GOKRB5", 2, ["HTTP", "other.test.gokrb5"]),
+        )?;
+        let outcome = exchange.step(StepInput::Reply(&answer));
+        assert!(
+            matches!(
+                outcome,
+                Err(Error::ServicePrincipalMismatch {
+                    expected: _,
+                    actual: _
+                })
+            ),
+            "{outcome:?}"
+        );
+        Ok(())
+    }
+
+    /// A KDC reply that arrives out of turn never restarts the exchange.
+    ///
+    /// Not even a `KDC_ERR_PREAUTH_EXPIRED` does: only a reply to a request that is out can.
+    #[test]
+    fn an_out_of_turn_reply_does_not_restart_the_exchange() -> Result<(), TestError> {
+        let mut template: rasn_kerberos::KrbError =
+            der::decode(&synthetic_preauth_required_error()?)?;
+        template.error_code = 90_i32;
+        let expired = der::encode(&template)?;
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(Password::from_vec(TESTUSER_PASSWORD.to_vec())),
+            InitCredsOptions::new(as_options()?),
+        );
+        let outcome = exchange.step(StepInput::Reply(&expired));
+        assert!(
+            matches!(outcome, Err(Error::UnexpectedStepInput { expected: _ })),
+            "{outcome:?}"
+        );
         Ok(())
     }
 

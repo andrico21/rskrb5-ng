@@ -380,12 +380,12 @@ These are breaking; the migration guide maps each one.
 
 - `rust-version` is 1.100 (was 1.88; FU-CI-R19).
 - Every direct dependency is on its latest major version: `base64` 0.23,
-  `getrandom` 0.4, `rasn` and `rasn-kerberos` 0.29 (v0.2.2: 0.28.13; the
+  `getrandom` 0.4, `rasn` and `rasn-kerberos` 0.30 (v0.2.2: 0.28.13; the
   derived `encode_with_constraints`, `encode_with_constraints_and_identifier`,
   `encode_with_tag_and_constraints`, `decode_with_constraints` and
   `decode_with_tag_and_constraints` of `ChangePasswdData`, `EncryptedData`,
   `PaForUser`, `PaPacOptions` and `PaReqEncPaRep` take `&Constraints`,
-  FU-DOC-R54, FU-DOC-R74), `compcol` 0.7,
+  FU-DOC-R54, FU-DOC-R74), `compcol` 0.8,
   dev `picky-krb` 0.13, dev `toml` 1.1, and `pbkdf2`
   0.13 instead of the `=0.13.0-rc.10` pre-release pin. `proptest`, `syn`
   (default features off; `full`, `visit` and `parsing`) and `proc-macro2`
@@ -520,6 +520,15 @@ SPNEGO, GSS tokens, DER and OIDs:
   (RSK-FAF64A85, run-2 lead `mandatory-gss-authenticator-fields`).
 - A Negotiate header longer than 65,536 bytes is rejected with
   `NegotiateHeaderTooLong` before base64 decoding (upstream issue #9).
+- The NegoEx-under-SPNEGO acceptor fails the context with
+  `MechListMicUnsupported` when a `NegTokenInit` carries a `mechListMIC` and
+  the selected mechanism offers integrity (it completed before), as it already
+  did for a `NegTokenResp`. (FU-NEG-P06).
+- `Negoex::NoAvailableMechs` reports the GSS major status `GSS_S_FAILURE`, as
+  MIT krb5 does, instead of `GSS_S_BAD_MECH`. (FU-NEG-P07).
+- Legacy DES3 and RC4 unwrap checks the checksum before the padding, as MIT
+  krb5 does, so a damaged token is always `BadSignature` and the padding is no
+  oracle. (FU-GSS-P07).
 
 Service acceptor and HTTP layer:
 
@@ -717,8 +726,8 @@ Config and enctype policy:
   default), and a disabled explicit entry is an error naming it. Export RC4
   is refused permanently (RSK-5ECE9681, run-2 lead
   `DEFAULT_ENCTYPES/deprecated-rc4-default`, upstream issue #3).
-- `LibDefaults::new()` reads no environment; `LibDefaults::from_env()` reads
-  `HOME`. The default client keytab is the template
+- `LibDefaults::new()` and `LibDefaults::from_env()` read no environment
+  (`from_env` is `new`, FU-LAU-P04). The default client keytab is the template
   `/usr/local/var/krb5/user/%{euid}/client.keytab` (v0.2.2 built it from the
   `UID` environment variable, so an unset variable gave `user/0`) and
   `k5login_directory` defaults to empty (upstream issue #10, project rule
@@ -745,6 +754,29 @@ Ccache, keytab and credential files:
   lead `credential-file/path-write/followed-symlink`).
 - File read buffers, save buffers and partial serializer output holding key
   material are zeroized (RSK-361F35CC).
+- The ccache write-back of the Tokio client (`update_ccache_file`,
+  `update_ccache_name`, `update_default_ccache_name`, `update_default_ccache`)
+  takes the exclusive cache-file lock the cache stores use, so a concurrent
+  writer's credentials are no longer lost; it also refuses a symlink, a
+  non-regular file and a group- or world-writable cache file. (FU-STO-P18).
+- A version 3 credential cache that stores two different key types for one
+  credential is read with the first key type, as MIT krb5 does, instead of the
+  second. (FU-STO-P19).
+- Listing a `DIR` credential-cache collection no longer fails as a whole when
+  another process removes a `tkt` cache file during the listing; the vanished
+  entry is skipped. (FU-STO-P20).
+- The `DIR` primary pointer is read by one reader on every path: a primary
+  file whose first line is 63 characters or longer is refused with
+  `InvalidCacheName` and bytes after the first line are ignored, as in MIT
+  krb5 and the store API. (FU-STO-P21).
+- `error::Keytab::AmbiguousKeyVersion { kvno8 }` is new: `Keytab::to_bytes`
+  and `save` return it, instead of `LengthOverflow`, for an entry whose 32-bit
+  key version is 0 beside a nonzero 8-bit key version. (FU-STO-P22).
+- On macOS, `API:` with an empty residual and the collection's primary cache
+  refuse a CCAPI default cache name that carries a cache type (for example
+  `KRB5CCNAME=FILE:...`) with `CacheNotFound`; MIT asks the
+  `com.apple.GSSCred` service for the primary cache instead, which this store
+  does not do. (FU-OSS-P08).
 
 Release workflow, CI docs and fixture scripts:
 
@@ -864,6 +896,23 @@ Security fail-closed parsing and verification:
   inventories to populated compact/pretty formatting cases and named live-wipe
   tests; new secret owners, derived Debug and unreviewed mutation paths fail it
   (FU-CLI-R13, FU-TRN-R09, FU-PAC-R09).
+- The PKINIT certificate path search passes over an issuer that is not valid
+  and tries the next candidate: an expired old root listed before its renewal
+  (same subject and key) no longer fails the login. (FU-PKI-P07).
+- PKINIT revocation checking no longer takes a delta CRL, a CRL limited in
+  scope, a CRL with an unprocessed critical extension or a CRL signed by an
+  issuer without `cRLSign` for the issuer's current CRL (RFC 5280 sections 5.2
+  and 6.3.3). (FU-PKI-P08).
+- PAC signature parsing takes the signature length from the crypto layer, so a
+  PAC signed with a DES3 or Camellia key parses and `Builder::sign` works for
+  those keys. (FU-PAC-P07).
+- `Pac::parse` refuses a PAC header that declares no buffer, as MIT krb5 does.
+  (FU-PAC-P08).
+- Error messages no longer print unauthenticated peer text raw:
+  `Service::WrongPrincipal` and `Iakerb::RealmNotPermitted` escape the peer
+  name or realm, and `Kadmin::PasswordChangeFailed` shows only the result
+  code; its `text` and `text_raw` fields still hold the server text.
+  (FU-ERR-P01).
 
 - PAC NTLM hashes and credential payloads have private storage and borrowed
   accessors; replacement setters erase old bytes and maintain size/validity
@@ -1184,6 +1233,10 @@ Passwords and secret ownership:
   out-of-range microseconds before producing a mutation frame (FU-TRN-R02).
 - Kadmin reply-key generation and random message confounders own erasure before
   entropy filling, including partial randomness failures (FU-TRN-R08).
+- `Identity::from_files` and the configured `pkinit_identities` read the
+  private-key PEM into zeroizing buffers, and a combined certificate-and-key
+  file larger than 16 KiB is accepted when each PEM block is within its bound.
+  (FU-PKI-P06).
 
 Crypto policy:
 
@@ -1268,6 +1321,13 @@ Crypto policy:
   (`Draft9Pkinit`); v0.2.2 encoded both without a check. Decoding is unchanged
   and raw encoding still needs no RC4-HMAC or DES3 opt-in (FU-MSG-R02,
   FU-DOC-R77).
+- The IANA tables resolve `des3-cbc-sha1-kd`, `hmac-sha1-des3-kd` and
+  `PA-ENC-UNIX-TIME` by name and report their references; the constants are
+  named `DES3_CBC_SHA1_KD`, `HMAC_SHA1_DES3_KD` and `PA_ENC_UNIX_TIME`.
+  (FU-CRY-P08).
+- RC4-HMAC decryption of a TGS-REP encrypted with the authenticator subkey
+  (usage 9) also accepts MIT's message type 9, so RC4 replies from an MIT KDC
+  decrypt; encryption is unchanged. (FU-CRY-P10).
 
 Configuration:
 
@@ -1513,6 +1573,10 @@ Configuration:
   in v0.2.2 (which never went UDP first at a limit of 1; a request of at most
   one byte now does); password changes ignore the limit (FU-DOC-R10,
   FU-DOC-R75).
+- A `pkinit_anchors` or `pkinit_pool` bundle of up to 1,024 certificates (a
+  system CA bundle) loads, while the received set stays at 64; a count over a
+  bound is the new `error::Pkinit::TooMany { structure, limit }`, and
+  `TooLarge` now means bytes only. (FU-PKI-P09).
 
 Service and replay cache:
 
@@ -1545,6 +1609,23 @@ Service and replay cache:
 - Service validation rejects duplicate ticket PACs, including nested siblings,
   with `UnsupportedAuthorizationData { kind: 128 }` before replay admission
   instead of interpreting only the first PAC (FU-SVC-R05).
+- `NegotiateLayer::from_default_keytab_name` and `from_default_keytab` (and
+  the `NegotiateService` wrappers) honour the profile `[capaths]` like
+  `Validator::from_default_keytab_name`, instead of refusing every unchecked
+  cross-realm ticket. (FU-HTC-P12).
+- `Validator::with_max_clock_skew` checks an attached replay store and returns
+  `ReplayCacheSkewExceeded` at configuration instead of failing every AP-REQ
+  later. (FU-SVC-P03).
+- Formatting a `Validator`, `NegotiateLayer`, `SharedReplayCache` or
+  `MemoryReplayStore` no longer prints the replay records (client principals,
+  times, digests); `ReplayCache`'s `Debug` shows the limits and the record
+  count only. (FU-SVC-P04).
+- `AuthContext::rd_cred` checks the sequence number of a plain KRB-CRED
+  received over a protected channel, as MIT krb5 does, so a following KRB-PRIV
+  or KRB-SAFE is accepted in order. (FU-MSG-P01).
+- The `dfl` replay cache refuses a symlink at its file name before it opens
+  the file, so a dangling symlink no longer makes the acceptor create the
+  symlink target. (FU-RPL-P10).
 
 Client:
 
@@ -1612,6 +1693,38 @@ Client:
 - TGS requests built with authenticator subkeys retain reply usage 9, so the
   normal and referral reply processors accept conforming subkey-encrypted
   replies when passed the returned subkey (FU-CLI-R11).
+- A `KDC_ERR_PREAUTH_REQUIRED` whose METHOD-DATA does not offer
+  `PA-ENC-TIMESTAMP` is no longer answered with an encrypted timestamp; the
+  login ends with the KDC error, as in MIT krb5. (FU-CLI-P05).
+- Every follow-up request of a stepwise AS exchange carries a fresh nonce;
+  only the first keeps the caller-supplied one. (FU-CLI-P06).
+- The stepwise AS exchange dates every request by the monotonic time elapsed
+  since it was created, so a slow password prompt no longer shortens the
+  ticket or fails the reply start-time check. (FU-CLI-P07).
+- A TGS-REP naming a canonicalized server is accepted when the request asked
+  for `canonicalize`, as in MIT krb5; without the option the mismatch is still
+  an error. (FU-CLI-P08).
+- `Principal::parse_user` and `parse_service` turn the escapes `\n`, `\t`,
+  `\b` and `\0` into the control characters, as MIT `krb5_parse_name` does,
+  instead of the plain letters. (FU-CLI-P09).
+- A `KDC_ERR_PREAUTH_EXPIRED` reply restarts the stepwise AS exchange once, as
+  in MIT krb5; a second one ends it with the KDC error. (FU-CLI-P10).
+- A failed refresh of the Tokio auto-renewal task is reported to the client
+  trace guard as a failure event; the paced retry is unchanged. (FU-CLI-P11).
+- The kpasswd reply freshness window follows the profile `clockskew` instead
+  of a fixed 300 seconds; the configuration-less `exchange_kpasswd_result`
+  keeps 300 seconds. (FU-KPW-P06).
+- `error::Kadmin::MissingReplyResult` is replaced by
+  `error::Kadmin::KrbErrorWithoutResult { code: i32 }`, so a kpasswd KRB-ERROR
+  without e-data keeps its error code. (FU-KPW-P07).
+- `kadm5::Options::with_service_principal` (read back with `Options::service`)
+  and `kadm5::host_service_principal` let the remote admin client target
+  `kadmin/<admin_server host>`, the MIT fallback; `kadmin/admin` stays the
+  default. (FU-KAD-P06).
+- A kadmind refusal is named after the MIT `kadm_err.et` table:
+  `kadm5::ServerCode` (new, with `from_wire` and `description`) is returned by
+  `error::Kadm5::server_code`, and the error text carries the MIT message next
+  to the number. (FU-KAD-P07).
 
 Transport:
 
@@ -1638,6 +1751,23 @@ Transport:
   choice, list or locations values) with `Client::Config(InvalidBoolean)` naming
   the relation; a typed disabled value discovers the configured endpoint
   (FU-TRN-R12).
+- `Tokio::with_timeout(Duration::MAX)` no longer makes every KDC exchange time
+  out at once: a timeout of about 30 years or more means no timeout.
+  (FU-CLI-P15).
+- The client asks the next KDC of the realm when a KDC answers
+  `KDC_ERR_SVC_UNAVAILABLE`, as MIT krb5 does, and returns that error only
+  when no KDC answers otherwise. (FU-CLI-P16).
+- A password change searches DNS `_kpasswd` records before the realm
+  `admin_server` and asks the registered `kadmin` locators first, in MIT krb5
+  order; the new public field `Realm::kpasswd_from_admin` marks a
+  `kpasswd_server` derived from `admin_server`. (FU-DSC-P20).
+- With `KdcProtocol::Auto` the registered server locator that answered the UDP
+  lookup is asked for the TCP servers, and a locator that declined UDP is not
+  asked for TCP, as in MIT krb5. (FU-DSC-P21).
+- The built-in HTTP exchange of the `kkdcp-rustls` leaf bounds each phase
+  (connect and TLS, request and response) by a timeout, 5 seconds by default
+  and set with `RustlsTransport::with_timeout`; before, a silent server hung
+  the client for ever. (FU-HTC-P13).
 
 Gates, tests and CI:
 
@@ -1759,6 +1889,76 @@ Documentation:
 - `error::Ccache::Io` says "read or written" (FU-DOC-22).
 - The compatibility report's recommendation and rustdoc name `rskrb5-ng`,
   not the predecessor crate (FU-DOC-R05).
+
+Further behaviour changes of this release:
+
+- A client's own password change (no target fields) is the version 1
+  change-password request, with the new password itself in the KRB-PRIV, as
+  MIT `krb5_change_password` sends it; a request with a target stays the
+  RFC 3244 version `0xff80` set-password. v0.2.2 sent every change as
+  `0xff80`, which Samba as AD treats as an administrative reset and refuses
+  for a plain user. `kadmin::Request` has `version()` and `Request::parse`
+  accepts version 1 (FU-IOP-P13).
+- The default UDP reply limit follows the address family: 65,507 bytes over
+  IPv4 and 65,527 over IPv6, so a valid IPv6 reply of 65,509 to 65,527 bytes
+  is accepted where v0.2.2's single limit of 65,508 bytes refused it as
+  `UdpResponseTooLarge`, and an IPv4 reply of 65,508 bytes is over the limit.
+  `with_udp_response_limit` still sets one limit for both families
+  (FU-KDP-P01).
+- Peer-supplied Camellia string-to-key work has a floor of 32768 iterations
+  (the RFC 6803 default): a KDC that sends fewer is refused when a policy is
+  consulted. This is stricter than MIT 1.22.2, which has no floor
+  (FU-CRY-P03).
+- A `module <id>:<residual>` profile directive over 4 MiB is refused with
+  `IncludeTooLarge` before it reaches the provider, the bound that ordinary
+  parsing applies (FU-EXT-P05).
+- SRV discovery keeps the real endpoints of a record set that mixes a root
+  target (`.`) with real records; only a set of root targets alone means no
+  service (`DnsServiceUnavailable`), as in MIT `locate_kdc.c`
+  (FU-DSC-P01).
+- With `Tokio::with_dns_server`, a published KDC set none of whose targets
+  resolves fails with `KdcEndpointFailures`, one entry per set (as kpasswd
+  does), not `DnsSrvLookup` (FU-DSC-P02).
+- Only NXDOMAIN and an empty NOERROR answer skip an SRV target: any other
+  lookup error (SERVFAIL, refusal, timeout) fails the discovery with one
+  `DnsSrvLookup` whose message is `target <name>: <error>` (FU-DSC-P03).
+- Password-server discovery propagates SRV lookup errors other than absence,
+  so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
+  swallows every SRV error there (FU-DSC-P04).
+- `DnsSrvLookup::protocol` is the SRV label queried (always `Tcp` for the
+  `_kerberos-adm` fallback), and an unresolvable target of that fallback
+  reports the requested protocol in its endpoint failure (FU-DSC-P05).
+- `Tokio::with_dns_server` refuses a value with a zone id
+  (`[fe80::1%2]:5353`) with `DnsResolverConfig` instead of dropping the zone
+  (FU-DSC-P06).
+- A bracketed host holds no `[` and a port is ASCII digits of a `u16`, for
+  `KdcEndpoint::configured` and `Tokio::with_dns_server` alike: `[a]:+88` and
+  `[[a:b]` are `InvalidKdcEndpoint`, where v0.2.2 parsed the port with
+  `u16::from_str`, which takes a sign (FU-DSC-P07).
+- A policy refusal of `[libdefaults]` (`allow_weak_crypto`, single DES, an
+  unauthenticated `safe_checksum_type`) on the kpasswd result path is
+  `Error::Crypto(Policy::RejectedFeature)` as on the AS, TGS and client
+  paths; named configuration errors without a typed cause stay
+  `Error::Config` (FU-KPW-P01).
+- `service::TransitPolicy` holds any number of endpoint pairs (`new`,
+  `and_direct`, `and_domain_x500_paths`), and `service::CapathsTransit`
+  validates a decoded DOMAIN-X500-COMPRESS path against `[capaths]` or the
+  hierarchy (MIT `chk_trans.c`); `Validator::from_default_keytab_name` and
+  `from_default_keytab` attach it when the profile has `[capaths]`
+  (FU-SVC-08).
+- `ccache::selection::Selected` prints the cache name in its `Debug`, not the
+  handle (FU-TST-P08).
+- In the companion crate `rskrb5-ng-os`, a macOS CCAPI principal text with a
+  bare `/` or `@` in the realm is malformed (`Platform::Ccapi { code: -1 }`)
+  while `\/` and `\@` stay realm text (FU-MUT-P80), and a missing `API:`
+  cache is `Error::CacheNotFound { name }`, not an I/O error (FU-MUT-P81).
+- `rasn` and `rasn-kerberos` 0.30 reject bytes after a DER value, so a trailing
+  suffix now refuses the message in these decoders, as it already did in the
+  other named message decoders: `PaS4uX509User::decode_der`, the PKINIT
+  `PA-PK-AS-REQ`, `PA-PK-AS-REP` and `PA-PKINIT-KX` messages, and the FAST
+  replies (AS-REP, TGS-REP, KRB-ERROR, its METHOD-DATA, `PA-FX-FAST` reply and
+  `KrbFastResponse`). The raw `messages::decode_der` keeps its documented
+  contract and returns the first value of a longer input (FU-DEP-P02).
 
 ### Lint compliance
 

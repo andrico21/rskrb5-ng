@@ -400,6 +400,13 @@ impl fmt::Debug for Response {
 }
 
 /// The user side of OTP: choose a token and read its value.
+///
+/// # Blocking
+///
+/// [`Responder::select`] is synchronous and runs on the thread that polls the exchange
+/// (`drive_tokio` calls it inline): waiting for the user stalls that thread and is not
+/// interrupted by a timeout or by dropping the future. Answer quickly, or use
+/// `tokio::task::block_in_place` on a multi-thread runtime.
 pub trait Responder {
     /// Show `challenge` to the user and return the token they chose, its value
     /// and PIN. Nothing is chosen for the user, also with one token.
