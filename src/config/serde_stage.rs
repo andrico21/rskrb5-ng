@@ -12,6 +12,8 @@ use super::Config;
 #[cfg(feature = "serde")]
 use super::Realm;
 #[cfg(feature = "serde")]
+use super::lookup::effective_kpasswd_servers;
+#[cfg(feature = "serde")]
 use super::serde_libdefaults::LibDefaultsJson;
 
 /// Render a gokrb5-style JSON snapshot of the parsed configuration.
@@ -65,9 +67,9 @@ pub(super) struct RealmJson<'config> {
     /// [`Realm::kdc`], or `None` when empty, as gokrb5's `KDC`.
     #[serde(rename = "KDC")]
     kdc: Option<&'config [String]>,
-    /// [`Realm::kpasswd_server`], or `None` when empty, as gokrb5's `KPasswdServer`.
+    /// The effective password-change servers, or `None` when empty, as gokrb5's `KPasswdServer`.
     #[serde(rename = "KPasswdServer")]
-    kpasswd_server: Option<&'config [String]>,
+    kpasswd_server: Option<Vec<String>>,
     /// [`Realm::master_kdc`], or `None` when empty, as gokrb5's `MasterKDC`.
     #[serde(rename = "MasterKDC")]
     master_kdc: Option<&'config [String]>,
@@ -76,12 +78,13 @@ pub(super) struct RealmJson<'config> {
 #[cfg(feature = "serde")]
 impl<'config> From<&'config Realm> for RealmJson<'config> {
     fn from(realm: &'config Realm) -> Self {
+        let kpasswd_server = effective_kpasswd_servers(realm);
         Self {
             realm: &realm.name,
             admin_server: optional_slice(&realm.admin_server),
             default_domain: &realm.default_domain,
             kdc: optional_slice(&realm.kdc),
-            kpasswd_server: optional_slice(&realm.kpasswd_server),
+            kpasswd_server: (!kpasswd_server.is_empty()).then_some(kpasswd_server),
             master_kdc: optional_slice(&realm.master_kdc),
         }
     }

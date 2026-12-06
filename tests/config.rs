@@ -143,22 +143,60 @@ mod tests {
         Ok(())
     }
 
-    /// A `kpasswd_server` derived from `admin_server` is marked as derived; a named one, and the
-    /// lack of both, are not.
+    /// A realm without a `kpasswd_server` falls back to its `admin_server` hosts on port 464 in
+    /// the effective list only; the relation itself stays what the profile named.
     #[test]
-    fn the_kpasswd_fallback_from_admin_server_is_marked() -> Result<(), TestError> {
+    fn the_kpasswd_fallback_from_admin_server_is_derived_on_read() -> Result<(), TestError> {
         // Given three realms: admin_server only, both relations, and neither.
         let config = Config::parse(
             "[realms]\n A = {\n admin_server = adm.example\n }\n B = {\n admin_server = adm.example\n kpasswd_server = pw.example\n }\n C = {\n kdc = kdc.example\n }\n",
         )?;
-        // When the realms are read, then only the derived list is marked.
-        let marked = |name: &str| -> Result<(bool, usize), TestError> {
-            let realm = config.realm(name).context("realm exists")?;
-            Ok((realm.kpasswd_from_admin, realm.kpasswd_server.len()))
+        // When the realms are read, then only the effective list holds the derived server.
+        let named = |name: &str| -> Result<Vec<String>, TestError> {
+            Ok(config
+                .realm(name)
+                .context("realm exists")?
+                .kpasswd_server
+                .clone())
         };
-        assert_eq!(marked("A")?, (true, 1));
-        assert_eq!(marked("B")?, (false, 1));
-        assert_eq!(marked("C")?, (false, 0));
+        assert_eq!(named("A")?, Vec::<String>::new());
+        assert_eq!(named("B")?, ["pw.example"]);
+        assert_eq!(named("C")?, Vec::<String>::new());
+        assert_eq!(config.configured_kpasswd_servers("A")?, ["adm.example:464"]);
+        assert_eq!(config.configured_kpasswd_servers("B")?, ["pw.example"]);
+        assert!(matches!(
+            config.configured_kpasswd_servers("C"),
+            Err(Error::NoKpasswdServer(realm)) if realm == "C"
+        ));
+        Ok(())
+    }
+
+    /// The `admin_server` fallback keeps the host and names the password port, whatever form the
+    /// host is written in; an `https://` entry stays the complete proxy URL.
+    #[test]
+    fn the_admin_server_fallback_names_port_464_for_every_host_form() -> Result<(), TestError> {
+        for (admin, expected) in [
+            ("adm.example", "adm.example:464"),
+            ("adm.example:749", "adm.example:464"),
+            ("192.0.2.7", "192.0.2.7:464"),
+            ("192.0.2.7:749", "192.0.2.7:464"),
+            ("2001:db8::1", "[2001:db8::1]:464"),
+            ("[2001:db8::1]:749", "[2001:db8::1]:464"),
+            ("[fe80::1%eth0]", "[fe80::1%eth0]:464"),
+            (
+                "https://adm.example:8443/kpx",
+                "https://adm.example:8443/kpx",
+            ),
+        ] {
+            let config = Config::parse(&format!(
+                "[realms]\n A = {{\n admin_server = {admin}\n }}\n"
+            ))?;
+            assert_eq!(
+                config.configured_kpasswd_servers("A")?,
+                [expected],
+                "{admin}"
+            );
+        }
         Ok(())
     }
 
@@ -908,7 +946,10 @@ mod tests {
         let test_realm = config.realm("TEST.GOKRB5").context("TEST realm exists")?;
         assert_eq!(test_realm.name, "TEST.GOKRB5");
         assert_eq!(test_realm.admin_server, ["10.80.88.88:749"]);
-        assert_eq!(test_realm.kpasswd_server, ["10.80.88.88:464"]);
+        assert_eq!(
+            config.configured_kpasswd_servers("TEST.GOKRB5")?,
+            ["10.80.88.88:464"]
+        );
         assert_eq!(test_realm.default_domain, "test.gokrb5");
         assert_eq!(
             test_realm.kdc,
@@ -928,7 +969,10 @@ mod tests {
             ["kerberos.example.com:88", "kerberos-1.example.com:88"]
         );
         assert_eq!(example.admin_server, ["kerberos.example.com"]);
-        assert_eq!(example.kpasswd_server, ["kerberos.example.com:464"]);
+        assert_eq!(
+            config.configured_kpasswd_servers("EXAMPLE.COM")?,
+            ["kerberos.example.com:464"]
+        );
 
         assert_eq!(
             config.domain_realm.get(".test.gokrb5").map(String::as_str),

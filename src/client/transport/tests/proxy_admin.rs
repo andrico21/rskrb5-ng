@@ -14,8 +14,10 @@ use crate::{config::Config, error::KdcProxy};
 async fn https_admin_server_remains_a_kpasswd_proxy_url() -> Result<(), Box<dyn StdError>> {
     static PROXY: Fake = Fake::new(&[Answer::Reply]);
     let config = profile("admin_server", &["https://adm.r.test:8443/kpx"])?;
-    let entry = config.realm("R.TEST").ok_or("realm")?;
-    assert_eq!(entry.kpasswd_server, ["https://adm.r.test:8443/kpx"]);
+    assert_eq!(
+        config.configured_kpasswd_servers("R.TEST")?,
+        ["https://adm.r.test:8443/kpx"]
+    );
     for protocol in [KdcProtocol::Auto, KdcProtocol::Tcp] {
         let reply = Tokio::new()
             .with_kdc_proxy(&PROXY)

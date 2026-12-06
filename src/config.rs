@@ -539,14 +539,15 @@ impl Config {
         lookup::configured_kdcs(self, realm)
     }
 
-    /// Return password-change servers configured for a realm.
+    /// Return password-change servers configured for a realm: its `kpasswd_server`
+    /// relation, or, when it names none, its `admin_server` hosts on port 464.
     ///
     /// # Errors
     ///
     /// Returns [`Error::NoRealm`] when the realm is not configured, and
     /// [`Error::NoKpasswdServer`] when it lists no password-change server.
     #[inline]
-    pub fn configured_kpasswd_servers(&self, realm: &str) -> Result<&[String], Error> {
+    pub fn configured_kpasswd_servers(&self, realm: &str) -> Result<Vec<String>, Error> {
         lookup::configured_kpasswd_servers(self, realm)
     }
 }
@@ -1209,15 +1210,11 @@ pub struct Realm {
     pub default_domain: String,
     /// KDC hosts.
     pub kdc: Vec<String>,
-    /// Password-change server hosts: the `kpasswd_server` relation, or, when the
-    /// realm names none, its `admin_server` hosts on port 464 (see
-    /// [`Realm::kpasswd_from_admin`]).
+    /// Password-change server hosts named by the `kpasswd_server` relation. A realm
+    /// that names none falls back to its `admin_server` hosts on port 464, asked last
+    /// (MIT `changepw.c:66-85`); [`Config::configured_kpasswd_servers`] returns the
+    /// effective list.
     pub kpasswd_server: Vec<String>,
-    /// Whether [`Realm::kpasswd_server`] was derived from `admin_server` because the
-    /// realm names no `kpasswd_server`. A password change asks such a server last, after
-    /// the registered locators and DNS (MIT `changepw.c:66-85`).
-    #[cfg_attr(feature = "serde", serde(skip))]
-    pub kpasswd_from_admin: bool,
     /// Master KDC hosts.
     pub master_kdc: Vec<String>,
     /// Preferred primary KDC list; falls back to `master_kdc` only when absent.
@@ -1253,6 +1250,13 @@ impl Realm {
     /// [`Error::Policy`] for an enabled removed-protocol directive.
     fn parse(name: &str, lines: &[Line]) -> Result<Self, Error> {
         decode::realm(name, lines)
+    }
+
+    /// The `admin_server` hosts on the password port, the password-change fallback of a
+    /// realm that names no `kpasswd_server`.
+    #[cfg(feature = "tokio")]
+    pub(crate) fn admin_kpasswd_servers(&self) -> Vec<String> {
+        lookup::admin_kpasswd_servers(self)
     }
 }
 
