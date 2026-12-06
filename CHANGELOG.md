@@ -281,7 +281,10 @@ Configuration diagnostics:
   (FU-CLI-R29, FU-CLI-R34, FU-CLI-R37): `_kpasswd._udp` and `_kpasswd._tcp` are both queried and form one list, a
   root SRV target adds no server and the other records of its set are kept (MIT
   1.22.2 never aborts on one), and the `_kerberos-adm._tcp` hosts (port 464,
-  both protocols) are used only when neither set held a record; with root
+  both protocols) are used only when no earlier stage named a server (the
+  registered `kpasswd` locators, the `kpasswd_server` relation, the two
+  `_kpasswd` sets, the registered `kadmin` locators and the `admin_server`
+  relation come first); with root
   targets only the call fails with `DnsServiceUnavailable` before any request
   is sent to a password server; a published set none of whose targets resolves
   (with `Tokio::with_dns_server`) counts as published, and when no endpoint is
