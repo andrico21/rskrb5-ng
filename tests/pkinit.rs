@@ -34,6 +34,24 @@ mod kdc;
 #[path = "pkinit/scenarios.rs"]
 mod scenarios;
 
+/// An armor that sets `canonicalize` in the body it sends.
+#[cfg(test)]
+#[cfg(feature = "pkinit")]
+#[path = "support/body_armor.rs"]
+mod body_armor;
+
+/// The request body that the PKINIT checksums bind to under an armor.
+#[cfg(test)]
+#[cfg(feature = "pkinit")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "pkinit/body_binding.rs"]
+mod body_binding;
+
 /// `pkinit_cert_match` selection.
 #[cfg(test)]
 #[cfg(feature = "pkinit")]

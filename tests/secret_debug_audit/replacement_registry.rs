@@ -19,7 +19,11 @@ pub(super) const DELEGATIONS: &[(&str, &str)] = &[
     ),
     (
         "src/client.rs::Tokio::refresh_tgt_if_needed",
-        "delegates:src/client.rs::Tokio::ensure_tgt",
+        "delegates:src/client.rs::Tokio::reusable_tgt",
+    ),
+    (
+        "src/client.rs::Tokio::refresh_tgt_if_needed",
+        "delegates:src/client.rs::Tokio::login",
     ),
     (
         "src/client.rs::Tokio::get_service_ticket",
@@ -103,7 +107,11 @@ pub(super) const DELEGATIONS: &[(&str, &str)] = &[
     ),
     (
         "src/client.rs::Tokio::ensure_tgt",
-        "delegates:src/client.rs::Tokio::renew_tgt",
+        "delegates:src/client.rs::Tokio::reusable_tgt",
+    ),
+    (
+        "src/client.rs::Tokio::reusable_tgt",
+        "delegates:src/client.rs::Tokio::renew_tgt_session_for_realm",
     ),
     (
         "src/client.rs::Tokio::ensure_tgt",
