@@ -8,8 +8,15 @@ use core::{
 #[cfg(feature = "tokio")]
 use rskrb5_ng::client::transport::KdcProtocol;
 #[cfg(feature = "spnego")]
-use rskrb5_ng::error::Iakerb;
-use rskrb5_ng::error::{Client, Fast, Kadmin, Keytab, Routing, Service};
+use rskrb5_ng::error::{Iakerb, Spnego};
+use rskrb5_ng::{
+    client::process_kdc_error,
+    error::{
+        ApRep, ApReq, AuthData, Client, Fast, Kadmin, KdcRep, KdcReq, Keytab, KrbCred,
+        KrbErrorCodec, KrbPriv, KrbSafe, Messages, Otp, Pac, Routing, Service, Spake, Ticket,
+    },
+    krb_error,
+};
 
 /// Error type of the `Result`-returning tests.
 type TestError = Box<dyn error::Error>;
@@ -195,4 +202,191 @@ fn path_loop_escapes_the_realm() -> Result<(), TestError> {
     assert_escaped(&Routing::PathLoop {
         realm: FORGED.to_owned(),
     })
+}
+
+/// The decoder text of every message error: rasn echoes the peer's own bytes for a malformed date.
+#[test]
+fn every_decode_variant_escapes_the_decoder_text() -> Result<(), TestError> {
+    let decoded = || FORGED.to_owned();
+    let target = "message";
+    let mut texts = vec![
+        (
+            "ApRep",
+            shown(&ApRep::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "ApReq",
+            shown(&ApReq::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "AuthData",
+            shown(&AuthData::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "Client",
+            shown(&Client::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "Fast",
+            shown(&Fast::Codec {
+                action: "decode",
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "Kadmin",
+            shown(&Kadmin::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "KdcRep",
+            shown(&KdcRep::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "KdcReq",
+            shown(&KdcReq::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "KrbCred",
+            shown(&KrbCred::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "KrbErrorCodec",
+            shown(&KrbErrorCodec::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "KrbPriv",
+            shown(&KrbPriv::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "KrbSafe",
+            shown(&KrbSafe::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "Messages",
+            shown(&Messages::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "Service",
+            shown(&Service::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        (
+            "Ticket",
+            shown(&Ticket::Decode {
+                target,
+                message: decoded(),
+            })?,
+        ),
+        ("Pac", shown(&Pac::DerDecode(decoded()))?),
+        ("Spake", shown(&Spake::Malformed { message: decoded() })?),
+        ("Otp", shown(&Otp::Malformed { message: decoded() })?),
+    ];
+    #[cfg(feature = "spnego")]
+    texts.push((
+        "Spnego",
+        shown(&Spnego::Decode {
+            target,
+            message: decoded(),
+        })?,
+    ));
+    let raw: Vec<&str> = texts
+        .iter()
+        .filter(|(_, text)| text.contains(CONTROL))
+        .map(|(owner, _)| *owner)
+        .collect();
+    assert!(
+        raw.is_empty(),
+        "decoder text reached Display raw in: {raw:?}"
+    );
+    Ok(())
+}
+
+/// A DER KRB-ERROR whose `stime` GeneralizedTime holds `FORGED_TIME` instead of a date.
+fn krb_error_with_forged_stime() -> Result<Vec<u8>, TestError> {
+    /// gokrb5 KRB-ERROR fixture without optional fields; its `stime` is `19940610060317Z`.
+    const FIXTURE: &str = concat!(
+        "7E60305EA003020105A10302011EA305020301E240A411180F3139393430363130303630",
+        "3331375AA505020301E240A60302013CA9101B0E415448454E412E4D49542E454455AA1A",
+        "3018A003020101A111300F1B066866747361691B056578747261",
+    );
+    /// The same 15 octets as the date, with the control characters of `CONTROL` inside.
+    const FORGED_TIME: &[u8; 15] = b"x\x1b[31m\nFORGED!!";
+    let mut wire = hex::decode(FIXTURE)?;
+    let date = b"19940610060317Z";
+    let at = wire
+        .windows(date.len())
+        .position(|window| window == date)
+        .ok_or("the fixture holds its stime")?;
+    wire[at..at + date.len()].copy_from_slice(FORGED_TIME);
+    Ok(wire)
+}
+
+/// A malformed `KerberosTime` of an unauthenticated KRB-ERROR must not forge a log line.
+#[test]
+fn a_malformed_kerberos_time_is_escaped_in_the_decode_error() -> Result<(), TestError> {
+    let wire = krb_error_with_forged_stime()?;
+    let error = krb_error::decode(&wire)
+        .err()
+        .ok_or("the malformed date decodes")?;
+    assert_escaped(&error)
+}
+
+/// The same bytes through the client's KDC-error entry point.
+#[test]
+fn a_malformed_kerberos_time_is_escaped_in_the_client_decode_error() -> Result<(), TestError> {
+    let wire = krb_error_with_forged_stime()?;
+    let error = process_kdc_error(&wire)
+        .err()
+        .ok_or("the malformed date decodes")?;
+    assert_escaped(&error)
+}
+
+/// An S4U2Self user named by the KDC that no GeneralString holds comes back in the error.
+#[test]
+fn invalid_kerberos_string_escapes_the_value() -> Result<(), TestError> {
+    assert_escaped(&Client::InvalidKerberosString(FORGED.to_owned()))?;
+    assert_escaped(&Kadmin::InvalidKerberosString(FORGED.to_owned()))?;
+    assert_escaped(&KrbCred::InvalidKerberosString(FORGED.to_owned()))?;
+    #[cfg(feature = "spnego")]
+    assert_escaped(&Spnego::InvalidKerberosString(FORGED.to_owned()))?;
+    Ok(())
 }

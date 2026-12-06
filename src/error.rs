@@ -47,7 +47,7 @@ mod credential_debug;
 #[non_exhaustive]
 pub enum ApRep {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -98,7 +98,7 @@ pub enum ApRep {
 #[non_exhaustive]
 pub enum ApReq {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -267,7 +267,7 @@ pub enum Ccache {
 #[non_exhaustive]
 pub enum Client {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -286,7 +286,7 @@ pub enum Client {
     #[error("invalid Kerberos string: {0}")]
     InvalidString(#[from] Utf8Error),
     /// A Kerberos string value could not be constructed.
-    #[error("invalid Kerberos string value: {0}")]
+    #[error("invalid Kerberos string value: {0:?}")]
     InvalidKerberosString(String),
     /// A human-readable Kerberos principal name was invalid.
     #[error("invalid Kerberos principal name {value:?}: {reason}")]
@@ -1268,7 +1268,7 @@ pub enum Fast {
     #[error("the exchange ran without FAST armor")]
     NotArmored,
     /// A DER encoding or decoding failed.
-    #[error("failed to {action} {target}: {message}")]
+    #[error("failed to {action} {target}: {message:?}")]
     Codec {
         /// `encode` or `decode`.
         action: &'static str,
@@ -1470,7 +1470,7 @@ pub enum Kadmin {
         text_raw: Vec<u8>,
     },
     /// DER decoding failed for a framed Kerberos message.
-    #[error("{target} decode failed: {message}")]
+    #[error("{target} decode failed: {message:?}")]
     Decode {
         /// Kerberos message being decoded.
         target: &'static str,
@@ -1486,7 +1486,7 @@ pub enum Kadmin {
         message: String,
     },
     /// A Kerberos string value could not be constructed.
-    #[error("invalid Kerberos string value: {0}")]
+    #[error("invalid Kerberos string value: {0:?}")]
     InvalidKerberosString(String),
     /// Encoded AP-REQ is too large for the two-byte kpasswd length field.
     #[error("encoded AP-REQ is too large: {actual} bytes")]
@@ -1704,7 +1704,7 @@ pub enum KdcProxy {
 #[non_exhaustive]
 pub enum KdcRep {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -1765,7 +1765,7 @@ pub enum KdcRep {
 #[non_exhaustive]
 pub enum KdcReq {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -1922,7 +1922,7 @@ pub enum Keytab {
 #[non_exhaustive]
 pub enum KrbCred {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -1941,7 +1941,7 @@ pub enum KrbCred {
     #[error("invalid Kerberos string: {0}")]
     InvalidString(#[from] Utf8Error),
     /// A string could not be encoded as a Kerberos `GeneralString`.
-    #[error("invalid Kerberos string: {0}")]
+    #[error("invalid Kerberos string: {0:?}")]
     InvalidKerberosString(String),
     /// Message field did not contain the expected value.
     #[error("invalid {field}: expected {expected}, got {actual}")]
@@ -2012,7 +2012,7 @@ pub enum KrbErrorCodec {
     #[error("policy error: {0}")]
     Policy(#[from] Policy),
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -2066,7 +2066,7 @@ pub enum KrbErrorCodec {
 #[non_exhaustive]
 pub enum KrbPriv {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -2117,7 +2117,7 @@ pub enum KrbPriv {
 #[non_exhaustive]
 pub enum KrbSafe {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -2172,7 +2172,7 @@ pub enum Messages {
     #[error("policy error: {0}")]
     Policy(#[from] Policy),
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -2395,7 +2395,7 @@ pub enum Pac {
     },
     /// PAC authorization data failed DER decoding.
     #[cfg(feature = "messages")]
-    #[error("PAC authorization-data DER decode failed: {0}")]
+    #[error("PAC authorization-data DER decode failed: {0:?}")]
     DerDecode(String),
     /// The ticket could not be DER-encoded for its PAC ticket signature.
     #[cfg(feature = "messages")]
@@ -2567,7 +2567,7 @@ pub enum Service {
     #[error("cross-realm transit policy rejected the ticket")]
     TransitPolicyRejected,
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -2760,7 +2760,7 @@ pub enum Spake {
         group: i32,
     },
     /// A PA-SPAKE value is not a valid DER message or exceeds a bound.
-    #[error("malformed PA-SPAKE message: {message}")]
+    #[error("malformed PA-SPAKE message: {message:?}")]
     Malformed {
         /// What is wrong, without message bytes.
         message: String,
@@ -2815,7 +2815,7 @@ pub enum Otp {
         limit: usize,
     },
     /// The challenge is not a valid RFC 6560 message.
-    #[error("malformed PA-OTP-CHALLENGE: {message}")]
+    #[error("malformed PA-OTP-CHALLENGE: {message:?}")]
     Malformed {
         /// What is wrong, without message bytes.
         message: String,
@@ -3257,7 +3257,7 @@ pub enum Spnego {
     #[error("base64 decode error: {0}")]
     Base64(#[source] base64::DecodeError),
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
@@ -3273,7 +3273,7 @@ pub enum Spnego {
         message: String,
     },
     /// A Kerberos string value could not be constructed.
-    #[error("invalid Kerberos string value: {0}")]
+    #[error("invalid Kerberos string value: {0:?}")]
     InvalidKerberosString(String),
     /// A Kerberos integer could not fit in the expected Rust type.
     #[error("integer field {field} is out of range: {value}")]
@@ -3336,7 +3336,7 @@ pub enum Spnego {
 #[non_exhaustive]
 pub enum Ticket {
     /// ASN.1 DER decode failed.
-    #[error("failed to decode {target}: {message}")]
+    #[error("failed to decode {target}: {message:?}")]
     Decode {
         /// Decoded type name.
         target: &'static str,
