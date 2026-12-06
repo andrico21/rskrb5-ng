@@ -74,7 +74,7 @@ pub(crate) const RELATIONS_TAIL: [(&str, &str, &str, &str, &str, &str); 22] = [
         "enctype expression",
         "aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96 aes256-cts-hmac-sha384-192 aes128-cts-hmac-sha256-128 des3-cbc-sha1 arcfour-hmac-md5 camellia256-cts-cmac camellia128-cts-cmac",
         "CryptoPolicy::from_libdefaults",
-        "Effective everywhere via WP-02; crate AES SHA2-first default, explicit forbidden positives rejected",
+        "Effective everywhere; crate AES SHA2-first default, explicit forbidden positives rejected",
         "permitted_enctypes",
     ),
     (

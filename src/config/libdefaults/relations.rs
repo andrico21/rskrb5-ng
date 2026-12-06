@@ -115,7 +115,7 @@ pub(crate) const RELATIONS_HEAD: [(&str, &str, &str, &str, &str, &str); 21] = [
         "enctype expression",
         "permitted_enctypes",
         "TgsReq::from_libdefaults",
-        "Effective WP-02; AES SHA2-first default, forbidden positives error",
+        "Effective; AES SHA2-first default, forbidden positives error",
         "default_tgs_enctypes",
     ),
     (
@@ -123,7 +123,7 @@ pub(crate) const RELATIONS_HEAD: [(&str, &str, &str, &str, &str, &str); 21] = [
         "enctype expression",
         "permitted_enctypes",
         "AsReq::from_libdefaults",
-        "Effective WP-02; AES SHA2-first default, forbidden positives error",
+        "Effective; AES SHA2-first default, forbidden positives error",
         "default_tkt_enctypes",
     ),
     (
