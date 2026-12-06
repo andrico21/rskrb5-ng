@@ -13,7 +13,7 @@
 //! the PAC attribute buffers and [`IdentityAttributes`] is a mutable, serializable view of a
 //! verified PAC's identity.
 //!
-//! The names differ from the plan's `PacBuilder`, `PacVerificationPolicy` and `VerifiedPac`
+//! The names differ from those of the work-package description (register row FU-PAC-P01)
 //! because the lint profile refuses an item name that repeats its module's name.
 
 use alloc::{collections::BTreeMap, fmt};
