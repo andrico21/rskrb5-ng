@@ -108,6 +108,49 @@ mod tests {
         Ok(())
     }
 
+    /// The hook of the racing test: a symlink appears at the name, as an attacker's would,
+    /// pointing at a file that does not exist.
+    fn link_to_missing(path: &Path) {
+        let _ignored = symlink(path.with_file_name("missing"), path);
+    }
+
+    /// A symlink that wins the race for the name after the open found nothing there is refused
+    /// by the create itself: the target is never created through it (MIT `rc_dfl.c:open_file`
+    /// opens with `O_NOFOLLOW`). The race cannot be driven deterministically on every OS, so the
+    /// hook places the symlink at the one moment that matters.
+    #[test]
+    fn a_private_open_never_creates_through_a_racing_symlink() -> Result<(), Box<dyn Error>> {
+        let directory = fixture()?;
+        let name = directory.join("cache");
+        let missing = directory.join("missing");
+        super::BEFORE_CREATE.set(Some(link_to_missing));
+        let refusal = OsFileSystem
+            .open_locked(&name, true)
+            .err()
+            .map(|error| error.kind());
+        super::BEFORE_CREATE.set(None);
+        assert!(
+            !missing.exists(),
+            "the open created the target of a symlink that appeared at the name"
+        );
+        assert_eq!(refusal, Some(io::ErrorKind::InvalidInput));
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    /// A private open of an absent name creates a private regular file.
+    #[test]
+    fn a_private_open_creates_an_absent_file_with_mode_0600() -> Result<(), Box<dyn Error>> {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let directory = fixture()?;
+        let name = directory.join("cache");
+        drop(OsFileSystem.open_locked(&name, true)?);
+        assert_eq!(fs::metadata(&name)?.permissions().mode() & 0o777, 0o600);
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
     /// A sync that the kernel refuses is reported, not swallowed: a character device has
     /// nothing to synchronise and answers `EINVAL`.
     #[test]

@@ -24,31 +24,71 @@ struct LockedFile {
 impl FileSystem for OsFileSystem {
     #[inline]
     fn open_locked(&self, path: &Path, private_file: bool) -> io::Result<Box<dyn OpenFile>> {
-        let mut options = OpenOptions::new();
-        let _: &mut OpenOptions = options.read(true).write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        let _: &mut OpenOptions = options.mode(0o600);
-        if private_file {
-            if names_symlink(path) {
-                return Err(not_regular());
-            }
-            #[cfg(test)]
-            identity_tests::before_create(path);
-        }
-        let file = options.open(path)?;
-        if private_file {
+        let file = if private_file {
+            let file = open_private(path)?;
             check_private(&file, path)?;
-        }
+            file
+        } else {
+            let mut options = OpenOptions::new();
+            let _: &mut OpenOptions = options.read(true).write(true).create(true).truncate(false);
+            #[cfg(unix)]
+            let _: &mut OpenOptions = options.mode(0o600);
+            options.open(path)?
+        };
         file.lock()?;
         Ok(Box::new(LockedFile { file }))
     }
 }
 
+/// Open the `dfl` cache file `path` without ever passing `O_CREAT` to an open that may follow a
+/// symlink, so a link that appears at the name cannot make this process create its target.
+///
+/// MIT opens with `O_NOFOLLOW` (`rc_dfl.c:open_file`), which refuses a link atomically; this is
+/// the same guarantee with the standard library only: a plain open of an existing name, else a
+/// `create_new` (`O_CREAT | O_EXCL`, which fails on any symlink, dangling or not), else one more
+/// plain open when another process created the name in between. A name that is still absent
+/// after that is a dangling symlink. A symlink to an existing file is opened here and refused by
+/// [`check_private`] afterwards.
+///
+/// # Errors
+///
+/// Returns `InvalidInput` for a symlink at the name and the I/O errors of the opens.
+fn open_private(path: &Path) -> io::Result<File> {
+    if names_symlink(path) {
+        return Err(not_regular());
+    }
+    let mut plain = OpenOptions::new();
+    let _: &mut OpenOptions = plain.read(true).write(true);
+    match plain.open(path) {
+        Err(absent) if absent.kind() == io::ErrorKind::NotFound => {}
+        opened => return opened,
+    }
+    #[cfg(test)]
+    identity_tests::before_create(path);
+    let mut create = OpenOptions::new();
+    let _: &mut OpenOptions = create.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    let _: &mut OpenOptions = create.mode(0o600);
+    match create.open(path) {
+        Err(existing) if existing.kind() == io::ErrorKind::AlreadyExists => {
+            plain.open(path).map_err(|absent| {
+                if absent.kind() == io::ErrorKind::NotFound {
+                    not_regular()
+                } else {
+                    absent
+                }
+            })
+        }
+        created => created,
+    }
+}
+
 /// Whether `path` names a symlink.
 ///
-/// MIT's `O_NOFOLLOW` open (`rc_dfl.c:open_file`) refuses a symlink without creating its
-/// target. Checked before the open; the checks after it still catch a symlink swapped in
-/// between.
+/// MIT's `O_NOFOLLOW` open (`rc_dfl.c:open_file`) refuses a symlink without opening its target.
+/// This check refuses a symlink that is already there before its target is opened at all (a
+/// device or a FIFO, say); one that appears after it is refused by [`open_private`]'s create and
+/// by [`check_private`].
 fn names_symlink(path: &Path) -> bool {
     symlink_metadata(path).is_ok_and(|named| named.file_type().is_symlink())
 }
