@@ -93,6 +93,7 @@ pub(super) fn new(
         started: (options.request.now(), Instant::now()),
         initial_padata: options.request.padata().to_vec(),
         restarted: false,
+        sent_canonicalize: false,
         options,
         state: State::Start,
         rounds: 0,
@@ -257,8 +258,9 @@ const fn expects_reply(state: &State) -> bool {
 /// Start the exchange over after `KDC_ERR_PREAUTH_EXPIRED`, once.
 ///
 /// The KDC refused a cookie or freshness token that outlived its lifetime, so the first
-/// request is sent again with a new nonce and none of the state the failed try built (MIT
-/// `get_in_tkt.c` restarts the init-creds loop on it). A second one is an error of the
+/// request is sent again with a new nonce and none of the state the failed try built, the registered
+/// mechanisms' state included (MIT `get_in_tkt.c` restarts the init-creds loop on it, and
+/// `restart_init_creds_loop` re-creates the per-request preauthentication context). A second one is an error of the
 /// exchange.
 ///
 /// # Errors
@@ -270,6 +272,9 @@ fn restart(engine: &mut InitCreds<'_>) -> Result<ExchangeStep, Error> {
     engine.cookie = None;
     engine.strengthen_key = None;
     engine.pkinit_pending = None;
+    if let Some(session) = engine.preauth.as_mut() {
+        session.restart();
+    }
     engine
         .options
         .request
@@ -680,7 +685,8 @@ where
                     canonicalize,
                 })
                 .map_err(Error::Armor)?;
-            crypto_policy::armored(&request.crypto_policy, &armored)?;
+            let sent = crypto_policy::armored(&request.crypto_policy, &armored)?;
+            engine.sent_canonicalize = canonicalizes(&sent);
             // RFC 6806 section 11 checksums the request as sent (MIT
             // `fast.c:634-675` over `encoded_previous_request`): the armored one.
             request.der.clone_from(&armored);
@@ -849,8 +855,10 @@ fn armored(engine: &InitCreds<'_>) -> bool {
 /// The DER of the request body the KDC receives, which every preauthentication answer that
 /// protects the request binds to.
 ///
-/// An armor asks for canonicalization in the body it sends when the caller did (`armor::wrap`,
-/// RFC 6806 section 11), and an unarmored request never does (`build_as_req`). MIT encodes the
+/// An armor may set the canonicalization option in the body it sends (the built-in one does when
+/// the caller asked, `armor::wrap`, RFC 6806 section 11), and an unarmored request never does
+/// (`build_as_req`). The engine reads the option from the request the armor returned instead of
+/// predicting it, so an armor that does not expose its key is bound correctly too. MIT encodes the
 /// body its mechanisms bind to after it sets the option (`get_in_tkt.c:922-930,1283-1285`) and
 /// the KDC checks them against the body of the FAST request (`kdc_preauth.c:398-401`).
 ///
@@ -858,10 +866,15 @@ fn armored(engine: &InitCreds<'_>) -> bool {
 /// Returns [`Error::Encode`] for a body that cannot be encoded.
 fn sent_body(engine: &InitCreds<'_>, request: &BuiltAsReq) -> Result<Vec<u8>, Error> {
     let mut body = request.message.0.req_body.clone();
-    if armored(engine) && canonicalize_requested(engine) {
+    if engine.sent_canonicalize {
         body.kdc_options.0 |= kdc_options_from_bits(KDC_OPTION_CANONICALIZE).0;
     }
     encode("KDC-REQ-BODY", &body)
+}
+
+/// Whether `options` carries the `canonicalize` option.
+fn canonicalizes(options: &rasn_kerberos::KdcOptions) -> bool {
+    (options.0.clone() & kdc_options_from_bits(KDC_OPTION_CANONICALIZE).0).any()
 }
 
 /// Whether the caller asked for client canonicalization (`canonicalize`).

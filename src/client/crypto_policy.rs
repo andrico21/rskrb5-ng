@@ -138,16 +138,19 @@ fn fast_request(policy: &CryptoPolicy, value: &[u8]) -> Result<(), Error> {
 }
 
 /// Admit what an armor sends in place of the unarmored request: an AS-REQ
-/// whose padata and enctype list pass the same checks.
+/// whose padata and enctype list pass the same checks. Returns the KDC options it carries.
 /// # Errors
 /// Returns a decoding error or the first policy refusal.
-pub(super) fn armored(policy: &CryptoPolicy, message: &[u8]) -> Result<(), Error> {
+pub(super) fn armored(
+    policy: &CryptoPolicy,
+    message: &[u8],
+) -> Result<rasn_kerberos::KdcOptions, Error> {
     let rasn_kerberos::AsReq(request) = super::decode("AS-REQ", message)?;
     padata(policy, request.padata.as_deref().unwrap_or_default())?;
     for &etype in &request.req_body.etype {
         policy.check_use(etype, Use::RequestList)?;
     }
-    Ok(())
+    Ok(request.req_body.kdc_options)
 }
 
 /// Build the snapshot and check both request lists against its permitted list.
