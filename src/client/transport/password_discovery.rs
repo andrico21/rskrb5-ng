@@ -24,7 +24,7 @@ pub(super) async fn discover(
     realm: &str,
     protocol: KdcProtocol,
 ) -> Result<Vec<KdcEndpoint>, Error> {
-    if let Some(endpoints) = configured(config, realm, &[protocol], false)? {
+    if let Some(endpoints) = configured(config, realm, &[protocol])? {
         return Ok(endpoints);
     }
     if config.libdefaults.dns_lookup_kdc.is_enabled()
@@ -53,7 +53,7 @@ pub(super) async fn discover_auto(
     realm: &str,
 ) -> Result<Vec<KdcEndpoint>, Error> {
     const BOTH: [KdcProtocol; 2] = [KdcProtocol::Tcp, KdcProtocol::Udp];
-    if let Some(endpoints) = configured(config, realm, &BOTH, false)? {
+    if let Some(endpoints) = configured(config, realm, &BOTH)? {
         return Ok(endpoints);
     }
     if config.libdefaults.dns_lookup_kdc.is_enabled()
@@ -89,7 +89,9 @@ async fn administrative(
     )? {
         return Ok(password_dns::on_password_port(hosts, protocols));
     }
-    if let Some(endpoints) = configured(config, realm, protocols, true)? {
+    if let Some(realm_entry) = config.realm(realm)
+        && let Some(endpoints) = as_endpoints(&realm_entry.admin_kpasswd_servers(), protocols)?
+    {
         return Ok(endpoints);
     }
     if config.libdefaults.dns_lookup_kdc.is_enabled() {
@@ -98,8 +100,7 @@ async fn administrative(
     Err(missing(config, realm))
 }
 
-/// The realm's configured password servers, once per protocol, when it lists any: the
-/// `kpasswd_server` relation, or, with `from_admin`, the servers derived from `admin_server`.
+/// The realm's `kpasswd_server` relation as endpoints, once per protocol, when it lists any.
 ///
 /// # Errors
 /// Returns configuration or endpoint parsing errors.
@@ -107,17 +108,27 @@ fn configured(
     config: &Config,
     realm: &str,
     protocols: &[KdcProtocol],
-    from_admin: bool,
 ) -> Result<Option<Vec<KdcEndpoint>>, Error> {
     restrictions::config(config)?;
     let Some(realm_entry) = config.realm(realm) else {
         return Ok(None);
     };
-    if realm_entry.kpasswd_server.is_empty() || realm_entry.kpasswd_from_admin != from_admin {
+    as_endpoints(&realm_entry.kpasswd_server, protocols)
+}
+
+/// `servers` as endpoints on the password port, once per protocol, when there are any.
+///
+/// # Errors
+/// Returns endpoint parsing errors.
+fn as_endpoints(
+    servers: &[String],
+    protocols: &[KdcProtocol],
+) -> Result<Option<Vec<KdcEndpoint>>, Error> {
+    if servers.is_empty() {
         return Ok(None);
     }
     let mut found = Vec::new();
-    for value in &realm_entry.kpasswd_server {
+    for value in servers {
         for protocol in protocols {
             let endpoint = KdcEndpoint::configured_with_default_port(*protocol, value, 464)?;
             // A proxy entry is one HTTPS endpoint, listed once, never for UDP.

@@ -120,7 +120,6 @@ pub(super) fn new_realm(realm: String) -> Result<Realm, Error> {
         default_domain: String::new(),
         kdc: Vec::new(),
         kpasswd_server: Vec::new(),
-        kpasswd_from_admin: false,
         master_kdc: Vec::new(),
         primary_kdc: Vec::new(),
         relations: BTreeMap::new(),

@@ -143,9 +143,17 @@ async fn password_servers(
     profile: &str,
     protocol: KdcProtocol,
 ) -> Result<Vec<String>, TestError> {
-    let config = Config::parse(profile)?;
+    configured_servers(transport, &Config::parse(profile)?, protocol).await
+}
+
+/// The `protocol host:port` of each endpoint a password change for `config` would try.
+async fn configured_servers(
+    transport: &Tokio,
+    config: &Config,
+    protocol: KdcProtocol,
+) -> Result<Vec<String>, TestError> {
     Ok(transport
-        .discover_kpasswd_servers(&config, "TEST.GOKRB5", protocol)
+        .discover_kpasswd_servers(config, "TEST.GOKRB5", protocol)
         .await?
         .iter()
         .map(|endpoint| {
@@ -210,6 +218,48 @@ fn the_password_server_stages_keep_mit_order() -> Result<(), TestError> {
             password_servers(&Tokio::new(), admin, KdcProtocol::Tcp).await?,
             ["Tcp adm.test.gokrb5:464"],
             "without a locator"
+        );
+        Ok(())
+    })
+}
+
+/// A profile whose realm names only an `admin_server`, with the kadmin locator in the registry.
+const ADMIN_ONLY: &str = "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {\n admin_server = adm.test.gokrb5:749\n}\n";
+
+/// A configuration that went through serde keeps the stage order: the `admin_server` fallback is
+/// still asked after the administration locators, not as an explicit `kpasswd_server`.
+#[cfg(feature = "serde")]
+#[test]
+fn a_serde_round_trip_keeps_the_password_server_order() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        let transport = kadmin_located(749)?;
+        let restored: Config =
+            serde_json::from_value(serde_json::to_value(Config::parse(ADMIN_ONLY)?)?)?;
+        assert_eq!(
+            configured_servers(&transport, &restored, KdcProtocol::Tcp).await?,
+            ["Tcp 127.0.0.1:464"],
+            "the locator answers before the derived admin_server"
+        );
+        Ok(())
+    })
+}
+
+/// A `kpasswd_server` a caller assigns on a parsed realm that had none is an explicit server:
+/// it is the first stage, before the administration locators.
+#[test]
+fn an_assigned_kpasswd_server_stays_the_first_stage() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        let transport = kadmin_located(749)?;
+        let mut config = Config::parse(ADMIN_ONLY)?;
+        config
+            .realms
+            .first_mut()
+            .ok_or("fixture realm")?
+            .kpasswd_server = vec!["kp.test.gokrb5:4464".to_owned()];
+        assert_eq!(
+            configured_servers(&transport, &config, KdcProtocol::Tcp).await?,
+            ["Tcp kp.test.gokrb5:4464"],
+            "an assigned server wins"
         );
         Ok(())
     })
