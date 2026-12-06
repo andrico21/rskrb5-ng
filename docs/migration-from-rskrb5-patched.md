@@ -186,6 +186,26 @@ assert!(excluded.diagnostics().iter().any(|diagnostic| matches!(
 leaf takes each account's home directory from the caller's `AccountResolver`,
 never from the environment (FU-LAU-P04).
 
+`Config::configured_kpasswd_servers` returns `Result<Vec<String>, Error>`
+(0.2.2: `Result<&[String], Error>`) and is the effective list: the realm's
+`kpasswd_server` relation, or, when it names none, its `admin_server` hosts
+on port 464 (the host text, an IPv6 zone included, is kept and only the port
+changes). `Realm::kpasswd_server` holds the relation only: 0.2.2 stored the
+derived `admin_server` hosts in it, so a caller that read the field to learn
+where a password change goes now reads the accessor (FU-DSC-P22).
+
+```rust
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use rskrb5_ng::config::Config;
+
+let config = Config::parse("[realms]\n A = {\n admin_server = adm.example:749\n }\n")?;
+assert!(config.realm("A").ok_or("no realm")?.kpasswd_server.is_empty());
+let servers: Vec<String> = config.configured_kpasswd_servers("A")?;
+assert_eq!(servers, ["adm.example:464"]);
+# Ok(())
+# }
+```
+
 ## New configuration keys
 
 `client::options::AsReq::from_libdefaults` and `TgsReq::from_libdefaults` now
