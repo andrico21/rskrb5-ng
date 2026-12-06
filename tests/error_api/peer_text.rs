@@ -12,8 +12,9 @@ use rskrb5_ng::error::{Iakerb, Spnego};
 use rskrb5_ng::{
     client::process_kdc_error,
     error::{
-        ApRep, ApReq, AuthData, AuthMessage, Client, Fast, Kadmin, KdcRep, KdcReq, Keytab, KrbCred,
-        KrbErrorCodec, KrbPriv, KrbSafe, Messages, Otp, Pac, Routing, Service, Spake, Ticket,
+        ApRep, ApReq, AuthData, AuthMessage, Client, Config, Fast, Kadmin, KdcProxy, KdcRep,
+        KdcReq, Keytab, KrbCred, KrbErrorCodec, KrbPriv, KrbSafe, Messages, Otp, Pac, Pkinit,
+        Routing, Service, Spake, Ticket,
     },
     krb_error,
 };
@@ -397,5 +398,67 @@ fn credential_owner_escapes_the_received_client() -> Result<(), TestError> {
     assert_escaped(&AuthMessage::CredentialOwner {
         expected: FORGED.to_owned(),
         found: FORGED.to_owned(),
+    })
+}
+
+/// A referral realm is KDC text, and the next request's realm: the configuration lookups print it.
+#[test]
+fn config_lookups_escape_the_realm() -> Result<(), TestError> {
+    assert_escaped(&Config::NoRealm(FORGED.to_owned()))?;
+    assert_escaped(&Config::NoKdc(FORGED.to_owned()))?;
+    assert_escaped(&Config::NoKpasswdServer(FORGED.to_owned()))
+}
+
+/// The discovery errors of the request that follows a referral print its realm.
+#[cfg(feature = "tokio")]
+#[test]
+fn discovery_errors_escape_the_realm() -> Result<(), TestError> {
+    let realm = || FORGED.to_owned();
+    assert_escaped(&Client::DnsSrvLookup {
+        realm: realm(),
+        protocol: KdcProtocol::Udp,
+        message: "no records".to_owned(),
+    })?;
+    assert_escaped(&Client::DnsServiceUnavailable {
+        service: "_kerberos".to_owned(),
+        realm: realm(),
+    })?;
+    assert_escaped(&Client::NoKdcEndpoints {
+        realm: realm(),
+        protocol: KdcProtocol::Tcp,
+    })?;
+    assert_escaped(&Client::KdcEndpointFailures {
+        realm: realm(),
+        protocol: KdcProtocol::Tcp,
+        failures: Vec::new(),
+    })
+}
+
+/// The armor ticket and the proxy's trust anchors are looked up for the realm of the request.
+#[test]
+fn armor_and_proxy_errors_escape_the_realm() -> Result<(), TestError> {
+    assert_escaped(&KdcProxy::NoAnchors {
+        realm: FORGED.to_owned(),
+    })?;
+    assert_escaped(&Fast::ArmorUnavailable {
+        realm: FORGED.to_owned(),
+    })?;
+    assert_escaped(&Fast::ArmorTicket {
+        realm: FORGED.to_owned(),
+        actual: "krbtgt/EXAMPLE.COM@EXAMPLE.COM".to_owned(),
+    })
+}
+
+/// A client referral (RFC 6806) moves the AS exchange to a realm the KDC names.
+#[test]
+fn client_referral_realm_is_escaped_where_the_as_exchange_reports_it() -> Result<(), TestError> {
+    assert_escaped(&Client::EncryptedTimestampDisabled {
+        realm: FORGED.to_owned(),
+    })?;
+    assert_escaped(&Pkinit::NoAnchors {
+        realm: FORGED.to_owned(),
+    })?;
+    assert_escaped(&Pkinit::KdcName {
+        realm: FORGED.to_owned(),
     })
 }

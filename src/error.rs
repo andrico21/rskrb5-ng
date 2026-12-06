@@ -589,7 +589,7 @@ pub enum Client {
     ///
     /// [`Tokio::with_dns_server`]: crate::client::transport::Tokio::with_dns_server
     #[cfg(feature = "tokio")]
-    #[error("DNS SRV lookup failed for {realm} over {protocol:?}: {message:?}")]
+    #[error("DNS SRV lookup failed for {realm:?} over {protocol:?}: {message:?}")]
     DnsSrvLookup {
         /// Realm being discovered.
         realm: String,
@@ -609,7 +609,7 @@ pub enum Client {
     },
     /// A root SRV target declares the service named in `service` unavailable.
     #[cfg(feature = "tokio")]
-    #[error("DNS service {service} is unavailable for {realm}")]
+    #[error("DNS service {service} is unavailable for {realm:?}")]
     DnsServiceUnavailable {
         /// Queried service label.
         service: String,
@@ -618,7 +618,7 @@ pub enum Client {
     },
     /// No KDC endpoints were discovered for a realm.
     #[cfg(feature = "tokio")]
-    #[error("no KDC endpoints discovered for {realm} over {protocol:?}")]
+    #[error("no KDC endpoints discovered for {realm:?} over {protocol:?}")]
     NoKdcEndpoints {
         /// Realm being discovered.
         realm: String,
@@ -636,7 +636,7 @@ pub enum Client {
     ///
     /// [`Tokio::with_dns_server`]: crate::client::transport::Tokio::with_dns_server
     #[cfg(feature = "tokio")]
-    #[error("all KDC endpoints for {realm} over {protocol:?} failed: {failures:?}")]
+    #[error("all KDC endpoints for {realm:?} over {protocol:?} failed: {failures:?}")]
     KdcEndpointFailures {
         /// Realm being contacted.
         realm: String,
@@ -740,7 +740,7 @@ pub enum Client {
     /// Encrypted timestamp is disabled for the client realm
     /// (`[realms] disable_encrypted_timestamp`) or excluded by
     /// `[plugins] clpreauth`, and the KDC offered no other usable mechanism.
-    #[error("encrypted timestamp is disabled for realm {realm}")]
+    #[error("encrypted timestamp is disabled for realm {realm:?}")]
     EncryptedTimestampDisabled {
         /// The client realm.
         realm: String,
@@ -910,13 +910,13 @@ pub enum Config {
     #[error("invalid realms section: {0}")]
     InvalidRealmsSection(String),
     /// The requested realm is absent.
-    #[error("realm not configured: {0}")]
+    #[error("realm not configured: {0:?}")]
     NoRealm(String),
     /// The requested realm has no configured KDCs.
-    #[error("realm has no configured KDCs: {0}")]
+    #[error("realm has no configured KDCs: {0:?}")]
     NoKdc(String),
     /// The requested realm has no configured password-change servers.
-    #[error("realm has no configured kpasswd servers: {0}")]
+    #[error("realm has no configured kpasswd servers: {0:?}")]
     NoKpasswdServer(String),
     /// Include or subsection nesting reached past [`crate::config::MAX_INCLUDE_DEPTH`].
     #[error("include or subsection nesting reached depth {depth}, past the limit of {limit}")]
@@ -1191,13 +1191,13 @@ pub enum Extensions {
 #[non_exhaustive]
 pub enum Fast {
     /// FAST is required and no armor ticket for the realm is available.
-    #[error("FAST is required but no armor ticket for realm {realm} is available")]
+    #[error("FAST is required but no armor ticket for realm {realm:?} is available")]
     ArmorUnavailable {
         /// The realm of the request.
         realm: String,
     },
     /// The armor ticket is not the ticket-granting ticket of the request's realm.
-    #[error("the armor ticket is for {actual:?}, not the TGS of realm {realm}")]
+    #[error("the armor ticket is for {actual:?}, not the TGS of realm {realm:?}")]
     ArmorTicket {
         /// The realm of the request.
         realm: String,
@@ -1669,7 +1669,7 @@ pub enum KdcProxy {
     },
     /// The realm sets no `http_anchors` and the transport has no configured
     /// roots: there is no implicit trust store.
-    #[error("no trust anchors for the KDC proxy of realm {realm}")]
+    #[error("no trust anchors for the KDC proxy of realm {realm:?}")]
     NoAnchors {
         /// The realm.
         realm: String,
@@ -2875,7 +2875,7 @@ pub enum Pkinit {
     /// No trust anchor is configured.
     ///
     /// MIT: "No `pkinit_anchors` supplied".
-    #[error("no pkinit_anchors are configured for realm {realm}")]
+    #[error("no pkinit_anchors are configured for realm {realm:?}")]
     NoAnchors {
         /// The realm.
         realm: String,
@@ -2989,7 +2989,7 @@ pub enum Pkinit {
     ///
     /// Neither the realm's TGS nor a configured `pkinit_kdc_hostname` (MIT
     /// `KRB5KDC_ERR_KDC_NAME_MISMATCH`).
-    #[error("the KDC certificate does not name the KDC of realm {realm}")]
+    #[error("the KDC certificate does not name the KDC of realm {realm:?}")]
     KdcName {
         /// The realm.
         realm: String,
