@@ -470,8 +470,9 @@ These are breaking; the migration guide maps each one.
   keep their case.
 - `[libdefaults] clockskew` reaches the `Config`-driven acceptors
   (`service::Validator::from_default_keytab_name`/`from_default_keytab`,
-  `NegotiateLayer::from_default_keytab_name`/`from_default_keytab`). The plain
-  constructors keep the 300 s default.
+  `NegotiateLayer::from_default_keytab_name`/`from_default_keytab`, and the
+  `NegotiateService` wrappers of the same names). The plain constructors keep
+  the 300 s default.
 - `[domain_realm]` lookups fold the DNS name to lower case (realm values stay
   case-sensitive).
 - A bare `[domain_realm]` tag covers its subdomains, as MIT krb5.conf(5)
@@ -938,6 +939,26 @@ Security fail-closed parsing and verification:
   `error::Fast::ArmorTicket` and of `error::Routing::PathLoop` escapes the
   peer-controlled names and text, as `Service::WrongPrincipal` does, so a name
   with control characters cannot forge a log line. (FU-ERR-P02).
+- The `Display` text of the `Decode` variants of the message and file error
+  enums (`ApRep`, `ApReq`, `AuthData`, `Client`, `Kadmin`, `KdcRep`, `KdcReq`,
+  `KrbCred`, `KrbErrorCodec`, `KrbPriv`, `KrbSafe`, `Messages`, `Service`,
+  `Spnego`, `Ticket`), of `Fast::Codec`, `Pac::DerDecode`, `Spake::Malformed`
+  and `Otp::Malformed`, and of `InvalidKerberosString` of `Client`, `Kadmin`,
+  `KrbCred` and `Spnego` now prints the decoder text or the failed value in
+  the quoted, escaped debug form, so a malformed `KerberosTime` in an
+  unauthenticated KRB-ERROR can no longer forge a log line; the fields keep
+  the text as received. (FU-ERR-P03).
+- `error::AuthMessage::CredentialOwner` prints the client of a received
+  KRB-CRED and the identity the context is bound to in the quoted, escaped
+  debug form, so the sender of a KRB-CRED cannot forge a log line through a
+  refused credential owner; the fields keep the names. (FU-ERR-P04).
+- The `Display` text of `Config::{NoRealm, NoKdc, NoKpasswdServer}`,
+  `Client::{DnsSrvLookup, DnsServiceUnavailable, NoKdcEndpoints,
+  KdcEndpointFailures, EncryptedTimestampDisabled}`,
+  `Fast::{ArmorUnavailable, ArmorTicket}`, `KdcProxy::NoAnchors` and
+  `Pkinit::{NoAnchors, KdcName}` prints the realm in the quoted, escaped debug
+  form, because a referral realm chosen by a KDC becomes the realm of the next
+  request; the fields keep the text. (FU-ERR-P05).
 
 - PAC NTLM hashes and credential payloads have private storage and borrowed
   accessors; replacement setters erase old bytes and maintain size/validity
@@ -1672,6 +1693,10 @@ Service and replay cache:
   (`ServiceError::ReplayStore`: a full, corrupt, unsafe or failing replay
   file) as a fault of the server, so `NegotiateService` and a handler built on
   `accept_request` answer 500 instead of 401. (FU-HTC-P14).
+- An expired cookie of a rotated-away session generation no longer revokes
+  the live rotated session: `http::sessions::SessionManager::resume` refuses
+  it as expired and removes the session only when the cookie's generation is
+  the current one. (FU-HTC-P15).
 
 Client:
 
@@ -1784,6 +1809,14 @@ Client:
   without e-data, as in MIT krb5, so `error::Kadmin::KrbErrorWithoutResult`
   keeps the KRB-ERROR code instead of the call failing with
   `ResponseTooShort`. (FU-KPW-P08).
+- A registered preauthentication mechanism is started afresh, with its round
+  count reset, when the stepwise AS exchange starts over after
+  `KDC_ERR_PREAUTH_EXPIRED`, as in MIT krb5; before, it kept the state of the
+  failed try. (FU-CLI-P20).
+- An armored exchange that does not expose its armor key binds the registered
+  preauthentication mechanisms to the request body the armor actually sent:
+  the engine reads the `canonicalize` option from the request the armor
+  returns instead of predicting it. (FU-CLI-P21).
 
 Transport:
 
@@ -1841,6 +1874,12 @@ Transport:
 - `ServerLocator::locate` for the password-change role asks the registry
   passed to it for the `kadmin` locators as well as the `kpasswd` ones, and no
   registry when given `None`, as its documentation says. (FU-DSC-P23).
+- The port-464 password server derived from an `admin_server` entry keeps the
+  host text as written and rewrites only the port, so a zoned IPv6 address
+  (`[fe80::1%eth0]:749`, `[fe80::1%2]:749` or `fe80::1%eth0`) gives
+  `[fe80::1%eth0]:464` (with its zone) from `Config::configured_kpasswd_servers`;
+  before, the zone was dropped or the value was cut to a malformed
+  `[fe80:464`. (FU-DSC-P24).
 
 Gates, tests and CI:
 
