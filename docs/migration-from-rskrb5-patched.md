@@ -374,8 +374,10 @@ explicit address TCP, then UDP), as MIT's `changepw.c` does, and
 `udp_preference_limit` does not apply to it. With DNS the servers are
 discovered once for both protocols (`_kpasswd._udp` and `_kpasswd._tcp` both
 queried into one list, a root SRV target adds no server and the other records
-of its set are kept, `_kerberos-adm._tcp` hosts at port 464 only when neither
-set held a record, root targets only fail with `DnsServiceUnavailable`, and a
+of its set are kept, `_kerberos-adm._tcp` hosts at port 464 only when no
+earlier stage named a server (the registered `kpasswd` locators, the
+`kpasswd_server` relation, the `_kpasswd` records, the registered `kadmin`
+locators and the `admin_server` relation come first), root targets only fail with `DnsServiceUnavailable`, and a
 published set none of whose targets resolves (with `Tokio::with_dns_server`;
 the system resolver keeps target names and looks them up when they are
 contacted), with no endpoint left, fails with

@@ -1223,9 +1223,11 @@ impl Tokio {
     /// `_kpasswd._tcp` are both queried and form one list, a root SRV target
     /// adds no server and the other records of its set are kept, and the
     /// `_kerberos-adm._tcp` hosts (port 464, both protocols) are used only when
-    /// neither set held a record. A published set none of whose targets
-    /// resolves counts as published, and when, with [`Self::with_dns_server`], no
-    /// endpoint is left the call fails with [`Error::KdcEndpointFailures`] naming
+    /// no earlier stage named a server: the registered `kpasswd` locators, the
+    /// `kpasswd_server` relation, the two `_kpasswd` sets, the registered
+    /// `kadmin` locators and the `admin_server` relation come first. A published
+    /// set none of whose targets resolves counts as published, and when, with
+    /// [`Self::with_dns_server`], no endpoint is left the call fails with [`Error::KdcEndpointFailures`] naming
     /// every such set; the system resolver keeps target names, so such a set
     /// gives endpoints that fail when they are contacted (see there). Every TCP
     /// endpoint is then tried before any UDP endpoint, and

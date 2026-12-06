@@ -65,7 +65,7 @@ pub(crate) const REALM_RELATIONS: [(&str, &str, &str, &str, &str, &str); 28] = [
         "endpoint list",
         "DNS, the kadmin locators, then admin_server and DNS _kerberos-adm on port 464",
         "Config::configured_kpasswd_servers",
-        "Effective configured password endpoint selection; a password change asks this relation first, then DNS _kpasswd, then the registered kadmin locators and admin_server (port 464); https:// entries go through the MS-KKDCP KDC proxy with outcome-unknown kept",
+        "Effective configured password endpoint selection; a password change asks the registered kpasswd locators, then this relation, then DNS _kpasswd, then the registered kadmin locators, admin_server (port 464) and DNS _kerberos-adm; https:// entries go through the MS-KKDCP KDC proxy with outcome-unknown kept",
         "kpasswd_server",
     ),
     (
