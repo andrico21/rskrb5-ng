@@ -9,9 +9,10 @@ use crate::{
     config::restrictions,
     discovery::locate::{EndpointRole, ServerLocator},
     error::Config as ConfigError,
+    extensions::Registry,
 };
 
-/// Discover the password servers of one protocol.
+/// Discover the password servers of one protocol, asking the `kadmin` locators of `registry`.
 ///
 /// # Errors
 /// Returns configuration, endpoint parsing or DNS discovery errors.
@@ -20,6 +21,7 @@ use crate::{
 /// cancel-safe: discovery reads configuration and DNS without mutating credentials.
 pub(super) async fn discover(
     transport: &Tokio,
+    registry: Option<&Registry>,
     config: &Config,
     realm: &str,
     protocol: KdcProtocol,
@@ -32,7 +34,7 @@ pub(super) async fn discover(
     {
         return Ok(endpoints);
     }
-    administrative(transport, config, realm, &[protocol]).await
+    administrative(transport, registry, config, realm, &[protocol]).await
 }
 
 /// Discover the password servers of [`KdcProtocol::Auto`] once, MIT-shaped.
@@ -49,6 +51,7 @@ pub(super) async fn discover(
 /// cancel-safe: discovery reads configuration and DNS without mutating credentials.
 pub(super) async fn discover_auto(
     transport: &Tokio,
+    registry: Option<&Registry>,
     config: &Config,
     realm: &str,
 ) -> Result<Vec<KdcEndpoint>, Error> {
@@ -61,12 +64,12 @@ pub(super) async fn discover_auto(
     {
         return Ok(endpoints);
     }
-    administrative(transport, config, realm, &BOTH).await
+    administrative(transport, registry, config, realm, &BOTH).await
 }
 
 /// The administrative stage, which MIT runs when no password server was found.
 ///
-/// It asks the registered `kadmin` locators, the realm's `admin_server` and DNS
+/// It asks the `kadmin` locators of `registry`, the realm's `admin_server` and DNS
 /// `_kerberos-adm`, each host on the password port over each of `protocols`.
 ///
 /// # Errors
@@ -77,16 +80,14 @@ pub(super) async fn discover_auto(
 /// cancel-safe: discovery reads configuration and DNS without mutating credentials.
 async fn administrative(
     transport: &Tokio,
+    registry: Option<&Registry>,
     config: &Config,
     realm: &str,
     protocols: &[KdcProtocol],
 ) -> Result<Vec<KdcEndpoint>, Error> {
-    if let Some(hosts) = ServerLocator::provided(
-        transport.registry(),
-        realm,
-        EndpointRole::Kadmin,
-        KdcProtocol::Tcp,
-    )? {
+    if let Some(hosts) =
+        ServerLocator::provided(registry, realm, EndpointRole::Kadmin, KdcProtocol::Tcp)?
+    {
         return Ok(password_dns::on_password_port(hosts, protocols));
     }
     if let Some(realm_entry) = config.realm(realm)

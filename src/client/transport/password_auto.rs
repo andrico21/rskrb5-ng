@@ -33,7 +33,10 @@ pub(super) async fn send(
         None => {
             transport
                 .within_budget(Box::pin(password_discovery::discover_auto(
-                    transport, config, realm,
+                    transport,
+                    transport.registry(),
+                    config,
+                    realm,
                 )))
                 .await?
         }

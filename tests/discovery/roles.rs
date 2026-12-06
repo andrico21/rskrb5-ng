@@ -4,6 +4,7 @@
 extern crate alloc;
 
 use alloc::sync::Arc;
+use std::sync::{Mutex, PoisonError};
 
 use hickory_resolver::proto::rr::RecordType;
 use rskrb5_ng::{
@@ -266,5 +267,78 @@ async fn one_locator_supplies_both_transports() -> Result<(), TestError> {
     };
     // When the Auto servers are located, then the second locator's TCP server is not mixed in.
     assert_eq!(auto_servers([first, second]).await?, ["first.example:88"]);
+    Ok(())
+}
+
+/// The services a [`Recording`] locator was asked for.
+type Asked = Arc<Mutex<Vec<LocateService>>>;
+
+/// A locator that answers nothing and records which services it was asked for.
+struct Recording(Asked);
+
+impl Recording {
+    /// A registry holding a recording locator, and the list it records into.
+    fn registry() -> Result<(Registry, Asked), TestError> {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = Registry::new();
+        registry.register(Extension::ServerLocator(Arc::new(Self(Arc::clone(&asked)))))?;
+        Ok((registry, asked))
+    }
+}
+
+impl ServerLocator for Recording {
+    fn id(&self) -> &'static str {
+        "recording"
+    }
+
+    fn locate(
+        &self,
+        request: &LocateRequest<'_>,
+    ) -> Result<Option<Vec<ServerAddress>>, ProviderError> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(request.service);
+        Ok(None)
+    }
+}
+
+/// The services a recording locator was asked for so far.
+fn asked(list: &Mutex<Vec<LocateService>>) -> Vec<LocateService> {
+    list.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// The password role asks the registry it is given, for `kpasswd` and for `kadmin` alike; the
+/// registry of the transport is not asked, and `None` asks no registry at all.
+#[tokio::test]
+async fn the_password_role_asks_the_registry_it_is_given() -> Result<(), TestError> {
+    // Given a transport whose own registry B records, a second registry A that records, and a
+    // realm that names only an admin_server.
+    let (given, given_asked) = Recording::registry()?;
+    let (own, own_asked) = Recording::registry()?;
+    let transport = Tokio::new().with_registry(Arc::new(own));
+    let profile = Config::parse(
+        "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {\nadmin_server = adm.example:749\n}\n",
+    )?;
+    // When the password servers are located with A, then with no registry.
+    let with_given = transport
+        .locator(&profile)
+        .locate(Some(&given), REALM, EndpointRole::Kpasswd, KdcProtocol::Tcp)
+        .await?;
+    assert_eq!(authorities(&with_given), ["adm.example:464"]);
+    assert_eq!(
+        asked(&given_asked),
+        [LocateService::Kpasswd, LocateService::Kadmin],
+        "the given registry is asked for both services"
+    );
+    assert_eq!(asked(&own_asked), [], "the transport registry is not asked");
+    let without = transport
+        .locator(&profile)
+        .locate(None, REALM, EndpointRole::Kpasswd, KdcProtocol::Tcp)
+        .await?;
+    // Then the profile answers and no registry was asked.
+    assert_eq!(authorities(&without), ["adm.example:464"]);
+    assert_eq!(asked(&own_asked), [], "None asks no registry");
+    assert_eq!(asked(&given_asked).len(), 2, "A is not asked again");
     Ok(())
 }
