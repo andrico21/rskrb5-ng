@@ -636,8 +636,10 @@ are rejected. Case, repetitions and profile finals are preserved. The graph is
 consumed (catalogue row `capaths`): the client crosses the configured path
 farthest first (`routing::RealmPath`), and the acceptor admits an unchecked
 transit only on a listed pair's path (`service::CapathsTransit`, attached by
-`Validator::from_default_keytab` and `from_default_keytab_name` when the profile
-has a `[capaths]` section).
+`Validator::from_default_keytab` and `from_default_keytab_name`, by
+`NegotiateLayer::from_default_keytab` and `from_default_keytab_name` and by the
+`NegotiateService` wrappers of the same names when the profile has a `[capaths]`
+section).
 
 `Config::plugins` holds per-interface repeated disable/enable_only names, which
 `extensions::Registry::enabled` applies; no code is loaded dynamically.
