@@ -1984,9 +1984,6 @@ impl Tokio {
                 // example a cache-only, non-renewable ticket); pace that case
                 // too instead of spinning for the rest of the refresh band.
                 let refreshed = guard.refresh_tgt_if_needed().await.map(|_| ());
-                if let Err(error) = &refreshed {
-                    Tracer::new(guard.trace.clone(), ExchangeKind::Initial).failed(error);
-                }
                 let still_due = guard
                     .tgt
                     .as_ref()
@@ -2493,7 +2490,15 @@ impl Tokio {
     /// place and the call can be repeated. No server-side state is committed.
     #[inline]
     pub async fn refresh_tgt_if_needed(&mut self) -> Result<&AsRepSession, Error> {
-        drop(self.ensure_tgt().await?);
+        // A login traces its own failure; the others no exchange has traced.
+        if self
+            .reusable_tgt()
+            .await
+            .map_err(|error| self.traced_failure(error))?
+            .is_none()
+        {
+            let _: &AsRepSession = self.login().await?;
+        }
         self.tgt.as_ref().ok_or(Error::NoTgtSession)
     }
     /// Return a service ticket from cache or acquire one from a KDC.
@@ -3014,6 +3019,26 @@ impl Tokio {
     // cancel-safe: the TGT and caches are replaced only after an exchange
     // completes, so dropping the future leaves the previous session in place.
     async fn ensure_tgt(&mut self) -> Result<AsRepSession, Error> {
+        match self.reusable_tgt().await? {
+            Some(tgt) => Ok(tgt),
+            None => Ok(self.login().await?.clone()),
+        }
+    }
+    /// Report a failure that no exchange has traced, and return it.
+    fn traced_failure(&self, error: Error) -> Error {
+        Tracer::new(self.trace.clone(), ExchangeKind::Initial).failed(&error);
+        error
+    }
+    /// The TGT that is valid and outside the refresh window, after a renewal if one is
+    /// due; `None` when only a new login can supply it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NoClientCredentials`] when a new login is needed but no
+    /// password or keytab is configured, the policy refusals of the session, and a
+    /// renewal error when there is no credential to log in with.
+    // cancel-safe: see `ensure_tgt`.
+    async fn reusable_tgt(&mut self) -> Result<Option<AsRepSession>, Error> {
         crypto_policy::ready(self)?;
         if let Some(tgt) = self.tgt.clone() {
             crypto_policy::session(
@@ -3023,24 +3048,24 @@ impl Tokio {
             )?;
             let now = SystemTime::now();
             if session_valid_at(&tgt, now) && !session_refresh_due_at(&tgt, now) {
-                return Ok(tgt);
+                return Ok(Some(tgt));
             }
             if session_renewable_at(&tgt, now) {
                 let has_credentials = self.credentials.is_some();
                 match self.renew_tgt().await.cloned() {
-                    Ok(session) => return Ok(session),
+                    Ok(session) => return Ok(Some(session)),
                     Err(error) if !has_credentials => return Err(error),
                     Err(_) => {}
                 }
             }
             if session_valid_at(&tgt, now) && self.credentials.is_none() {
-                return Ok(tgt);
+                return Ok(Some(tgt));
             }
         }
         if self.credentials.is_none() {
             return Err(Error::NoClientCredentials);
         }
-        Ok(self.login().await?.clone())
+        Ok(None)
     }
     /// AS-REQ options from the configuration, with a fresh nonce.
     ///
