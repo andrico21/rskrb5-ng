@@ -114,10 +114,11 @@ mod tests {
         let _ignored = symlink(path.with_file_name("missing"), path);
     }
 
-    /// A symlink that wins the race for the name after the open found nothing there is refused
-    /// by the create itself: the target is never created through it (MIT `rc_dfl.c:open_file`
-    /// opens with `O_NOFOLLOW`). The race cannot be driven deterministically on every OS, so the
-    /// hook places the symlink at the one moment that matters.
+    /// A symlink that wins the race for the name is refused by the create itself.
+    ///
+    /// The target is never created through it (MIT `rc_dfl.c:open_file` opens with
+    /// `O_NOFOLLOW`). The race cannot be driven deterministically on every OS, so the hook places
+    /// the symlink at the one moment that matters: after the open found nothing there.
     #[test]
     fn a_private_open_never_creates_through_a_racing_symlink() -> Result<(), Box<dyn Error>> {
         let directory = fixture()?;
