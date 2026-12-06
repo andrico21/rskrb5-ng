@@ -535,8 +535,16 @@ Service acceptance now scans all ticket and authenticator authorization data,
 independently of first-PAC extraction, before replay admission. Unknown critical
 elements return `error::Service::UnsupportedAuthorizationData { kind }`.
 AD-IF-RELEVANT permits unknown direct children; AD-MANDATORY-FOR-KDC contents
-are interpreted with criticality restored. Unsupported AD-KDCIssued and
-AD-AND-OR containers fail closed, including inside optional wrappers. Ticket
+are interpreted with criticality restored. An AD-KDC-ISSUED element is accepted
+only in a ticket, and only when its checksum verifies under the ticket session
+key with key usage 19; in an authenticator, where the client could have written
+it, it is `UnsupportedAuthorizationData`. An AD-AND-OR element is
+`UnsupportedAuthorizationData` unless the application attaches an
+`authdata::ConditionEvaluator` with `Validator::with_authorization_conditions`;
+with one, the element passes when at least its condition count of its
+conditions are satisfied, a condition the evaluator does not understand never
+counts, and a count below one or above the number of conditions is refused.
+Both rules apply inside optional wrappers too. Ticket
 PACs retain their existing server-checksum verification; authenticator PACs
 are not treated as KDC-authenticated authorization evidence.
 
