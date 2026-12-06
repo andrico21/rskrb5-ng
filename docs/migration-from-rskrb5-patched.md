@@ -770,8 +770,9 @@ High-level password changes now reject invalid KRB-PRIV response controls with
 `error::Client::KpasswdReplyControl`. If AP-REP negotiates a server sequence,
 the result must carry that sequence (not the client's starting sequence).
 Otherwise a timestamp/usec pair is required. Supplied times must be whole-second
-KerberosTime plus 0..=999999 microseconds and within 300 seconds of the request
-metadata. `RequestOptions::recipient_address`, when present, pins the response
+KerberosTime plus 0..=999999 microseconds and within the profile `clockskew` of
+the request metadata (300 seconds by default, and for
+`exchange_kpasswd_result`, which takes no configuration). `RequestOptions::recipient_address`, when present, pins the response
 sender; absent that option, the sender must have valid IPv4/IPv6 encoding but
 is not bound to the transport endpoint. A supplied response recipient must
 match `RequestOptions::sender_address`. Raw `Reply::decrypt_result` remains a
