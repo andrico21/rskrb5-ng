@@ -2,6 +2,7 @@
 //! service and the macOS transport exchange these messages.
 
 use crate::{
+    Secret,
     error::Platform,
     mig::{INBAND_MAX, decode_reply, reply},
 };
@@ -38,7 +39,7 @@ fn an_inband_body_at_the_bound_decodes() -> Result<(), Platform> {
     // When it is decoded.
     let decoded = decode_reply(&received(0, &payload)?)?;
     // Then the whole body is in band.
-    assert_eq!(decoded, (0_i32, (payload, (0_u64, 0_u32))));
+    assert_eq!(decoded, (0_i32, (Secret::from(payload), (0_u64, 0_u32))));
     Ok(())
 }
 
@@ -58,7 +59,7 @@ fn the_size_field_bounds_the_message() -> Result<(), Platform> {
     // When they are decoded.
     // Then the trailing bytes are ignored and the two disagreements are the
     // in-band count failure.
-    let expected = (-5_i32, (vec![1_u8, 2, 3], (0_u64, 0_u32)));
+    let expected = (-5_i32, (Secret::from(vec![1_u8, 2, 3]), (0_u64, 0_u32)));
     assert_eq!(decode_reply(&message)?, expected);
     assert_eq!(decode_reply(&in_buffer)?, expected);
     let count = malformed("in-band count disagrees with the size");

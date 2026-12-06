@@ -6,9 +6,11 @@
 //! `src/lib/krb5/ccache/cc_mslsa.c` makes them (`PackageConnectLookup`
 //! :387-426).
 //!
-//! Requests are built as bytes by [`crate::lsa_wire`] in an 8-byte aligned
-//! buffer; replies are copied out of the LSA buffer and parsed by safe,
-//! bounds-checked code before the buffer is freed.
+//! Requests are built as bytes by [`crate::lsa_wire`] and laid out in an
+//! 8-byte aligned, erasing buffer; replies are copied out of the LSA buffer
+//! and parsed by safe, bounds-checked code before the buffer is freed. The
+//! LSA frees its reply buffer without overwriting it: that copy is the
+//! system's, not erased by this crate.
 
 use core::{
     ffi::{c_char, c_void},
@@ -25,6 +27,7 @@ use crate::{
         self, CacheInfo,
         parse::{self, View},
     },
+    message_buffer::MessageBuffer,
 };
 
 /// `NTSTATUS`.
@@ -78,6 +81,8 @@ mod tests;
 
 /// `MICROSOFT_KERBEROS_NAME_A`.
 const KERBEROS: &[u8] = b"Kerberos\0";
+/// The alignment of a request, in bytes.
+const ALIGN: usize = 8;
 
 /// An LSA failure from two `NTSTATUS` values (`FAILED` is negative).
 /// # Errors
@@ -190,40 +195,37 @@ impl Connection {
     }
 
     /// Send the request `build` lays out for its buffer address.
+    ///
+    /// `build` runs twice, once to learn the length and once for the address
+    /// the buffer was given. A request that carries a credential is built
+    /// once and lent by reference, so no unerased copy of it is made.
     /// # Errors
     /// Returns [`Platform::Lsa`] and [`Platform::TooLarge`].
-    fn call<F>(&self, build: F) -> Result<Option<Returned>, Platform>
+    fn call<F, R>(&self, build: F) -> Result<Option<Returned>, Platform>
     where
-        F: Fn(u64) -> Vec<u8>,
+        F: Fn(u64) -> R,
+        R: AsRef<[u8]>,
     {
-        let length = build(0).len();
-        let mut words = vec![0_u64; length.div_ceil(8)];
-        let base = u64::try_from(words.as_ptr().expose_provenance()).unwrap_or_default();
-        for (word, chunk) in words.iter_mut().zip(build(base).chunks(8)) {
-            let mut bytes = [0_u8; 8];
-            bytes
-                .get_mut(..chunk.len())
-                .ok_or(Platform::TooLarge {
-                    cache_type: "MSLSA",
-                    length,
-                })?
-                .copy_from_slice(chunk);
-            *word = u64::from_le_bytes(bytes);
-        }
-        let submit_length = u32::try_from(length).map_err(|_length| Platform::TooLarge {
+        let length = build(0).as_ref().len();
+        let too_large = || Platform::TooLarge {
             cache_type: "MSLSA",
             length,
-        })?;
+        };
+        let mut message = MessageBuffer::new(length, ALIGN).ok_or_else(too_large)?;
+        message
+            .write(build(message.address()).as_ref())
+            .ok_or_else(too_large)?;
+        let submit_length = u32::try_from(length).map_err(|_length| too_large())?;
         let (mut returned, mut returned_length, mut sub_status) = (ptr::null_mut(), 0_u32, 0_i32);
-        // SAFETY: `words` holds `submit_length` request bytes, 8-aligned,
-        // whose embedded pointers point into `words` itself; the outputs are
-        // valid out pointers.
+        // SAFETY: `message` holds `submit_length` request bytes, 8-aligned
+        // and never moved (its allocation is fixed), whose embedded pointers
+        // point into `message` itself; the outputs are valid out pointers.
         #[expect(unsafe_code, reason = "FFI call")]
         let status = unsafe {
             LsaCallAuthenticationPackage(
                 self.handle.as_ptr(),
                 self.package,
-                words.as_ptr().cast::<c_void>(),
+                message.as_slice().as_ptr().cast::<c_void>(),
                 submit_length,
                 &raw mut returned,
                 &raw mut returned_length,
@@ -268,7 +270,7 @@ impl Lsa for System {
                 length: krb_cred.len(),
             },
         )?;
-        Connection::open()?.call(|_base| request.clone()).map(drop)
+        Connection::open()?.call(|_base| &request).map(drop)
     }
 
     fn purge(&self, info: Option<&CacheInfo>) -> Result<(), Platform> {
