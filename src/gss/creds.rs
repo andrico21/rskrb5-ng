@@ -109,7 +109,7 @@ pub struct Credential {
     password: Option<Zeroizing<Vec<u8>>>,
     /// The acceptor's keys.
     keytab: Option<Keytab>,
-    /// The acceptor's replay cache.
+    /// The acceptor's replay store, when the store named an `rcache` key.
     replay: Option<Arc<dyn Store>>,
     /// The keytab that verifies password-acquired initial credentials (the
     /// `verify` store key).
@@ -166,6 +166,10 @@ impl Credential {
 
     /// An acceptor credential of the keys in `keytab`, accepting any principal
     /// it holds a key for until [`Self::with_name`] names one.
+    ///
+    /// The credential has no replay store: every acceptor built over it owns an
+    /// empty in-process replay cache, so a replay presented to another acceptor
+    /// is not detected.
     #[inline]
     #[must_use]
     pub const fn from_keytab(keytab: Keytab) -> Self {
@@ -206,7 +210,11 @@ impl Credential {
     /// `client_keytab` or `password` with `desired_name` make one that acquires
     /// its tickets when used. An acceptor credential comes from `keytab`; `rcache` names its
     /// replay cache (`dfl:`, `file2:<path>`, `memory:`), or `none:` to
-    /// switch replay detection off by name.
+    /// switch replay detection off by name. Without an `rcache` key the
+    /// credential has no replay store, and every acceptor built over it owns an
+    /// empty in-process cache; with one, acceptors built over the credential
+    /// share its store (`memory:` opens a new store for each acquired
+    /// credential).
     ///
     /// # Errors
     ///
