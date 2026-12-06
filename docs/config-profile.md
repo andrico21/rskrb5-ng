@@ -720,7 +720,7 @@ Unavailable error. The three effective table rows record the decision. Inert
 plugin_base_dir containing `%{LIBDIR}` is an `OutOfScope` diagnostic (D1/D3): no
 module/path is loaded/resolved. No identity or environment discovery was added.
 
-### Plan QA fixture provenance
+### Host configuration fixture provenance
 
 The host's `/etc/krb5.conf` was read on 2026-11-01. Its configuration values
 are copied to `tests/fixtures/profile/host-e.conf`, with normalized comments/

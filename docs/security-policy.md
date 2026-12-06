@@ -344,7 +344,7 @@ serialize only through the atomic rename. `switch` accepts only a cache of the
 collection. `MEMORY` caches and keytabs live in one store or table value and
 its clones, never in a process-wide table; removed, replaced and destroyed
 credentials and keys are erased as they drop. `ccache_type` selects the format
-version of new caches and must be 1 to 4. The plan-2 register rows FU-STO-P01
+version of new caches and must be 1 to 4. The parity-register rows FU-STO-P01
 to P06 list where this differs from MIT 1.22.2.
 
 A `KCM:` daemon socket must be a socket, not a symbolic link, owned by root, by

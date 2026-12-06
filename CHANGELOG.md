@@ -63,7 +63,7 @@ the lineage is in [`PROVENANCE.md`](PROVENANCE.md).
 
 ### Parity features
 
-The parity work (plan 2) adds the capabilities of the MIT krb5 1.22.2 client
+The parity work adds the capabilities of the MIT krb5 1.22.2 client
 libraries and of gokrb5 v8.4.4 that the manifests
 [`docs/mit-krb5-parity.md`](docs/mit-krb5-parity.md) and
 [`docs/gokrb5-parity.md`](docs/gokrb5-parity.md) list, each row with its
@@ -1795,14 +1795,18 @@ Transport:
 - New `client::transport::kdc_tcp_record_length` (FU-FUZ-02).
 - Full-message kadmin AP-REQ/AP-REP adapters retain typed crypto and randomness
   causes instead of classifying them as string-only decode failures (FU-TRN-R05).
-- Configured transport password/keytab AS logins now reject unsupported realm
-  and clpreauth restrictions before request construction or network I/O,
-  preserving the named configuration error (FU-TRN-R06).
-- Configured checked AS exchange rejects realm and clpreauth restrictions
-  before sending preauthentication, matching configured login (FU-TRN-R07).
-- `client::transport::Tokio::discover_kdcs` applies whole-configuration
-  restriction admission first: unsupported default, realm and `clpreauth`
-  plugin restrictions fail before configured endpoint selection or DNS (FU-TRN-R11).
+- Configured transport password and keytab AS logins admit the configuration
+  before request construction or network I/O: an enabled removed-protocol
+  selector (a policy refusal), a malformed `default_rcache_name` and a
+  non-Boolean `disable_encrypted_timestamp` fail with the named configuration
+  error, while the `[plugins]` `clpreauth` controls and a realm's
+  `disable_encrypted_timestamp = true` are admitted and honoured by the
+  exchange engine (FU-TRN-R06).
+- The configured checked AS exchange admits the configuration the same way
+  before it sends preauthentication, matching configured login (FU-TRN-R07).
+- `client::transport::Tokio::discover_kdcs` applies the same
+  whole-configuration admission first, so those failures come before
+  configured endpoint selection or DNS (FU-TRN-R11).
 - The same discovery rejects non-Boolean realm timestamp restrictions (text,
   choice, list or locations values) with `Client::Config(InvalidBoolean)` naming
   the relation; a typed disabled value discovers the configured endpoint

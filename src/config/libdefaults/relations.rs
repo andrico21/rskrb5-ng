@@ -75,7 +75,7 @@ pub(crate) const RELATIONS_HEAD: [(&str, &str, &str, &str, &str, &str); 21] = [
         "parameter template",
         "DEFCCNAME",
         "TokioClient::from_default_ccache_name",
-        "Effective B2 expansion; missing username, Windows USERID/SID, LIBDIR/BINDIR/SBINDIR facts error at resolution, never credential fallback; crate default unset",
+        "Effective name expansion; missing username, Windows USERID/SID, LIBDIR/BINDIR/SBINDIR facts error at resolution, never credential fallback; crate default unset",
         "default_ccache_name",
     ),
     (
@@ -83,7 +83,7 @@ pub(crate) const RELATIONS_HEAD: [(&str, &str, &str, &str, &str, &str); 21] = [
         "parameter template",
         "DEFCKTNAME",
         "TokioClient::with_client_keytab_from_config",
-        "Effective B2 expansion; missing username, Windows USERID/SID, LIBDIR/BINDIR/SBINDIR facts error at resolution, never credential fallback",
+        "Effective name expansion; missing username, Windows USERID/SID, LIBDIR/BINDIR/SBINDIR facts error at resolution, never credential fallback",
         "default_client_keytab_name",
     ),
     (
@@ -91,7 +91,7 @@ pub(crate) const RELATIONS_HEAD: [(&str, &str, &str, &str, &str, &str); 21] = [
         "parameter template",
         "DEFKTNAME",
         "Validator::from_default_keytab_name; Validator::from_default_keytab; NegotiateLayer::from_default_keytab_name; NegotiateLayer::from_default_keytab; NegotiateService::from_default_keytab_name; NegotiateService::from_default_keytab",
-        "Effective B2 expansion; missing username, Windows USERID/SID, LIBDIR/BINDIR/SBINDIR facts error at resolution, never credential fallback",
+        "Effective name expansion; missing username, Windows USERID/SID, LIBDIR/BINDIR/SBINDIR facts error at resolution, never credential fallback",
         "default_keytab_name",
     ),
     (

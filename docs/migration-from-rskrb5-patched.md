@@ -1882,9 +1882,10 @@ policy before cryptography or transport. Malformed or trailing DER in those two
 types now fails. PA cookies and unknown PA types stay opaque.
 
 Public KDC discovery (FU-TRN-R11, FU-TRN-R12): `transport::Tokio::discover_kdcs`
-now applies the same whole-configuration admission as login, so unsupported
-restrictions and non-Boolean realm timestamp restrictions fail before endpoint
-selection or DNS.
+now applies the same whole-configuration admission as login, so an enabled
+removed-protocol selector, a malformed `default_rcache_name` and a non-Boolean
+realm timestamp restriction fail before endpoint selection or DNS; the
+`[plugins]` `clpreauth` controls are admitted.
 
 Checked kpasswd transport now enforces crypto policy before delivery and on
 authenticated replies (FU-TRN-R01). `RequestOptions.crypto_policy` is optional
