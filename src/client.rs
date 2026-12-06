@@ -3052,8 +3052,12 @@ impl Tokio {
             }
             if session_renewable_at(&tgt, now) {
                 let has_credentials = self.credentials.is_some();
-                match self.renew_tgt().await.cloned() {
-                    Ok(session) => return Ok(Some(session)),
+                let realm = self.client.realm.clone();
+                match self.renew_tgt_session_for_realm(&realm).await {
+                    Ok(_) => {
+                        let renewed = self.tgt.clone();
+                        return renewed.map(Some).ok_or(Error::NoTgtSession);
+                    }
                     Err(error) if !has_credentials => return Err(error),
                     Err(_) => {}
                 }
