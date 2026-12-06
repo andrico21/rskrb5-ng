@@ -1920,8 +1920,9 @@ impl Tokio {
     }
     /// Trace this client's [`Self::login`] and [`Self::get_service_ticket`] calls
     /// to `guard`: a start event and a completion or failure event for each, as
-    /// redacted [`crate::trace::Event`]s that carry no secret. A failing sink never
-    /// changes the client.
+    /// redacted [`crate::trace::Event`]s that carry no secret, and the failures of
+    /// [`Self::refresh_tgt_if_needed`] that no exchange traced, which have no start event. A
+    /// failing sink never changes the client.
     #[inline]
     #[must_use]
     pub fn with_trace(mut self, guard: Guard) -> Self {
@@ -2479,6 +2480,11 @@ impl Tokio {
         Ok(renewed)
     }
     /// Refresh the primary TGT if it is missing, expired, or inside the refresh window.
+    ///
+    /// A failure that no exchange traced (a crypto-policy refusal, a renewal error when there
+    /// is no credential to log in with, a missing credential) is reported to the client's trace
+    /// guard as a [`crate::trace::Event::Failed`] of kind `Initial`, with no start event before
+    /// it; a failed login traces itself.
     /// # Errors
     ///
     /// Returns [`Error::NoClientCredentials`] when a new login is needed but no
