@@ -25,11 +25,12 @@
 //! # Security
 //!
 //! - The KDC's `SignedData` must carry exactly one signer whose certificate
-//!   chains to a configured anchor within [`MAX_CHAIN_LENGTH`] certificates
-//!   and [`MAX_CERTIFICATES`] candidates; every link's signature, validity,
-//!   CA constraints and key usage are checked, unknown critical extensions are
-//!   refused, and configured CRLs are applied (`pkinit_require_crl_checking`
-//!   makes a missing CRL fatal).
+//!   chains to a configured anchor within [`MAX_CHAIN_LENGTH`] certificates;
+//!   the received set holds at most [`MAX_CERTIFICATES`] and the
+//!   administrator's pool and anchors at most 1,024 each; every link's
+//!   signature, validity, CA constraints and key usage are checked, unknown
+//!   critical extensions are refused, and configured CRLs are applied
+//!   (`pkinit_require_crl_checking` makes a missing CRL fatal).
 //! - The KDC certificate must name the realm's TGS in an `id-pkinit-san`, or
 //!   a configured `pkinit_kdc_hostname` in a dNSName. Under
 //!   [`EkuChecking::KpKdc`] (the default) it must carry `id-pkinit-KPKdc`
@@ -172,8 +173,9 @@ pub const MAX_CERTIFICATE_BYTES: usize = 0x4000;
 pub const MAX_CRL_BYTES: usize = 0x0010_0000;
 /// The most certificates of one chain, anchor included.
 pub const MAX_CHAIN_LENGTH: usize = 8;
-/// The most certificates a chain is built from (pool, anchors and the
-/// KDC's `SignedData` together).
+/// The most certificates a KDC's `SignedData` carries and a PEM identity or CRL document holds.
+/// The administrator's pool and anchors are bounded separately, at 1,024 each
+/// ([`Pkinit::TooMany`](crate::error::Pkinit::TooMany)).
 pub const MAX_CERTIFICATES: usize = 64;
 /// The most certificates `pkinit_anchors` and `pkinit_pool` (the administrator's trust store, a
 /// system CA bundle among them) each contribute, and the most files a `DIR:` location of them
