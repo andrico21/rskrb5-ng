@@ -157,6 +157,20 @@ mod tests {
         Ok(())
     }
 
+    /// A create that fails for another reason than a taken name reports that error: a missing
+    /// directory is `NotFound`, not the refusal of a symlink.
+    #[test]
+    fn a_private_open_in_a_missing_directory_reports_the_io_error() -> Result<(), Box<dyn Error>> {
+        let directory = fixture()?;
+        let refusal = OsFileSystem
+            .open_locked(&directory.join("absent").join("cache"), true)
+            .err()
+            .map(|error| error.kind());
+        assert_eq!(refusal, Some(io::ErrorKind::NotFound));
+        fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
     /// A private open of an absent name creates a private regular file.
     #[test]
     fn a_private_open_creates_an_absent_file_with_mode_0600() -> Result<(), Box<dyn Error>> {
