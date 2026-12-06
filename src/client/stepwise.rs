@@ -575,6 +575,9 @@ pub struct InitCreds<'registry> {
     restarted: bool,
     /// The finished credential's key expiration.
     key_expiration: Option<SystemTime>,
+    /// Whether the newest request the armor sent carries the `canonicalize` option, which
+    /// the preauthentication answers that bind to the request body must carry too.
+    sent_canonicalize: bool,
     /// The KDC's newest cookie from an armored reply.
     cookie: Option<Vec<u8>>,
     /// The strengthen key of the newest armored reply.

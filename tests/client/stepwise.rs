@@ -841,6 +841,103 @@ mod tests {
         Ok(())
     }
 
+    /// The bodies a [`BodyRecorder`] was asked to bind to.
+    type Bodies = Arc<Mutex<Vec<Vec<u8>>>>;
+
+    /// A registered mechanism for PA type 1000 that records the request body it is given.
+    struct BodyRecorder(Bodies);
+
+    impl PreauthState for BodyRecorder {
+        fn process(
+            &mut self,
+            input: &PreauthInput<'_>,
+        ) -> Result<Vec<rasn_kerberos::PaData>, ProviderError> {
+            self.0
+                .lock()
+                .map_err(|_poisoned| ProviderError::from("the recorder is poisoned"))?
+                .push(input.request_body.to_vec());
+            Ok(vec![rasn_kerberos::PaData {
+                r#type: input.pa_type,
+                value: b"recorded".to_vec().into(),
+            }])
+        }
+    }
+
+    impl ClientPreauth for BodyRecorder {
+        fn id(&self) -> &'static str {
+            "body-recorder"
+        }
+
+        fn pa_types(&self) -> &[i32] {
+            &[1000]
+        }
+
+        fn start(&self) -> Box<dyn PreauthState> {
+            Box::new(Self(Arc::clone(&self.0)))
+        }
+    }
+
+    /// An armor that sends the request as it is and unwraps nothing.
+    struct PassThrough;
+
+    impl ArmoredExchange for PassThrough {
+        fn armor_request(
+            &mut self,
+            request: &ArmorRequest<'_>,
+        ) -> Result<Zeroizing<Vec<u8>>, ProviderError> {
+            Ok(Zeroizing::new(request.request.to_vec()))
+        }
+
+        fn unwrap_reply(&mut self, reply: &[u8]) -> Result<ArmoredReply, ProviderError> {
+            Ok(ArmoredReply::new(
+                Zeroizing::new(reply.to_vec()),
+                None,
+                None,
+            ))
+        }
+    }
+
+    /// An armor that sends no `canonicalize` option leaves the bound body without it.
+    ///
+    /// The caller asked for canonicalization, but the engine binds to the body the armor sent,
+    /// and this armor sent the request unchanged.
+    #[test]
+    fn a_pass_through_armor_binds_to_the_body_without_canonicalize() -> Result<(), TestError> {
+        let bodies = Bodies::default();
+        let config = Config::new();
+        let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
+        let mut registry = Registry::new();
+        registry.register(Extension::ClientPreauth(Arc::new(BodyRecorder(
+            Arc::clone(&bodies),
+        ))))?;
+        let options =
+            InitCredsOptions::new(as_options()?.with_kdc_option_bits(KDC_OPTION_CANONICALIZE))
+                .with_preferred_preauth_types(vec![1000_i32]);
+        let password = Password::from_vec(TESTUSER_PASSWORD.to_vec());
+        let mut exchange = InitCreds::with_password(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            Some(password),
+            options,
+        )
+        .with_armor(PassThrough)
+        .with_preauth(registry.preauth_session(&config, &policy));
+        drop(outbound(exchange.step(StepInput::Start)?)?);
+
+        drop(outbound(exchange.step(StepInput::Reply(
+            &challenge_offering_the_marker()?,
+        ))?)?);
+
+        let bodies = bodies
+            .lock()
+            .map_err(|_poisoned| "the recorder is poisoned")?;
+        let [bound] = bodies.as_slice() else {
+            return Err("the mechanism answers once".into());
+        };
+        let body: rasn_kerberos::KdcReqBody = der::decode(bound)?;
+        assert_eq!(body.kdc_options.0.get(15).as_deref(), Some(&false));
+        Ok(())
+    }
+
     /// After a referral along the configured path, a refused TGT backs off to the realm
     /// just before the target and no further than the realm of the referral.
     #[test]
