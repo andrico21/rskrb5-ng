@@ -1955,11 +1955,14 @@ Use `Validator::from_keytab(keytab)` for an owning service, as the Axum example
 now does (FU-HTTP-R06). Do not leak a keytab merely to obtain a static validator.
 
 HTTP configuration admission (FU-HTTP-R07): `NegotiateLayer` and
-`NegotiateService` constructors taking `Config` now return
-`Policy::InvalidConfiguration` for unsupported restrictive realm or clpreauth
-settings, before discovering or loading a keytab. Programmatic configuration
-has the same fail-closed admission as direct validators; do not rely on these
-constructors silently ignoring a restriction.
+`NegotiateService` constructors taking `Config` check the configuration before
+discovering or loading a keytab, as the direct validators do. An enabled
+removed-protocol selector in a realm returns `Policy::RejectedFeature` with its
+feature, and a setting the library cannot apply (a non-Boolean
+`disable_encrypted_timestamp`, a malformed `default_rcache_name`, an unknown
+permitted enctype) returns `Policy::InvalidConfiguration`. The `[plugins]`
+`clpreauth` `disable` and `enable_only` controls and a realm's
+`disable_encrypted_timestamp = true` are effective and are admitted.
 
 Encrypted message padding (FU-MSG-R01): complete decryptors require exact DER
 for AES and RC4, and accept only fewer than eight zero padding bytes for DES3.

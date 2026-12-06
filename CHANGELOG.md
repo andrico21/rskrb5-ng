@@ -1617,9 +1617,13 @@ Service and replay cache:
 - Cloned HTTP services reject replay-cache attachment incompatible with the
   actual shared validator; lowering a cloned layer's skew does not shorten
   its siblings' replay retention (FU-HTTP-R04).
-- Config-backed HTTP layer and service constructors now reject unsupported realm
-  and client-preauthentication restrictions before keytab discovery, matching
-  direct validators (FU-HTTP-R07).
+- Config-backed HTTP layer and service constructors check the configuration
+  before keytab discovery, as direct validators do: an enabled removed-protocol
+  selector in a realm is a `Policy::RejectedFeature`, a setting the library
+  cannot apply (a non-Boolean `disable_encrypted_timestamp`, a malformed
+  `default_rcache_name`, an unknown permitted enctype) is
+  `Policy::InvalidConfiguration`, and the `[plugins]` `clpreauth` controls are
+  admitted (FU-HTTP-R07).
 - Service validation rejects duplicate ticket PACs, including nested siblings,
   with `UnsupportedAuthorizationData { kind: 128 }` before replay admission
   instead of interpreting only the first PAC (FU-SVC-R05).
