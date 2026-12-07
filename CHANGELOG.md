@@ -1694,6 +1694,18 @@ Service and replay cache:
 - `AuthContext::rd_cred` checks the sequence number of a plain KRB-CRED
   received over a protected channel, as MIT krb5 does, so a following KRB-PRIV
   or KRB-SAFE is accepted in order. (FU-MSG-P01).
+- The text of `InvalidMessage`, `IntegerOutOfRange` and
+  `InvalidUnsignedInteger` for a peer's INTEGER that does not fit 128 bits is
+  now the fixed text `an integer wider than 128 bits`; before, the whole
+  decimal value was quoted, at a cost that grows quadratically with the
+  integer, so one oversized AP-REQ or KRB-ERROR header cost seconds of CPU and
+  an error text as long as the integer. A value that fits 128 bits is still
+  quoted. (FU-MSG-P02).
+- The IAKERB acceptor (`gss::iakerb::Context::accept_sec_context`) leaves a
+  proxy token it refuses out of the `IAKERB-FINISHED` transcript, so an
+  application can present the same token again after a failed relay or a
+  refused request and the exchange completes; before, it failed with
+  `BadFinished` at the AP-REQ. (FU-IAK-P08).
 - The `dfl` replay cache refuses a symlink at its file name before it opens
   the file and never creates its file through a symlink: it opens an existing
   name without `O_CREAT` and creates an absent one with `O_CREAT | O_EXCL`, so
@@ -1839,6 +1851,18 @@ Client:
   such a ticket (`kinit -l 10h -r 2h`, a `ticket_lifetime` longer than
   `renew_lifetime`) succeeds, as MIT krb5 accepts it; a reply that extends
   `end_time` or `renew_till` beyond the request is still refused. (FU-CLI-P30).
+- A registered preauthentication mechanism that `preferred_preauth_types` names
+  ahead of `PA-OTP-CHALLENGE` is now answered ahead of the OTP prompt when the
+  KDC offers it, as the built-in mechanisms already are. (FU-OTP-P04).
+- A followed client referral now moves an explicit AS service set with
+  `InitCredsOptions::with_service` to the referred realm instead of failing the
+  reply of the new realm with `ServicePrincipalMismatch`. (FU-CLI-P26).
+- A followed client referral now keeps `disable_encrypted_timestamp` of the
+  first realm in force in the referred realm instead of sending the encrypted
+  timestamp there, as MIT krb5 does. (FU-CLI-P27).
+- Renewal of a cached TGT whose `renew_till` is earlier than its `end_time` is
+  no longer refused: `Tokio::renew_tgt` and the refresh path send the renewal
+  while the clock is before `renew_till`, as MIT krb5 does. (FU-CLI-P28).
 
 Transport:
 
@@ -1902,6 +1926,10 @@ Transport:
   `[fe80::1%eth0]:464` (with its zone) from `Config::configured_kpasswd_servers`;
   before, the zone was dropped or the value was cut to a malformed
   `[fe80:464`. (FU-DSC-P24).
+- A malformed `admin_server` entry (`host:`, `host:abc`, `[host]:abc`,
+  `http://adm.example/kpx`) is no longer rewritten into a server on port 464:
+  `Config::configured_kpasswd_servers` returns the entry as written and the
+  password-change servers refuse it with `InvalidKdcEndpoint`. (FU-DSC-P25).
 
 Gates, tests and CI:
 
