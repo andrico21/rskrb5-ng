@@ -795,7 +795,7 @@ fn an_explicit_service_follows_the_client_realm_across_a_referral() -> Result<()
         options(true).with_service(service.clone()),
     )
     .with_armor(&mut plain_fast);
-    let done = drive(&mut plain_kdc, &mut control).map_err(|e| format!("control: {e}"))?;
+    let done = drive(&mut plain_kdc, &mut control).map_err(|error| format!("control: {error}"))?;
     assert_eq!(done.service().realm, REALM, "control");
 
     let mut kdc = Kdc::referring(OTHER);
@@ -812,7 +812,7 @@ fn an_explicit_service_follows_the_client_realm_across_a_referral() -> Result<()
         options(true).with_service(service),
     )
     .with_armor(&mut fast);
-    let session = drive(&mut kdc, &mut exchange).map_err(|e| format!("referral: {e}"))?;
+    let session = drive(&mut kdc, &mut exchange).map_err(|error| format!("referral: {error}"))?;
     assert_eq!(
         session.service().realm,
         OTHER,
@@ -828,9 +828,10 @@ fn timestamp_disabled_for(realm: &str) -> Result<Config, TestError> {
     ))?)
 }
 
-/// The encrypted timestamp stays disabled across a client referral, whichever realm sets the
-/// relation: MIT never sets `encts_disabled` back to false and reads the referred realm's
-/// profile too (`get_in_tkt.c:758-772,815-818`).
+/// The encrypted timestamp stays disabled across a client referral, whichever realm sets it.
+///
+/// MIT never sets `encts_disabled` back to false and reads the referred realm's profile too
+/// (`get_in_tkt.c:758-772,815-818`).
 #[test]
 fn disabled_encrypted_timestamp_survives_a_referral() -> Result<(), TestError> {
     let mut permitted = Kdc::referring_timestamp_only(OTHER);
@@ -843,7 +844,10 @@ fn disabled_encrypted_timestamp_survives_a_referral() -> Result<(), TestError> {
     );
     drop(login(&mut permitted, &mut permitted_fast, true));
     assert!(
-        permitted.inner_padata().iter().any(|types| types.contains(&2_i32)),
+        permitted
+            .inner_padata()
+            .iter()
+            .any(|types| types.contains(&2_i32)),
         "control: no realm disables it, so the referred realm gets the timestamp: {:?}",
         permitted.inner_padata()
     );
@@ -862,12 +866,14 @@ fn disabled_encrypted_timestamp_survives_a_referral() -> Result<(), TestError> {
         let profile = timestamp_disabled_for(disabling)?;
         let outcome = login_under(&mut kdc, &mut fast, (true, Some(&profile)));
         assert!(
-            matches!(outcome, Err(ClientError::EncryptedTimestampDisabled { .. })),
+            matches!(&outcome, Err(ClientError::EncryptedTimestampDisabled { realm }) if realm == OTHER),
             "{what}: {:?}",
             outcome.as_ref().err().map(ToString::to_string)
         );
         assert!(
-            kdc.inner_padata().iter().all(|types| !types.contains(&2_i32)),
+            kdc.inner_padata()
+                .iter()
+                .all(|types| !types.contains(&2_i32)),
             "{what}: a request carried PA-ENC-TIMESTAMP: {:?}",
             kdc.inner_padata()
         );

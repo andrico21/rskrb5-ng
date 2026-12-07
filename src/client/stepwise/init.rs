@@ -857,7 +857,7 @@ fn client_referral(
         .timestamp_disabled
         .contains(&engine.client.realm);
     engine.client.realm = realm;
-    if timestamp_disabled && !engine.options.timestamp_disabled.contains(&engine.client.realm) {
+    if timestamp_disabled {
         let referred = engine.client.realm.clone();
         engine.options.timestamp_disabled.push(referred);
     }

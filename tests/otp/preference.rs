@@ -6,7 +6,8 @@
 //! its case lives in `tests/spake/otp_preference.rs`, which that leaf declares. A mechanism
 //! the caller registered answers ahead of OTP the same way.
 
-use std::{sync::Arc, time::SystemTime};
+use alloc::sync::Arc;
+use std::time::SystemTime;
 
 use rasn::types::BitString;
 use rasn_kerberos::{
