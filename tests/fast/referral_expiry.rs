@@ -4,11 +4,7 @@
 //! follows a referral (`get_in_tkt.c:1756`), so the referred realm may restart once again.
 
 use rskrb5_ng::{
-    client::{
-        AsRepSession,
-        principal::Principal,
-        stepwise::InitCreds,
-    },
+    client::{AsRepSession, principal::Principal, stepwise::InitCreds},
     error::Client as ClientError,
     preauth::fast::{ArmorSource, Exchange, Policy},
 };
@@ -31,12 +27,9 @@ fn login(kdc: &mut Kdc) -> Result<AsRepSession, ClientError> {
         Policy::Required,
         ArmorSource::Anonymous(Box::new(PerRealm(vec![first, second]))),
     );
-    let mut exchange = InitCreds::with_keytab(
-        Principal::user(REALM, CLIENT),
-        keytab(kdc),
-        options(true),
-    )
-    .with_armor(&mut fast);
+    let mut exchange =
+        InitCreds::with_keytab(Principal::user(REALM, CLIENT), keytab(kdc), options(true))
+            .with_armor(&mut fast);
     drive(kdc, &mut exchange)
 }
 

@@ -351,7 +351,10 @@ impl Kdc {
             request: request.to_vec(),
             realm: String::from_utf8(outer.req_body.realm.as_bytes().to_vec())?,
         };
-        if self.expired.contains(&self.requests.len().saturating_sub(1)) {
+        if self
+            .expired
+            .contains(&self.requests.len().saturating_sub(1))
+        {
             return armored_error(&context, &inner, (90_i32, &context.realm));
         }
         if let Some(referred) = self.referral {
