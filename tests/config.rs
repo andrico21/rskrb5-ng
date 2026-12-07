@@ -172,7 +172,10 @@ mod tests {
     }
 
     /// The `admin_server` fallback keeps the host and names the password port, whatever form the
-    /// host is written in; an `https://` entry stays the complete proxy URL.
+    /// host is written in.
+    ///
+    /// An `https://` entry stays the complete proxy URL and an entry with a malformed port text stays
+    /// as written.
     #[test]
     fn the_admin_server_fallback_names_port_464_for_every_host_form() -> Result<(), TestError> {
         for (admin, expected) in [
@@ -196,6 +199,18 @@ mod tests {
                 "https://adm.example:8443/kpx",
                 "https://adm.example:8443/kpx",
             ),
+            // A malformed entry comes back as written, so the endpoint parser refuses it.
+            ("host:", "host:"),
+            ("host:abc", "host:abc"),
+            ("host:70000", "host:70000"),
+            ("host:+749", "host:+749"),
+            ("[host]:", "[host]:"),
+            ("[host]:abc", "[host]:abc"),
+            ("[::1]:70000", "[::1]:70000"),
+            ("[host]x", "[host]x"),
+            ("[host", "[host"),
+            ("[host:749", "[host:749"),
+            ("http://adm.example/kpx", "http://adm.example/kpx"),
         ] {
             let config = Config::parse(&format!(
                 "[realms]\n A = {{\n admin_server = {admin}\n }}\n"
