@@ -676,7 +676,10 @@ impl SharedReplayCache {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ReplayCachePoisoned`] when the lock is poisoned.
+    /// Returns [`Error::ReplayCachePoisoned`] when the lock is poisoned, and
+    /// [`Error::ReplayCacheClockRollback`], [`Error::ReplayCacheCapacityExceeded`]
+    /// and [`Error::ReplayCacheSkewExceeded`] when the cache's policy refuses the
+    /// presentation.
     fn insert(
         &self,
         key: ReplayKey,
