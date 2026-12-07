@@ -80,12 +80,12 @@ pub enum AcceptStep {
 /// detection is not lost by that: acceptors built over ONE credential share its
 /// replay store (see [`gss::Acceptor`] and
 /// [`gss::Credential::acquire_cred_from`]), so a token accepted by one is
-/// refused by the others. That holds for a credential that names no `rcache`
-/// key too (it owns an in-memory store, as [`gss::Credential::from_keytab`]
-/// does), but not across credentials: build ONE credential for the service
-/// rather than one per negotiation, or name a `dfl:` or `file2:<path>` cache
-/// that credentials share as a file (`memory:` opens a new store for each
-/// acquired credential).
+/// refused by the others, unless the credential names `rcache = none:`, which
+/// switches replay detection off. A credential that names no `rcache` key owns
+/// an in-memory store, as [`gss::Credential::from_keytab`] does. Credentials
+/// do not share it: build ONE credential for the service rather than one per
+/// negotiation, or name a `dfl:` or `file2:<path>` cache that credentials
+/// share as a file (`memory:` opens a new store for each acquired credential).
 #[non_exhaustive]
 pub struct Acceptor<'keytab> {
     /// The Kerberos acceptor.

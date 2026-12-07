@@ -478,7 +478,7 @@ test_names = [
   "tests/interop_replay/scenarios.rs::two_rust_acceptor_processes_share_one_cache_file",
 ]
 feature_flags = ["messages"]
-security_divergence = "Retention is three times the validator skew where MIT file2 keeps one skew (a future-dated authenticator cannot be replayed inside P+2s); a corrupt, truncated or unwritable cache file fails closed where MIT overwrites or ignores it; dfl creates its file with O_EXCL and never creates through a symlink, then checks the owner and symlink after open, not with O_NOFOLLOW; memory: is an addition; none: is an explicit opt-out only."
+security_divergence = "Retention is three times the validator skew where MIT file2 keeps one skew (a future-dated authenticator cannot be replayed inside P+2s); a corrupt, truncated or unwritable cache file fails closed where MIT overwrites or ignores it; dfl creates its file with O_EXCL and never creates through a symlink, then checks the owner and symlink after open, not with O_NOFOLLOW; memory: is an addition; none: is an explicit opt-out only. The default replay behaviour of a GSS acceptor is not MIT's: a gss::Credential that names no rcache key owns one in-memory store (65,536 records, at most 8,192 per client, kept 900 s) that only its own acceptors share, lost at a restart and not shared across credentials or processes, where MIT opens the one dfl: file shared by every credential, process and restart (rd_req_dec.c:543-547, rc_base.c:28-67); a client over its share or a clock that steps back more than the skew is refused with ReplayCacheCapacityExceeded or ReplayCacheClockRollback by every acceptor of the credential, and a service that needs another size or a file store builds a Validator over a replay store or names a dfl: or file2: cache."
 disposition = "WP-20"
 closing_plan = 2
 closing_todo = 27
@@ -1743,7 +1743,7 @@ test_names = [
   "tests/gss/credentials.rs::rcache_names_select_shared_or_no_replay_evidence",
 ]
 feature_flags = []
-security_divergence = "A malformed or unknown-type default_rcache_name is refused when the profile is read (MIT fails at the first krb5_rd_req); unset selects dfl: like MIT."
+security_divergence = "A malformed or unknown-type default_rcache_name is refused when the profile is read (MIT fails at the first krb5_rd_req); unset selects dfl: like MIT in replay::RcacheName::default_for. The GSS acceptor does not call it: it reads neither default_rcache_name nor KRB5RCACHENAME, and a gss::Credential that names no rcache key owns an in-memory store instead of MIT's dfl: file (see MIT-client-16)."
 disposition = "WP-20"
 closing_plan = 2
 closing_todo = 27
@@ -3479,7 +3479,7 @@ test_names = [
   "tests/gss/credentials.rs::missing_desired_principal_never_uses_primary",
 ]
 feature_flags = []
-security_divergence = "A desired name selects its cache inside the collection the `ccache` store key names too (realm and components equal, primary never switched or substituted); MIT 1.22.2 checks only the named cache there (acquire_cred.c:746-748, scan_ccache :380-384) and searches the collection only without a ccache key (get_cache_for_name, :446-500)."
+security_divergence = "A desired name selects its cache inside the collection the `ccache` store key names too (realm and components equal, primary never switched or substituted); MIT 1.22.2 checks only the named cache there (acquire_cred.c:746-748, scan_ccache :380-384) and searches the collection only without a ccache key (get_cache_for_name, :446-500). gss_acquire_cred of a credential that names no rcache key gives it one in-memory replay store of its own (bounded, lost at a restart, not shared across credentials or processes) and reads neither KRB5RCACHENAME nor default_rcache_name, where MIT opens the default dfl: replay cache (rd_req_dec.c:543-547, rc_base.c:28-67, acquire_cred.c:217-222; see MIT-client-16)."
 disposition = "WP-12"
 closing_plan = 2
 closing_todo = 19

@@ -172,10 +172,16 @@ impl Credential {
     /// An acceptor credential of the keys in `keytab`, accepting any principal
     /// it holds a key for until [`Self::with_name`] names one.
     ///
-    /// The credential owns an in-memory replay store (bounded, never evicting
-    /// live evidence) that every acceptor built over it shares, so the second
-    /// acceptor refuses a replay of what the first accepted. The store lives as
-    /// long as the credential and shares nothing with another credential.
+    /// The credential owns an in-memory replay store that every acceptor built
+    /// over it shares, so the second acceptor refuses a replay of what the
+    /// first accepted. The store lives as long as the credential, shares
+    /// nothing with another credential, and is lost at a restart. It is bounded
+    /// and never evicts live evidence: it keeps at most 65,536 records, at most
+    /// 8,192 per client, each for 900 s. A client over its share, or a clock
+    /// that steps back by more than the skew, is refused with
+    /// [`crate::error::Service::ReplayCacheCapacityExceeded`] or
+    /// [`crate::error::Service::ReplayCacheClockRollback`] by every acceptor of
+    /// the credential; [`Acceptor`] says how to size or replace the store.
     #[inline]
     #[must_use]
     pub const fn from_keytab(keytab: Keytab) -> Self {
@@ -262,6 +268,16 @@ impl Credential {
     ///
     /// Returns the errors of [`Self::acquire_cred_from`] and of reading the
     /// default names.
+    ///
+    /// # Replay cache
+    ///
+    /// The acceptor credential names no `rcache` key, so it owns an in-memory
+    /// replay store, as [`Self::from_keytab`] does, with the same bounds.
+    /// Neither `KRB5RCACHENAME`, `KRB5RCACHETYPE` nor `default_rcache_name` is
+    /// read: MIT's acceptor opens the default replay cache from them, else the
+    /// `dfl:` file (`rd_req_dec.c:543-547`, `rc_base.c:28-67`; a named
+    /// acceptor, `acquire_cred.c:217-222`). Use [`Self::acquire_cred_from`]
+    /// with an `rcache` key to name `dfl:` or `file2:<path>`.
     #[cfg(feature = "tokio")]
     #[inline]
     pub fn acquire_cred(

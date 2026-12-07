@@ -319,11 +319,24 @@ impl AcceptorOptions {
 /// detection off. A credential that names no `rcache` key, including one from
 /// [`Credential::from_keytab`], owns an in-memory store of its own: shared by
 /// its acceptors and by no other credential, lost when the credential is
-/// dropped, and bounded (it refuses new evidence when full). Build ONE
-/// credential for a service rather than one per negotiation, or name a `dfl:`
-/// or `file2:<path>` cache, so that its acceptors see each other's evidence.
-/// [`Acceptor::from_validator`] keeps the replay settings of the validator it
-/// is given.
+/// dropped, and bounded: it keeps at most 65,536 records, at most 8,192 per
+/// client principal, each for 900 s (three clock skews of 300 s), and never
+/// evicts live evidence. A client over its share, or a clock that steps back by
+/// more than the skew, is refused with
+/// [`crate::error::Service::ReplayCacheCapacityExceeded`] or
+/// [`crate::error::Service::ReplayCacheClockRollback`] by every acceptor of the
+/// credential (the acceptance fails closed) until the evidence ages out or the
+/// clock catches up, and a new credential starts with an empty store. This
+/// default is not MIT's, which opens the one `dfl:` file shared by every
+/// credential, process and restart. Build ONE credential for a service rather
+/// than one per negotiation, or name a `dfl:` or `file2:<path>` cache, so that
+/// its acceptors see each other's evidence. No `gss` API sets the size of the
+/// default store: a service that needs another size, or a store of its own,
+/// builds a [`Validator`] with [`Validator::with_replay_store`] over
+/// `Arc::new(MemoryReplayStore::with_limits(..))`
+/// ([`crate::replay::MemoryReplayStore`]) and passes it to
+/// [`Acceptor::from_validator`], which keeps the replay settings of the
+/// validator it is given (and drops the acceptor name of a credential).
 #[non_exhaustive]
 pub struct Acceptor<'keytab> {
     /// The AP-REQ validator.
