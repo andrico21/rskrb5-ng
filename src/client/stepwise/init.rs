@@ -258,10 +258,18 @@ const fn expects_reply(state: &State) -> bool {
 /// Start the exchange over after `KDC_ERR_PREAUTH_EXPIRED`, once.
 ///
 /// The KDC refused a cookie or freshness token that outlived its lifetime, so the first
-/// request is sent again with a new nonce and none of the state the failed try built, the registered
-/// mechanisms' state included (MIT `get_in_tkt.c` restarts the init-creds loop on it, and
-/// `restart_init_creds_loop` re-creates the per-request preauthentication context). A second one is an error of the
-/// exchange.
+/// request is sent again with a new nonce, and the cookie, the reply and strengthen keys, the
+/// PKINIT state and the registered mechanisms' state of the failed try are dropped. The armor,
+/// built-in or custom, keeps its state and is asked for the new first request like for any
+/// other, without being told of the restart. A second `KDC_ERR_PREAUTH_EXPIRED` ends the
+/// exchange with the KDC's error.
+///
+/// MIT `get_in_tkt.c` re-creates the per-request preauthentication context on the restart
+/// (`get_in_tkt.c:803-804`), as the engine does for the registered mechanisms, and differs in two
+/// ways: it restarts on every such reply until its loop bound of 16 requests
+/// (`init_creds_step_request`, `get_in_tkt.c:1716-1720`; `MAX_IN_TKT_LOOPS` at 398 and 1268), and
+/// it frees the FAST armor state and chooses the armor again (`krb5int_fast_free_state`,
+/// `get_in_tkt.c:795`; `krb5int_fast_as_armor`, 829).
 ///
 /// # Errors
 /// Returns the typed failure of the new first request.
@@ -812,7 +820,12 @@ const KDC_ERR_WRONG_REALM: i32 = 68;
 ///
 /// Only when the caller asked for canonicalization and the armor
 /// authenticated the error: an unarmored referral could move the client to a
-/// realm an attacker chose. The exchange's round bound also bounds referrals.
+/// realm an attacker chose. The exchange's round bound also bounds referrals. An
+/// explicit service moves to the referred realm with the client (MIT rebuilds the
+/// server in the client's realm on every restart, `get_in_tkt.c:488-493,821-825`). A realm that
+/// disabled the encrypted timestamp keeps it disabled in the referred realm, and the referred
+/// realm's own setting applies too (MIT never sets `encts_disabled` back to false so that a
+/// referral cannot circumvent it, `get_in_tkt.c:815-818`).
 ///
 /// # Errors
 /// Returns the first request's errors in the referred realm.
@@ -839,12 +852,24 @@ fn client_referral(
     else {
         return Ok(None);
     };
+    let timestamp_disabled = engine
+        .options
+        .timestamp_disabled
+        .contains(&engine.client.realm);
     engine.client.realm = realm;
+    if timestamp_disabled {
+        let referred = engine.client.realm.clone();
+        engine.options.timestamp_disabled.push(referred);
+    }
+    if let Some(service) = engine.options.service.as_mut() {
+        service.realm.clone_from(&engine.client.realm);
+    }
     engine.cookie = None;
     start(engine).map(Some)
 }
 
-/// Whether an armor has been chosen for this exchange's requests.
+/// Whether the installed armor exposes its key ([`super::ArmoredExchange::armor_key`]), which is what
+/// the engine takes for an armor that authenticates the KDC's errors.
 fn armored(engine: &InitCreds<'_>) -> bool {
     engine
         .armor

@@ -343,6 +343,13 @@ impl PreauthSession<'_> {
         preauth::respond(self, pa_type, method_data, request_body)
     }
 
+    /// Whether an enabled mechanism registered `pa_type`.
+    pub(crate) fn handles(&self, pa_type: i32) -> bool {
+        self.mechanisms
+            .iter()
+            .any(|(mechanism, _)| mechanism.pa_types().contains(&pa_type))
+    }
+
     /// Start every mechanism afresh and count rounds from zero again, as the exchange does
     /// when it starts over (MIT frees and re-creates the per-request module state in
     /// `restart_init_creds_loop`, `get_in_tkt.c:803-804`).
