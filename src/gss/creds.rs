@@ -109,10 +109,12 @@ pub struct Credential {
     password: Option<Zeroizing<Vec<u8>>>,
     /// The acceptor's keys.
     keytab: Option<Keytab>,
-    /// The acceptor's replay store, when the store named an `rcache` key.
+    /// The acceptor's replay store, when the store named an `rcache` key
+    /// (`none:` included); without one, `default_replay` serves.
     replay: Option<Arc<dyn Store>>,
     /// The in-memory replay store of a credential that names no `rcache` key,
-    /// created by the first acceptor built over it and shared by all of them.
+    /// created by the first acceptor built over it and shared by all of them;
+    /// it is never exported.
     default_replay: OnceLock<Arc<dyn Store>>,
     /// The keytab that verifies password-acquired initial credentials (the
     /// `verify` store key).
@@ -215,11 +217,12 @@ impl Credential {
     /// `client_keytab` or `password` with `desired_name` make one that acquires
     /// its tickets when used. An acceptor credential comes from `keytab`; `rcache` names its
     /// replay cache (`dfl:`, `file2:<path>`, `memory:`), or `none:` to
-    /// switch replay detection off by name. Without an `rcache` key the
-    /// credential has no replay store, and every acceptor built over it owns an
-    /// empty in-process cache; with one, acceptors built over the credential
-    /// share its store (`memory:` opens a new store for each acquired
-    /// credential).
+    /// switch replay detection off by name. Every acceptor built over the
+    /// credential shares its store: the one `rcache` names (`dfl:` and
+    /// `file2:<path>` share their file with every credential that names it,
+    /// `memory:` opens a new store for each acquired credential), or, without
+    /// an `rcache` key, an in-memory store the credential owns, as
+    /// [`Self::from_keytab`] does.
     ///
     /// # Errors
     ///
@@ -362,6 +365,10 @@ impl Credential {
     /// `gss_export_cred` under the transfer contract of
     /// [`EstablishedContext::export`]: consume the credential and seal its
     /// tickets, keytabs and password under `key`.
+    ///
+    /// The blob holds no replay evidence: an acceptor credential that names no
+    /// `rcache` key exports, and the imported credential owns a new, empty
+    /// in-memory store.
     ///
     /// # Errors
     ///
