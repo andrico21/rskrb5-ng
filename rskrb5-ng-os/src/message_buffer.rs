@@ -23,7 +23,7 @@ pub(crate) struct MessageBuffer {
 
 impl MessageBuffer {
     /// `length` zeroed bytes at an address that is a multiple of `align`, or
-    /// `None` when `align` is not a power of two.
+    /// `None` when `align` is not a power of two or the size overflows.
     pub(crate) fn new(length: usize, align: usize) -> Option<Self> {
         if !align.is_power_of_two() {
             return None;
