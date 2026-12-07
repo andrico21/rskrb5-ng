@@ -11,6 +11,8 @@ mod context;
 mod env;
 #[path = "support/pac_ad_win2k.rs"]
 mod pac_ad_win2k;
+#[path = "support/wide_integer.rs"]
+mod wide_integer;
 
 /// Service acceptor tests.
 #[cfg(test)]
@@ -71,6 +73,7 @@ mod service {
     use super::{
         context::{Context as _, TestError},
         env, pac_ad_win2k,
+        wide_integer::{MAX_INTEGER_TEXT, wide_integer},
     };
 
     const HTTP_KEYTAB: &str = concat!(
@@ -2164,6 +2167,41 @@ mod service {
             ));
             assert_eq!(validator.replay_cache_mut().len(), 0);
         }
+        Ok(())
+    }
+
+    /// A peer's wide authenticator microseconds are refused with a bounded error text (FU-MSG-P02).
+    #[test]
+    fn wide_authenticator_microseconds_are_quoted_with_bounded_text() -> Result<(), TestError> {
+        let keytab = http_keytab()?;
+        let mut request = valid_ap_req_struct()?;
+        let session = EncryptionKey::new(18, decode_hex(VALID_SESSION_KEY)?);
+        let mut authenticator =
+            decrypt_ap_req_authenticator(&request, &session, AP_REQ_AUTHENTICATOR_USAGE_FOR_TEST)?;
+        authenticator.cusec = wide_integer()?;
+        request.authenticator.cipher = encrypt_message(
+            &session,
+            &der::encode(&authenticator)?,
+            AP_REQ_AUTHENTICATOR_USAGE_FOR_TEST,
+            PAC_AUTHENTICATOR_CONFOUNDER,
+        )?
+        .into();
+        let mut validator = Validator::new(&keytab).with_now(timestamp(1_893_553_447)?);
+
+        let error = validator
+            .validate_ap_req(&der::encode(&request)?)
+            .err()
+            .context("a wide cusec was accepted")?;
+
+        let Error::IntegerOutOfRange { field, value } = error else {
+            return Err(format!("unexpected error: {error:?}").into());
+        };
+        assert_eq!(field, "authenticator.cusec");
+        assert!(
+            value.len() <= MAX_INTEGER_TEXT,
+            "the error quoted {} characters",
+            value.len()
+        );
         Ok(())
     }
 

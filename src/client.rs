@@ -34,7 +34,7 @@ use crate::spnego;
 use crate::{
     ap_req, ccache,
     crypto::{CryptoPolicy, KerberosEtype, Rc4HmacEtype, Use, kerb_checksum_hmac_md5, selection},
-    der::decode_complete,
+    der::{decode_complete, integer_text},
     error, kdc_rep, kdc_req,
     keytab::{EncryptionKey, Keytab},
     krb_error, messages, ticket,
@@ -6267,13 +6267,10 @@ fn kerberos_time_from_system_time(time: SystemTime) -> Result<rasn_kerberos::Ker
 ///
 /// Returns [`Error::InvalidUnsignedInteger`] when the value does not fit.
 fn integer_to_u32(field: &'static str, value: &Integer) -> Result<u32, Error> {
-    value
-        .to_string()
-        .parse::<u32>()
-        .map_err(|_out_of_range| Error::InvalidUnsignedInteger {
-            field,
-            actual: value.to_string(),
-        })
+    u32::try_from(value).map_err(|_out_of_range| Error::InvalidUnsignedInteger {
+        field,
+        actual: integer_text(value),
+    })
 }
 
 /// Seconds and non-negative nanoseconds relative to the Unix epoch; times before
@@ -6354,6 +6351,29 @@ mod tests {
     use crate::error;
     #[cfg(feature = "tokio")]
     use crate::{ccache::Principal as CachePrincipal, kadmin::Request as PasswordRequest, ticket};
+
+    /// A peer's INTEGER of any width is quoted in at most 64 characters (FU-MSG-P02).
+    #[test]
+    fn integer_to_u32_quotes_a_wide_integer_with_bounded_text() -> Result<(), Error> {
+        let mut wire = vec![0x02, 0x83, 0x01, 0x00, 0x00, 0x01];
+        wire.resize(65_541, 0);
+        let wide = rasn::der::decode::<rasn::types::Integer>(&wire).map_err(|source| {
+            Error::InvalidUnsignedInteger {
+                field: "wide",
+                actual: source.to_string(),
+            }
+        })?;
+
+        let Err(Error::InvalidUnsignedInteger { field, actual }) =
+            super::integer_to_u32("usec", &wide)
+        else {
+            return Err(Error::TimeOverflow);
+        };
+
+        assert_eq!(field, "usec");
+        assert!(actual.len() <= 64, "quoted {} characters", actual.len());
+        Ok(())
+    }
 
     // RFC 6113 section 5.2 registers PA-FX-COOKIE as 133, and RFC 8070
     // registers PA-AS-FRESHNESS as 150.

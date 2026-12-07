@@ -3,7 +3,9 @@
 use rasn::{der, types::Integer};
 
 use crate::{
-    crypto::selection, der::decode_complete, error::Ticket as TicketError,
+    crypto::selection,
+    der::{decode_complete, integer_text},
+    error::Ticket as TicketError,
     ticket::validate as validate_ticket,
 };
 
@@ -254,7 +256,7 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
         return Err(Error::InvalidMessage {
             field,
             expected,
-            actual: actual.to_string(),
+            actual: integer_text(actual),
         });
     }
     Ok(())

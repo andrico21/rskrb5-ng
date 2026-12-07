@@ -57,7 +57,7 @@ pub(in crate::gss) fn complete(
     policy.check_use(wire.enc_part.etype, Use::SessionKey)?;
     let part = ap_rep::decrypt_ap_rep_enc_part(wire, &context.session_key)?;
     let echoed = from_kerberos(&part.ctime);
-    let cusec = part.cusec.to_string().parse::<u32>().ok();
+    let cusec = u32::try_from(&part.cusec).ok();
     if echoed != Some(ctime) || cusec != Some(sent_cusec) {
         return Err(Error::DefectiveToken(
             "the AP-REP does not echo the authenticator",

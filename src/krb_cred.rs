@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use crate::{
     ccache,
     crypto::selection,
-    der::{decode_complete, encrypted_der},
+    der::{decode_complete, encrypted_der, integer_text},
     error::Ticket as TicketError,
     keytab::EncryptionKey,
     messages::secret_der::SecretDer,
@@ -375,7 +375,7 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
         return Err(Error::InvalidMessage {
             field,
             expected,
-            actual: actual.to_string(),
+            actual: integer_text(actual),
         });
     }
     Ok(())
