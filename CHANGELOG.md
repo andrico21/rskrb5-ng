@@ -949,7 +949,7 @@ Security fail-closed parsing and verification:
   `error::Fast::ArmorTicket` and of `error::Routing::PathLoop` escapes the
   peer-controlled names and text, as `Service::WrongPrincipal` does, so a name
   with control characters cannot forge a log line. (FU-ERR-P02).
-- The `Display` text of the `Decode` variants of the message and file error
+- The `Display` text of the `Decode` variants of the message error
   enums (`ApRep`, `ApReq`, `AuthData`, `Client`, `Kadmin`, `KdcRep`, `KdcReq`,
   `KrbCred`, `KrbErrorCodec`, `KrbPriv`, `KrbSafe`, `Messages`, `Service`,
   `Spnego`, `Ticket`), of `Fast::Codec`, `Pac::DerDecode`, `Spake::Malformed`
