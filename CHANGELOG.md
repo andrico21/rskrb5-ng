@@ -534,6 +534,16 @@ SPNEGO, GSS tokens, DER and OIDs:
 - Legacy DES3 and RC4 unwrap checks the checksum before the padding, as MIT
   krb5 does, so a damaged token is always `BadSignature` and the padding is no
   oracle. (FU-GSS-P07).
+- A `gss::Credential` that names no `rcache` key (one from
+  `Credential::from_keytab`, or from `acquire_cred_from` with a keytab and no
+  `rcache`) owns an in-memory replay store that every `gss::Acceptor` and
+  `spnego::Acceptor` built over it shares, so the second acceptor refuses a
+  replay of an authenticator the first accepted; each acceptor used to keep its
+  own empty cache and accepted it. Two credentials share nothing,
+  `rcache = none:` still switches replay detection off,
+  `Credential::from_keytab` stays a `const fn`, and `Credential::export` does
+  not carry the store: an imported credential starts with an empty one
+  (FU-GSS-P10).
 
 Service acceptor and HTTP layer:
 
