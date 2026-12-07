@@ -11,8 +11,9 @@
 //! - Tokens are bounded in bytes, messages, schemes, extensions and alerts
 //!   before they are used, and every length, offset and count is checked against
 //!   its message; a malformed token is refused, the step fails and the context
-//!   is unusable afterwards (only [`Conversation::parse`] leaves its own record
-//!   as it was).
+//!   is unusable afterwards (only
+//!   [`Conversation::parse`](crate::gss::negoex::Conversation::parse) leaves its
+//!   own record as it was).
 //! - A header shorter than its message type needs is refused (MIT 1.22.2 reads
 //!   past the token there, `negoex_util.c:325-340`), and so is an extension vector
 //!   that leaves its message (MIT dereferences NULL, `negoex_util.c:213-221`).
