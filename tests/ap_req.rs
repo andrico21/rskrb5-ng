@@ -130,7 +130,12 @@ mod tests {
             .err()
             .ok_or("a huge pvno was accepted")?;
 
-        let Error::InvalidMessage { field, actual, .. } = error else {
+        let Error::InvalidMessage {
+            field,
+            expected: _,
+            actual,
+        } = error
+        else {
             return Err(format!("unexpected error: {error:?}").into());
         };
         assert_eq!(field, "pvno");

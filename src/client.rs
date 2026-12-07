@@ -6344,9 +6344,9 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     use super::{
-        AsRepSession, EncryptionKey, Error, PA_AS_FRESHNESS, PA_FX_COOKIE, Principal, SystemTime,
-        TgsReq, build_tgs_req_for_realm_with_confounder_and_subkey,
-        build_tgs_req_for_realm_with_subkey, random_nonce,
+        AsRepSession, EncryptionKey, Error, Integer, PA_AS_FRESHNESS, PA_FX_COOKIE, Principal,
+        SystemTime, TgsReq, build_tgs_req_for_realm_with_confounder_and_subkey,
+        build_tgs_req_for_realm_with_subkey, der, random_nonce,
     };
     use crate::error;
     #[cfg(feature = "tokio")]
@@ -6356,16 +6356,15 @@ mod tests {
     #[test]
     fn integer_to_u32_quotes_a_wide_integer_with_bounded_text() -> Result<(), Error> {
         let mut wire = vec![0x02, 0x83, 0x01, 0x00, 0x00, 0x01];
-        wire.resize(65_541, 0);
-        let wide = rasn::der::decode::<rasn::types::Integer>(&wire).map_err(|source| {
-            Error::InvalidUnsignedInteger {
-                field: "wide",
+        wire.resize(0x0001_0005, 0);
+        let huge =
+            der::decode::<Integer>(&wire).map_err(|source| Error::InvalidUnsignedInteger {
+                field: "huge",
                 actual: source.to_string(),
-            }
-        })?;
+            })?;
 
         let Err(Error::InvalidUnsignedInteger { field, actual }) =
-            super::integer_to_u32("usec", &wide)
+            super::integer_to_u32("usec", &huge)
         else {
             return Err(Error::TimeOverflow);
         };
