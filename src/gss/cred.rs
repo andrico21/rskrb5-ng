@@ -176,10 +176,11 @@ pub(super) fn acceptor_name(name: &Name, ignore_hostname: bool) -> AcceptorName 
     )
 }
 
-/// The replay store every acceptor built over `credential` shares: the one its
-/// `rcache` key named (`none:` included), else the in-memory store the
-/// credential owns, created once by the first acceptor and kept for the
-/// credential's life. MIT likewise shares replay detection between the
+/// The replay store every acceptor built over `credential` shares.
+///
+/// It is the one the `rcache` key named (`none:` included), else the in-memory
+/// store the credential owns, created once by the first acceptor and kept for
+/// the credential's life. MIT likewise shares replay detection between the
 /// contexts of one acceptor credential, through the default `dfl:` cache
 /// (`rd_req_dec.c:543-547`, `rc_base.c:28-67`).
 pub(super) fn replay_store(credential: &Credential) -> &Arc<dyn Store> {

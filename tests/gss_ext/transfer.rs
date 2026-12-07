@@ -210,10 +210,11 @@ fn credentials_transfer_under_the_same_contract() -> Result<(), TestError> {
     Ok(())
 }
 
-/// An acceptor credential that names no `rcache` key exports after its default
-/// replay store holds evidence, and the blob carries none: the imported
-/// credential starts with an empty store, as a credential built in the
-/// importing process does.
+/// An acceptor credential that names no `rcache` key exports with evidence in
+/// its default replay store.
+///
+/// The blob carries none: the imported credential starts with an empty store,
+/// as a credential built in the importing process does.
 #[test]
 fn an_acceptor_credential_exports_without_its_default_replay_evidence() -> Result<(), TestError> {
     let mut init = Initiator::new(target()?, InitiatorOptions::new());

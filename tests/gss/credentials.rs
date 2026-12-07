@@ -4,8 +4,9 @@
 //! `acquire_cred.c:150-215,1150-1370`, `store_cred.c`, `cred_store.c`): the
 //! store keys `ccache`, `client_keytab`, `keytab`, `rcache` and `password`.
 
+use core::iter::repeat_with;
 use std::{
-    env, fs, iter,
+    env, fs,
     path::{Path, PathBuf},
     process,
     sync::Barrier,
@@ -311,7 +312,7 @@ fn concurrent_acceptors_over_one_credential_create_one_store() -> Result<(), Tes
     let token = first_token()?;
     let barrier = Barrier::new(ACCEPTORS);
     let outcomes = thread::scope(|scope| {
-        let workers: Vec<_> = iter::repeat_with(|| {
+        let workers: Vec<_> = repeat_with(|| {
             scope.spawn(|| {
                 let _leader = barrier.wait();
                 Acceptor::new(&credential, AcceptorOptions::new())
