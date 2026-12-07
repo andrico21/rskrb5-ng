@@ -1834,6 +1834,11 @@ Client:
   preauthentication mechanisms to the request body the armor actually sent:
   the engine reads the `canonicalize` option from the request the armor
   returns instead of predicting it. (FU-CLI-P21).
+- An AS or TGS reply whose `renew_till` is earlier than its `end_time` is no
+  longer refused with `ReplyTimeConstraint`: a login against a KDC that grants
+  such a ticket (`kinit -l 10h -r 2h`, a `ticket_lifetime` longer than
+  `renew_lifetime`) succeeds, as MIT krb5 accepts it; a reply that extends
+  `end_time` or `renew_till` beyond the request is still refused. (FU-CLI-P30).
 
 Transport:
 

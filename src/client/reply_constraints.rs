@@ -47,7 +47,6 @@ pub(super) fn validate(
         (difference <= clock.1).ok_or(Error::ReplyTimeConstraint)?;
     }
     if let Some(renew) = &reply.renew_till {
-        (*renew >= reply.end_time).ok_or(Error::ReplyTimeConstraint)?;
         if options & KDC_OPTION_RENEWABLE != 0
             && let Some(bound) = &request.rtime
         {
