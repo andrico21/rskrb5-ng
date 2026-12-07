@@ -860,7 +860,8 @@ fn client_referral(
     start(engine).map(Some)
 }
 
-/// Whether an armor has been chosen for this exchange's requests.
+/// Whether the installed armor exposes its key ([`super::ArmoredExchange::armor_key`]), which is what
+/// the engine takes for an armor that authenticates the KDC's errors.
 fn armored(engine: &InitCreds<'_>) -> bool {
     engine
         .armor

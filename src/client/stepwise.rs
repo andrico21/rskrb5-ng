@@ -865,9 +865,12 @@ pub trait ArmoredExchange: Send {
     /// fails its integrity check; the exchange stops with [`Error::Armor`].
     fn unwrap_reply(&mut self, reply: &[u8]) -> Result<ArmoredReply, ProviderError>;
 
-    /// The armor key of an armored conversation, which the encrypted-challenge
-    /// factor combines with the reply key (RFC 6113 section 5.4.6). The
-    /// default has none, so the engine never answers an encrypted challenge.
+    /// The armor key of an armored conversation. The engine combines it with the reply key to
+    /// answer the encrypted challenge (RFC 6113 section 5.4.6) and uses it as the reply key of an
+    /// OTP request (RFC 6560); an OTP exchange without it fails with `Otp::ArmorRequired`. An
+    /// armor that exposes no key is treated as one that does not authenticate the KDC's errors,
+    /// so the engine follows no client referral either. The default has none: the engine never
+    /// answers an encrypted challenge or an OTP challenge and never follows a referral.
     #[inline]
     fn armor_key(&self) -> Option<&EncryptionKey> {
         None
