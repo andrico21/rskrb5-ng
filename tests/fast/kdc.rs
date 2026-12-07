@@ -91,6 +91,10 @@ pub(crate) struct Kdc {
     cookie: Vec<u8>,
     /// The realm a request to [`REALM`] is referred to.
     referral: Option<&'static str>,
+    /// Whether the referred realm refers back to [`REALM`].
+    bouncing: bool,
+    /// The positions, from zero, of the requests answered with `KDC_ERR_PREAUTH_EXPIRED`.
+    expired: Vec<usize>,
     /// How many seconds the KDC clock runs ahead of the client's.
     ahead: u64,
     /// The time of the last verified encrypted challenge, in Unix seconds.
@@ -124,6 +128,8 @@ impl Kdc {
             challenge_verified: false,
             cookie: b"MIT\x01cookie-state".to_vec(),
             referral: None,
+            bouncing: false,
+            expired: Vec::new(),
             ahead: 0,
             challenge_time: None,
             challenge_offered: true,
@@ -239,6 +245,20 @@ impl Kdc {
         }
     }
 
+    /// A KDC that refers requests to [`REALM`] to `realm` and back, for ever.
+    pub(crate) fn bouncing(realm: &'static str) -> Self {
+        Self {
+            bouncing: true,
+            ..Self::referring(realm)
+        }
+    }
+
+    /// This KDC, answering the requests at the positions `expired`, from zero, with
+    /// `KDC_ERR_PREAUTH_EXPIRED`.
+    pub(crate) fn expiring(self, expired: Vec<usize>) -> Self {
+        Self { expired, ..self }
+    }
+
     /// A KDC that refers requests to [`REALM`] to `realm` and whose challenge offers only the
     /// encrypted timestamp.
     pub(crate) fn referring_timestamp_only(realm: &'static str) -> Self {
@@ -331,10 +351,16 @@ impl Kdc {
             request: request.to_vec(),
             realm: String::from_utf8(outer.req_body.realm.as_bytes().to_vec())?,
         };
-        if let Some(referred) = self.referral
-            && context.realm == REALM
-        {
-            return wrong_realm(&context, &inner, referred);
+        if self.expired.contains(&self.requests.len().saturating_sub(1)) {
+            return armored_error(&context, &inner, (90_i32, &context.realm));
+        }
+        if let Some(referred) = self.referral {
+            if context.realm == REALM {
+                return armored_error(&context, &inner, (68_i32, referred));
+            }
+            if self.bouncing && context.realm == referred {
+                return armored_error(&context, &inner, (68_i32, REALM));
+            }
         }
         match inner
             .padata
@@ -707,13 +733,18 @@ fn enc_part(
     })
 }
 
-/// The armored `KDC_ERR_WRONG_REALM` that refers the client to `realm`.
-fn wrong_realm(context: &Context, inner: &KrbFastReq, realm: &str) -> Result<Vec<u8>, TestError> {
-    let mut referral = error(inner, None, SystemTime::now())?;
-    referral.error_code = 68_i32;
-    referral.crealm = Some(string(realm)?);
+/// The armored error `code` that names `realm` as the client's (for `KDC_ERR_WRONG_REALM`, the
+/// realm the client is referred to).
+fn armored_error(
+    context: &Context,
+    inner: &KrbFastReq,
+    (code, realm): (i32, &str),
+) -> Result<Vec<u8>, TestError> {
+    let mut failure = error(inner, None, SystemTime::now())?;
+    failure.error_code = code;
+    failure.crealm = Some(string(realm)?);
     let response = KrbFastResponse {
-        padata: vec![pa(PA_FX_ERROR, der::encode(&referral)?)],
+        padata: vec![pa(PA_FX_ERROR, der::encode(&failure)?)],
         strengthen_key: None,
         finished: None,
         nonce: context.nonce,
@@ -725,8 +756,8 @@ fn wrong_realm(context: &Context, inner: &KrbFastReq, realm: &str) -> Result<Vec
             enc_fast_rep: sealed,
         }))?,
     )];
-    referral.e_data = Some(der::encode(&method_data)?.into());
-    Ok(der::encode(&referral)?)
+    failure.e_data = Some(der::encode(&method_data)?.into());
+    Ok(der::encode(&failure)?)
 }
 
 /// The KRB-ERROR `PREAUTH_REQUIRED` for `inner` with `e_data` at the KDC time `stime`.

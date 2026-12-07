@@ -45,11 +45,11 @@ pub(crate) fn keytab(kdc: &Kdc) -> Keytab {
 }
 
 /// The realm the referral tests are referred to.
-const OTHER: &str = "OTHER.TEST";
+pub(crate) const OTHER: &str = "OTHER.TEST";
 
 /// An anonymous-armor provider (the hook todo 8 fills with anonymous PKINIT)
 /// that hands out the KDC's armor TGT of whichever realm is asked for.
-struct PerRealm(Vec<AsRepSession>);
+pub(crate) struct PerRealm(pub(crate) Vec<AsRepSession>);
 
 impl AnonymousArmor for PerRealm {
     fn armor_ticket(&mut self, realm: &str) -> Result<AsRepSession, ProviderError> {
@@ -62,7 +62,7 @@ impl AnonymousArmor for PerRealm {
 }
 
 /// The realm each request of `kdc` went to.
-fn request_realms(kdc: &Kdc) -> Result<Vec<String>, TestError> {
+pub(crate) fn request_realms(kdc: &Kdc) -> Result<Vec<String>, TestError> {
     kdc.requests()
         .iter()
         .map(|request| {
