@@ -780,3 +780,43 @@ fn discovery_request_echoes_the_cookie_once() -> Result<(), TestError> {
     );
     Ok(())
 }
+
+/// An explicit AS service moves to the referred realm with the client (MIT replaces the
+/// request's server realm when the client realm changes, `get_in_tkt.c:488-493,821-825,1745-1759`).
+#[test]
+fn an_explicit_service_follows_the_client_realm_across_a_referral() -> Result<(), TestError> {
+    let service = Principal::new(REALM, 2, ["kadmin", "changepw"]);
+    // control: no referral, explicit service in the client's realm completes.
+    let mut plain_kdc = Kdc::new();
+    let mut plain_fast = armored(&plain_kdc, Policy::Required)?;
+    let mut control = InitCreds::with_keytab(
+        Principal::user(REALM, CLIENT),
+        keytab(&plain_kdc),
+        options(true).with_service(service.clone()),
+    )
+    .with_armor(&mut plain_fast);
+    let done = drive(&mut plain_kdc, &mut control).map_err(|e| format!("control: {e}"))?;
+    assert_eq!(done.service().realm, REALM, "control");
+
+    let mut kdc = Kdc::referring(OTHER);
+    let mut fast = Exchange::new(
+        Policy::Required,
+        ArmorSource::Anonymous(Box::new(PerRealm(vec![
+            kdc.armor_ticket_in(REALM)?,
+            kdc.armor_ticket_in(OTHER)?,
+        ]))),
+    );
+    let mut exchange = InitCreds::with_keytab(
+        Principal::user(REALM, CLIENT),
+        keytab(&kdc),
+        options(true).with_service(service),
+    )
+    .with_armor(&mut fast);
+    let session = drive(&mut kdc, &mut exchange).map_err(|e| format!("referral: {e}"))?;
+    assert_eq!(
+        session.service().realm,
+        OTHER,
+        "the service follows the client realm"
+    );
+    Ok(())
+}

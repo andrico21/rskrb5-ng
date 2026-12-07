@@ -449,11 +449,12 @@ impl Kdc {
     /// The armored AS-REP of a verified challenge.
     fn as_rep(&self, context: &Context, inner: &KrbFastReq) -> Result<Vec<u8>, TestError> {
         let client = self.canonical.unwrap_or(CLIENT);
-        let ticket = self.ticket(
+        let mut ticket = self.ticket(
             &context.realm,
             &[client],
             &EncryptionKey::new(18, vec![0x55; 32]),
         )?;
+        ticket.sname = inner.req_body.sname.clone().ok_or("sname")?;
         let strengthen = EncryptionKey::new(18, vec![0x66; 32]);
         let unstrengthened = matches!(
             self.tamper,
@@ -690,7 +691,7 @@ fn enc_part(
         end_time: inner.req_body.till.clone(),
         renew_till: None,
         srealm: string(&context.realm)?,
-        sname: name(2, &["krbtgt", &context.realm])?,
+        sname: inner.req_body.sname.clone().ok_or("sname")?,
         caddr: None,
         encrypted_pa_data,
     })

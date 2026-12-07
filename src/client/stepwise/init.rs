@@ -812,7 +812,9 @@ const KDC_ERR_WRONG_REALM: i32 = 68;
 ///
 /// Only when the caller asked for canonicalization and the armor
 /// authenticated the error: an unarmored referral could move the client to a
-/// realm an attacker chose. The exchange's round bound also bounds referrals.
+/// realm an attacker chose. The exchange's round bound also bounds referrals. An
+/// explicit service moves to the referred realm with the client (MIT rebuilds the
+/// server in the client's realm on every restart, `get_in_tkt.c:488-493,821-825`).
 ///
 /// # Errors
 /// Returns the first request's errors in the referred realm.
@@ -840,6 +842,9 @@ fn client_referral(
         return Ok(None);
     };
     engine.client.realm = realm;
+    if let Some(service) = engine.options.service.as_mut() {
+        service.realm.clone_from(&engine.client.realm);
+    }
     engine.cookie = None;
     start(engine).map(Some)
 }
