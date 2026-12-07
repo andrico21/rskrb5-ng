@@ -11,7 +11,7 @@ use ticket_error::ticket_error;
 
 use crate::{
     crypto::selection,
-    der::{decode_complete, encrypted_der},
+    der::{decode_complete, encrypted_der, integer_text},
     error::Ticket as TicketError,
     keytab::EncryptionKey,
     ticket::validate as validate_ticket,
@@ -374,7 +374,7 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
         return Err(Error::InvalidMessage {
             field,
             expected,
-            actual: actual.to_string(),
+            actual: integer_text(actual),
         });
     }
     Ok(())
