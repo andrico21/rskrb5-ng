@@ -126,6 +126,9 @@ fn a_disabled_preferred_mechanism_does_not_precede_otp() -> Result<(), TestError
 /// The PA type the registered mechanism answers (no built-in meaning).
 const REGISTERED: i32 = 1000;
 
+/// A PA type the KDC may offer that no mechanism registered.
+const UNREGISTERED: i32 = 1001;
+
 /// A registered mechanism that answers [`REGISTERED`] with a fixed value.
 struct Marker;
 
@@ -153,8 +156,11 @@ impl ClientPreauth for Marker {
 }
 
 /// Whether the engine, with OTP installed and [`Marker`] registered, answers the KDC's
-/// offer of OTP and [`REGISTERED`] with a request (`false`) or puts OTP to the caller.
-fn asks_about_otp_with_a_registered_mechanism(preferred: &[i32]) -> Result<bool, TestError> {
+/// offer of OTP and `offered` with a request (`false`) or puts OTP to the caller.
+fn asks_about_otp_with_a_registered_mechanism(
+    preferred: &[i32],
+    offered: &[i32],
+) -> Result<bool, TestError> {
     let mut kdc = Kdc::new(
         Offer::Of(PaOtpChallenge::new(
             Vec::new().into(),
@@ -162,7 +168,7 @@ fn asks_about_otp_with_a_registered_mechanism(preferred: &[i32]) -> Result<bool,
         )),
         b"123456",
     )
-    .offering_also(&[REGISTERED]);
+    .offering_also(offered);
     let mut fast = Exchange::new(
         FastPolicy::Required,
         ArmorSource::Ticket(Box::new(kdc.armor_ticket()?)),
@@ -195,16 +201,29 @@ fn asks_about_otp_with_a_registered_mechanism(preferred: &[i32]) -> Result<bool,
 }
 
 /// A registered mechanism the caller names ahead of OTP is answered instead; OTP named
-/// first leaves OTP to the caller.
+/// first, or a PA type no mechanism registered, leaves OTP to the caller.
 #[test]
 fn a_registered_mechanism_named_first_precedes_otp() -> Result<(), TestError> {
-    assert!(
-        !asks_about_otp_with_a_registered_mechanism(&[REGISTERED, OTP])?,
-        "the registered mechanism first"
-    );
-    assert!(
-        asks_about_otp_with_a_registered_mechanism(&[OTP, REGISTERED])?,
-        "OTP first"
-    );
+    for (preferred, offered, expected, what) in [
+        (
+            vec![REGISTERED, OTP],
+            vec![REGISTERED],
+            false,
+            "the registered mechanism first",
+        ),
+        (vec![OTP, REGISTERED], vec![REGISTERED], true, "OTP first"),
+        (
+            vec![UNREGISTERED, OTP],
+            vec![UNREGISTERED],
+            true,
+            "an offered type nobody registered",
+        ),
+    ] {
+        assert_eq!(
+            asks_about_otp_with_a_registered_mechanism(&preferred, &offered)?,
+            expected,
+            "{what}"
+        );
+    }
     Ok(())
 }
