@@ -5,9 +5,11 @@
 //! store keys `ccache`, `client_keytab`, `keytab`, `rcache` and `password`.
 
 use std::{
-    env, fs,
+    env, fs, iter,
     path::{Path, PathBuf},
     process,
+    sync::Barrier,
+    thread,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -19,6 +21,7 @@ use rskrb5_ng::{
         InitiatorOptions, Name, NameType,
     },
     keytab::{EncryptionKey, Entry, Principal as KeytabPrincipal},
+    spnego::{self, AcceptStep},
 };
 
 use super::{
@@ -216,6 +219,119 @@ fn memory_rcache_evidence_is_shared_by_one_credential_only() -> Result<(), TestE
     // Given a second credential with the same `memory:` name, it has its own store.
     drop(Acceptor::new(&second, AcceptorOptions::new())?.accept_sec_context(&token)?);
     fs::remove_dir_all(&directory)?;
+    Ok(())
+}
+
+/// A mutual-authentication first token to `HOST`: one AP-REQ whose
+/// authenticator is made now, so each call yields evidence of its own.
+fn first_token() -> Result<Vec<u8>, TestError> {
+    let initiator = Credential::from_ccache(cache(vec![cached(&ticket_for(HOST, &[])?)?]))?;
+    let mut init = Initiator::new(target(HOST)?, InitiatorOptions::new());
+    let InitStep::Continue(token) = init.init_sec_context(&initiator, None)? else {
+        return Err("mutual authentication sends a token and waits".into());
+    };
+    Ok(token)
+}
+
+/// A credential that names no `rcache` key owns one replay store, and every
+/// acceptor built over it shares that store.
+///
+/// This holds for a credential from a store that names a `keytab` and no
+/// `rcache`, and for `Credential::from_keytab`.
+#[test]
+fn keytab_only_credentials_share_replay_evidence() -> Result<(), TestError> {
+    let directory = scratch("rcache-default")?;
+    let keytab_path = directory.join("service.keytab");
+    keytab(&[HOST]).save(&keytab_path)?;
+    let store = CredStore::new().with("keytab", &format!("FILE:{}", keytab_path.display()))?;
+    let acquired = Credential::acquire_cred_from(None, CredentialUsage::Accept, &store)?;
+    let built = Credential::from_keytab(keytab(&[HOST]));
+    for credential in [&acquired, &built] {
+        // Given two acceptors over ONE credential, the second refuses the replay.
+        let token = first_token()?;
+        drop(Acceptor::new(credential, AcceptorOptions::new())?.accept_sec_context(&token)?);
+        assert!(matches!(
+            Acceptor::new(credential, AcceptorOptions::new())?.accept_sec_context(&token),
+            Err(Gss::Service(Service::Replay))
+        ));
+    }
+    fs::remove_dir_all(&directory)?;
+    Ok(())
+}
+
+/// Credentials share no replay evidence with each other: one default store
+/// belongs to ONE credential, not to the process or to its keys.
+#[test]
+fn two_credentials_share_no_default_replay_evidence() -> Result<(), TestError> {
+    let token = first_token()?;
+    let first = Credential::from_keytab(keytab(&[HOST]));
+    let second = Credential::from_keytab(keytab(&[HOST]));
+    // Given the same token presented to each of two credentials over the same keys,
+    // each accepts it once and then refuses its replay.
+    for credential in [&first, &second] {
+        drop(Acceptor::new(credential, AcceptorOptions::new())?.accept_sec_context(&token)?);
+        assert!(matches!(
+            Acceptor::new(credential, AcceptorOptions::new())?.accept_sec_context(&token),
+            Err(Gss::Service(Service::Replay))
+        ));
+    }
+    Ok(())
+}
+
+/// Every SPNEGO acceptor built over one credential shares its replay evidence
+/// too: the negotiation state is per acceptor, the evidence is the credential's.
+#[test]
+fn spnego_acceptors_over_one_credential_share_replay_evidence() -> Result<(), TestError> {
+    let initiator = Credential::from_ccache(cache(vec![cached(&ticket_for(HOST, &[])?)?]))?;
+    let mut offer = spnego::Initiator::new(Initiator::new(target(HOST)?, InitiatorOptions::new()));
+    let InitStep::Continue(token) = offer.init_sec_context(&initiator, None)? else {
+        return Err("mutual authentication sends a token and waits".into());
+    };
+    let credential = Credential::from_keytab(keytab(&[HOST]));
+    // Given two SPNEGO acceptors over ONE credential, the second refuses the replay.
+    let mut first = spnego::Acceptor::new(Acceptor::new(&credential, AcceptorOptions::new())?);
+    assert!(matches!(
+        first.accept_sec_context(&token)?,
+        AcceptStep::Complete(_)
+    ));
+    let mut second = spnego::Acceptor::new(Acceptor::new(&credential, AcceptorOptions::new())?);
+    assert!(matches!(
+        second.accept_sec_context(&token),
+        Err(Gss::Service(Service::Replay))
+    ));
+    Ok(())
+}
+
+/// Acceptors built at the same moment over one credential create ONE default
+/// store: of the same token presented to all of them, exactly one is accepted.
+#[test]
+fn concurrent_acceptors_over_one_credential_create_one_store() -> Result<(), TestError> {
+    const ACCEPTORS: usize = 8;
+    let credential = Credential::from_keytab(keytab(&[HOST]));
+    let token = first_token()?;
+    let barrier = Barrier::new(ACCEPTORS);
+    let outcomes = thread::scope(|scope| {
+        let workers: Vec<_> = iter::repeat_with(|| {
+            scope.spawn(|| {
+                let _leader = barrier.wait();
+                Acceptor::new(&credential, AcceptorOptions::new())
+                    .and_then(|mut acceptor| acceptor.accept_sec_context(&token))
+                    .map(drop)
+            })
+        })
+        .take(ACCEPTORS)
+        .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().map_err(|_panic| "an acceptor panicked"))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
+    let accepted = outcomes.iter().filter(|outcome| outcome.is_ok()).count();
+    let replayed = outcomes
+        .iter()
+        .filter(|outcome| matches!(outcome, Err(Gss::Service(Service::Replay))))
+        .count();
+    assert_eq!((accepted, replayed), (1, ACCEPTORS - 1), "{outcomes:?}");
     Ok(())
 }
 
