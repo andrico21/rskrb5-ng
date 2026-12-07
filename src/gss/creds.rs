@@ -111,6 +111,9 @@ pub struct Credential {
     keytab: Option<Keytab>,
     /// The acceptor's replay store, when the store named an `rcache` key.
     replay: Option<Arc<dyn Store>>,
+    /// The in-memory replay store of a credential that names no `rcache` key,
+    /// created by the first acceptor built over it and shared by all of them.
+    default_replay: OnceLock<Arc<dyn Store>>,
     /// The keytab that verifies password-acquired initial credentials (the
     /// `verify` store key).
     verify_keytab: Option<Keytab>,
@@ -167,9 +170,10 @@ impl Credential {
     /// An acceptor credential of the keys in `keytab`, accepting any principal
     /// it holds a key for until [`Self::with_name`] names one.
     ///
-    /// The credential has no replay store: every acceptor built over it owns an
-    /// empty in-process replay cache, so a replay presented to another acceptor
-    /// is not detected.
+    /// The credential owns an in-memory replay store (bounded, never evicting
+    /// live evidence) that every acceptor built over it shares, so the second
+    /// acceptor refuses a replay of what the first accepted. The store lives as
+    /// long as the credential and shares nothing with another credential.
     #[inline]
     #[must_use]
     pub const fn from_keytab(keytab: Keytab) -> Self {
@@ -181,6 +185,7 @@ impl Credential {
             password: None,
             keytab: Some(keytab),
             replay: None,
+            default_replay: OnceLock::new(),
             verify_keytab: None,
             verify_server: None,
             impersonator: None,

@@ -210,6 +210,26 @@ fn credentials_transfer_under_the_same_contract() -> Result<(), TestError> {
     Ok(())
 }
 
+/// An acceptor credential that names no `rcache` key exports after its default
+/// replay store holds evidence, and the blob carries none: the imported
+/// credential starts with an empty store, as a credential built in the
+/// importing process does.
+#[test]
+fn an_acceptor_credential_exports_without_its_default_replay_evidence() -> Result<(), TestError> {
+    let mut init = Initiator::new(target()?, InitiatorOptions::new());
+    let InitStep::Continue(token) = init.init_sec_context(&credential(AES256_SHA1)?, None)? else {
+        return Err("a mutual initiator waits".into());
+    };
+    let acceptor = Credential::from_keytab(keytab());
+    drop(Acceptor::new(&acceptor, AcceptorOptions::new())?.accept_sec_context(&token)?);
+    // Given the credential's store holds the token, it still exports,
+    let blob = acceptor.export(&key())?;
+    // and the imported credential owns an empty store.
+    let imported = Credential::import(&blob, &key(), &mut MemoryTransferLedger::new())?;
+    drop(Acceptor::new(&imported, AcceptorOptions::new())?.accept_sec_context(&token)?);
+    Ok(())
+}
+
 /// An oversized blob is refused before it is decrypted.
 #[test]
 fn an_oversized_blob_is_refused() -> Result<(), TestError> {

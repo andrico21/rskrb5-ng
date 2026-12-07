@@ -48,7 +48,7 @@
 
 use alloc::sync::Arc;
 use core::{fmt, ops::BitOr, time::Duration};
-use std::{collections::HashSet, time::SystemTime};
+use std::{collections::HashSet, sync::OnceLock, time::SystemTime};
 
 use zeroize::Zeroizing;
 
