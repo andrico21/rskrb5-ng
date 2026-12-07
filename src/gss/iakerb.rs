@@ -170,7 +170,9 @@ impl RelayPolicy {
         self
     }
 
-    /// Allow tokens and relayed messages of at most `bytes`.
+    /// Allow tokens and relayed messages of at most `bytes`, up to 256 KiB
+    /// ([`Self::DEFAULT_MAX_MESSAGE_BYTES`]), the ceiling of an IAKERB token: a
+    /// larger value does not raise it.
     #[inline]
     #[must_use]
     pub const fn with_max_message_bytes(mut self, bytes: usize) -> Self {

@@ -265,7 +265,8 @@ impl VerifyKeys {
         self.verify.as_ref()
     }
 
-    /// Keep what is set here and fill the rest from `later`.
+    /// Replace each key set here with the key `later` has, and keep the keys
+    /// `later` does not have.
     fn update(&mut self, later: Self) {
         if later.checksum.is_some() {
             self.checksum = later.checksum;
