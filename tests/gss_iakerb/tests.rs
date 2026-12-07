@@ -33,6 +33,10 @@ mod limits;
 #[path = "policy.rs"]
 mod policy;
 
+/// A refused proxy token leaves the acceptor as it was.
+#[path = "refusal.rs"]
+mod refusal;
+
 /// Context establishment through the relay.
 #[path = "flow.rs"]
 mod flow;

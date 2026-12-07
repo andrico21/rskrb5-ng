@@ -87,7 +87,6 @@ pub(super) fn step(
 fn proxy(state: &mut State, relay: &mut dyn KdcRelay, token: &[u8]) -> Result<AcceptStep, Error> {
     state.conversation.check_round()?;
     let request = Token::decode(token)?;
-    state.conversation.append(token)?;
     let answer = match (request.realm().is_empty(), request.message().is_empty()) {
         (true, true) => Token::new(state.policy.local_realm(), None, Vec::new()),
         (false, false) => relayed(&state.policy, relay, &request)?,
@@ -98,7 +97,7 @@ fn proxy(state: &mut State, relay: &mut dyn KdcRelay, token: &[u8]) -> Result<Ac
         }
     };
     Ok(AcceptStep::Continue(
-        state.conversation.produce(answer.encode()?)?,
+        state.conversation.exchange(token, answer.encode()?)?,
     ))
 }
 

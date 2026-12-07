@@ -50,7 +50,9 @@ use token::{AP_REP_TOKEN_ID, AP_REQ_TOKEN_ID, MAX_REALM_BYTES, Token, unframe};
 /// Why a [`KdcRelay`] could not deliver a request.
 ///
 /// The first two answer the initiator with the IAKERB error codes of MIT
-/// (`iakerb.c:437-445`); [`Self::Other`] ends the context.
+/// (`iakerb.c:437-445`); [`Self::Other`] fails the acceptor's step with
+/// [`Error::RelayFailed`], which leaves the acceptor as it was, so the
+/// application may present the same token again.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum RelayFailure {
@@ -236,8 +238,11 @@ impl fmt::Debug for AcceptStep {
 ///
 /// The initiator takes the credential at every step, as [`super::Initiator`]
 /// does; the acceptor takes the keytab-backed [`Acceptor`] and the application's
-/// [`KdcRelay`]. A failed step ends the initiator; the acceptor refuses the
-/// token and stays as it was.
+/// [`KdcRelay`]. A failed step ends the initiator. A failed acceptor step
+/// (a refused realm or request, a failing relay or a relay reply that is not a
+/// KDC reply, a malformed token, a bound, a rejected AP-REQ) records nothing:
+/// the context stays as it was and the application may present another token,
+/// or the same one again.
 #[non_exhaustive]
 pub struct Context {
     /// This end.
