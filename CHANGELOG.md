@@ -1789,8 +1789,9 @@ Client:
   `\b` and `\0` into the control characters, as MIT `krb5_parse_name` does,
   instead of the plain letters. (FU-CLI-P09).
 - A `KDC_ERR_PREAUTH_EXPIRED` reply restarts the stepwise AS exchange once
-  with a new nonce; a second one ends it with the KDC error. MIT krb5 restarts
-  on every such reply up to its loop bound of 16 requests. (FU-CLI-P10).
+  with a new nonce; a second one ends it with the KDC error, unless a followed
+  client referral started a new exchange in between. MIT krb5 restarts on
+  every such reply up to its loop bound of 16 requests. (FU-CLI-P10).
 - A failed refresh of the Tokio auto-renewal task is reported to the client
   trace guard as a failure event; the paced retry is unchanged. (FU-CLI-P11).
 - The kpasswd reply freshness window follows the profile `clockskew` instead
