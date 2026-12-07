@@ -74,7 +74,10 @@ fn preferred(engine: &InitCreds<'_>, error: &KdcError) -> bool {
                 engine.armor.is_some() && permits(&engine.options, ENCRYPTED_CHALLENGE)
             }
             PA_ENC_TIMESTAMP => super::spake::timestamp_allowed(engine),
-            _ => false,
+            other => engine
+                .preauth
+                .as_ref()
+                .is_some_and(|session| session.handles(other)),
         };
         if usable && offered(pa_type) {
             return false;
