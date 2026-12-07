@@ -6404,6 +6404,31 @@ mod tests {
         Ok(())
     }
 
+    /// Renewal needs the clock strictly before `renew_till`, which may precede `end_time`.
+    #[cfg(feature = "tokio")]
+    #[test]
+    fn renewal_horizon_boundaries() -> Result<(), Error> {
+        let mut session = session_with_key(EncryptionKey::new(18, vec![0; 32]))?;
+        let now = UNIX_EPOCH + Duration::from_secs(150);
+        session.auth_time = UNIX_EPOCH + Duration::from_secs(100);
+        session.start_time = session.auth_time;
+        session.end_time = UNIX_EPOCH + Duration::from_secs(200);
+        session.ticket_flags = super::KDC_OPTION_RENEWABLE.to_be_bytes();
+        for (renew_till, expected) in [
+            (Some(151_u64), true),
+            (Some(150), false),
+            (Some(120), false),
+            (Some(160), true),
+            (Some(250), true),
+            (None, false),
+        ] {
+            session.renew_till =
+                renew_till.map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds));
+            assert_eq!(super::session_renewable_at(&session, now), expected);
+        }
+        Ok(())
+    }
+
     /// A valid shorter candidate beats an invalid longer cached session.
     #[cfg(feature = "tokio")]
     #[test]
