@@ -1827,6 +1827,9 @@ Client:
   modules; before, it kept the state of the failed try. The FAST armor, built-in
   or custom, keeps its state across that restart, where MIT frees and chooses
   it again. (FU-CLI-P20).
+- A followed client referral now lets the stepwise AS exchange restart once
+  again after `KDC_ERR_PREAUTH_EXPIRED` in the referred realm, as MIT krb5
+  does, instead of ending it with the KDC error. (FU-CLI-P29).
 - An armored exchange that does not expose its armor key binds the registered
   preauthentication mechanisms to the request body the armor actually sent:
   the engine reads the `canonicalize` option from the request the armor
