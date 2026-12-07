@@ -6,11 +6,10 @@
 use rskrb5_ng::{
     client::{AsRepSession, principal::Principal, stepwise::InitCreds},
     error::Client as ClientError,
-    preauth::fast::{ArmorSource, Exchange, Policy},
 };
 
 use super::{
-    exchange::{OTHER, PerRealm, drive, keytab, options, request_realms},
+    exchange::{OTHER, armored_in_both_realms, drive, keytab, options, request_realms},
     kdc::{CLIENT, Kdc, REALM, TestError},
 };
 
@@ -19,14 +18,8 @@ const PREAUTH_EXPIRED: i32 = 90;
 
 /// Run a canonicalizing keytab exchange armored in either realm against `kdc`.
 fn login(kdc: &mut Kdc) -> Result<AsRepSession, ClientError> {
-    let armors = [REALM, OTHER].map(|realm| kdc.armor_ticket_in(realm));
-    let [Ok(first), Ok(second)] = armors else {
-        return Err(ClientError::Transport("no armor ticket".to_owned()));
-    };
-    let mut fast = Exchange::new(
-        Policy::Required,
-        ArmorSource::Anonymous(Box::new(PerRealm(vec![first, second]))),
-    );
+    let mut fast =
+        armored_in_both_realms(kdc).map_err(|error| ClientError::Transport(error.to_string()))?;
     let mut exchange =
         InitCreds::with_keytab(Principal::user(REALM, CLIENT), keytab(kdc), options(true))
             .with_armor(&mut fast);

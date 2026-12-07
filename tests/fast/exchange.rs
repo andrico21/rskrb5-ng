@@ -49,7 +49,7 @@ pub(crate) const OTHER: &str = "OTHER.TEST";
 
 /// An anonymous-armor provider (the hook todo 8 fills with anonymous PKINIT)
 /// that hands out the KDC's armor TGT of whichever realm is asked for.
-pub(crate) struct PerRealm(pub(crate) Vec<AsRepSession>);
+struct PerRealm(Vec<AsRepSession>);
 
 impl AnonymousArmor for PerRealm {
     fn armor_ticket(&mut self, realm: &str) -> Result<AsRepSession, ProviderError> {
@@ -59,6 +59,17 @@ impl AnonymousArmor for PerRealm {
             .cloned()
             .ok_or_else(|| format!("no armor for {realm}").into())
     }
+}
+
+/// An exchange that requires FAST, armored anonymously in [`REALM`] and in [`OTHER`].
+pub(crate) fn armored_in_both_realms(kdc: &Kdc) -> Result<Exchange, TestError> {
+    Ok(Exchange::new(
+        Policy::Required,
+        ArmorSource::Anonymous(Box::new(PerRealm(vec![
+            kdc.armor_ticket_in(REALM)?,
+            kdc.armor_ticket_in(OTHER)?,
+        ]))),
+    ))
 }
 
 /// The realm each request of `kdc` went to.

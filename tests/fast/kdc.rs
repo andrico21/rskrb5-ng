@@ -73,6 +73,15 @@ pub(crate) enum Tamper {
     ReplyCiphertext,
 }
 
+/// How the KDC refers a client (RFC 6806 section 7).
+#[derive(Clone, Copy)]
+enum Referral {
+    /// A request to [`REALM`] is referred to the realm.
+    Once(&'static str),
+    /// A request to [`REALM`] is referred to the realm, and a request to that realm back.
+    Bouncing(&'static str),
+}
+
 /// The fake KDC.
 pub(crate) struct Kdc {
     /// The `krbtgt/REALM` key.
@@ -89,10 +98,8 @@ pub(crate) struct Kdc {
     challenge_verified: bool,
     /// The cookie of the armored error.
     cookie: Vec<u8>,
-    /// The realm a request to [`REALM`] is referred to.
-    referral: Option<&'static str>,
-    /// Whether the referred realm refers back to [`REALM`].
-    bouncing: bool,
+    /// How requests are referred.
+    referral: Option<Referral>,
     /// The positions, from zero, of the requests answered with `KDC_ERR_PREAUTH_EXPIRED`.
     expired: Vec<usize>,
     /// How many seconds the KDC clock runs ahead of the client's.
@@ -128,7 +135,6 @@ impl Kdc {
             challenge_verified: false,
             cookie: b"MIT\x01cookie-state".to_vec(),
             referral: None,
-            bouncing: false,
             expired: Vec::new(),
             ahead: 0,
             challenge_time: None,
@@ -240,7 +246,7 @@ impl Kdc {
     /// A KDC that refers requests to [`REALM`] to `realm` (RFC 6806 section 7).
     pub(crate) fn referring(realm: &'static str) -> Self {
         Self {
-            referral: Some(realm),
+            referral: Some(Referral::Once(realm)),
             ..Self::new()
         }
     }
@@ -248,8 +254,8 @@ impl Kdc {
     /// A KDC that refers requests to [`REALM`] to `realm` and back, for ever.
     pub(crate) fn bouncing(realm: &'static str) -> Self {
         Self {
-            bouncing: true,
-            ..Self::referring(realm)
+            referral: Some(Referral::Bouncing(realm)),
+            ..Self::new()
         }
     }
 
@@ -263,7 +269,7 @@ impl Kdc {
     /// encrypted timestamp.
     pub(crate) fn referring_timestamp_only(realm: &'static str) -> Self {
         Self {
-            referral: Some(realm),
+            referral: Some(Referral::Once(realm)),
             challenge_offered: false,
             ..Self::new()
         }
@@ -357,13 +363,16 @@ impl Kdc {
         {
             return armored_error(&context, &inner, (90_i32, &context.realm));
         }
-        if let Some(referred) = self.referral {
-            if context.realm == REALM {
+        match self.referral {
+            Some(Referral::Once(referred) | Referral::Bouncing(referred))
+                if context.realm == REALM =>
+            {
                 return armored_error(&context, &inner, (68_i32, referred));
             }
-            if self.bouncing && context.realm == referred {
+            Some(Referral::Bouncing(referred)) if context.realm == referred => {
                 return armored_error(&context, &inner, (68_i32, REALM));
             }
+            Some(_) | None => {}
         }
         match inner
             .padata
