@@ -213,6 +213,7 @@ mod tests {
 
     /// A password login against a KDC that grants `renew_till` before `end_time` succeeds
     /// (`kinit -l 10h -r 2h`), and the session keeps both times.
+    #[cfg(feature = "tokio")]
     #[test]
     fn password_login_accepts_a_reply_with_renew_till_before_end_time() -> Result<(), TestError> {
         runtime()?.block_on(async {
