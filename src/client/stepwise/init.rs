@@ -255,14 +255,15 @@ const fn expects_reply(state: &State) -> bool {
     )
 }
 
-/// Start the exchange over after `KDC_ERR_PREAUTH_EXPIRED`, once.
+/// Start the exchange over after `KDC_ERR_PREAUTH_EXPIRED`, once (and once again after each followed client referral).
 ///
 /// The KDC refused a cookie or freshness token that outlived its lifetime, so the first
 /// request is sent again with a new nonce, and the cookie, the reply and strengthen keys, the
 /// PKINIT state and the registered mechanisms' state of the failed try are dropped. The armor,
 /// built-in or custom, keeps its state and is asked for the new first request like for any
 /// other, without being told of the restart. A second `KDC_ERR_PREAUTH_EXPIRED` ends the
-/// exchange with the KDC's error.
+/// exchange with the KDC's error, unless a followed client referral (`client_referral`)
+/// started a new exchange in between: that one may restart once again.
 ///
 /// MIT `get_in_tkt.c` re-creates the per-request preauthentication context on the restart
 /// (`get_in_tkt.c:803-804`), as the engine does for the registered mechanisms, and differs in two
@@ -826,6 +827,8 @@ const KDC_ERR_WRONG_REALM: i32 = 68;
 /// disabled the encrypted timestamp keeps it disabled in the referred realm, and the referred
 /// realm's own setting applies too (MIT never sets `encts_disabled` back to false so that a
 /// referral cannot circumvent it, `get_in_tkt.c:815-818`).
+/// The referral starts a new exchange, which may restart once again after
+/// `KDC_ERR_PREAUTH_EXPIRED` (MIT sets `restarted` to false on a referral, `get_in_tkt.c:1756`).
 ///
 /// # Errors
 /// Returns the first request's errors in the referred realm.
@@ -865,6 +868,7 @@ fn client_referral(
         service.realm.clone_from(&engine.client.realm);
     }
     engine.cookie = None;
+    engine.restarted = false;
     start(engine).map(Some)
 }
 

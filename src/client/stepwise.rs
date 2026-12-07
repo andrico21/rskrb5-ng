@@ -571,7 +571,8 @@ pub struct InitCreds<'registry> {
     armor: Option<Box<dyn ArmoredExchange + 'registry>>,
     /// The PA-DATA of the request template as the caller gave it; a restart returns to it.
     initial_padata: Vec<rasn_kerberos::PaData>,
-    /// Whether the exchange already started over after `KDC_ERR_PREAUTH_EXPIRED`.
+    /// Whether the exchange already started over after `KDC_ERR_PREAUTH_EXPIRED`, since it began or
+    /// since the last followed client referral.
     restarted: bool,
     /// The finished credential's key expiration.
     key_expiration: Option<SystemTime>,

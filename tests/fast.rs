@@ -105,3 +105,14 @@ mod admission;
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "fast/body_binding.rs"]
 mod body_binding;
+
+/// A followed client referral and `KDC_ERR_PREAUTH_EXPIRED`.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "fast/referral_expiry.rs"]
+mod referral_expiry;

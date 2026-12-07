@@ -45,7 +45,7 @@ pub(crate) fn keytab(kdc: &Kdc) -> Keytab {
 }
 
 /// The realm the referral tests are referred to.
-const OTHER: &str = "OTHER.TEST";
+pub(crate) const OTHER: &str = "OTHER.TEST";
 
 /// An anonymous-armor provider (the hook todo 8 fills with anonymous PKINIT)
 /// that hands out the KDC's armor TGT of whichever realm is asked for.
@@ -61,8 +61,19 @@ impl AnonymousArmor for PerRealm {
     }
 }
 
+/// An exchange that requires FAST, armored anonymously in [`REALM`] and in [`OTHER`].
+pub(crate) fn armored_in_both_realms(kdc: &Kdc) -> Result<Exchange, TestError> {
+    Ok(Exchange::new(
+        Policy::Required,
+        ArmorSource::Anonymous(Box::new(PerRealm(vec![
+            kdc.armor_ticket_in(REALM)?,
+            kdc.armor_ticket_in(OTHER)?,
+        ]))),
+    ))
+}
+
 /// The realm each request of `kdc` went to.
-fn request_realms(kdc: &Kdc) -> Result<Vec<String>, TestError> {
+pub(crate) fn request_realms(kdc: &Kdc) -> Result<Vec<String>, TestError> {
     kdc.requests()
         .iter()
         .map(|request| {
