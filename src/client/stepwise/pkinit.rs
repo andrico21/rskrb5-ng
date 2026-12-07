@@ -4,7 +4,7 @@
 //! The first request carries an empty `PA-AS-FRESHNESS` (MIT
 //! `get_in_tkt.c:1364-1371`), so the KDC can hand out a freshness token with
 //! its `PREAUTH_REQUIRED`. The PA-PK-AS-REQ then answers that error; its
-//! checksums bind the request body, which is checked to be the one sent. The
+//! checksums bind the request body as the armor sent it (`sent_body`). The
 //! reply key comes from the KDC's PA-PK-AS-REP, strengthened under FAST, and a
 //! fully anonymous reply must prove its session key with `PA-PKINIT-KX`
 //! (`get_in_tkt.c:139-203`). After PKINIT has started, nothing else is tried
@@ -120,11 +120,6 @@ pub(super) fn offer(
         value: value.into(),
     });
     let request = build_as_req(client, super::service(engine), answered)?;
-    if super::sent_body(engine, &request)? != body {
-        return Err(Error::Pkinit(Pkinit::Unexpected {
-            reason: "the request body differs from the checksummed one",
-        }));
-    }
     super::send(engine, request, true, State::Pkinit)
 }
 
