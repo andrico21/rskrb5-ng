@@ -541,6 +541,9 @@ impl Config {
 
     /// Return password-change servers configured for a realm: its `kpasswd_server`
     /// relation, or, when it names none, its `admin_server` hosts on port 464.
+    /// An `admin_server` entry with a malformed port text (`host:`, `host:abc`,
+    /// `[host]:abc`) or an unclosed `[` is returned as written, so that the
+    /// endpoint parser refuses it where the servers are used.
     ///
     /// # Errors
     ///

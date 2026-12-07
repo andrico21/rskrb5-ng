@@ -27,6 +27,66 @@ fn root_srv_error_is_precise() -> Result<(), TestError> {
     })
 }
 
+/// A malformed `admin_server` entry is refused by name, never rewritten into a server on port 464
+/// (the route `send_to_kpasswd_realm` takes; MIT `locate_kpasswd` keeps no entry it cannot parse).
+#[test]
+fn a_malformed_admin_server_entry_is_refused_by_name() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        for entry in [
+            "host:",
+            "host:abc",
+            "host:70000",
+            "[host]:abc",
+            "[host]x",
+            "http://adm.example/kpx",
+        ] {
+            // Given a realm whose only server is the malformed `admin_server` entry.
+            let config = Config::parse(&format!(
+                "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {{\n admin_server = {entry}\n}}\n"
+            ))?;
+            // When the servers are discovered, then the endpoint parser names the entry.
+            let result = Tokio::new()
+                .discover_kpasswd_servers(&config, "TEST.GOKRB5", KdcProtocol::Tcp)
+                .await;
+            assert!(
+                matches!(&result, Err(ClientError::InvalidKdcEndpoint(named)) if named == entry),
+                "{entry}: {result:?}"
+            );
+        }
+        Ok(())
+    })
+}
+
+/// Every well-formed `admin_server` form is rewritten into an endpoint the parser accepts, on port 464.
+#[test]
+fn a_well_formed_admin_server_entry_parses_on_port_464() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        for (entry, host) in [
+            ("adm.example", "adm.example"),
+            ("adm.example:749", "adm.example"),
+            ("192.0.2.7:749", "192.0.2.7"),
+            ("2001:db8::1", "2001:db8::1"),
+            ("[2001:db8::1]:749", "2001:db8::1"),
+            ("[fe80::1%eth0]:749", "fe80::1%eth0"),
+            ("fe80::1%eth0", "fe80::1%eth0"),
+            ("[::1]", "::1"),
+        ] {
+            let config = Config::parse(&format!(
+                "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {{\n admin_server = {entry}\n}}\n"
+            ))?;
+            let found = Tokio::new()
+                .discover_kpasswd_servers(&config, "TEST.GOKRB5", KdcProtocol::Tcp)
+                .await?;
+            assert_eq!(
+                found.iter().map(|endpoint| (endpoint.host.as_str(), endpoint.port)).collect::<Vec<_>>(),
+                [(host, 464)],
+                "{entry}"
+            );
+        }
+        Ok(())
+    })
+}
+
 /// Reserved KDC record marks are classified before attempting a body read.
 #[test]
 fn reserved_record_error_is_precise() -> Result<(), TestError> {

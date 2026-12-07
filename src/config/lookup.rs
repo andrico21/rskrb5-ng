@@ -145,6 +145,12 @@ pub(super) fn admin_kpasswd_servers(realm: &Realm) -> Vec<String> {
 /// to the first `]`; a value that holds more than one `:` (an IPv6 address)
 /// is a bare host; otherwise the host is the text before the single `:`.
 ///
+/// An entry whose port text is not empty and not `:` followed by ASCII digits of
+/// a `u16` is malformed, and so is a `[` that never closes: it is returned
+/// as written, never rewritten into a server nobody configured, so that the
+/// endpoint parser (`KdcEndpoint::configured_with_default_port`) refuses it by
+/// name where the servers are used.
+///
 /// An `https://` entry (MIT `parse_uri_if_https`, `locate_kdc.c:217-230`) stays
 /// the complete KDC proxy URL, port and path included: the proxy forwards the
 /// password change, and the proxy URL parser (`transport::proxy::Url::parse`)
@@ -155,17 +161,29 @@ fn kpasswd_fallback(admin: &str) -> String {
     if admin.starts_with("https://") {
         return admin.to_owned();
     }
-    let host = match admin
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once(']'))
-    {
-        Some((host, _)) => host,
-        None if admin.matches(':').count() > 1 => admin,
-        None => admin.split_once(':').map_or(admin, |(host, _)| host),
+    let (host, tail) = if let Some(rest) = admin.strip_prefix('[') {
+        let Some((host, tail)) = rest.split_once(']') else {
+            return admin.to_owned();
+        };
+        (host, tail)
+    } else if admin.matches(':').count() > 1 {
+        (admin, "")
+    } else {
+        admin
+            .find(':')
+            .map_or((admin, ""), |colon| admin.split_at(colon))
     };
+    if !tail.is_empty() && !tail.strip_prefix(':').is_some_and(is_port) {
+        return admin.to_owned();
+    }
     if host.contains(':') {
         format!("[{host}]:464")
     } else {
         format!("{host}:464")
     }
+}
+
+/// Whether `text` is a port as the endpoint parser reads it: ASCII digits of a `u16`.
+fn is_port(text: &str) -> bool {
+    text.bytes().all(|byte| byte.is_ascii_digit()) && text.parse::<u16>().is_ok()
 }

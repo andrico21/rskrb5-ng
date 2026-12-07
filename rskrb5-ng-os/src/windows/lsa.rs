@@ -7,10 +7,10 @@
 //! :387-426).
 //!
 //! Requests are built as bytes by [`crate::lsa_wire`] and laid out in an
-//! 8-byte aligned, erasing buffer; replies are copied out of the LSA buffer
-//! and parsed by safe, bounds-checked code before the buffer is freed. The
-//! LSA frees its reply buffer without overwriting it: that copy is the
-//! system's, not erased by this crate.
+//! 8-byte aligned, erasing buffer; replies are parsed in place, by safe,
+//! bounds-checked code, before the buffer is freed. The reply buffer is the
+//! LSA's allocation: this crate releases it with `LsaFreeReturnBuffer`
+//! without overwriting it.
 
 use core::{
     ffi::{c_char, c_void},

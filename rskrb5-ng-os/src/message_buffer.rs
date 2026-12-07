@@ -23,7 +23,7 @@ pub(crate) struct MessageBuffer {
 
 impl MessageBuffer {
     /// `length` zeroed bytes at an address that is a multiple of `align`, or
-    /// `None` when `align` is not a power of two.
+    /// `None` when `align` is not a power of two or the size overflows.
     pub(crate) fn new(length: usize, align: usize) -> Option<Self> {
         if !align.is_power_of_two() {
             return None;
@@ -91,7 +91,12 @@ impl Drop for MessageBuffer {
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
-    use core::cell::RefCell;
+    use core::{
+        alloc::{GlobalAlloc, Layout},
+        cell::{Cell, RefCell},
+        slice,
+    };
+    use std::alloc::System;
 
     use super::MessageBuffer;
 
@@ -111,7 +116,7 @@ mod tests {
     /// written.
     #[test]
     fn the_window_is_aligned_and_stays_put() -> Result<(), &'static str> {
-        for align in [1_usize, 4, 8, 16] {
+        for align in [1_usize, 4, 8, 16, 64, 1024, 4096] {
             // Given a buffer of an odd length.
             let mut buffer = MessageBuffer::new(37, align).ok_or("a power of two")?;
             let before = buffer.address();
@@ -163,6 +168,78 @@ mod tests {
         drop(buffer);
         // Then exactly that allocation, aligning bytes included, was erased.
         ERASED.with_borrow(|events| assert_eq!(events.as_slice(), [allocation]));
+        Ok(())
+    }
+
+    std::thread_local! {
+        /// The block to watch: address and size; `(0, 0)` watches nothing.
+        static WATCH: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+        /// Whether the watched block was all zero when it was freed.
+        static FREED_ZEROED: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    /// The system allocator, which looks at a watched block as it is freed.
+    struct Probe;
+
+    // SAFETY: every method forwards to `System` with the arguments it got; the
+    // only addition reads, before the free, the block `dealloc` is freeing.
+    #[expect(unsafe_code, reason = "a test allocator that observes a freed block")]
+    unsafe impl GlobalAlloc for Probe {
+        #[expect(unsafe_code, reason = "the allocator interface is unsafe")]
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the caller's contract is `System`'s.
+            #[expect(unsafe_code, reason = "forwarding to the system allocator")]
+            unsafe {
+                System.alloc(layout)
+            }
+        }
+
+        #[expect(unsafe_code, reason = "the allocator interface is unsafe")]
+        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+            // SAFETY: the caller's contract is `System`'s.
+            #[expect(unsafe_code, reason = "forwarding to the system allocator")]
+            unsafe {
+                System.alloc_zeroed(layout)
+            }
+        }
+
+        #[expect(unsafe_code, reason = "the allocator interface is unsafe")]
+        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+            // SAFETY: the caller's contract is `System`'s.
+            #[expect(unsafe_code, reason = "forwarding to the system allocator")]
+            unsafe {
+                System.realloc(ptr, layout, new_size)
+            }
+        }
+
+        #[expect(unsafe_code, reason = "the allocator interface is unsafe")]
+        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+            let (address, size) = WATCH.get();
+            if address == ptr.expose_provenance() && size == layout.size() {
+                // SAFETY: the block is live until the `System.dealloc` below.
+                #[expect(unsafe_code, reason = "reading the block that is being freed")]
+                let block = unsafe { slice::from_raw_parts(ptr, size) };
+                FREED_ZEROED.set(Some(block.iter().all(|byte| *byte == 0)));
+            }
+            // SAFETY: the caller's contract is `System`'s.
+            #[expect(unsafe_code, reason = "forwarding to the system allocator")]
+            unsafe {
+                System.dealloc(ptr, layout);
+            }
+        }
+    }
+
+    #[global_allocator]
+    static PROBE: Probe = Probe;
+
+    /// The allocation a dropped buffer hands back holds only zeros.
+    #[test]
+    fn dropping_leaves_the_whole_allocation_zero() -> Result<(), &'static str> {
+        let mut buffer = MessageBuffer::new(40, 8).ok_or("a power of two")?;
+        assert_eq!(buffer.write(&[0x5a; 40]), Some(()), "fits");
+        WATCH.set((buffer.storage.as_ptr().expose_provenance(), 40 + 7));
+        drop(buffer);
+        assert_eq!(FREED_ZEROED.get(), Some(true), "zeroed when freed");
         Ok(())
     }
 }
