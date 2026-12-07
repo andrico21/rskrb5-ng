@@ -131,7 +131,6 @@ mod tests {
             Violation::EndBeyondTill,
             Violation::StartAfterEnd,
             Violation::AuthAfterStart,
-            Violation::RenewBeforeEnd,
             Violation::RenewBeyondRequest,
             Violation::UnrequestedForwardable,
             Violation::UnrequestedProxiable,
@@ -152,7 +151,7 @@ mod tests {
             // Then: neither exchange imports the malformed credential.
             accepted.push((as_result.is_ok(), tgs_result.is_ok()));
         }
-        assert_eq!(accepted, vec![(false, false); 9]);
+        assert_eq!(accepted, vec![(false, false); 8]);
         Ok(())
     }
 
@@ -171,6 +170,111 @@ mod tests {
         )?;
         assert_eq!(tgs_session.end_time(), timestamp(1_893_553_447)?);
         Ok(())
+    }
+
+    /// A renewable reply whose `renew_till` precedes its `end_time` is valid: the MIT KDC grants
+    /// it and no MIT client compares the two, so both processors import it.
+    #[test]
+    fn authenticated_replies_accept_a_renew_till_before_end_time() -> Result<(), TestError> {
+        let renewable = Some(Duration::from_secs(60));
+        let as_request = build_tgt_as_req(
+            Principal::user("TEST.GOKRB5", "testuser1"),
+            AsReq::new(timestamp(1_893_553_447)?, 42)
+                .with_ticket_lifetime(Duration::from_secs(1))
+                .with_renew_lifetime(renewable),
+        )?;
+        let session = process_as_rep(
+            &as_request,
+            &as_reply(&as_request, Some(Violation::RenewBeforeEnd))?,
+            &reply_key()?,
+        )
+        .context("the AS-REP with a short renewal horizon is accepted")?;
+        assert_eq!(session.renew_till(), Some(timestamp(1_893_553_445)?));
+        let tgt = sample_tgt_session()?;
+        let tgs_request = build_tgs_req_with_confounder(
+            &tgt,
+            sample_service_principal(),
+            TgsReq::new(timestamp(1_893_553_447)?, 42)
+                .with_ticket_lifetime(Duration::from_secs(1))
+                .with_renew_lifetime(renewable),
+            timestamp(1_893_553_447)?,
+            0,
+            &decode_hex(TGS_REQ_CONFOUNDER)?,
+        )?;
+        let tgs_session = process_tgs_rep(
+            &tgs_request,
+            &tgs_reply(&tgs_request, Some(Violation::RenewBeforeEnd))?,
+            tgt.session_key(),
+        )
+        .context("the TGS-REP with a short renewal horizon is accepted")?;
+        assert_eq!(tgs_session.renew_till(), Some(timestamp(1_893_553_445)?));
+        Ok(())
+    }
+
+    /// A password login against a KDC that grants `renew_till` before `end_time` succeeds
+    /// (`kinit -l 10h -r 2h`), and the session keeps both times.
+    #[test]
+    fn password_login_accepts_a_reply_with_renew_till_before_end_time() -> Result<(), TestError> {
+        runtime()?.block_on(async {
+            // Given: a KDC that grants a one-hour ticket renewable for 30 minutes.
+            let listener = TcpListener::bind("127.0.0.1:0")
+                .await
+                .context("bind local KDC listener")?;
+            let addr = listener.local_addr().context("local listener address")?;
+            let now = SystemTime::now();
+            let seconds = move |offset: u64| -> Result<u64, TestError> {
+                Ok(now.duration_since(UNIX_EPOCH)?.as_secs() + offset)
+            };
+            let (end, renew_till) = (seconds(3_600)?, seconds(1_800)?);
+            let kdc = tokio::spawn(async move {
+                let (request, mut socket) = read_tcp_kdc_request(&listener).await?;
+                let decoded: rasn_kerberos::AsReq =
+                    der::decode(&request).context("AS-REQ decodes")?;
+                let built = built_request_from_der(decoded, &request)?;
+                let key = derive_password_reply_key(
+                    built.client(),
+                    TESTUSER_PASSWORD,
+                    &password_key_info(),
+                )
+                .context("password key derives")?;
+                let mut reply: rasn_kerberos::AsRep = der::decode(
+                    &synthetic_as_rep_with_reply_key(&built, built.nonce(), built.service(), &key)?,
+                )?;
+                let mut part = decrypt_as_rep_enc_part(&reply, &key)?;
+                part.flags = flags(KDC_OPTION_RENEWABLE);
+                part.auth_time = kerberos_time(seconds(0)?)?;
+                part.start_time = Some(kerberos_time(seconds(0)?)?);
+                part.end_time = kerberos_time(end)?;
+                part.renew_till = Some(kerberos_time(renew_till)?);
+                reply.0.enc_part.cipher = encrypt_message(
+                    &key,
+                    &der::encode(&rasn_kerberos::EncAsRepPart(part))?,
+                    AS_REP_ENCPART_USAGE,
+                    AS_REP_CONFOUNDER,
+                )?
+                .into();
+                write_tcp_kdc_response(&mut socket, &der::encode(&reply)?).await
+            });
+            // When: testuser1 logs in for a renewable ticket.
+            let session = TokioKdcTransport::new()
+                .login_as_service_with_password(
+                    KdcProtocol::Tcp,
+                    addr,
+                    Principal::user("TEST.GOKRB5", "testuser1"),
+                    change_password_principal(),
+                    TESTUSER_PASSWORD,
+                    AsReq::new(now, 0x7788_99aa)
+                        .with_etypes(vec![18_i32])
+                        .with_renew_lifetime(Some(Duration::from_hours(2))),
+                )
+                .await
+                .context("the login with a short renewal horizon succeeds")?;
+            kdc.await.context("KDC task completes")??;
+            // Then: the session holds the KDC's end time and its earlier renewal horizon.
+            assert_eq!(session.end_time(), timestamp(end)?);
+            assert_eq!(session.renew_till(), Some(timestamp(renew_till)?));
+            Ok::<(), TestError>(())
+        })
     }
 
     /// Explicit renewable bounds reject excess even when the renewable flag is requested.
