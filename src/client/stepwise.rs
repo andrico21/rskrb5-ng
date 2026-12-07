@@ -849,6 +849,9 @@ impl Exchange for TicketCreds {
 pub trait ArmoredExchange: Send {
     /// Wrap `request` and return the armored AS-REQ to send in its place.
     ///
+    /// After a `KDC_ERR_PREAUTH_EXPIRED` the engine calls it again for a new first request; it is
+    /// not told of the restart.
+    ///
     /// # Errors
     ///
     /// Returns the armor's failure; the exchange stops with [`Error::Armor`].

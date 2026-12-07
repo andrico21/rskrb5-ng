@@ -258,10 +258,18 @@ const fn expects_reply(state: &State) -> bool {
 /// Start the exchange over after `KDC_ERR_PREAUTH_EXPIRED`, once.
 ///
 /// The KDC refused a cookie or freshness token that outlived its lifetime, so the first
-/// request is sent again with a new nonce and none of the state the failed try built, the registered
-/// mechanisms' state included (MIT `get_in_tkt.c` restarts the init-creds loop on it, and
-/// `restart_init_creds_loop` re-creates the per-request preauthentication context). A second one is an error of the
-/// exchange.
+/// request is sent again with a new nonce, and the cookie, the reply and strengthen keys, the
+/// PKINIT state and the registered mechanisms' state of the failed try are dropped. The armor,
+/// built-in or custom, keeps its state and is asked for the new first request like for any
+/// other, without being told of the restart. A second `KDC_ERR_PREAUTH_EXPIRED` ends the
+/// exchange with the KDC's error.
+///
+/// MIT `get_in_tkt.c` re-creates the per-request preauthentication context on the restart
+/// (`get_in_tkt.c:803-804`), as the engine does for the registered mechanisms, and differs in two
+/// ways: it restarts on every such reply until its loop bound of 16 requests
+/// (`init_creds_step_request`, `get_in_tkt.c:1716-1720`; `MAX_IN_TKT_LOOPS` at 398 and 1268), and
+/// it frees the FAST armor state and chooses the armor again (`krb5int_fast_free_state`,
+/// `get_in_tkt.c:795`; `krb5int_fast_as_armor`, 829).
 ///
 /// # Errors
 /// Returns the typed failure of the new first request.
