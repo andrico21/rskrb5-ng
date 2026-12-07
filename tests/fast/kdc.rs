@@ -239,6 +239,16 @@ impl Kdc {
         }
     }
 
+    /// A KDC that refers requests to [`REALM`] to `realm` and whose challenge offers only the
+    /// encrypted timestamp.
+    pub(crate) fn referring_timestamp_only(realm: &'static str) -> Self {
+        Self {
+            referral: Some(realm),
+            challenge_offered: false,
+            ..Self::new()
+        }
+    }
+
     /// Every request received, as sent.
     pub(crate) fn requests(&self) -> &[Vec<u8>] {
         &self.requests

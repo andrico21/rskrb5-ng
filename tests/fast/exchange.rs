@@ -820,3 +820,57 @@ fn an_explicit_service_follows_the_client_realm_across_a_referral() -> Result<()
     );
     Ok(())
 }
+
+/// The profile of a realm that sets `disable_encrypted_timestamp`.
+fn timestamp_disabled_for(realm: &str) -> Result<Config, TestError> {
+    Ok(Config::parse(&format!(
+        "[realms]\n {realm} = {{\n  disable_encrypted_timestamp = true\n }}\n"
+    ))?)
+}
+
+/// The encrypted timestamp stays disabled across a client referral, whichever realm sets the
+/// relation: MIT never sets `encts_disabled` back to false and reads the referred realm's
+/// profile too (`get_in_tkt.c:758-772,815-818`).
+#[test]
+fn disabled_encrypted_timestamp_survives_a_referral() -> Result<(), TestError> {
+    let mut permitted = Kdc::referring_timestamp_only(OTHER);
+    let mut permitted_fast = Exchange::new(
+        Policy::Required,
+        ArmorSource::Anonymous(Box::new(PerRealm(vec![
+            permitted.armor_ticket_in(REALM)?,
+            permitted.armor_ticket_in(OTHER)?,
+        ]))),
+    );
+    drop(login(&mut permitted, &mut permitted_fast, true));
+    assert!(
+        permitted.inner_padata().iter().any(|types| types.contains(&2_i32)),
+        "control: no realm disables it, so the referred realm gets the timestamp: {:?}",
+        permitted.inner_padata()
+    );
+    for (disabling, what) in [
+        (REALM, "the first realm disables it"),
+        (OTHER, "the referred realm disables it"),
+    ] {
+        let mut kdc = Kdc::referring_timestamp_only(OTHER);
+        let mut fast = Exchange::new(
+            Policy::Required,
+            ArmorSource::Anonymous(Box::new(PerRealm(vec![
+                kdc.armor_ticket_in(REALM)?,
+                kdc.armor_ticket_in(OTHER)?,
+            ]))),
+        );
+        let profile = timestamp_disabled_for(disabling)?;
+        let outcome = login_under(&mut kdc, &mut fast, (true, Some(&profile)));
+        assert!(
+            matches!(outcome, Err(ClientError::EncryptedTimestampDisabled { .. })),
+            "{what}: {:?}",
+            outcome.as_ref().err().map(ToString::to_string)
+        );
+        assert!(
+            kdc.inner_padata().iter().all(|types| !types.contains(&2_i32)),
+            "{what}: a request carried PA-ENC-TIMESTAMP: {:?}",
+            kdc.inner_padata()
+        );
+    }
+    Ok(())
+}

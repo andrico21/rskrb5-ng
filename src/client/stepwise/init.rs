@@ -814,7 +814,10 @@ const KDC_ERR_WRONG_REALM: i32 = 68;
 /// authenticated the error: an unarmored referral could move the client to a
 /// realm an attacker chose. The exchange's round bound also bounds referrals. An
 /// explicit service moves to the referred realm with the client (MIT rebuilds the
-/// server in the client's realm on every restart, `get_in_tkt.c:488-493,821-825`).
+/// server in the client's realm on every restart, `get_in_tkt.c:488-493,821-825`). A realm that
+/// disabled the encrypted timestamp keeps it disabled in the referred realm, and the referred
+/// realm's own setting applies too (MIT never sets `encts_disabled` back to false so that a
+/// referral cannot circumvent it, `get_in_tkt.c:815-818`).
 ///
 /// # Errors
 /// Returns the first request's errors in the referred realm.
@@ -841,7 +844,15 @@ fn client_referral(
     else {
         return Ok(None);
     };
+    let timestamp_disabled = engine
+        .options
+        .timestamp_disabled
+        .contains(&engine.client.realm);
     engine.client.realm = realm;
+    if timestamp_disabled && !engine.options.timestamp_disabled.contains(&engine.client.realm) {
+        let referred = engine.client.realm.clone();
+        engine.options.timestamp_disabled.push(referred);
+    }
     if let Some(service) = engine.options.service.as_mut() {
         service.realm.clone_from(&engine.client.realm);
     }
