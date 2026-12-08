@@ -6423,7 +6423,9 @@ mod tests {
         Ok(())
     }
 
-    /// Renewal needs the clock strictly before `renew_till`, which may precede `end_time`.
+    /// Renewal needs the clock strictly before `renew_till`, which may precede `end_time`, and
+    /// does not look at `auth_time`: a TGS KDC whose clock is behind the AS KDC's issues a ticket
+    /// with `auth_time` later than `start_time`.
     #[cfg(feature = "tokio")]
     #[test]
     fn renewal_horizon_boundaries() -> Result<(), Error> {
@@ -6444,6 +6446,20 @@ mod tests {
             session.renew_till =
                 renew_till.map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds));
             assert_eq!(super::session_renewable_at(&session, now), expected);
+        }
+        session.renew_till = Some(UNIX_EPOCH + Duration::from_secs(250));
+        session.auth_time = session.start_time + Duration::from_secs(1);
+        assert!(
+            super::session_renewable_at(&session, now),
+            "auth_time after start_time"
+        );
+        for (start, end) in [(210_u64, 200_u64), (100, 100), (100, 150)] {
+            session.start_time = UNIX_EPOCH + Duration::from_secs(start);
+            session.end_time = UNIX_EPOCH + Duration::from_secs(end);
+            assert!(
+                !super::session_renewable_at(&session, now),
+                "start {start}, end {end}, now 150: a never-valid or expired ticket"
+            );
         }
         Ok(())
     }

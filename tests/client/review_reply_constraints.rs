@@ -33,7 +33,7 @@ mod tests {
         match case {
             Violation::EndBeyondTill => part.end_time = kerberos_time(1_893_639_845)?,
             Violation::StartAfterEnd => part.start_time = Some(kerberos_time(1_893_553_600)?),
-            Violation::AuthAfterStart => part.auth_time = kerberos_time(1_893_553_600)?,
+            Violation::AuthAfterStart => part.auth_time = kerberos_time(1_893_553_446)?,
             Violation::RenewBeforeEnd => {
                 part.flags = flags(KDC_OPTION_RENEWABLE);
                 part.renew_till = Some(kerberos_time(1_893_553_445)?);
@@ -130,7 +130,6 @@ mod tests {
         for case in [
             Violation::EndBeyondTill,
             Violation::StartAfterEnd,
-            Violation::AuthAfterStart,
             Violation::RenewBeyondRequest,
             Violation::UnrequestedForwardable,
             Violation::UnrequestedProxiable,
@@ -151,7 +150,33 @@ mod tests {
             // Then: neither exchange imports the malformed credential.
             accepted.push((as_result.is_ok(), tgs_result.is_ok()));
         }
-        assert_eq!(accepted, vec![(false, false); 8]);
+        assert_eq!(accepted, vec![(false, false); 7]);
+        Ok(())
+    }
+
+    /// A reply whose `auth_time` is later than its `start_time` is valid: the MIT TGS KDC copies
+    /// the `auth_time` of the subject ticket and stamps `start_time` from its own clock
+    /// (`do_tgs_req.c:826-830`), so a clock behind the AS KDC's issues one, and no MIT client
+    /// compares the two (`get_in_tkt.c:212-272`, `gc_via_tkt.c:270-310`). Both processors import it.
+    #[test]
+    fn authenticated_replies_accept_an_auth_time_after_start_time() -> Result<(), TestError> {
+        let as_request = sample_request()?;
+        let session = process_as_rep(
+            &as_request,
+            &as_reply(&as_request, Some(Violation::AuthAfterStart))?,
+            &reply_key()?,
+        )
+        .context("the AS-REP issued after its start time is accepted")?;
+        assert!(session.auth_time() > session.start_time());
+        let tgt = sample_tgt_session()?;
+        let tgs_request = sample_tgs_request(&tgt)?;
+        let tgs_session = process_tgs_rep(
+            &tgs_request,
+            &tgs_reply(&tgs_request, Some(Violation::AuthAfterStart))?,
+            tgt.session_key(),
+        )
+        .context("the TGS-REP issued after its start time is accepted")?;
+        assert!(tgs_session.auth_time() > tgs_session.start_time());
         Ok(())
     }
 
