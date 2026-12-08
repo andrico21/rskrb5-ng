@@ -29,7 +29,7 @@ fn a_truncated_tag_is_refused() -> Result<(), Error> {
 /// A block that filled up after the DATA bytes were in it would be freed
 /// unerased by the growth the header forces.
 #[test]
-fn iov_checksum_staging_is_sized_before_the_first_plaintext_byte() {
+fn iov_checksum_staging_is_sized_before_the_first_plaintext_byte() -> Result<(), Error> {
     let buffers = [
         IovBuffer::new(IovKind::Header, vec![0x11; 16]),
         IovBuffer::new(IovKind::SignOnly, vec![0x22; 100]),
@@ -43,6 +43,11 @@ fn iov_checksum_staging_is_sized_before_the_first_plaintext_byte() {
     expected.extend_from_slice(&[0x55; 16]);
     assert_eq!(staged.as_slice(), expected.as_slice());
     assert_eq!(staged.capacity(), Vec::<u8>::with_capacity(216).capacity());
+    let tail = staged
+        .get(200..)
+        .ok_or(Error::DefectiveToken("a stage shorter than its input"))?;
+    assert_eq!(tail, [0x55; 16]);
+    Ok(())
 }
 
 /// The sealed stream is staged in one block sized before the first byte.
@@ -50,7 +55,7 @@ fn iov_checksum_staging_is_sized_before_the_first_plaintext_byte() {
 /// A block that filled up while the DATA was being copied would be freed
 /// unerased by the growth.
 #[test]
-fn iov_stream_staging_is_sized_before_the_first_plaintext_byte() {
+fn iov_stream_staging_is_sized_before_the_first_plaintext_byte() -> Result<(), Error> {
     let pieces = Pieces {
         confounder: Zeroizing::new(vec![0x11; 16]),
         data: vec![
@@ -68,4 +73,9 @@ fn iov_stream_staging_is_sized_before_the_first_plaintext_byte() {
     expected.extend_from_slice(&[0x44; 28]);
     assert_eq!(joined.as_slice(), expected.as_slice());
     assert_eq!(joined.capacity(), Vec::<u8>::with_capacity(244).capacity());
+    let tail = joined
+        .get(216..)
+        .ok_or(Error::DefectiveToken("a stream shorter than its pieces"))?;
+    assert_eq!(tail, [0x44; 28]);
+    Ok(())
 }

@@ -1,6 +1,6 @@
 //! The observer and the tests of [`super::room`], the one growth path of the staging buffers.
 
-use core::cell::RefCell;
+use core::{cell::RefCell, error::Error};
 
 use zeroize::Zeroizing;
 
@@ -33,31 +33,35 @@ pub(crate) fn outgrown() -> Vec<Replaced> {
 /// A block whose spare room is exactly the room asked for stays; one byte less
 /// replaces it, wipes it and keeps the live bytes.
 #[test]
-fn a_block_is_replaced_only_when_the_room_is_short() {
-    let mut bytes = Zeroizing::new(Vec::with_capacity(10));
+fn a_block_is_replaced_only_when_the_room_is_short() -> Result<(), Box<dyn Error>> {
+    let spare = usize::try_from(6_u32)?;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(4 + spare));
     bytes.extend_from_slice(&[0x7E; 4]);
     drop(outgrown());
 
-    room(&mut bytes, 6);
+    room(&mut bytes, spare);
     assert!(outgrown().is_empty(), "the spare room was enough");
     assert_eq!(bytes.capacity(), 10);
 
-    room(&mut bytes, 7);
+    room(&mut bytes, spare + 1);
     assert_eq!(outgrown(), [(vec![0x7E; 4], true)]);
     assert_eq!(bytes.as_slice(), [0x7E; 4]);
     assert!(bytes.capacity() >= 11);
+    Ok(())
 }
 
 /// The replacement at least doubles the live length, and holds the extra room.
 #[test]
-fn the_replacement_holds_the_room_and_doubles() {
-    let mut bytes = Zeroizing::new(Vec::with_capacity(8));
+fn the_replacement_holds_the_room_and_doubles() -> Result<(), Box<dyn Error>> {
+    let live = usize::try_from(8_u32)?;
+    let mut bytes = Zeroizing::new(Vec::with_capacity(live));
     bytes.extend_from_slice(&[1; 8]);
     room(&mut bytes, 1);
-    assert!(bytes.capacity() >= 16, "doubles the live length");
+    assert!(bytes.capacity() >= 2 * live, "doubles the live length");
 
-    let mut wide = Zeroizing::new(Vec::with_capacity(8));
+    let mut wide = Zeroizing::new(Vec::with_capacity(live));
     wide.extend_from_slice(&[1; 8]);
     room(&mut wide, 100);
-    assert!(wide.capacity() >= 108, "holds the room asked for");
+    assert!(wide.capacity() >= live + 100, "holds the room asked for");
+    Ok(())
 }

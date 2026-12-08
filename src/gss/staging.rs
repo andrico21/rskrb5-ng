@@ -36,8 +36,10 @@ pub(crate) fn room(bytes: &mut Zeroizing<Vec<u8>>, extra: usize) {
 /// The blocks [`room`] replaced, and what they held when it did.
 #[cfg(test)]
 #[expect(
+    clippy::missing_errors_doc,
     clippy::missing_panics_doc,
     reason = "test code is not rendered API documentation"
 )]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "staging_tests.rs"]
 pub(crate) mod tests;
