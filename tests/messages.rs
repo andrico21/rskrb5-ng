@@ -1,6 +1,9 @@
 //! Message-layer tests: gokrb5 fixtures for `EncryptedData`, KRB-ERROR and pre-authentication data.
 #![cfg(feature = "messages")]
 
+#[path = "support/wide_integer.rs"]
+mod wide_integer;
+
 /// Message-layer tests.
 #[cfg(test)]
 #[expect(
@@ -23,6 +26,8 @@ mod tests {
             encode_der,
         },
     };
+
+    use super::wide_integer::{MAX_INTEGER_TEXT, wide_integer};
 
     /// Error type of the `Result`-returning tests.
     type TestError = Box<dyn error::Error>;
@@ -207,6 +212,40 @@ mod tests {
                     }
                 ),
                 "{error:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Pins that a peer-sized kvno does not become a peer-sized error: the typed error
+    /// keeps a bounded text and its derived `Debug` is bounded too (FU-ERR-P06).
+    #[test]
+    fn an_oversized_kvno_does_not_become_an_oversized_error() -> Result<(), TestError> {
+        let data = EncryptedData::new(18, vec![0_u8; 16].into()).with_kvno(Some(wide_integer()?));
+        let errors = [
+            data.kvno_u32()
+                .err()
+                .ok_or("a 64 KiB kvno does not fit a u32")?,
+            data.kvno_i32()
+                .err()
+                .ok_or("a 64 KiB kvno does not fit an i32")?,
+            data.try_to_rasn()
+                .err()
+                .ok_or("a 64 KiB kvno does not convert to rasn")?,
+        ];
+
+        for error in errors {
+            let display = error.to_string();
+            let debug = format!("{error:?}");
+            assert!(
+                display.len() <= MAX_INTEGER_TEXT + 80,
+                "Display printed {} characters",
+                display.len()
+            );
+            assert!(
+                debug.len() <= MAX_INTEGER_TEXT + 80,
+                "Debug printed {} characters",
+                debug.len()
             );
         }
         Ok(())

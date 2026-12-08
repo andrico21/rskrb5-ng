@@ -11,8 +11,6 @@ use http_types::{
     Response as HttpResponse,
     header::{InvalidHeaderValue, ToStrError},
 };
-#[cfg(feature = "messages")]
-use rasn::types::Integer;
 
 #[cfg(feature = "messages")]
 use crate::client::KdcError;
@@ -2049,12 +2047,12 @@ pub enum KrbErrorCodec {
         actual: String,
     },
     /// The ASN.1 INTEGER `kvno` cannot be represented as the requested type.
-    #[error("encrypted data kvno cannot be represented as {target}: {kvno:?}")]
+    #[error("encrypted data kvno cannot be represented as {target}: {kvno}")]
     KvnoOutOfRange {
         /// Target integer representation.
         target: &'static str,
-        /// Original ASN.1 INTEGER value.
-        kvno: Integer,
+        /// Original ASN.1 INTEGER value as text (an integer wider than 128 bits is a fixed phrase).
+        kvno: String,
     },
     /// A Kerberos time could not be represented as a `SystemTime`.
     #[error("Kerberos time overflows SystemTime")]
@@ -2209,12 +2207,12 @@ pub enum Messages {
         actual: String,
     },
     /// The ASN.1 INTEGER `kvno` cannot be represented as the requested type.
-    #[error("encrypted data kvno cannot be represented as {target}: {kvno:?}")]
+    #[error("encrypted data kvno cannot be represented as {target}: {kvno}")]
     KvnoOutOfRange {
         /// Target integer representation.
         target: &'static str,
-        /// Original ASN.1 INTEGER value.
-        kvno: Integer,
+        /// Original ASN.1 INTEGER value as text (an integer wider than 128 bits is a fixed phrase).
+        kvno: String,
     },
     /// A Kerberos time could not be represented as a `SystemTime`.
     #[error("Kerberos time overflows SystemTime")]

@@ -3,6 +3,7 @@
 use rasn::types::{Integer, OctetString};
 
 use super::{EncryptedData, Error};
+use crate::der::integer_text;
 
 impl EncryptedData {
     /// Return the encryption algorithm identifier.
@@ -80,7 +81,7 @@ impl EncryptedData {
                     .ok()
                     .ok_or_else(|| Error::KvnoOutOfRange {
                         target: "i32",
-                        kvno: kvno.clone(),
+                        kvno: integer_text(kvno),
                     })
             })
             .transpose()
@@ -101,7 +102,7 @@ impl EncryptedData {
                     .ok()
                     .ok_or_else(|| Error::KvnoOutOfRange {
                         target: "u32",
-                        kvno: kvno.clone(),
+                        kvno: integer_text(kvno),
                     })
             })
             .transpose()
