@@ -420,6 +420,21 @@ mod tests {
         Ok(())
     }
 
+    /// `Debug` of the encrypted-data wrapper prints a peer's 64 KiB key version as at
+    /// most `MAX_INTEGER_TEXT` characters (FU-MSG-P03).
+    #[test]
+    fn a_wide_kvno_is_debug_printed_with_bounded_text() -> Result<(), Box<dyn Error>> {
+        let data = rskrb5_ng::messages::EncryptedData::new(18, vec![0_u8; 16].into())
+            .with_kvno(Some(wide_integer()?));
+        let text = format!("{data:?}");
+        assert!(
+            text.len() <= 3 * MAX_INTEGER_TEXT,
+            "Debug printed {} characters",
+            text.len()
+        );
+        Ok(())
+    }
+
     /// Random-confounder encoded AP replies retain the RFC encrypted-part value.
     #[test]
     fn encoded_ap_reply_decrypts_to_known_answer() -> Result<(), Box<dyn Error>> {
