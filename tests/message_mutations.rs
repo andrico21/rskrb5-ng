@@ -26,7 +26,9 @@ mod tests {
         },
         kadmin, kdc_rep, kdc_req,
         keytab::EncryptionKey,
-        krb_cred, krb_error, krb_priv, krb_safe, ticket,
+        krb_cred, krb_error, krb_priv, krb_safe,
+        messages::EncryptedData as WrapperData,
+        ticket,
     };
 
     use super::wide_integer::{MAX_INTEGER_TEXT, wide_integer};
@@ -500,9 +502,9 @@ mod tests {
         let mut wrong = Vec::new();
         for (value, accepted) in [
             (-1_i32, false),
-            (0, true),
-            (999_999, true),
-            (1_000_000, false),
+            (0_i32, true),
+            (999_999_i32, true),
+            (1_000_000_i32, false),
         ] {
             for (name, outcome) in microseconds_outcomes(&Integer::from(value))? {
                 if outcome.is_ok() != accepted {
@@ -552,8 +554,7 @@ mod tests {
     /// most `MAX_INTEGER_TEXT` characters (FU-MSG-P03).
     #[test]
     fn a_wide_kvno_is_debug_printed_with_bounded_text() -> Result<(), Box<dyn Error>> {
-        let data = rskrb5_ng::messages::EncryptedData::new(18, vec![0_u8; 16].into())
-            .with_kvno(Some(wide_integer()?));
+        let data = WrapperData::new(18, vec![0_u8; 16].into()).with_kvno(Some(wide_integer()?));
         let text = format!("{data:?}");
         assert!(
             text.len() <= 3 * MAX_INTEGER_TEXT,

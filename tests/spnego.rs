@@ -189,7 +189,12 @@ mod tests {
             .err()
             .context("a wide cusec was accepted")?;
 
-        let Spnego::InvalidMessage { field, actual, .. } = error else {
+        let Spnego::InvalidMessage {
+            field,
+            expected: _,
+            actual,
+        } = error
+        else {
             return Err(format!("unexpected error: {error:?}").into());
         };
         assert_eq!(field, "cusec");

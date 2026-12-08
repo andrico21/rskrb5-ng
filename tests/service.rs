@@ -2163,7 +2163,7 @@ mod service {
                     .context("invalid cusec rejected")?,
                 Error::InvalidMessage {
                     field: "cusec",
-                    expected: 999_999,
+                    expected: 999_999_i32,
                     actual: _
                 }
             ));
@@ -2195,7 +2195,12 @@ mod service {
             .err()
             .context("a wide cusec was accepted")?;
 
-        let Error::InvalidMessage { field, actual, .. } = error else {
+        let Error::InvalidMessage {
+            field,
+            expected: _,
+            actual,
+        } = error
+        else {
             return Err(format!("unexpected error: {error:?}").into());
         };
         assert_eq!(field, "cusec");
@@ -2219,7 +2224,7 @@ mod service {
                 .context("invalid reply microseconds rejected")?,
             Error::InvalidMessage {
                 field: "cusec",
-                expected: 999_999,
+                expected: 999_999_i32,
                 actual: _
             }
         ));
