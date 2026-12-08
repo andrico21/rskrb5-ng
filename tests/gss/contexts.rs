@@ -159,9 +159,10 @@ fn steps_out_of_order_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A failed step ends the initiator: even a step that would have worked is
-/// then out of order. (An out-of-order input does not end it, see
-/// `steps_out_of_order_are_refused`.)
+/// A failed step ends the initiator.
+///
+/// Even a step that would have worked is then out of order. (An out-of-order
+/// input does not end it, see `steps_out_of_order_are_refused`.)
 #[test]
 fn a_failed_step_ends_the_initiator() -> Result<(), TestError> {
     let other =

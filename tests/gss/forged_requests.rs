@@ -307,9 +307,10 @@ fn dce_contexts_take_no_delegation() -> Result<(), TestError> {
     Ok(())
 }
 
-/// An AP-REQ the acceptor refuses after its validation (a framed token that
-/// asks for DCE style) has already been committed to the replay store: the
-/// same token is then refused as a replay, not as the defect again.
+/// An AP-REQ refused after its validation is then a replay.
+///
+/// A framed token that asks for DCE style is refused once the replay store
+/// holds it, so the same token is refused as a replay, not as the defect again.
 #[test]
 fn a_refused_framed_dce_ap_req_is_then_a_replay() -> Result<(), TestError> {
     let mut request = Request::plain();

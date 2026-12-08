@@ -188,7 +188,7 @@ fn a_garbage_token_does_not_end_the_initiator() -> Result<(), TestError> {
 fn a_reported_relay_failure_ends_the_initiator() -> Result<(), TestError> {
     let credential = password_credential(true)?;
     let (mut initiator, answer) = awaiting_the_answer(&credential, &Kdc::new())?;
-    let no_kdc = Kdc::error(85, (1, &["krbtgt", REALM]), None)?;
+    let no_kdc = Kdc::error(85, (1_i32, &["krbtgt", REALM]), None)?;
     let refused = initiator.init_sec_context(
         &credential,
         Some(&Token::new(REALM, None, no_kdc).encode()?),
