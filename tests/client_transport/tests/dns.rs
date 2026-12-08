@@ -27,19 +27,42 @@ fn root_srv_error_is_precise() -> Result<(), TestError> {
     })
 }
 
+/// Texts that name no server: a port that is not ASCII digits of a `u16`, an empty host, a host
+/// that holds a blank or a colon that is not part of an IPv6 address, a bare number, a URL, an
+/// unclosed or empty bracket.
+const MALFORMED_ENTRIES: [&str; 24] = [
+    "host:",
+    "host:abc",
+    "host:70000",
+    "host:+749",
+    "[host]:abc",
+    "[host]x",
+    ":749",
+    "[]",
+    "[]:749",
+    "http://adm.example/kpx",
+    "http://adm.example:8080/kpx",
+    "adm.example:749:extra",
+    "adm.example:749:",
+    "host:port:80",
+    "a:b:80",
+    "a:b:c",
+    "749",
+    "host :749",
+    "a b",
+    "a b:749",
+    "[a b]",
+    "[a:b]",
+    "[http://adm.example:8080/kpx]:749",
+    "host::749",
+];
+
 /// A malformed `admin_server` entry is refused by name, never rewritten into a server on port 464
 /// (the route `send_to_kpasswd_realm` takes; MIT `locate_kpasswd` keeps no entry it cannot parse).
 #[test]
 fn a_malformed_admin_server_entry_is_refused_by_name() -> Result<(), TestError> {
     runtime()?.block_on(async {
-        for entry in [
-            "host:",
-            "host:abc",
-            "host:70000",
-            "[host]:abc",
-            "[host]x",
-            "http://adm.example/kpx",
-        ] {
+        for entry in MALFORMED_ENTRIES {
             // Given a realm whose only server is the malformed `admin_server` entry.
             let config = Config::parse(&format!(
                 "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {{\n admin_server = {entry}\n}}\n"
@@ -52,6 +75,37 @@ fn a_malformed_admin_server_entry_is_refused_by_name() -> Result<(), TestError> 
                 matches!(&result, Err(ClientError::InvalidKdcEndpoint(named)) if named == entry),
                 "{entry}: {result:?}"
             );
+        }
+        Ok(())
+    })
+}
+
+/// A malformed `kdc` or `kpasswd_server` entry is refused by name by the parser that
+/// `admin_server` entries reach through the fallback.
+#[test]
+fn a_malformed_kdc_or_kpasswd_server_entry_is_refused_by_name() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        for entry in MALFORMED_ENTRIES {
+            for relation in ["kdc", "kpasswd_server"] {
+                // Given a realm whose only server is the malformed entry.
+                let config = Config::parse(&format!(
+                    "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {{\n {relation} = {entry}\n}}\n"
+                ))?;
+                // When the servers are discovered, then the endpoint parser names the entry.
+                let result = if relation == "kdc" {
+                    Tokio::new()
+                        .discover_kdcs(&config, "TEST.GOKRB5", KdcProtocol::Tcp)
+                        .await
+                } else {
+                    Tokio::new()
+                        .discover_kpasswd_servers(&config, "TEST.GOKRB5", KdcProtocol::Tcp)
+                        .await
+                };
+                assert!(
+                    matches!(&result, Err(ClientError::InvalidKdcEndpoint(named)) if named == entry),
+                    "{relation} = {entry}: {result:?}"
+                );
+            }
         }
         Ok(())
     })

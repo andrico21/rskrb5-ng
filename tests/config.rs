@@ -174,8 +174,8 @@ mod tests {
     /// The `admin_server` fallback keeps the host and names the password port, whatever form the
     /// host is written in.
     ///
-    /// An `https://` entry stays the complete proxy URL and an entry with a malformed port text stays
-    /// as written.
+    /// An `https://` entry stays the complete proxy URL and an entry that names no server stays as
+    /// written (the profile has no way to write an empty value, so that case has no row).
     #[test]
     fn the_admin_server_fallback_names_port_464_for_every_host_form() -> Result<(), TestError> {
         for (admin, expected) in [
@@ -211,6 +211,35 @@ mod tests {
             ("[host", "[host"),
             ("[host:749", "[host:749"),
             ("http://adm.example/kpx", "http://adm.example/kpx"),
+            // An entry that names no server comes back as written, whatever the shape of its
+            // fault: an empty host, a colon that is not part of an IPv6 address, a bare number,
+            // a blank inside the host.
+            (":749", ":749"),
+            ("[]", "[]"),
+            ("[]:749", "[]:749"),
+            ("http://adm.example:8080/kpx", "http://adm.example:8080/kpx"),
+            ("adm.example:749:extra", "adm.example:749:extra"),
+            ("adm.example:749:", "adm.example:749:"),
+            ("host:port:80", "host:port:80"),
+            ("a:b:80", "a:b:80"),
+            ("a:b:c", "a:b:c"),
+            ("host::749", "host::749"),
+            ("749", "749"),
+            ("host :749", "host :749"),
+            ("a b", "a b"),
+            ("a b:749", "a b:749"),
+            ("[a b]:749", "[a b]:749"),
+            ("[a:b]", "[a:b]"),
+            // The forms of an address and a host that the neighbours of those faults leave alone.
+            ("1:2:3:4:5:6:7:8", "[1:2:3:4:5:6:7:8]:464"),
+            ("::ffff:192.0.2.1", "[::ffff:192.0.2.1]:464"),
+            ("fe80::1%lo", "[fe80::1%lo]:464"),
+            ("::1%eth0", "[::1%eth0]:464"),
+            ("[host]:749", "host:464"),
+            ("[host]", "host:464"),
+            ("host.", "host.:464"),
+            ("host:0", "host:464"),
+            ("[749]", "749:464"),
         ] {
             let config = Config::parse(&format!(
                 "[realms]\n A = {{\n admin_server = {admin}\n }}\n"

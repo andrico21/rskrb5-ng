@@ -1,7 +1,9 @@
 //! Read-only lookups over a parsed configuration: realms, routes, endpoints and appdefaults.
 
 use super::{
-    Config, ConfigDiagnostic, Realm, endpoint_text::parse_port, restrictions, section_values,
+    Config, ConfigDiagnostic, Realm,
+    endpoint_text::{self, Entry},
+    restrictions, section_values,
 };
 use crate::error::Config as Error;
 
@@ -143,15 +145,14 @@ pub(super) fn admin_kpasswd_servers(realm: &Realm) -> Vec<String> {
 ///
 /// Only the port is rewritten: the host text stays as written, an IPv6 zone
 /// (`[fe80::1%eth0]:749`) included, as MIT keeps the host of the entry
-/// (`changepw.c:76-84`). The host of a value that starts with `[` is the text up
-/// to the first `]`; a value that holds more than one `:` (an IPv6 address)
-/// is a bare host; otherwise the host is the text before the single `:`.
+/// (`changepw.c:76-84`). The host is read as the endpoint parser reads it
+/// ([`endpoint_text::classify`]).
 ///
-/// An entry whose port text is not empty and not `:` followed by ASCII digits of
-/// a `u16` is malformed, and so is a `[` that never closes: it is returned
-/// as written, never rewritten into a server nobody configured, so that the
-/// endpoint parser (`KdcEndpoint::configured_with_default_port`) refuses it by
-/// name where the servers are used.
+/// An entry that names no server (an empty host, a host that holds a blank or a colon that
+/// is not part of an IPv6 address, a port text that is not ASCII digits of a `u16`, a `[`
+/// that never closes) is returned as written, never rewritten into a server nobody
+/// configured, so that the endpoint parser (`KdcEndpoint::configured_with_default_port`)
+/// refuses it by name where the servers are used.
 ///
 /// An `https://` entry (MIT `parse_uri_if_https`, `locate_kdc.c:217-230`) stays
 /// the complete KDC proxy URL, port and path included: the proxy forwards the
@@ -163,24 +164,9 @@ fn kpasswd_fallback(admin: &str) -> String {
     if admin.starts_with("https://") {
         return admin.to_owned();
     }
-    let (host, tail) = if let Some(rest) = admin.strip_prefix('[') {
-        let Some((host, tail)) = rest.split_once(']') else {
-            return admin.to_owned();
-        };
-        (host, tail)
-    } else if admin.matches(':').count() > 1 {
-        (admin, "")
-    } else {
-        admin
-            .find(':')
-            .map_or((admin, ""), |colon| admin.split_at(colon))
-    };
-    if !tail.is_empty() && tail.strip_prefix(':').and_then(parse_port).is_none() {
-        return admin.to_owned();
-    }
-    if host.contains(':') {
-        format!("[{host}]:464")
-    } else {
-        format!("{host}:464")
+    match endpoint_text::classify(admin) {
+        Entry::Host { host, .. } if !host.contains(':') => format!("{host}:464"),
+        Entry::Host { host: text, .. } | Entry::Ipv6 { text } => format!("[{text}]:464"),
+        Entry::Malformed => admin.to_owned(),
     }
 }

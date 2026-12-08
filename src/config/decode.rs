@@ -4,7 +4,9 @@ use core::net::IpAddr;
 
 use super::{
     EnctypeDefaults as _, EnctypeExpr, EnctypeParseState, LibDefaults, Line, Realm, Toggle,
-    hostname, parse_boolean, profile_syntax, protocol, sections::parse_assignment,
+    endpoint_text::{self, Entry},
+    hostname, parse_boolean, profile_syntax, protocol,
+    sections::parse_assignment,
 };
 use crate::{crypto::selection, error::Config as Error};
 
@@ -205,11 +207,11 @@ pub(super) fn parse_ip_addresses(value: &str) -> Result<Vec<IpAddr>, Error> {
         .collect()
 }
 
-/// Append a default port to a literal endpoint already admitted by the profile.
+/// Append a default port to a host without a port; any other entry stays as written, so that
+/// the endpoint parser names it where the servers are used.
 pub(super) fn add_default_port(value: &str, port: u16) -> String {
-    if value.contains(':') {
-        value.to_owned()
-    } else {
-        format!("{value}:{port}")
+    match endpoint_text::classify(value) {
+        Entry::Host { host, port: None } if !host.contains(':') => format!("{value}:{port}"),
+        Entry::Host { .. } | Entry::Ipv6 { .. } | Entry::Malformed => value.to_owned(),
     }
 }

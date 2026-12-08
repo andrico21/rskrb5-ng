@@ -112,7 +112,7 @@ mod enctype_expr;
 /// Checked enctype-list policy shared by parsing and runtime policy.
 #[path = "config/enctype_policy.rs"]
 mod enctype_policy;
-/// The one port rule of the text of a server entry, shared by every parser of it.
+/// The text of one server entry: host, port and IPv6 address, read alike by every consumer.
 #[path = "config/endpoint_text.rs"]
 pub(crate) mod endpoint_text;
 /// Include expansion: directive recognition and in-place source splicing.
@@ -544,9 +544,11 @@ impl Config {
 
     /// Return password-change servers configured for a realm: its `kpasswd_server`
     /// relation, or, when it names none, its `admin_server` hosts on port 464.
-    /// An `admin_server` entry with a malformed port text (`host:`, `host:abc`,
-    /// `[host]:abc`) or an unclosed `[` is returned as written, so that the
-    /// endpoint parser refuses it where the servers are used.
+    /// An `admin_server` entry that names no server (an empty host as in `:749`, `[]` and
+    /// `[]:749`; a malformed port text as in `host:`, `host:abc` and `[host]:abc`; an unclosed `[`;
+    /// a blank inside the host; a `:` that is neither the port separator nor part of an IPv6
+    /// address as in `adm.example:749:extra` and `http://adm.example:8080/kpx`; a bare number) is
+    /// returned as written, so that the endpoint parser refuses it where the servers are used.
     ///
     /// # Errors
     ///
