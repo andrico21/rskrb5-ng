@@ -821,7 +821,13 @@ const KDC_ERR_WRONG_REALM: i32 = 68;
 ///
 /// Only when the caller asked for canonicalization and the armor
 /// authenticated the error: an unarmored referral could move the client to a
-/// realm an attacker chose. The exchange's round bound also bounds referrals. An
+/// realm an attacker chose. The exchange's round bound also bounds referrals.
+/// A PKINIT exchange never follows a client referral: the trust anchors and the certificate
+/// policy it carries are those of the realm it was built for, where MIT reads them from the
+/// profile of the realm each request goes to (`pkinit_clnt.c:766-768`), so the KDC's error ends
+/// the exchange and the caller builds the exchange of the realm that [`KdcError::client`] names.
+/// The first request of a PKINIT exchange is sent in [`State::Initial`], where a referral is
+/// considered, so the guard applies to it. An
 /// explicit service moves to the referred realm with the client (MIT rebuilds the
 /// server in the client's realm on every restart, `get_in_tkt.c:488-493,821-825`). A realm that
 /// disabled the encrypted timestamp keeps it disabled in the referred realm, and the referred
@@ -837,7 +843,7 @@ fn client_referral(
     engine: &mut InitCreds<'_>,
     reply: &[u8],
 ) -> Result<Option<ExchangeStep>, Error> {
-    if !armored(engine) || !canonicalize_requested(engine) {
+    if engine.pkinit.is_some() || !armored(engine) || !canonicalize_requested(engine) {
         return Ok(None);
     }
     let Ok(error) = process_kdc_error(reply) else {
