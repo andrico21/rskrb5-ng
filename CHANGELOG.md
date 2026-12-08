@@ -1708,11 +1708,33 @@ Service and replay cache:
   integer, so one oversized AP-REQ or KRB-ERROR header cost seconds of CPU and
   an error text as long as the integer. A value that fits 128 bits is still
   quoted. (FU-MSG-P02).
+- The `kvno` field of the `KvnoOutOfRange` variants of `error::Messages` and
+  `error::KrbErrorCodec` is a `String` instead of an `Integer`: it holds the
+  decimal value of the peer's key version, or a fixed text when the INTEGER is
+  wider than 128 bits, so a peer-sized key version no longer makes the error
+  text quadratic in cost and size. This is a source-breaking change for a
+  caller that matches on either variant and uses the field as an integer.
+  (FU-ERR-P06).
+- The `Debug` text of `messages::EncryptedData` shows the key version as quoted
+  decimal text (`Some("5")` where it printed `Some(5)`), and as a fixed text
+  for an INTEGER wider than 128 bits, so formatting a peer-sized key version is
+  no longer quadratic. (FU-MSG-P03).
+- The raw decoders `ap_req::decode_authenticator`,
+  `ap_rep::decode_enc_ap_rep_part`, `krb_priv::decode_enc_krb_priv_part` (and
+  the `kadmin` one), `krb_cred::decode_enc_krb_cred_part` and
+  `krb_safe::decode` refuse a `cusec` or `usec` outside 0 to 999999 with
+  `InvalidMessage`, as RFC 4120 requires, instead of returning the value;
+  `validate_ap_req` and the AP-REP verification of the service and SPNEGO paths
+  report `InvalidMessage` (field `cusec`) for such a value, where they reported
+  `IntegerOutOfRange`. (FU-MSG-P04).
 - The IAKERB acceptor (`gss::iakerb::Context::accept_sec_context`) leaves a
   proxy token it refuses out of the `IAKERB-FINISHED` transcript, so an
   application can present the same token again after a failed relay or a
   refused request and the exchange completes; before, it failed with
   `BadFinished` at the AP-REQ. (FU-IAK-P08).
+- The IAKERB acceptor refuses a request that is over the token or transcript
+  bound before it calls the application's `KdcRelay`, so an over-bound request
+  no longer costs a KDC round trip. (FU-IAK-P09).
 - The `dfl` replay cache refuses a symlink at its file name before it opens
   the file and never creates its file through a symlink: it opens an existing
   name without `O_CREAT` and creates an absent one with `O_CREAT | O_EXCL`, so
@@ -1870,6 +1892,19 @@ Client:
 - Renewal of a cached TGT whose `renew_till` is earlier than its `end_time` is
   no longer refused: `Tokio::renew_tgt` and the refresh path send the renewal
   while the clock is before `renew_till`, as MIT krb5 does. (FU-CLI-P28).
+- A followed client referral to a realm that sets `disable_encrypted_timestamp`
+  no longer sends an optimistic `PA-ENC-TIMESTAMP` in the first request to that
+  realm: the strip of the optimistic timestamp is decided again for the
+  referred realm, as MIT krb5 does. (FU-CLI-P31).
+- A PKINIT exchange no longer follows a client referral (RFC 6806 section 7):
+  the KDC error ends the exchange and the caller builds the exchange of the
+  realm that `KdcError::client` names, so the trust anchors and the certificate
+  policy of the first realm never validate a KDC of the referred realm.
+  (FU-CLI-P32).
+- An AS or TGS reply and a cached ticket whose `auth_time` is later than its
+  `start_time`, which a TGS KDC with a clock behind the AS KDC issues, are no
+  longer refused with `ReplyTimeConstraint` or treated as not renewable; a
+  `start_time` after the `end_time` is still refused. (FU-CLI-P34).
 
 Transport:
 
@@ -1937,6 +1972,27 @@ Transport:
   `http://adm.example/kpx`) is no longer rewritten into a server on port 464:
   `Config::configured_kpasswd_servers` returns the entry as written and the
   password-change servers refuse it with `InvalidKdcEndpoint`. (FU-DSC-P25).
+- An `admin_server` entry with an empty host (`:749`, `[]`, `[]:749`) is no
+  longer rewritten to `:464`: `Config::configured_kpasswd_servers` returns it
+  as written and the password change refuses it with `InvalidKdcEndpoint`
+  naming the entry; only a well-formed host is rewritten to port 464.
+  (FU-DSC-P26).
+- `KdcEndpoint::configured_with_default_port`, and with it the `kdc`,
+  `kpasswd_server`, `master_kdc`, `primary_kdc` and `admin_server` entries and
+  the locators, refuses with `InvalidKdcEndpoint` a text with a colon that is
+  neither a port separator nor part of an IPv6 address
+  (`http://adm.example:8080/kpx`, `adm.example:749:extra`, `a:b:80`), a bare
+  number (`749`), a bracketed text that is neither an address nor a host name,
+  and a host with a blank or control character (`host :749`). (FU-DSC-P28).
+- `kadm5::admin_server` refuses an `admin_server` entry whose port carries a
+  sign (`host:+749`), whose host holds a blank or control character, or that is
+  a bare number, with `BadAdminServer`, as every other parser of the relation
+  does; the port is ASCII digits everywhere. (FU-KAD-P09).
+- The connect error of the kadm5 client names an IPv6 administration server
+  with brackets (`[::1]:749`) instead of `::1:749`. (FU-KAD-P10).
+- `ServerLocator::locate` for `EndpointRole::Kadmin` is TCP only at every
+  stage, as in MIT krb5: a UDP or `Auto` request returns TCP endpoints, where
+  the profile `admin_server` used to come back as a UDP endpoint. (FU-DSC-P27).
 
 Gates, tests and CI:
 
