@@ -5,6 +5,8 @@
 //! `src/lib/krb5/os/locate_kdc.c:590-632`, `parse_uri_fields`). Only the flag
 //! `m` (any letter case) is defined: the server is a primary KDC.
 
+use crate::config::endpoint_text::parse_port;
+
 /// The longest record target accepted, in bytes; a longer one is ignored.
 pub const MAX_TARGET_BYTES: usize = 1024;
 /// The longest realm name a TXT record may name.
@@ -136,11 +138,7 @@ pub fn host_port(spec: &str, default_port: u16) -> Option<(String, u16)> {
     let port = if tail.is_empty() {
         default_port
     } else {
-        let digits = tail.strip_prefix(':')?;
-        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        digits.parse::<u16>().ok()?
+        parse_port(tail.strip_prefix(':')?)?
     };
     Some((host.to_owned(), port))
 }

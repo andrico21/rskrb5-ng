@@ -127,7 +127,7 @@ use super::{
 };
 use crate::{
     client::kpasswd::{BuiltKpasswdRequest, DEFAULT_CLOCK_SKEW, RequestOptions},
-    config::{Config, restrictions},
+    config::{Config, endpoint_text::parse_port, restrictions},
     discovery::{
         locate::{EndpointRole, ServerLocator},
         realm::HostRealmResolver,
@@ -3073,12 +3073,7 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 /// ASCII digits of a `u16`.
 #[cfg(feature = "tokio")]
 fn parse_kdc_port(endpoint: &str, port: &str) -> Result<u16, Error> {
-    if !port.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(Error::InvalidKdcEndpoint(endpoint.to_owned()));
-    }
-    port.parse::<u16>()
-        .ok()
-        .ok_or_else(|| Error::InvalidKdcEndpoint(endpoint.to_owned()))
+    parse_port(port).ok_or_else(|| Error::InvalidKdcEndpoint(endpoint.to_owned()))
 }
 
 /// Resolve every address of an SRV target; IP literals pass through.

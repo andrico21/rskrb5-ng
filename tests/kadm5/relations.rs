@@ -61,7 +61,20 @@ fn missing_or_malformed_admin_server_fails() -> Result<(), TestError> {
         matches!(missing, Err(Kadm5::NoAdminServer(_))),
         "{missing:?}"
     );
-    for value in ["host:", "host:port", "host:70000", "[2001:db8::1", ":749"] {
+    for value in [
+        "host:",
+        "host:port",
+        "host:7a",
+        "host:70000",
+        "host:65536",
+        "host:0",
+        "host:+749",
+        "host:-749",
+        "host: 749",
+        "[2001:db8::1]:+749",
+        "[2001:db8::1",
+        ":749",
+    ] {
         let malformed = kadm5::admin_server(&config(&[value])?, REALM);
         assert!(
             matches!(malformed, Err(Kadm5::BadAdminServer(_))),

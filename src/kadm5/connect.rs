@@ -16,7 +16,7 @@ use super::{
     ServerCode, call, wire,
 };
 use crate::{
-    config::Config,
+    config::{Config, endpoint_text::parse_port},
     error::{Kadm5 as Error, Rpc},
     gss::{Credential, Name},
     rpcsec_gss::{InitStep, RpcClient, record},
@@ -25,14 +25,13 @@ use crate::{
 /// The most context-creation round trips: the krb5 mechanism needs one.
 const MAX_ROUNDS: usize = 8;
 
-/// A port of 1 to 65535.
+/// A port of 1 to 65535, in ASCII digits.
 ///
 /// # Errors
 ///
-/// Returns the configuration, connection, RPC and GSS errors of its steps.
+/// Returns [`Error::BadAdminServer`] for `value` when `text` is not such a port.
 fn port(text: &str, value: &str) -> Result<u16, Error> {
-    text.parse::<u16>()
-        .ok()
+    parse_port(text)
         .filter(|number| *number != 0)
         .ok_or_else(|| Error::BadAdminServer(value.to_owned()))
 }
@@ -41,7 +40,8 @@ fn port(text: &str, value: &str) -> Result<u16, Error> {
 ///
 /// # Errors
 ///
-/// Returns the configuration, connection, RPC and GSS errors of its steps.
+/// Returns [`Error::NoAdminServer`] when the realm names no `admin_server` and
+/// [`Error::BadAdminServer`] when the first one does not parse.
 pub(super) fn admin_server(config: &Config, realm: &str) -> Result<AdminServer, Error> {
     let value = config
         .realm(realm)

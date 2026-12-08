@@ -1,6 +1,8 @@
 //! Read-only lookups over a parsed configuration: realms, routes, endpoints and appdefaults.
 
-use super::{Config, ConfigDiagnostic, Realm, restrictions, section_values};
+use super::{
+    Config, ConfigDiagnostic, Realm, endpoint_text::parse_port, restrictions, section_values,
+};
 use crate::error::Config as Error;
 
 /// Lookup application text using MIT's four-level precedence.
@@ -173,7 +175,7 @@ fn kpasswd_fallback(admin: &str) -> String {
             .find(':')
             .map_or((admin, ""), |colon| admin.split_at(colon))
     };
-    if !tail.is_empty() && !tail.strip_prefix(':').is_some_and(is_port) {
+    if !tail.is_empty() && tail.strip_prefix(':').and_then(parse_port).is_none() {
         return admin.to_owned();
     }
     if host.contains(':') {
@@ -181,9 +183,4 @@ fn kpasswd_fallback(admin: &str) -> String {
     } else {
         format!("{host}:464")
     }
-}
-
-/// Whether `text` is a port as the endpoint parser reads it: ASCII digits of a `u16`.
-fn is_port(text: &str) -> bool {
-    text.bytes().all(|byte| byte.is_ascii_digit()) && text.parse::<u16>().is_ok()
 }

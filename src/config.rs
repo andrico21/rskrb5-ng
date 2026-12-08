@@ -112,6 +112,9 @@ mod enctype_expr;
 /// Checked enctype-list policy shared by parsing and runtime policy.
 #[path = "config/enctype_policy.rs"]
 mod enctype_policy;
+/// The one port rule of the text of a server entry, shared by every parser of it.
+#[path = "config/endpoint_text.rs"]
+pub(crate) mod endpoint_text;
 /// Include expansion: directive recognition and in-place source splicing.
 #[path = "config/include.rs"]
 mod include;

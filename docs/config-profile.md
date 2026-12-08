@@ -58,7 +58,8 @@ every typed relation and its effective consumer or owner-decision exclusion.
 [changepw.c:60–89](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/lib/krb5/os/changepw.c#L60-L89).
 The separate kadm5 consumer selects a single string: the kadm5 client
 (`kadm5::admin_server`, features `spnego` and `tokio`) takes the first value, `host`, `host:port` or
-`[address]:port`, with port 749 when none is given.
+`[address]:port`, with port 749 when none is given. The port is ASCII digits of 1 to 65535, as in
+every other endpoint relation: a sign or a blank makes the entry `BadAdminServer`.
 
 Typed decoding preserves the distinction: `auth_to_local`, capaths
 intermediates, plugin `disable`/`enable_only`/`module`, and endpoint
