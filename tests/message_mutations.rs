@@ -561,6 +561,12 @@ mod tests {
             "Debug printed {} characters",
             text.len()
         );
+        let small =
+            WrapperData::new(18, vec![0_u8; 16].into()).with_kvno(Some(Integer::from(23_130_i32)));
+        assert!(
+            format!("{small:?}").contains("23130"),
+            "Debug dropped the key version"
+        );
         Ok(())
     }
 
