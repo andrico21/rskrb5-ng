@@ -9,6 +9,11 @@
 
 extern crate alloc;
 
+/// Port numbers from a reserved range that tests need refused.
+#[cfg(test)]
+#[path = "support/closed_port.rs"]
+mod closed_port;
+
 /// Turns `Option` and `Result` failures into test errors.
 #[cfg(test)]
 #[path = "support/context.rs"]

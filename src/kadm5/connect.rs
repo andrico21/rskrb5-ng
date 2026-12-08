@@ -16,7 +16,10 @@ use super::{
     ServerCode, call, wire,
 };
 use crate::{
-    config::{Config, endpoint_text::parse_port},
+    config::{
+        Config,
+        endpoint_text::{self, parse_port},
+    },
     error::{Kadm5 as Error, Rpc},
     gss::{Credential, Name},
     rpcsec_gss::{InitStep, RpcClient, record},
@@ -82,7 +85,7 @@ pub(super) fn admin_server(config: &Config, realm: &str) -> Result<AdminServer, 
 /// Cancel-safe: nothing on the server changes before the client exists; a
 /// dropped future drops the connection.
 pub(super) async fn tcp(server: &AdminServer, options: &Options) -> Result<TcpStream, Error> {
-    let target = format!("{}:{}", server.host, server.port);
+    let target = endpoint_text::authority(&server.host, server.port);
     let failure = |source| Error::Connect {
         server: target.clone(),
         source,

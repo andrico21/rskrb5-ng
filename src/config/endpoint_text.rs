@@ -78,6 +78,18 @@ pub(crate) fn classify(entry: &str) -> Entry<'_> {
     Entry::Malformed
 }
 
+/// `host:port` as text, with the host in brackets (`[host]:port`) when it holds a `:` and does
+/// not start with `[`: the one form in which an error, a trace or an HTTP `Host` header names
+/// a server, so that `[::1]:749` is not read as the address `::1:749`.
+#[cfg(feature = "tokio")]
+pub(crate) fn authority(host: &str, port: u16) -> String {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 /// The entry after its `[`: the host up to the first `]`, then nothing or `:` and a port.
 fn bracketed(rest: &str) -> Entry<'_> {
     let Some((host, suffix)) = rest.split_once(']') else {

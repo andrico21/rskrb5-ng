@@ -21,7 +21,8 @@
 use core::{fmt, net::IpAddr, pin::Pin};
 
 use crate::{
-    client::transport::parse_kdc_endpoint, config::section_values::Location,
+    client::transport::parse_kdc_endpoint,
+    config::{endpoint_text, section_values::Location},
     error::KdcProxy as Error,
 };
 
@@ -55,11 +56,7 @@ impl fmt::Debug for Url {
 impl fmt::Display for Url {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.host.contains(':') {
-            write!(f, "https://[{}]:{}/{}", self.host, self.port, self.path)
-        } else {
-            write!(f, "https://{}:{}/{}", self.host, self.port, self.path)
-        }
+        write!(f, "https://{}/{}", self.authority(), self.path)
     }
 }
 
@@ -151,11 +148,7 @@ impl Url {
     #[inline]
     #[must_use]
     pub fn authority(&self) -> String {
-        if self.host.contains(':') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
+        endpoint_text::authority(&self.host, self.port)
     }
 }
 

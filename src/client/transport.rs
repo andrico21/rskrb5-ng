@@ -344,11 +344,7 @@ impl KdcEndpoint {
     /// contains a `:` and does not start with `[`.
     #[inline]
     pub fn authority(&self) -> String {
-        if self.host.contains(':') && !self.host.starts_with('[') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
+        endpoint_text::authority(&self.host, self.port)
     }
 }
 
