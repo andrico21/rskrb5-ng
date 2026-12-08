@@ -25,7 +25,7 @@ use crate::{
     der::{decode_complete, encrypted_der, integer_text},
     error::Ticket as TicketError,
     keytab::EncryptionKey,
-    messages::secret_der::SecretDer,
+    messages::{microseconds_value, secret_der::SecretDer},
     ticket::{decode as decode_ticket, encode as encode_ticket},
 };
 
@@ -56,10 +56,15 @@ pub fn decode(bytes: &[u8]) -> Result<rasn_kerberos::KrbCred, Error> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Decode`] when `bytes` is not a DER `EncKrbCredPart`.
+/// Returns [`Error::Decode`] when `bytes` is not a DER `EncKrbCredPart`, and
+/// [`Error::InvalidMessage`] when its `usec` is outside `0..=999999`.
 #[inline]
 pub fn decode_enc_krb_cred_part(bytes: &[u8]) -> Result<rasn_kerberos::EncKrbCredPart, Error> {
-    decode_der::<rasn_kerberos::EncKrbCredPart>("EncKrbCredPart", bytes)
+    let part = decode_der::<rasn_kerberos::EncKrbCredPart>("EncKrbCredPart", bytes)?;
+    if let Some(usec) = &part.usec {
+        validate_microseconds("usec", usec)?;
+    }
+    Ok(part)
 }
 
 /// Decrypt and decode a KRB-CRED encrypted part.
@@ -376,6 +381,23 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
             field,
             expected,
             actual: integer_text(actual),
+        });
+    }
+    Ok(())
+}
+
+/// Check that a decoded RFC 4120 `Microseconds` field is in `0..=999999`.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidMessage`] naming `field` when the value is outside the
+/// protocol range, whatever its width.
+fn validate_microseconds(field: &'static str, value: &Integer) -> Result<(), Error> {
+    if microseconds_value(value).is_none() {
+        return Err(Error::InvalidMessage {
+            field,
+            expected: 999_999,
+            actual: integer_text(value),
         });
     }
     Ok(())

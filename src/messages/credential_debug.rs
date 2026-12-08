@@ -3,6 +3,7 @@
 use core::fmt;
 
 use super::{EncryptedData, KrbErrorInfo, PaForUser, PaReqEncPaRep};
+use crate::der::integer_text;
 
 impl fmt::Debug for KrbErrorInfo {
     #[inline]
@@ -42,7 +43,7 @@ impl fmt::Debug for EncryptedData {
         } = self;
         f.debug_struct("EncryptedData")
             .field("etype", etype)
-            .field("kvno", kvno)
+            .field("kvno", &kvno.as_ref().map(integer_text))
             .field("cipher_len", &cipher.len())
             .finish()
     }
