@@ -157,10 +157,24 @@ fn place_pin(
             Ok((response.value.clone(), Some(text.to_owned())))
         }
         (_, Some(text)) => {
-            let mut combined = Zeroizing::new(text.as_bytes().to_vec());
+            let mut combined = Zeroizing::new(Vec::with_capacity(
+                text.len().saturating_add(response.value.len()),
+            ));
+            combined.extend_from_slice(text.as_bytes());
             combined.extend_from_slice(&response.value);
             Ok((combined, None))
         }
         (_, None) => Ok((response.value.clone(), None)),
     }
 }
+
+/// The PIN and value staging of [`place_pin`].
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "request_tests.rs"]
+mod tests;

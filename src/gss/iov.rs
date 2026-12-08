@@ -103,8 +103,12 @@ const fn signed(kind: IovKind) -> bool {
 
 /// The DATA and `SIGN_ONLY` bytes in array order, then `header`.
 fn checksum_input(buffers: &[IovBuffer], header: &[u8]) -> Zeroizing<Vec<u8>> {
-    let mut data = Zeroizing::new(Vec::new());
-    for buffer in buffers.iter().filter(|buffer| signed(buffer.kind)) {
+    let covered = || buffers.iter().filter(|buffer| signed(buffer.kind));
+    let total = covered().fold(header.len(), |total, buffer| {
+        total.saturating_add(buffer.value.len())
+    });
+    let mut data = Zeroizing::new(Vec::with_capacity(total));
+    for buffer in covered() {
         data.extend_from_slice(&buffer.value);
     }
     data.extend_from_slice(header);
@@ -358,7 +362,12 @@ struct Pieces {
 impl Pieces {
     /// The concatenated stream.
     fn joined(&self) -> Zeroizing<Vec<u8>> {
-        let mut out = Zeroizing::new(self.confounder.to_vec());
+        let total = self.data.iter().fold(
+            self.confounder.len().saturating_add(self.trailer.len()),
+            |total, piece| total.saturating_add(piece.len()),
+        );
+        let mut out = Zeroizing::new(Vec::with_capacity(total));
+        out.extend_from_slice(&self.confounder);
         for piece in &self.data {
             out.extend_from_slice(piece);
         }

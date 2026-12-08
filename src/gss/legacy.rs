@@ -372,6 +372,28 @@ pub(super) fn get_mic(
     Ok(frame(&[head.as_slice(), &field, &sum].concat()))
 }
 
+/// The random confounder, `message` and its padding.
+///
+/// # Errors
+///
+/// Returns the random-source error.
+fn staged(algorithm: Algorithm, message: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let pad = match algorithm {
+        Algorithm::Des3 => 8_u8.saturating_sub(u8::try_from(message.len() & 7).unwrap_or_default()),
+        Algorithm::Rc4 => 1,
+    };
+    let mut plain = Zeroizing::new(Vec::with_capacity(
+        CONFOUNDER_LEN
+            .saturating_add(message.len())
+            .saturating_add(usize::from(pad)),
+    ));
+    plain.resize(CONFOUNDER_LEN, 0);
+    getrandom::fill(&mut plain).map_err(Error::Random)?;
+    plain.extend_from_slice(message);
+    plain.extend(iter::repeat_n(pad, usize::from(pad)));
+    Ok(plain)
+}
+
 /// `gss_wrap` of a legacy context.
 ///
 /// # Errors
@@ -392,14 +414,7 @@ pub(super) fn wrap(
             SEAL_NONE
         },
     );
-    let mut plain = Zeroizing::new(vec![0; CONFOUNDER_LEN]);
-    getrandom::fill(&mut plain).map_err(Error::Random)?;
-    plain.extend_from_slice(message);
-    let pad = match algorithm {
-        Algorithm::Des3 => 8_u8.saturating_sub(u8::try_from(message.len() & 7).unwrap_or_default()),
-        Algorithm::Rc4 => 1,
-    };
-    plain.extend(iter::repeat_n(pad, usize::from(pad)));
+    let plain = staged(algorithm, message)?;
     let sum = checksum(
         algorithm,
         key.value(),
