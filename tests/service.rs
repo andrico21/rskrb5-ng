@@ -2134,7 +2134,8 @@ mod service {
         Ok(der::encode(&request)?)
     }
 
-    /// Authenticator microseconds outside the RFC domain cannot normalize into another second.
+    /// Authenticator microseconds outside the RFC domain cannot normalize into another second:
+    /// the decoder refuses them before the acceptor reads them (FU-MSG-P04).
     #[test]
     fn microseconds_rejects_out_of_domain_authenticator() -> Result<(), TestError> {
         for value in [-1_i64, 1_000_000, 0x0001_0000_0000] {
@@ -2160,9 +2161,10 @@ mod service {
                     .validate_ap_req(&der::encode(&request)?)
                     .err()
                     .context("invalid cusec rejected")?,
-                Error::IntegerOutOfRange {
-                    field: "authenticator.cusec",
-                    value: _
+                Error::InvalidMessage {
+                    field: "cusec",
+                    expected: 999_999,
+                    actual: _
                 }
             ));
             assert_eq!(validator.replay_cache_mut().len(), 0);
@@ -2193,14 +2195,14 @@ mod service {
             .err()
             .context("a wide cusec was accepted")?;
 
-        let Error::IntegerOutOfRange { field, value } = error else {
+        let Error::InvalidMessage { field, actual, .. } = error else {
             return Err(format!("unexpected error: {error:?}").into());
         };
-        assert_eq!(field, "authenticator.cusec");
+        assert_eq!(field, "cusec");
         assert!(
-            value.len() <= MAX_INTEGER_TEXT,
+            actual.len() <= MAX_INTEGER_TEXT,
             "the error quoted {} characters",
-            value.len()
+            actual.len()
         );
         Ok(())
     }
@@ -2215,9 +2217,10 @@ mod service {
                 .verify_ap_rep(&reply)
                 .err()
                 .context("invalid reply microseconds rejected")?,
-            Error::IntegerOutOfRange {
-                field: "ap-rep.cusec",
-                value: _
+            Error::InvalidMessage {
+                field: "cusec",
+                expected: 999_999,
+                actual: _
             }
         ));
         Ok(())

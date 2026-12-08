@@ -20,11 +20,11 @@ mod tests {
     use rskrb5_ng::{
         ap_rep, ap_req,
         error::{
-            ApRep as ApRepError, ApReq as ApReqError, KdcRep as KdcRepError, KdcReq as KdcReqError,
-            KrbCred as CredError, KrbErrorCodec as ErrorCodecError, KrbPriv as PrivError,
-            KrbSafe as SafeError, Ticket as TicketError,
+            ApRep as ApRepError, ApReq as ApReqError, Kadmin as KadminError, KdcRep as KdcRepError,
+            KdcReq as KdcReqError, KrbCred as CredError, KrbErrorCodec as ErrorCodecError,
+            KrbPriv as PrivError, KrbSafe as SafeError, Ticket as TicketError,
         },
-        kdc_rep, kdc_req,
+        kadmin, kdc_rep, kdc_req,
         keytab::EncryptionKey,
         krb_cred, krb_error, krb_priv, krb_safe, ticket,
     };
@@ -398,14 +398,142 @@ mod tests {
         ])
     }
 
+    /// What a raw decoder did with a part: `Ok` accepted it, `Err(Some(text))` refused it
+    /// with an `InvalidMessage`-style error quoting `text`, `Err(None)` failed otherwise.
+    type Outcome = Result<(), Option<String>>;
+
+    /// The decoder error carrying the quoted INTEGER, as an [`Outcome`].
+    macro_rules! outcome {
+        ($result:expr, $error:ident :: $variant:ident) => {
+            match $result {
+                Ok(_) => Ok(()),
+                Err($error::$variant { actual, .. }) => Err(Some(actual)),
+                Err(_) => Err(None),
+            }
+        };
+    }
+
+    /// Every raw decoder of a part with a Microseconds field, run on a part whose
+    /// `cusec` or `usec` is `value` (RFC 4120 `Microseconds ::= INTEGER (0..999999)`).
+    fn microseconds_outcomes(
+        value: &Integer,
+    ) -> Result<Vec<(&'static str, Outcome)>, Box<dyn Error>> {
+        let mut authenticator = ap_req::decode_authenticator(&hex::decode(concat!(
+            "623E303CA003020105A10D1B0B4558414D504C452E434F4DA20E300C",
+            "A003020101A10530031B0161A403020100A511180F31393934303631303036303331375A"
+        ))?)?;
+        authenticator.cusec = value.clone();
+        let mut reply_part = ap_rep::decode_enc_ap_rep_part(&hex::decode(
+            "7B1C301AA011180F31393934303631303036303331375AA105020301E240",
+        )?)?;
+        reply_part.cusec = value.clone();
+        let private_part = rasn_kerberos::EncKrbPrivPart {
+            user_data: vec![1_u8].into(),
+            timestamp: None,
+            usec: Some(value.clone()),
+            seq_number: None,
+            sender_address: krb_priv::ipv4_host_address([127, 0, 0, 1]),
+            recipient_address: None,
+        };
+        let credential_part = rasn_kerberos::EncKrbCredPart {
+            ticket_info: Vec::new(),
+            nonce: None,
+            timestamp: None,
+            usec: Some(value.clone()),
+            sender_address: None,
+            recipient_address: None,
+        };
+        let mut safe = der::decode::<rasn_kerberos::KrbSafe>(&hex::decode(
+            "743E303CA003020105A103020114A21F301DA00A04086B72623564617461A40F300DA003020102A106040412D00023A30F300DA003020101A106040431323334",
+        )?)?;
+        safe.body.usec = Some(value.clone());
+        Ok(vec![
+            (
+                "authenticator cusec",
+                outcome!(
+                    ap_req::decode_authenticator(&der::encode(&authenticator)?),
+                    ApReqError::InvalidMessage
+                ),
+            ),
+            (
+                "enc-ap-rep-part cusec",
+                outcome!(
+                    ap_rep::decode_enc_ap_rep_part(&der::encode(&reply_part)?),
+                    ApRepError::InvalidMessage
+                ),
+            ),
+            (
+                "enc-krb-priv-part usec",
+                outcome!(
+                    krb_priv::decode_enc_krb_priv_part(&der::encode(&private_part)?),
+                    PrivError::InvalidMessage
+                ),
+            ),
+            (
+                "kadmin enc-krb-priv-part usec",
+                outcome!(
+                    kadmin::decode_enc_krb_priv_part(&der::encode(&private_part)?),
+                    KadminError::InvalidKerberosMessage
+                ),
+            ),
+            (
+                "enc-krb-cred-part usec",
+                outcome!(
+                    krb_cred::decode_enc_krb_cred_part(&der::encode(&credential_part)?),
+                    CredError::InvalidMessage
+                ),
+            ),
+            (
+                "krb-safe usec",
+                outcome!(
+                    krb_safe::decode(&der::encode(&safe)?),
+                    SafeError::InvalidMessage
+                ),
+            ),
+        ])
+    }
+
+    /// The raw decoders refuse a Microseconds INTEGER outside 0..=999999 at decode and
+    /// accept both ends of the range (FU-MSG-P04).
+    #[test]
+    fn raw_decoders_enforce_the_microseconds_range() -> Result<(), Box<dyn Error>> {
+        let mut wrong = Vec::new();
+        for (value, accepted) in [
+            (-1_i32, false),
+            (0, true),
+            (999_999, true),
+            (1_000_000, false),
+        ] {
+            for (name, outcome) in microseconds_outcomes(&Integer::from(value))? {
+                if outcome.is_ok() != accepted {
+                    wrong.push((name, value, outcome));
+                }
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "decoders that disagree with RFC 4120 Microseconds: {wrong:?}"
+        );
+        Ok(())
+    }
+
     /// Every decoder that quotes a peer's header INTEGER in its error quotes at most
     /// `MAX_INTEGER_TEXT` characters of a 64 KiB value (FU-MSG-P02).
     #[test]
     fn wide_header_integers_are_quoted_with_bounded_text() -> Result<(), Box<dyn Error>> {
         let mut too_long = Vec::new();
-        for (name, found) in [ap_and_ticket_texts()?, kdc_texts()?, protected_texts()?]
+        let microseconds = microseconds_outcomes(&wide_integer()?)?
             .into_iter()
-            .flatten()
+            .map(|(name, outcome)| (name, outcome.err().flatten()))
+            .collect();
+        for (name, found) in [
+            ap_and_ticket_texts()?,
+            kdc_texts()?,
+            protected_texts()?,
+            microseconds,
+        ]
+        .into_iter()
+        .flatten()
         {
             let quoted_text =
                 found.ok_or_else(|| format!("{name}: no InvalidMessage for a wide INTEGER"))?;

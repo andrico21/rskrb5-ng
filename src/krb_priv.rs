@@ -7,6 +7,7 @@ use crate::{
     crypto::selection,
     der::{decode_complete, encrypted_der, integer_text},
     keytab::EncryptionKey,
+    messages::microseconds_value,
 };
 
 /// Kerberos protocol version used by KRB-PRIV.
@@ -157,10 +158,15 @@ pub fn encode(krb_priv: &rasn_kerberos::KrbPriv) -> Result<Vec<u8>, Error> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::Decode`] when `bytes` is not a DER `EncKrbPrivPart`.
+/// Returns [`Error::Decode`] when `bytes` is not a DER `EncKrbPrivPart`, and
+/// [`Error::InvalidMessage`] when its `usec` is outside `0..=999999`.
 #[inline]
 pub fn decode_enc_krb_priv_part(bytes: &[u8]) -> Result<rasn_kerberos::EncKrbPrivPart, Error> {
-    decode_der("EncKrbPrivPart", bytes)
+    let part: rasn_kerberos::EncKrbPrivPart = decode_der("EncKrbPrivPart", bytes)?;
+    if let Some(usec) = &part.usec {
+        validate_microseconds("usec", usec)?;
+    }
+    Ok(part)
 }
 
 /// Encode an `EncKrbPrivPart` as DER.
@@ -347,6 +353,23 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
             field,
             expected,
             actual: integer_text(actual),
+        });
+    }
+    Ok(())
+}
+
+/// Check that a decoded RFC 4120 `Microseconds` field is in `0..=999999`.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidMessage`] naming `field` when the value is outside the
+/// protocol range, whatever its width.
+fn validate_microseconds(field: &'static str, value: &Integer) -> Result<(), Error> {
+    if microseconds_value(value).is_none() {
+        return Err(Error::InvalidMessage {
+            field,
+            expected: 999_999,
+            actual: integer_text(value),
         });
     }
     Ok(())

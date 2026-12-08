@@ -155,7 +155,7 @@ mod tests {
         Ok(())
     }
 
-    /// A wide AP-REP `cusec` is refused with a bounded error text (FU-MSG-P02).
+    /// A wide AP-REP `cusec` is refused at decode with a bounded error text (FU-MSG-P02, FU-MSG-P04).
     #[test]
     fn initiator_quotes_a_wide_cusec_with_bounded_text() -> Result<(), TestError> {
         use rskrb5_ng::ap_rep;
@@ -189,14 +189,14 @@ mod tests {
             .err()
             .context("a wide cusec was accepted")?;
 
-        let Spnego::IntegerOutOfRange { field, value } = error else {
+        let Spnego::InvalidMessage { field, actual, .. } = error else {
             return Err(format!("unexpected error: {error:?}").into());
         };
-        assert_eq!(field, "ap-rep.cusec");
+        assert_eq!(field, "cusec");
         assert!(
-            value.len() <= MAX_INTEGER_TEXT,
+            actual.len() <= MAX_INTEGER_TEXT,
             "the error quoted {} characters",
-            value.len()
+            actual.len()
         );
         Ok(())
     }
