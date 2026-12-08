@@ -16,7 +16,10 @@ use super::{
     ServerCode, call, wire,
 };
 use crate::{
-    config::Config,
+    config::{
+        Config,
+        endpoint_text::{self, Entry},
+    },
     error::{Kadm5 as Error, Rpc},
     gss::{Credential, Name},
     rpcsec_gss::{InitStep, RpcClient, record},
@@ -25,49 +28,26 @@ use crate::{
 /// The most context-creation round trips: the krb5 mechanism needs one.
 const MAX_ROUNDS: usize = 8;
 
-/// A port of 1 to 65535.
-///
-/// # Errors
-///
-/// Returns the configuration, connection, RPC and GSS errors of its steps.
-fn port(text: &str, value: &str) -> Result<u16, Error> {
-    text.parse::<u16>()
-        .ok()
-        .filter(|number| *number != 0)
-        .ok_or_else(|| Error::BadAdminServer(value.to_owned()))
-}
-
 /// See [`super::admin_server`].
 ///
 /// # Errors
 ///
-/// Returns the configuration, connection, RPC and GSS errors of its steps.
+/// Returns [`Error::NoAdminServer`] when the realm names no `admin_server` and
+/// [`Error::BadAdminServer`] when the first one does not parse.
 pub(super) fn admin_server(config: &Config, realm: &str) -> Result<AdminServer, Error> {
     let value = config
         .realm(realm)
         .and_then(|entry| entry.admin_server.first())
         .ok_or_else(|| Error::NoAdminServer(realm.to_owned()))?;
-    let bad = || Error::BadAdminServer(value.clone());
-    let (host, port_text) = if let Some(bracketed) = value.strip_prefix('[') {
-        let (address, rest) = bracketed.split_once(']').ok_or_else(bad)?;
-        let port_text = match rest {
-            "" => None,
-            _ => Some(rest.strip_prefix(':').ok_or_else(bad)?),
-        };
-        (address, port_text)
-    } else {
-        match value.split_once(':') {
-            Some((name, rest)) => (name, Some(rest)),
-            None => (value.as_str(), None),
+    match endpoint_text::classify(value) {
+        Entry::Host { host, port } if port != Some(0) => Ok(AdminServer {
+            host: host.to_owned(),
+            port: port.unwrap_or(DEFAULT_PORT),
+        }),
+        Entry::Host { host: _, port: _ } | Entry::Ipv6 { text: _ } | Entry::Malformed => {
+            Err(Error::BadAdminServer(value.clone()))
         }
-    };
-    if host.is_empty() {
-        return Err(bad());
     }
-    Ok(AdminServer {
-        host: host.to_owned(),
-        port: port_text.map_or(Ok(DEFAULT_PORT), |text| port(text, value))?,
-    })
 }
 
 /// A TCP connection to the first address of `server` that accepts one
@@ -82,7 +62,7 @@ pub(super) fn admin_server(config: &Config, realm: &str) -> Result<AdminServer, 
 /// Cancel-safe: nothing on the server changes before the client exists; a
 /// dropped future drops the connection.
 pub(super) async fn tcp(server: &AdminServer, options: &Options) -> Result<TcpStream, Error> {
-    let target = format!("{}:{}", server.host, server.port);
+    let target = endpoint_text::authority(&server.host, server.port);
     let failure = |source| Error::Connect {
         server: target.clone(),
         source,

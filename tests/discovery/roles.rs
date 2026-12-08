@@ -111,6 +111,154 @@ async fn the_admin_role_uses_its_own_profile_key_and_dns_labels() -> Result<(), 
     Ok(())
 }
 
+/// The protocol and `host:port` of each endpoint.
+fn typed(endpoints: &[KdcEndpoint]) -> Vec<(KdcProtocol, String)> {
+    endpoints
+        .iter()
+        .map(|endpoint| (endpoint.protocol, endpoint.authority()))
+        .collect()
+}
+
+/// Every protocol a caller can ask for.
+const PROTOCOLS: [KdcProtocol; 3] = [KdcProtocol::Tcp, KdcProtocol::Udp, KdcProtocol::Auto];
+
+/// The profile stage gives the `Kadmin` role TCP only, whatever protocol the caller asks for.
+///
+/// MIT asks for the administration server with `no_udp` (`changepw.c:69-70`,
+/// `k5_locate_server(.., locate_service_kadmin, TRUE)`; `locate_kdc.c:858`:
+/// `transport = no_udp ? TCP : TCP_OR_UDP`). The `Kpasswd` role is asked with `no_udp` false
+/// (`changepw.c:66-67`), and the KDC roles never are: they keep the protocol asked for.
+#[tokio::test]
+async fn the_profile_gives_the_kadmin_role_tcp_only() -> Result<(), TestError> {
+    // Given a profile that lists a server of every role.
+    let dns = Dns::start([]).await?;
+    let profile = Config::parse(
+        "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {\nkdc = kdc.example\nprimary_kdc = primary.example\nadmin_server = adm.example\nkpasswd_server = pw.example\n}\n",
+    )?;
+    for (role, authority) in [
+        (EndpointRole::Kdc, "kdc.example:88"),
+        (EndpointRole::PrimaryKdc, "primary.example:88"),
+        (EndpointRole::Kadmin, "adm.example:749"),
+        (EndpointRole::Kpasswd, "pw.example:464"),
+    ] {
+        for protocol in PROTOCOLS {
+            if role == EndpointRole::Kpasswd && protocol == KdcProtocol::Auto {
+                continue;
+            }
+            // When the role is located with each protocol.
+            let found = via(&dns)?
+                .locator(&profile)
+                .locate(None, REALM, role, protocol)
+                .await?;
+            // Then only the administration server is pinned to TCP.
+            let expected = if role == EndpointRole::Kadmin {
+                KdcProtocol::Tcp
+            } else {
+                protocol
+            };
+            assert_eq!(
+                typed(&found),
+                [(expected, authority.to_owned())],
+                "{role:?} {protocol:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The DNS stages of the `Kadmin` role are TCP only as well: the URI records of a UDP and of a
+/// TCP server, then the SRV records.
+#[tokio::test]
+async fn dns_gives_the_kadmin_role_tcp_only() -> Result<(), TestError> {
+    // Given a realm that publishes a UDP and a TCP URI record for the administration server.
+    let uri_dns = Dns::start([(
+        "_kerberos-adm.test.gokrb5.",
+        RecordType::Unknown(256),
+        Reply::Records(vec![
+            uri(0, "krb5srv::udp:127.0.0.1:7750"),
+            uri(1, "krb5srv::tcp:127.0.0.1:7749"),
+        ]),
+    )])
+    .await?;
+    // And a realm that publishes only an SRV record.
+    let srv_dns = Dns::start([(
+        "_kerberos-adm._tcp.test.gokrb5.",
+        RecordType::SRV,
+        Reply::Records(vec![srv(0, 7749, "127.0.0.1.")?]),
+    )])
+    .await?;
+    for protocol in PROTOCOLS {
+        // When the administration server is located with each protocol.
+        let by_uri = via(&uri_dns)?
+            .locator(&config(true)?)
+            .locate(None, REALM, EndpointRole::Kadmin, protocol)
+            .await?;
+        let by_srv = via(&srv_dns)?
+            .locator(&config(false)?)
+            .locate(None, REALM, EndpointRole::Kadmin, protocol)
+            .await?;
+        // Then both stages answer with the TCP server.
+        let tcp = [(KdcProtocol::Tcp, "127.0.0.1:7749".to_owned())];
+        assert_eq!(typed(&by_uri), tcp, "uri {protocol:?}");
+        assert_eq!(typed(&by_srv), tcp, "srv {protocol:?}");
+    }
+    Ok(())
+}
+
+/// A locator that answers the administration server and records the transports it was asked for.
+struct Administration(Arc<Mutex<Vec<LocateTransport>>>);
+
+impl ServerLocator for Administration {
+    fn id(&self) -> &'static str {
+        "administration"
+    }
+
+    fn locate(
+        &self,
+        request: &LocateRequest<'_>,
+    ) -> Result<Option<Vec<ServerAddress>>, ProviderError> {
+        if request.service != LocateService::Kadmin {
+            return Ok(None);
+        }
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(request.transport);
+        Ok(Some(vec![ServerAddress::new("loc.example", 749)]))
+    }
+}
+
+/// The registered locators are asked for TCP only when the administration server is located.
+#[tokio::test]
+async fn a_registered_locator_is_asked_for_tcp_only_for_the_kadmin_role() -> Result<(), TestError> {
+    for protocol in PROTOCOLS {
+        // Given a locator that records what it is asked.
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = Registry::new();
+        registry.register(Extension::ServerLocator(Arc::new(Administration(
+            Arc::clone(&seen),
+        ))))?;
+        let dns = Dns::start([]).await?;
+        // When the administration server is located with each protocol.
+        let found = via(&dns)?
+            .locator(&config(false)?)
+            .locate(Some(&registry), REALM, EndpointRole::Kadmin, protocol)
+            .await?;
+        // Then the locator was asked for TCP once, and its server is a TCP server.
+        assert_eq!(
+            typed(&found),
+            [(KdcProtocol::Tcp, "loc.example:749".to_owned())],
+            "{protocol:?}"
+        );
+        assert_eq!(
+            *seen.lock().unwrap_or_else(PoisonError::into_inner),
+            [LocateTransport::Tcp],
+            "{protocol:?}"
+        );
+    }
+    Ok(())
+}
+
 /// A registered locator, a failing one, and the profile all come before DNS (MIT-plugin-6).
 struct Fixed(Result<Vec<ServerAddress>, &'static str>);
 

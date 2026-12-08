@@ -410,6 +410,88 @@ fn endpoint_and_dns_server_literals_share_one_port_rule() {
     }
 }
 
+/// FU-DSC-P25, FU-DSC-P28: the verdict of the one text rule on the neighbours of its predicates.
+///
+/// A port, an empty part, a colon, a blank, an address; every refusal is `InvalidKdcEndpoint`
+/// naming the text.
+#[test]
+fn one_text_rule_reads_every_server_entry() -> Result<(), TestError> {
+    for (text, host, port) in [
+        ("host", "host", 88),
+        ("host.", "host.", 88),
+        ("  host:749  ", "host", 749),
+        ("host:0", "host", 0),
+        ("host:65535", "host", 0xFFFF),
+        ("192.0.2.7:749", "192.0.2.7", 749),
+        ("[host]", "host", 88),
+        ("[host]:749", "host", 749),
+        ("[749]", "749", 88),
+        ("::1", "::1", 88),
+        ("[::1]", "::1", 88),
+        ("[::1]:749", "::1", 749),
+        ("::1%eth0", "::1%eth0", 88),
+        ("fe80::1%lo", "fe80::1%lo", 88),
+        ("[fe80::1%lo]:749", "fe80::1%lo", 749),
+        ("1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8", 88),
+        ("::ffff:192.0.2.1", "::ffff:192.0.2.1", 88),
+    ] {
+        let endpoint = KdcEndpoint::configured(KdcProtocol::Tcp, text)?;
+        assert_eq!(
+            (endpoint.host.as_str(), endpoint.port),
+            (host, port),
+            "{text}"
+        );
+    }
+    for text in [
+        "",
+        " ",
+        "749",
+        "0",
+        "host:",
+        ":749",
+        ":",
+        "[]",
+        "[]:749",
+        "\u{5b}host",
+        "[host]x",
+        "[host]:",
+        "[host]:+7",
+        "host:+749",
+        "host:-749",
+        "host: 749",
+        "host:7a",
+        "host:65536",
+        "host:749 extra",
+        "host:749:extra",
+        "host:749:",
+        "host::749",
+        "host:port:80",
+        "a:b:80",
+        "a:b:c",
+        "http:\x2f/adm.example/kpx",
+        "http:\x2f/adm.example:8080/kpx",
+        "host :749",
+        "host\t:749",
+        "a b",
+        "a b:749",
+        "host extra",
+        "[a b]",
+        "[a b]:749",
+        "[a:b]",
+        "[a:b]:749",
+        "[http:\x2f/adm.example:8080/kpx]:749",
+        "[[::1]]",
+        "fe80::1%eth0:749",
+    ] {
+        let result = KdcEndpoint::configured(KdcProtocol::Tcp, text);
+        assert!(
+            matches!(&result, Err(ClientError::InvalidKdcEndpoint(named)) if named == text.trim()),
+            "{text:?}: {result:?}"
+        );
+    }
+    Ok(())
+}
+
 /// FU-DSC-P07: a bracket inside a bracketed host is refused, so `authority()` cannot
 /// produce an unterminated bracket.
 #[test]
