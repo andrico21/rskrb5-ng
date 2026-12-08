@@ -89,18 +89,28 @@ impl Conversation {
         Ok(())
     }
 
-    /// Append a token to the transcript.
+    /// Refuse a token the transcript has no room for, recording nothing.
     ///
     /// # Errors
     ///
     /// Returns [`Error::TokenTooLarge`] and [`Error::TranscriptTooLarge`] above the bounds.
-    pub(super) fn append(&mut self, token: &[u8]) -> Result<(), Error> {
+    pub(super) fn check_fit(&self, token: &[u8]) -> Result<(), Error> {
         self.check_size(token.len())?;
         if self.transcript.len().saturating_add(token.len()) > self.max_transcript {
             return Err(Error::TranscriptTooLarge {
                 maximum: self.max_transcript,
             });
         }
+        Ok(())
+    }
+
+    /// Append a token to the transcript.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::check_fit`].
+    pub(super) fn append(&mut self, token: &[u8]) -> Result<(), Error> {
+        self.check_fit(token)?;
         self.transcript.extend_from_slice(token);
         Ok(())
     }

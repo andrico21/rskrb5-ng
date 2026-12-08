@@ -71,7 +71,8 @@ pub enum RelayFailure {
 ///
 /// The library never opens a socket to a KDC here. The implementation decides
 /// which servers a realm maps to, the transport and the retries; it is called
-/// only for requests the [`RelayPolicy`] already admitted, once per request.
+/// only for requests the [`RelayPolicy`] already admitted and whose size the
+/// token and transcript bounds already accepted, once per request.
 ///
 /// # Transport
 ///
@@ -399,7 +400,8 @@ impl Context {
     /// # Security
     ///
     /// The relay is called only after the realm and the request passed the
-    /// policy. The context accepts at most one AP-REQ.
+    /// policy and the round, token and transcript bounds. The context accepts
+    /// at most one AP-REQ.
     #[inline]
     pub fn accept_sec_context(
         &mut self,
