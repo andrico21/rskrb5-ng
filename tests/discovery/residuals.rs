@@ -410,9 +410,10 @@ fn endpoint_and_dns_server_literals_share_one_port_rule() {
     }
 }
 
-/// FU-DSC-P25, FU-DSC-P28: the verdict of the one text rule on the neighbours of each of its
-/// predicates (a port, an empty part, a colon, a blank, an address); every refusal is
-/// `InvalidKdcEndpoint` naming the text.
+/// FU-DSC-P25, FU-DSC-P28: the verdict of the one text rule on the neighbours of its predicates.
+///
+/// A port, an empty part, a colon, a blank, an address; every refusal is `InvalidKdcEndpoint`
+/// naming the text.
 #[test]
 fn one_text_rule_reads_every_server_entry() -> Result<(), TestError> {
     for (text, host, port) in [
@@ -420,7 +421,7 @@ fn one_text_rule_reads_every_server_entry() -> Result<(), TestError> {
         ("host.", "host.", 88),
         ("  host:749  ", "host", 749),
         ("host:0", "host", 0),
-        ("host:65535", "host", 65535),
+        ("host:65535", "host", 0xFFFF),
         ("192.0.2.7:749", "192.0.2.7", 749),
         ("[host]", "host", 88),
         ("[host]:749", "host", 749),
@@ -482,12 +483,10 @@ fn one_text_rule_reads_every_server_entry() -> Result<(), TestError> {
         "[[::1]]",
         "fe80::1%eth0:749",
     ] {
+        let result = KdcEndpoint::configured(KdcProtocol::Tcp, text);
         assert!(
-            matches!(
-                KdcEndpoint::configured(KdcProtocol::Tcp, text),
-                Err(ClientError::InvalidKdcEndpoint(ref named)) if named == text.trim()
-            ),
-            "{text:?}"
+            matches!(&result, Err(ClientError::InvalidKdcEndpoint(named)) if named == text.trim()),
+            "{text:?}: {result:?}"
         );
     }
     Ok(())

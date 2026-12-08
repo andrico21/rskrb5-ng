@@ -134,7 +134,7 @@ async fn connect_error_names_an_ipv6_server_with_brackets() -> Result<(), TestEr
         .err();
     // Then the error names the server with brackets, whichever way the connect failed.
     assert!(
-        matches!(&failure, Some(Kadm5::Connect { server, .. }) if *server == format!("[::1]:{port}")),
+        matches!(&failure, Some(Kadm5::Connect { server, source: _ }) if *server == format!("[::1]:{port}")),
         "{failure:?}"
     );
     Ok(())

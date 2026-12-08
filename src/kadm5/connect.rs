@@ -44,7 +44,7 @@ pub(super) fn admin_server(config: &Config, realm: &str) -> Result<AdminServer, 
             host: host.to_owned(),
             port: port.unwrap_or(DEFAULT_PORT),
         }),
-        Entry::Host { .. } | Entry::Ipv6 { .. } | Entry::Malformed => {
+        Entry::Host { host: _, port: _ } | Entry::Ipv6 { text: _ } | Entry::Malformed => {
             Err(Error::BadAdminServer(value.clone()))
         }
     }

@@ -165,8 +165,12 @@ fn kpasswd_fallback(admin: &str) -> String {
         return admin.to_owned();
     }
     match endpoint_text::classify(admin) {
-        Entry::Host { host, .. } if !host.contains(':') => format!("{host}:464"),
-        Entry::Host { host: text, .. } | Entry::Ipv6 { text } => format!("[{text}]:464"),
+        Entry::Host { host, port: _ } if !host.contains(':') => format!("{host}:464"),
+        Entry::Host {
+            host: text,
+            port: _,
+        }
+        | Entry::Ipv6 { text } => format!("[{text}]:464"),
         Entry::Malformed => admin.to_owned(),
     }
 }

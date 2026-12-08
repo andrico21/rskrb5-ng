@@ -212,6 +212,8 @@ pub(super) fn parse_ip_addresses(value: &str) -> Result<Vec<IpAddr>, Error> {
 pub(super) fn add_default_port(value: &str, port: u16) -> String {
     match endpoint_text::classify(value) {
         Entry::Host { host, port: None } if !host.contains(':') => format!("{value}:{port}"),
-        Entry::Host { .. } | Entry::Ipv6 { .. } | Entry::Malformed => value.to_owned(),
+        Entry::Host { host: _, port: _ } | Entry::Ipv6 { text: _ } | Entry::Malformed => {
+            value.to_owned()
+        }
     }
 }

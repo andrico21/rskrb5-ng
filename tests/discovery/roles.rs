@@ -122,11 +122,12 @@ fn typed(endpoints: &[KdcEndpoint]) -> Vec<(KdcProtocol, String)> {
 /// Every protocol a caller can ask for.
 const PROTOCOLS: [KdcProtocol; 3] = [KdcProtocol::Tcp, KdcProtocol::Udp, KdcProtocol::Auto];
 
+/// The profile stage gives the `Kadmin` role TCP only, whatever protocol the caller asks for.
+///
 /// MIT asks for the administration server with `no_udp` (`changepw.c:69-70`,
 /// `k5_locate_server(.., locate_service_kadmin, TRUE)`; `locate_kdc.c:858`:
-/// `transport = no_udp ? TCP : TCP_OR_UDP`): the `Kadmin` role is TCP only, whatever protocol
-/// the caller asks for. The `Kpasswd` role is asked with `no_udp` false (`changepw.c:66-67`), and
-/// the KDC roles never are: they keep the protocol asked for. Stage one: the profile.
+/// `transport = no_udp ? TCP : TCP_OR_UDP`). The `Kpasswd` role is asked with `no_udp` false
+/// (`changepw.c:66-67`), and the KDC roles never are: they keep the protocol asked for.
 #[tokio::test]
 async fn the_profile_gives_the_kadmin_role_tcp_only() -> Result<(), TestError> {
     // Given a profile that lists a server of every role.

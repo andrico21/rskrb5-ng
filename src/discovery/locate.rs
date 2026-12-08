@@ -168,25 +168,25 @@ impl<'config> ServerLocator<'config> {
         // MIT asks for the administration server with `no_udp` (`changepw.c:69-70`,
         // `locate_kdc.c:858`), at every stage; the password role is asked without it
         // (`changepw.c:66-67`) and the KDC roles never are.
-        let protocol = if role == EndpointRole::Kadmin {
+        let wire = if role == EndpointRole::Kadmin {
             KdcProtocol::Tcp
         } else {
             protocol
         };
-        if let Some(found) = Self::provided(registry, realm, role, protocol)? {
+        if let Some(found) = Self::provided(registry, realm, role, wire)? {
             return Ok(found);
         }
         if role == EndpointRole::Kpasswd {
             return self
                 .transport
-                .discover_kpasswd_servers_in(registry, self.config, realm, protocol)
+                .discover_kpasswd_servers_in(registry, self.config, realm, wire)
                 .await;
         }
-        if let Some(found) = self.configured(realm, role, protocol)? {
+        if let Some(found) = self.configured(realm, role, wire)? {
             return Ok(found);
         }
         if self.config.libdefaults.dns_lookup_kdc.is_enabled() {
-            return Box::pin(self.dns(realm, role, protocol)).await;
+            return Box::pin(self.dns(realm, role, wire)).await;
         }
         Ok(Vec::new())
     }

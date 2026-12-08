@@ -55,12 +55,12 @@ pub(crate) fn classify(entry: &str) -> Entry<'_> {
     if let Some(rest) = entry.strip_prefix('[') {
         return bracketed(rest);
     }
-    if let Some((host, port)) = entry.rsplit_once(':')
+    if let Some((host, digits)) = entry.rsplit_once(':')
         && !host.ends_with(':')
-        && !port.is_empty()
-        && port.bytes().all(|byte| byte.is_ascii_digit())
+        && !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
     {
-        return match parse_port(port) {
+        return match parse_port(digits) {
             Some(port) if is_name(host) => Entry::Host {
                 host,
                 port: Some(port),
@@ -78,9 +78,11 @@ pub(crate) fn classify(entry: &str) -> Entry<'_> {
     Entry::Malformed
 }
 
-/// `host:port` as text, with the host in brackets (`[host]:port`) when it holds a `:` and does
-/// not start with `[`: the one form in which an error, a trace or an HTTP `Host` header names
-/// a server, so that `[::1]:749` is not read as the address `::1:749`.
+/// `host:port` as text, the host in brackets (`[host]:port`) when it holds a `:`.
+///
+/// This is the one form in which an error, a trace or an HTTP `Host` header names a server, so
+/// that `[::1]:749` is not read as the address `::1:749`. A host that starts with `[` is
+/// bracketed already.
 #[cfg(feature = "tokio")]
 pub(crate) fn authority(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
@@ -95,12 +97,12 @@ fn bracketed(rest: &str) -> Entry<'_> {
     let Some((host, suffix)) = rest.split_once(']') else {
         return Entry::Malformed;
     };
-    let port = match suffix.strip_prefix(':') {
+    let named = match suffix.strip_prefix(':') {
         Some(text) => parse_port(text).map(Some),
         None if suffix.is_empty() => Some(None),
         None => None,
     };
-    match port {
+    match named {
         Some(port) if (is_name(host) || is_ipv6_text(host)) && !host.contains('[') => {
             Entry::Host { host, port }
         }
@@ -125,6 +127,14 @@ fn is_ipv6_text(text: &str) -> bool {
 
 /// Whether `byte` is the ASCII blank or an ASCII control character (tab, line feed and
 /// carriage return included).
-fn is_blank_or_control(byte: u8) -> bool {
+const fn is_blank_or_control(byte: u8) -> bool {
     byte == b' ' || byte.is_ascii_control()
 }
+
+#[cfg(test)]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[path = "endpoint_text_tests.rs"]
+mod tests;
