@@ -267,10 +267,11 @@ const fn expects_reply(state: &State) -> bool {
 ///
 /// MIT `get_in_tkt.c` re-creates the per-request preauthentication context on the restart
 /// (`get_in_tkt.c:803-804`), as the engine does for the registered mechanisms, and differs in two
-/// ways: it restarts on every such reply until its loop bound of 16 requests
-/// (`init_creds_step_request`, `get_in_tkt.c:1716-1720`; `MAX_IN_TKT_LOOPS` at 398 and 1268), and
-/// it frees the FAST armor state and chooses the armor again (`krb5int_fast_free_state`,
-/// `get_in_tkt.c:795`; `krb5int_fast_as_armor`, 829).
+/// ways: it restarts on every such reply (`init_creds_step_reply`, `get_in_tkt.c:1716-1720`)
+/// until its loop bound of 16 requests (`MAX_IN_TKT_LOOPS`, 398, checked in
+/// `init_creds_step_request`, 1268, and counted in `krb5_init_creds_step`, 1922), and it frees the
+/// FAST armor state and chooses the armor again (`krb5int_fast_free_state`, `get_in_tkt.c:795`;
+/// `krb5int_fast_as_armor`, 829).
 ///
 /// # Errors
 /// Returns the typed failure of the new first request.
