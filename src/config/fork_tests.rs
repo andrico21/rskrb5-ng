@@ -57,7 +57,7 @@ fn include_lookahead_work_is_linear() -> Result<(), Box<dyn error::Error>> {
 }
 
 /// The work counter after parsing `input`, which must be accepted.
-fn parse_work(
+fn counted_work(
     input: &str,
     counter: &'static LocalKey<Cell<usize>>,
 ) -> Result<usize, Box<dyn error::Error>> {
@@ -83,7 +83,7 @@ fn realm_decoding_work_is_linear() -> Result<(), Box<dyn error::Error>> {
         "R#.EXAMPLE = {\n auth_to_local_names = {\n  u = v\n }\n}\n",
     ] {
         let input = format!("[realms]\n{}", numbered(2000, template));
-        let visits = parse_work(&input, &REALM_VISITS)?;
+        let visits = counted_work(&input, &REALM_VISITS)?;
         let lines = input.lines().count();
         assert!(
             visits <= lines.saturating_mul(8),
@@ -98,7 +98,7 @@ fn realm_decoding_work_is_linear() -> Result<(), Box<dyn error::Error>> {
 #[test]
 fn final_scope_checks_are_linear() -> Result<(), Box<dyn error::Error>> {
     let input = numbered(2000, "[s#]*\n");
-    let probes = parse_work(&input, &FINAL_PROBES)?;
+    let probes = counted_work(&input, &FINAL_PROBES)?;
     let lines = input.lines().count();
     assert!(
         probes <= lines.saturating_mul(8),
