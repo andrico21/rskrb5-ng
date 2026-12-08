@@ -29,13 +29,13 @@ use super::{
 };
 
 /// The PA type the registered mechanism answers.
-const MECHANISM_TYPE: i32 = 1000;
+pub(crate) const MECHANISM_TYPE: i32 = 1000;
 
 /// The bodies a mechanism was asked to bind to, shared with the test.
-type Bound = Arc<Mutex<Vec<Vec<u8>>>>;
+pub(crate) type Bound = Arc<Mutex<Vec<Vec<u8>>>>;
 
 /// A mechanism that records the body it is given and answers with a marker.
-struct Recorder(Bound);
+pub(crate) struct Recorder(pub(crate) Bound);
 
 impl PreauthState for Recorder {
     fn process(

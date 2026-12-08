@@ -116,3 +116,14 @@ mod body_binding;
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "fast/referral_expiry.rs"]
 mod referral_expiry;
+
+/// What a followed client referral carries into the first request to the referred realm.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "fast/referral_carry.rs"]
+mod referral_carry;
