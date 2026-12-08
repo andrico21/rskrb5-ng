@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     crypto::selection,
-    der::{decode_complete, encrypted_der},
+    der::{decode_complete, encrypted_der, integer_text},
     keytab::EncryptionKey,
 };
 
@@ -233,7 +233,7 @@ where
         return Err(Error::InvalidMessage {
             field: "usec upper bound (minimum 0)",
             expected: 999_999,
-            actual: usec.to_string(),
+            actual: integer_text(usec),
         });
     }
     let enc_part = build_enc_krb_priv_part(user_data, options);
@@ -346,7 +346,7 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
         return Err(Error::InvalidMessage {
             field,
             expected,
-            actual: actual.to_string(),
+            actual: integer_text(actual),
         });
     }
     Ok(())

@@ -116,4 +116,18 @@ impl Conversation {
         self.rounds = self.rounds.saturating_add(1);
         Ok(token)
     }
+
+    /// Record a token this end read and the token it answers with, both or
+    /// neither: a refusal leaves the record as it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::append`] for `request` and of
+    /// [`Self::produce`] for `reply`.
+    pub(super) fn exchange(&mut self, request: &[u8], reply: Vec<u8>) -> Result<Vec<u8>, Error> {
+        let before = self.transcript.len();
+        self.append(request)?;
+        self.produce(reply)
+            .inspect_err(|_refused| self.transcript.truncate(before))
+    }
 }

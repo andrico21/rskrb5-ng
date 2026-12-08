@@ -3,6 +3,8 @@
 
 #[path = "support/context.rs"]
 mod context;
+#[path = "support/wide_integer.rs"]
+mod wide_integer;
 
 /// SPNEGO and Kerberos mech token tests.
 #[cfg(test)]
@@ -38,7 +40,10 @@ mod tests {
         },
     };
 
-    use super::context::{Context as _, TestError};
+    use super::{
+        context::{Context as _, TestError},
+        wide_integer::{MAX_INTEGER_TEXT, wide_integer},
+    };
 
     /// Repeated context masks do not cancel flags in the GSS authenticator checksum.
     #[test]
@@ -147,6 +152,52 @@ mod tests {
                 })
             ));
         }
+        Ok(())
+    }
+
+    /// A wide AP-REP `cusec` is refused with a bounded error text (FU-MSG-P02).
+    #[test]
+    fn initiator_quotes_a_wide_cusec_with_bounded_text() -> Result<(), TestError> {
+        use rskrb5_ng::ap_rep;
+        let session = service_ticket_session_from_valid_ap_req()?;
+        let context = spnego::init_sec_context_with_confounder(
+            &session,
+            InitiatorContextOptions::new().with_sequence_number(Some(42)),
+            timestamp(1_893_553_447)?,
+            123_456,
+            &decode_hex(AP_REP_CONFOUNDER)?,
+        )?;
+        let part = rasn_kerberos::EncApRepPart {
+            ctime: rasn_kerberos::KerberosTime(
+                DateTime::from_timestamp(1_893_553_447, 0)
+                    .context("time")?
+                    .fixed_offset(),
+            ),
+            cusec: wide_integer()?,
+            subkey: None,
+            seq_number: Some(42),
+        };
+        let reply = ap_rep::build_ap_rep_with_confounder(
+            &part,
+            session.session_key(),
+            None,
+            &decode_hex(AP_REP_CONFOUNDER)?,
+        )?;
+
+        let error = context
+            .verify_ap_rep(&ap_rep::encode(&reply)?)
+            .err()
+            .context("a wide cusec was accepted")?;
+
+        let Spnego::IntegerOutOfRange { field, value } = error else {
+            return Err(format!("unexpected error: {error:?}").into());
+        };
+        assert_eq!(field, "ap-rep.cusec");
+        assert!(
+            value.len() <= MAX_INTEGER_TEXT,
+            "the error quoted {} characters",
+            value.len()
+        );
         Ok(())
     }
 

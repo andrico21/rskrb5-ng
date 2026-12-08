@@ -34,7 +34,7 @@ use crate::spnego;
 use crate::{
     ap_req, ccache,
     crypto::{CryptoPolicy, KerberosEtype, Rc4HmacEtype, Use, kerb_checksum_hmac_md5, selection},
-    der::decode_complete,
+    der::{decode_complete, integer_text},
     error, kdc_rep, kdc_req,
     keytab::{EncryptionKey, Keytab},
     krb_error, messages, ticket,
@@ -6267,13 +6267,10 @@ fn kerberos_time_from_system_time(time: SystemTime) -> Result<rasn_kerberos::Ker
 ///
 /// Returns [`Error::InvalidUnsignedInteger`] when the value does not fit.
 fn integer_to_u32(field: &'static str, value: &Integer) -> Result<u32, Error> {
-    value
-        .to_string()
-        .parse::<u32>()
-        .map_err(|_out_of_range| Error::InvalidUnsignedInteger {
-            field,
-            actual: value.to_string(),
-        })
+    u32::try_from(value).map_err(|_out_of_range| Error::InvalidUnsignedInteger {
+        field,
+        actual: integer_text(value),
+    })
 }
 
 /// Seconds and non-negative nanoseconds relative to the Unix epoch; times before
@@ -6347,13 +6344,35 @@ mod tests {
     use std::time::UNIX_EPOCH;
 
     use super::{
-        AsRepSession, EncryptionKey, Error, PA_AS_FRESHNESS, PA_FX_COOKIE, Principal, SystemTime,
-        TgsReq, build_tgs_req_for_realm_with_confounder_and_subkey,
-        build_tgs_req_for_realm_with_subkey, random_nonce,
+        AsRepSession, EncryptionKey, Error, Integer, PA_AS_FRESHNESS, PA_FX_COOKIE, Principal,
+        SystemTime, TgsReq, build_tgs_req_for_realm_with_confounder_and_subkey,
+        build_tgs_req_for_realm_with_subkey, der, random_nonce,
     };
     use crate::error;
     #[cfg(feature = "tokio")]
     use crate::{ccache::Principal as CachePrincipal, kadmin::Request as PasswordRequest, ticket};
+
+    /// A peer's INTEGER of any width is quoted in at most 64 characters (FU-MSG-P02).
+    #[test]
+    fn integer_to_u32_quotes_a_wide_integer_with_bounded_text() -> Result<(), Error> {
+        let mut wire = vec![0x02, 0x83, 0x01, 0x00, 0x00, 0x01];
+        wire.resize(0x0001_0005, 0);
+        let huge =
+            der::decode::<Integer>(&wire).map_err(|source| Error::InvalidUnsignedInteger {
+                field: "huge",
+                actual: source.to_string(),
+            })?;
+
+        let Err(Error::InvalidUnsignedInteger { field, actual }) =
+            super::integer_to_u32("usec", &huge)
+        else {
+            return Err(Error::TimeOverflow);
+        };
+
+        assert_eq!(field, "usec");
+        assert!(actual.len() <= 64, "quoted {} characters", actual.len());
+        Ok(())
+    }
 
     // RFC 6113 section 5.2 registers PA-FX-COOKIE as 133, and RFC 8070
     // registers PA-AS-FRESHNESS as 150.
@@ -6400,6 +6419,31 @@ mod tests {
             session.end_time = UNIX_EPOCH + Duration::from_secs(end);
             session.ticket_flags = flags.to_be_bytes();
             assert_eq!(super::session_valid_at(&session, now), expected);
+        }
+        Ok(())
+    }
+
+    /// Renewal needs the clock strictly before `renew_till`, which may precede `end_time`.
+    #[cfg(feature = "tokio")]
+    #[test]
+    fn renewal_horizon_boundaries() -> Result<(), Error> {
+        let mut session = session_with_key(EncryptionKey::new(18, vec![0; 32]))?;
+        let now = UNIX_EPOCH + Duration::from_secs(150);
+        session.auth_time = UNIX_EPOCH + Duration::from_secs(100);
+        session.start_time = session.auth_time;
+        session.end_time = UNIX_EPOCH + Duration::from_secs(200);
+        session.ticket_flags = super::KDC_OPTION_RENEWABLE.to_be_bytes();
+        for (renew_till, expected) in [
+            (Some(151_u64), true),
+            (Some(150), false),
+            (Some(120), false),
+            (Some(160), true),
+            (Some(250), true),
+            (None, false),
+        ] {
+            session.renew_till =
+                renew_till.map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds));
+            assert_eq!(super::session_renewable_at(&session, now), expected);
         }
         Ok(())
     }

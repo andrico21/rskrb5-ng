@@ -2,7 +2,11 @@
 
 use rasn::{der, types::Integer};
 
-use crate::{crypto::selection, der::decode_complete, keytab::EncryptionKey};
+use crate::{
+    crypto::selection,
+    der::{decode_complete, integer_text},
+    keytab::EncryptionKey,
+};
 
 /// Kerberos protocol version number carried in every message (RFC 4120).
 const KRB5_PVNO: i32 = 5;
@@ -181,7 +185,7 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
         return Err(Error::InvalidMessage {
             field,
             expected,
-            actual: actual.to_string(),
+            actual: integer_text(actual),
         });
     }
     Ok(())

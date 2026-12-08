@@ -1,6 +1,9 @@
 //! RFC 4120 message header and encoded-builder boundary contracts.
 #![cfg(feature = "messages")]
 
+#[path = "support/wide_integer.rs"]
+mod wide_integer;
+
 /// Message boundary tests over RFC 4120 section 5 ASN.1 values.
 #[cfg(test)]
 #[expect(
@@ -18,12 +21,15 @@ mod tests {
         ap_rep, ap_req,
         error::{
             ApRep as ApRepError, ApReq as ApReqError, KdcRep as KdcRepError, KdcReq as KdcReqError,
-            KrbCred as CredError, KrbPriv as PrivError, KrbSafe as SafeError,
+            KrbCred as CredError, KrbErrorCodec as ErrorCodecError, KrbPriv as PrivError,
+            KrbSafe as SafeError, Ticket as TicketError,
         },
         kdc_rep, kdc_req,
         keytab::EncryptionKey,
-        krb_cred, krb_priv, krb_safe, ticket,
+        krb_cred, krb_error, krb_priv, krb_safe, ticket,
     };
+
+    use super::wide_integer::{MAX_INTEGER_TEXT, wide_integer};
 
     /// RFC 4120 section 5.3 Ticket with the existing gokrb5 interoperability values.
     fn ticket_value() -> Result<rasn_kerberos::Ticket, Box<dyn Error>> {
@@ -222,6 +228,195 @@ mod tests {
                 actual: _
             })
         ));
+        Ok(())
+    }
+
+    /// The quoted INTEGER of an `InvalidMessage` error, or `None` for any other result.
+    macro_rules! quoted {
+        ($result:expr, $error:ident) => {
+            match $result {
+                Err($error::InvalidMessage { actual, .. }) => Some(actual),
+                _ => None,
+            }
+        };
+    }
+
+    /// A decoder name and the INTEGER text its error quoted.
+    type Quoted = (&'static str, Option<String>);
+
+    /// The AP-REQ, AP-REP, Authenticator and Ticket validators on a wide header INTEGER.
+    fn ap_and_ticket_texts() -> Result<Vec<Quoted>, Box<dyn Error>> {
+        let mut wide_ticket = ticket_value()?;
+        wide_ticket.tkt_vno = wide_integer()?;
+        let mut authenticator = ap_req::decode_authenticator(&hex::decode(concat!(
+            "623E303CA003020105A10D1B0B4558414D504C452E434F4DA20E300C",
+            "A003020101A10530031B0161A403020100A511180F31393934303631303036303331375A"
+        ))?)?;
+        authenticator.authenticator_vno = wide_integer()?;
+        Ok(vec![
+            (
+                "ap-rep",
+                quoted!(
+                    ap_rep::validate(&rasn_kerberos::ApRep {
+                        pvno: wide_integer()?,
+                        msg_type: Integer::from(15_i32),
+                        enc_part: encrypted_data(),
+                    }),
+                    ApRepError
+                ),
+            ),
+            (
+                "ap-req",
+                quoted!(
+                    ap_req::validate(&rasn_kerberos::ApReq {
+                        pvno: wide_integer()?,
+                        msg_type: Integer::from(14_i32),
+                        ap_options: ap_req::ap_options_from_bits(0),
+                        ticket: ticket_value()?,
+                        authenticator: encrypted_data(),
+                    }),
+                    ApReqError
+                ),
+            ),
+            (
+                "authenticator",
+                quoted!(
+                    ap_req::decode_authenticator(&der::encode(&authenticator)?),
+                    ApReqError
+                ),
+            ),
+            (
+                "ticket",
+                quoted!(ticket::validate(&wide_ticket), TicketError),
+            ),
+        ])
+    }
+
+    /// The AS and TGS reply and request validators on a wide header INTEGER.
+    fn kdc_texts() -> Result<Vec<Quoted>, Box<dyn Error>> {
+        let reply = |msg_type: i32| -> Result<KdcRep, Box<dyn Error>> {
+            Ok(KdcRep {
+                pvno: wide_integer()?,
+                msg_type: Integer::from(msg_type),
+                padata: None,
+                crealm: rasn_kerberos::KerberosString::from_bytes(b"EXAMPLE.COM")?,
+                cname: ticket_value()?.sname,
+                ticket: ticket_value()?,
+                enc_part: encrypted_data(),
+            })
+        };
+        let request = |msg_type: i32| -> Result<KdcReq, Box<dyn Error>> {
+            Ok(KdcReq {
+                pvno: wide_integer()?,
+                msg_type: Integer::from(msg_type),
+                padata: None,
+                req_body: request_body()?,
+            })
+        };
+        let mut body = request_body()?;
+        let mut wide_ticket = ticket_value()?;
+        wide_ticket.tkt_vno = wide_integer()?;
+        body.additional_tickets = Some(vec![wide_ticket]);
+        Ok(vec![
+            (
+                "as-rep",
+                quoted!(
+                    kdc_rep::validate_as_rep(&AsRep(reply(11_i32)?)),
+                    KdcRepError
+                ),
+            ),
+            (
+                "tgs-rep",
+                quoted!(
+                    kdc_rep::validate_tgs_rep(&TgsRep(reply(13_i32)?)),
+                    KdcRepError
+                ),
+            ),
+            (
+                "as-req",
+                quoted!(
+                    kdc_req::validate_as_req(&AsReq(request(10_i32)?)),
+                    KdcReqError
+                ),
+            ),
+            (
+                "tgs-req",
+                quoted!(
+                    kdc_req::validate_tgs_req(&TgsReq(request(12_i32)?)),
+                    KdcReqError
+                ),
+            ),
+            (
+                "kdc-req additional ticket",
+                quoted!(kdc_req::validate_kdc_req_body(&body), KdcReqError),
+            ),
+        ])
+    }
+
+    /// The KRB-PRIV, KRB-SAFE, KRB-CRED and KRB-ERROR checks on a wide header INTEGER.
+    fn protected_texts() -> Result<Vec<Quoted>, Box<dyn Error>> {
+        let credential = rasn_kerberos::KrbCred {
+            pvno: wide_integer()?,
+            msg_type: Integer::from(22_i32),
+            tickets: vec![ticket_value()?],
+            enc_part: encrypted_data(),
+        };
+        let mut safe = der::decode::<rasn_kerberos::KrbSafe>(&hex::decode(
+            "743E303CA003020105A103020114A21F301DA00A04086B72623564617461A40F300DA003020102A106040412D00023A30F300DA003020101A106040431323334",
+        )?)?;
+        safe.pvno = wide_integer()?;
+        let mut krb_error_value = der::decode::<rasn_kerberos::KrbError>(&hex::decode(concat!(
+            "7E60305EA003020105A10302011EA305020301E240A411180F3139393430363130303630",
+            "3331375AA505020301E240A60302013CA9101B0E415448454E412E4D49542E454455AA1A",
+            "3018A003020101A111300F1B066866747361691B056578747261",
+        ))?)?;
+        krb_error_value.pvno = wide_integer()?;
+        Ok(vec![
+            (
+                "krb-priv",
+                quoted!(
+                    krb_priv::validate(&rasn_kerberos::KrbPriv {
+                        pvno: wide_integer()?,
+                        msg_type: Integer::from(21_i32),
+                        enc_part: encrypted_data(),
+                    }),
+                    PrivError
+                ),
+            ),
+            (
+                "krb-safe",
+                quoted!(krb_safe::decode(&der::encode(&safe)?), SafeError),
+            ),
+            (
+                "krb-cred",
+                quoted!(krb_cred::decode(&der::encode(&credential)?), CredError),
+            ),
+            (
+                "krb-error",
+                quoted!(krb_error::validate(&krb_error_value), ErrorCodecError),
+            ),
+        ])
+    }
+
+    /// Every decoder that quotes a peer's header INTEGER in its error quotes at most
+    /// `MAX_INTEGER_TEXT` characters of a 64 KiB value (FU-MSG-P02).
+    #[test]
+    fn wide_header_integers_are_quoted_with_bounded_text() -> Result<(), Box<dyn Error>> {
+        let mut too_long = Vec::new();
+        for (name, found) in [ap_and_ticket_texts()?, kdc_texts()?, protected_texts()?]
+            .into_iter()
+            .flatten()
+        {
+            let quoted_text =
+                found.ok_or_else(|| format!("{name}: no InvalidMessage for a wide INTEGER"))?;
+            if quoted_text.len() > MAX_INTEGER_TEXT {
+                too_long.push((name, quoted_text.len()));
+            }
+        }
+        assert!(
+            too_long.is_empty(),
+            "decoders that quoted the whole INTEGER: {too_long:?}"
+        );
         Ok(())
     }
 

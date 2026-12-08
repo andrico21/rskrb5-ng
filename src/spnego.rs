@@ -19,6 +19,7 @@ use crate::{
     ap_rep::{decode as decode_ap_rep, decrypt_ap_rep_enc_part},
     client::{TgsRepSession, build_ap_req_with_confounder, options::ApReq, principal::Principal},
     crypto::{CryptoPolicy, KerberosEtype, Use, selection},
+    der::integer_text,
     error, gss,
     keytab::EncryptionKey,
     service::{ApRepOptions, ValidatedApReq, Validator, VerifiedApRep},
@@ -2917,13 +2918,10 @@ fn ap_rep_error(error: error::ApRep) -> Error {
 ///
 /// Returns [`Error::IntegerOutOfRange`] when the value is negative or above `u32::MAX`.
 fn integer_to_u32(field: &'static str, value: &Integer) -> Result<u32, Error> {
-    value
-        .to_string()
-        .parse::<u32>()
-        .map_err(|_out_of_range| Error::IntegerOutOfRange {
-            field,
-            value: value.to_string(),
-        })
+    u32::try_from(value).map_err(|_out_of_range| Error::IntegerOutOfRange {
+        field,
+        value: integer_text(value),
+    })
 }
 
 /// Copy an ASN.1 encryption key into the crate's key type.

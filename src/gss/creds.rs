@@ -109,8 +109,13 @@ pub struct Credential {
     password: Option<Zeroizing<Vec<u8>>>,
     /// The acceptor's keys.
     keytab: Option<Keytab>,
-    /// The acceptor's replay store, when the store named an `rcache` key.
+    /// The acceptor's replay store, when the store named an `rcache` key
+    /// (`none:` included); without one, `default_replay` serves.
     replay: Option<Arc<dyn Store>>,
+    /// The in-memory replay store of a credential that names no `rcache` key,
+    /// created by the first acceptor built over it and shared by all of them;
+    /// it is never exported.
+    default_replay: OnceLock<Arc<dyn Store>>,
     /// The keytab that verifies password-acquired initial credentials (the
     /// `verify` store key).
     verify_keytab: Option<Keytab>,
@@ -167,9 +172,16 @@ impl Credential {
     /// An acceptor credential of the keys in `keytab`, accepting any principal
     /// it holds a key for until [`Self::with_name`] names one.
     ///
-    /// The credential has no replay store: every acceptor built over it owns an
-    /// empty in-process replay cache, so a replay presented to another acceptor
-    /// is not detected.
+    /// The credential owns an in-memory replay store that every acceptor built
+    /// over it shares, so the second acceptor refuses a replay of what the
+    /// first accepted. The store lives as long as the credential, shares
+    /// nothing with another credential, and is lost at a restart. It is bounded
+    /// and never evicts live evidence: it keeps at most 65,536 records, at most
+    /// 8,192 per client, each for 900 s. A client over its share, or a clock
+    /// that steps back by more than the skew, is refused with
+    /// [`crate::error::Service::ReplayCacheCapacityExceeded`] or
+    /// [`crate::error::Service::ReplayCacheClockRollback`] by every acceptor of
+    /// the credential; [`Acceptor`] says how to size or replace the store.
     #[inline]
     #[must_use]
     pub const fn from_keytab(keytab: Keytab) -> Self {
@@ -181,6 +193,7 @@ impl Credential {
             password: None,
             keytab: Some(keytab),
             replay: None,
+            default_replay: OnceLock::new(),
             verify_keytab: None,
             verify_server: None,
             impersonator: None,
@@ -210,11 +223,12 @@ impl Credential {
     /// `client_keytab` or `password` with `desired_name` make one that acquires
     /// its tickets when used. An acceptor credential comes from `keytab`; `rcache` names its
     /// replay cache (`dfl:`, `file2:<path>`, `memory:`), or `none:` to
-    /// switch replay detection off by name. Without an `rcache` key the
-    /// credential has no replay store, and every acceptor built over it owns an
-    /// empty in-process cache; with one, acceptors built over the credential
-    /// share its store (`memory:` opens a new store for each acquired
-    /// credential).
+    /// switch replay detection off by name. Every acceptor built over the
+    /// credential shares its store: the one `rcache` names (`dfl:` and
+    /// `file2:<path>` share their file with every credential that names it,
+    /// `memory:` opens a new store for each acquired credential), or, without
+    /// an `rcache` key, an in-memory store the credential owns, as
+    /// [`Self::from_keytab`] does.
     ///
     /// # Errors
     ///
@@ -254,6 +268,16 @@ impl Credential {
     ///
     /// Returns the errors of [`Self::acquire_cred_from`] and of reading the
     /// default names.
+    ///
+    /// # Replay cache
+    ///
+    /// The acceptor credential names no `rcache` key, so it owns an in-memory
+    /// replay store, as [`Self::from_keytab`] does, with the same bounds.
+    /// Neither `KRB5RCACHENAME`, `KRB5RCACHETYPE` nor `default_rcache_name` is
+    /// read: MIT's acceptor opens the default replay cache from them, else the
+    /// `dfl:` file (`rd_req_dec.c:543-547`, `rc_base.c:28-67`; a named
+    /// acceptor, `acquire_cred.c:217-222`). Use [`Self::acquire_cred_from`]
+    /// with an `rcache` key to name `dfl:` or `file2:<path>`.
     #[cfg(feature = "tokio")]
     #[inline]
     pub fn acquire_cred(
@@ -357,6 +381,10 @@ impl Credential {
     /// `gss_export_cred` under the transfer contract of
     /// [`EstablishedContext::export`]: consume the credential and seal its
     /// tickets, keytabs and password under `key`.
+    ///
+    /// The blob holds no replay evidence: an acceptor credential that names no
+    /// `rcache` key exports, and the imported credential owns a new, empty
+    /// in-memory store.
     ///
     /// # Errors
     ///

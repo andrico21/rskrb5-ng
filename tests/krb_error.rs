@@ -1,6 +1,9 @@
 //! KRB-ERROR tests: gokrb5 fixture round-trips, validation and METHOD-DATA extraction.
 #![cfg(feature = "messages")]
 
+#[path = "support/wide_integer.rs"]
+mod wide_integer;
+
 /// KRB-ERROR tests.
 #[cfg(test)]
 #[expect(
@@ -25,6 +28,8 @@ mod tests {
             preauth_method_data, validate as validate_krb_error,
         },
     };
+
+    use super::wide_integer::{MAX_INTEGER_TEXT, wide_integer};
 
     /// Error type of the `Result`-returning tests.
     type TestError = Box<dyn error::Error>;
@@ -162,6 +167,28 @@ mod tests {
         let method_data = preauth_method_data(&krb_error, KDC_ERR_PREAUTH_REQUIRED)?;
 
         assert!(method_data.is_empty(), "no METHOD-DATA is returned");
+        Ok(())
+    }
+
+    /// A peer's huge `susec` is refused with a bounded error text (FU-MSG-P02).
+    #[test]
+    fn a_huge_susec_is_refused_with_bounded_text() -> Result<(), TestError> {
+        let mut krb_error = decode_krb_error(&hex::decode(KRB_ERROR)?)?;
+        krb_error.susec = wide_integer()?;
+
+        let error = decode_krb_error(&encode_krb_error(&krb_error)?)
+            .err()
+            .ok_or("a huge susec was accepted")?;
+
+        let Error::IntegerOutOfRange { field, value } = error else {
+            return Err(format!("unexpected error: {error:?}").into());
+        };
+        assert_eq!(field, "susec");
+        assert!(
+            value.len() <= MAX_INTEGER_TEXT,
+            "the error quoted {} characters",
+            value.len()
+        );
         Ok(())
     }
 

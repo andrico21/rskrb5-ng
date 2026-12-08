@@ -87,7 +87,21 @@ where
     }
     Ok(value)
 }
-use rasn::der;
+
+/// The text of a peer's INTEGER in an error: its decimal value when it fits 128
+/// bits, else a fixed phrase.
+///
+/// An INTEGER is attacker-sized and rasn prints it through a quadratic base-10
+/// conversion, so an error must never carry `value.to_string()`: this bounds the
+/// text at 40 characters and the cost at the linear `i128` conversion.
+pub(crate) fn integer_text(value: &Integer) -> String {
+    i128::try_from(value).map_or_else(
+        |_wider| "an integer wider than 128 bits".to_owned(),
+        |small| small.to_string(),
+    )
+}
+
+use rasn::{der, types::Integer};
 
 #[cfg(test)]
 #[expect(

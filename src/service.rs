@@ -22,7 +22,7 @@ use crate::{
     authdata::ConditionEvaluator,
     config::{Config, parameters::DefaultName, restrictions, section_values::Capaths},
     crypto::{CryptoPolicy, Use},
-    der::decode_complete,
+    der::{decode_complete, integer_text},
     error,
     iana::authorization_data_type::{AND_OR, AUTH_INDICATOR, CAMMAC, KDC_ISSUED},
     keytab::{self, EncryptionKey, Keytab},
@@ -676,7 +676,10 @@ impl SharedReplayCache {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ReplayCachePoisoned`] when the lock is poisoned.
+    /// Returns [`Error::ReplayCachePoisoned`] when the lock is poisoned, and
+    /// [`Error::ReplayCacheClockRollback`], [`Error::ReplayCacheCapacityExceeded`]
+    /// and [`Error::ReplayCacheSkewExceeded`] when the cache's policy refuses the
+    /// presentation.
     fn insert(
         &self,
         key: ReplayKey,
@@ -1732,14 +1735,12 @@ fn unix_timestamp_parts(time: SystemTime) -> Result<(i64, u32), Error> {
 ///
 /// Returns [`Error::IntegerOutOfRange`], naming `field`, outside 0..=999999.
 fn microseconds_to_u32(field: &'static str, value: &Integer) -> Result<u32, Error> {
-    value
-        .to_string()
-        .parse::<u32>()
+    u32::try_from(value)
         .ok()
         .filter(|parsed| *parsed <= 999_999)
         .ok_or_else(|| Error::IntegerOutOfRange {
             field,
-            value: value.to_string(),
+            value: integer_text(value),
         })
 }
 

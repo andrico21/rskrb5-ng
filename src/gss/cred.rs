@@ -11,13 +11,13 @@ use zeroize::Zeroizing;
 #[cfg(feature = "tokio")]
 use super::HostNamePolicy;
 use super::{
-    CCache, CredStore, Credential, CredentialInquiry, CredentialUsage, Error, Keytab, Name,
-    ObjectIdentifier, Principal, TgsRepSession, ccache,
+    Arc, CCache, CredStore, Credential, CredentialInquiry, CredentialUsage, Error, Keytab, Name,
+    ObjectIdentifier, OnceLock, Principal, Store, TgsRepSession, ccache,
 };
 use crate::{
     ccache::{file_store, stores::CacheVersion},
     keytab::EncryptionKey,
-    replay::RcacheName,
+    replay::{MemoryReplayStore, RcacheName},
     service::AcceptorName,
 };
 #[cfg(feature = "tokio")]
@@ -112,6 +112,7 @@ pub(super) const fn empty(usage: CredentialUsage) -> Credential {
         password: None,
         keytab: None,
         replay: None,
+        default_replay: OnceLock::new(),
         verify_keytab: None,
         verify_server: None,
         impersonator: None,
@@ -128,6 +129,7 @@ pub(super) fn duplicate(credential: &Credential) -> Credential {
         password: credential.password.clone(),
         keytab: credential.keytab.clone(),
         replay: credential.replay.clone(),
+        default_replay: credential.default_replay.clone(),
         verify_keytab: credential.verify_keytab.clone(),
         verify_server: credential.verify_server.clone(),
         impersonator: credential
@@ -172,6 +174,21 @@ pub(super) fn acceptor_name(name: &Name, ignore_hostname: bool) -> AcceptorName 
         name.is_hostbased(),
         ignore_hostname,
     )
+}
+
+/// The replay store every acceptor built over `credential` shares.
+///
+/// It is the one the `rcache` key named (`none:` included), else the in-memory
+/// store the credential owns, created once by the first acceptor and kept for
+/// the credential's life. MIT likewise shares replay detection between the
+/// contexts of one acceptor credential, through the default `dfl:` cache
+/// (`rd_req_dec.c:543-547`, `rc_base.c:28-67`).
+pub(super) fn replay_store(credential: &Credential) -> &Arc<dyn Store> {
+    credential.replay.as_ref().unwrap_or_else(|| {
+        credential
+            .default_replay
+            .get_or_init(|| Arc::new(MemoryReplayStore::new()))
+    })
 }
 
 /// Whether `keytab` holds a key for the acceptor `name`.

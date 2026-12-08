@@ -25,7 +25,11 @@
 //! A [`File2ReplayStore`] survives a restart of the process and of the machine,
 //! because every record is synced before the authenticator is accepted; a
 //! [`MemoryReplayStore`] does not, so an acceptor that must refuse replays
-//! across restarts needs a file store. [`NoneReplayStore`] keeps nothing.
+//! across restarts needs a file store. [`NoneReplayStore`] keeps nothing. A
+//! `gss::Credential` that names no `rcache` key owns one [`MemoryReplayStore`]
+//! that all its acceptors share and that no other credential sees: name `dfl:`
+//! or `file2:<path>` in its `rcache` store key for evidence that survives a
+//! restart or crosses credentials.
 
 #[cfg(feature = "messages")]
 use alloc::sync::Arc;

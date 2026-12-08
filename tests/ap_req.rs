@@ -1,6 +1,9 @@
 //! AP-REQ tests: gokrb5 fixture decoding, authenticator building, encryption and key usages.
 #![cfg(feature = "messages")]
 
+#[path = "support/wide_integer.rs"]
+mod wide_integer;
+
 /// AP-REQ tests.
 #[cfg(test)]
 #[expect(
@@ -27,6 +30,8 @@ mod tests {
         error::ApReq as Error,
         keytab::EncryptionKey,
     };
+
+    use super::wide_integer::{MAX_INTEGER_TEXT, wide_integer};
 
     /// Error type of the `Result`-returning tests.
     type TestError = Box<dyn error::Error>;
@@ -112,6 +117,33 @@ mod tests {
             b"krbASN.1 test message"
         );
         assert_eq!(encode_ap_req(&ap_req)?, bytes);
+        Ok(())
+    }
+
+    /// A peer's huge `pvno` is refused with a bounded error text (FU-MSG-P02).
+    #[test]
+    fn a_huge_pvno_is_refused_with_bounded_text() -> Result<(), TestError> {
+        let mut request = decode_ap_req(&hex::decode(MARSHALLED_AP_REQ)?)?;
+        request.pvno = wide_integer()?;
+
+        let error = decode_ap_req(&encode_ap_req(&request)?)
+            .err()
+            .ok_or("a huge pvno was accepted")?;
+
+        let Error::InvalidMessage {
+            field,
+            expected: _,
+            actual,
+        } = error
+        else {
+            return Err(format!("unexpected error: {error:?}").into());
+        };
+        assert_eq!(field, "pvno");
+        assert!(
+            actual.len() <= MAX_INTEGER_TEXT,
+            "the error quoted {} characters",
+            actual.len()
+        );
         Ok(())
     }
 

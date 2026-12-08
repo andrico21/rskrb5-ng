@@ -305,21 +305,38 @@ impl AcceptorOptions {
 }
 
 /// The acceptor of Kerberos security contexts (`gss_accept_sec_context`):
-/// one keytab-backed validator, so one replay cache, for every context.
+/// one keytab-backed validator, so one replay store, for every context.
 ///
 /// The SPNEGO wrapper [`crate::spnego::Acceptor`] keeps the state of one
 /// negotiation, so a server that negotiates concurrently builds one acceptor
-/// per negotiation. Replay evidence is shared only through a replay store that
-/// the credential names with its `rcache` store key
-/// ([`Credential::acquire_cred_from`]): acceptors built over ONE credential
-/// that names `rcache = memory:` share that credential's in-process store (each
-/// acceptor clones its handle), and credentials that name the same
-/// `file2:<path>` (or `dfl:`) cache file share the file. `memory:` names no
-/// cache, so every separately acquired credential opens its own store. A
-/// credential without an `rcache` key, including one from
-/// [`Credential::from_keytab`], has no replay store: every [`Acceptor::new`]
-/// over it owns an empty in-process cache and does not detect a replay that was
-/// presented to another acceptor.
+/// per negotiation. Every acceptor built over ONE [`Credential`]
+/// ([`Acceptor::new`]) shares that credential's replay store (each acceptor
+/// clones its handle), so the second refuses a replay of an authenticator the
+/// first accepted. The store is the one the credential's `rcache` store key
+/// names ([`Credential::acquire_cred_from`]): credentials that name the same
+/// `file2:<path>` (or `dfl:`) cache file share the file, `memory:` opens a new
+/// in-process store for each acquired credential, and `none:` switches replay
+/// detection off. A credential that names no `rcache` key, including one from
+/// [`Credential::from_keytab`], owns an in-memory store of its own: shared by
+/// its acceptors and by no other credential, lost when the credential is
+/// dropped, and bounded: it keeps at most 65,536 records, at most 8,192 per
+/// client principal, each for 900 s (three clock skews of 300 s), and never
+/// evicts live evidence. A client over its share, or a clock that steps back by
+/// more than the skew, is refused with
+/// [`crate::error::Service::ReplayCacheCapacityExceeded`] or
+/// [`crate::error::Service::ReplayCacheClockRollback`] by every acceptor of the
+/// credential (the acceptance fails closed) until the evidence ages out or the
+/// clock catches up, and a new credential starts with an empty store. This
+/// default is not MIT's, which opens the one `dfl:` file shared by every
+/// credential, process and restart. Build ONE credential for a service rather
+/// than one per negotiation, or name a `dfl:` or `file2:<path>` cache, so that
+/// its acceptors see each other's evidence. No `gss` API sets the size of the
+/// default store: a service that needs another size, or a store of its own,
+/// builds a [`Validator`] with [`Validator::with_replay_store`] over
+/// `Arc::new(MemoryReplayStore::with_limits(..))`
+/// ([`crate::replay::MemoryReplayStore`]) and passes it to
+/// [`Acceptor::from_validator`], which keeps the replay settings of the
+/// validator it is given (and drops the acceptor name of a credential).
 #[non_exhaustive]
 pub struct Acceptor<'keytab> {
     /// The AP-REQ validator.

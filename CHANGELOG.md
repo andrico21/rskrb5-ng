@@ -89,6 +89,12 @@ Features, dependencies and companion crate:
 - `url` is locked at 2.5.9 (RUSTSEC-2026-0592, FU-DEP-P01), and `cookie`, which
   the `http-client` leaf brings in through `cookie_store`, at 0.18.3
   (RUSTSEC-2026-0594 concerns its `private` feature, which is not enabled).
+- `serde_json` is locked at 1.0.157, and the `serde` feature requires at least
+  that release, which fixes RUSTSEC-2026-0649 (a `RawValue` built from a `Map`
+  skipped JSON validation) and RUSTSEC-2026-0650 (a stack overflow on untrusted
+  input); the crate only serializes with `to_string_pretty` and reads
+  `serde_json::Value` from the caller's deserializer, and enables no
+  `raw_value` feature (FU-DEP-P04).
 - The `closures` CI job checks 53 feature closures: the 36 core closures, each
   leaf flag on the default and on its minimal build, and all features
   (FU-CRY-P02).
@@ -534,6 +540,16 @@ SPNEGO, GSS tokens, DER and OIDs:
 - Legacy DES3 and RC4 unwrap checks the checksum before the padding, as MIT
   krb5 does, so a damaged token is always `BadSignature` and the padding is no
   oracle. (FU-GSS-P07).
+- A `gss::Credential` that names no `rcache` key (one from
+  `Credential::from_keytab`, or from `acquire_cred_from` with a keytab and no
+  `rcache`) owns an in-memory replay store that every `gss::Acceptor` and
+  `spnego::Acceptor` built over it shares, so the second acceptor refuses a
+  replay of an authenticator the first accepted; each acceptor used to keep its
+  own empty cache and accepted it. Two credentials share nothing,
+  `rcache = none:` still switches replay detection off,
+  `Credential::from_keytab` stays a `const fn`, and `Credential::export` does
+  not carry the store: an imported credential starts with an empty one
+  (FU-GSS-P10).
 
 Service acceptor and HTTP layer:
 
@@ -939,7 +955,7 @@ Security fail-closed parsing and verification:
   `error::Fast::ArmorTicket` and of `error::Routing::PathLoop` escapes the
   peer-controlled names and text, as `Service::WrongPrincipal` does, so a name
   with control characters cannot forge a log line. (FU-ERR-P02).
-- The `Display` text of the `Decode` variants of the message and file error
+- The `Display` text of the `Decode` variants of the message error
   enums (`ApRep`, `ApReq`, `AuthData`, `Client`, `Kadmin`, `KdcRep`, `KdcReq`,
   `KrbCred`, `KrbErrorCodec`, `KrbPriv`, `KrbSafe`, `Messages`, `Service`,
   `Spnego`, `Ticket`), of `Fast::Codec`, `Pac::DerDecode`, `Spake::Malformed`
@@ -1684,6 +1700,18 @@ Service and replay cache:
 - `AuthContext::rd_cred` checks the sequence number of a plain KRB-CRED
   received over a protected channel, as MIT krb5 does, so a following KRB-PRIV
   or KRB-SAFE is accepted in order. (FU-MSG-P01).
+- The text of `InvalidMessage`, `IntegerOutOfRange` and
+  `InvalidUnsignedInteger` for a peer's INTEGER that does not fit 128 bits is
+  now the fixed text `an integer wider than 128 bits`; before, the whole
+  decimal value was quoted, at a cost that grows quadratically with the
+  integer, so one oversized AP-REQ or KRB-ERROR header cost seconds of CPU and
+  an error text as long as the integer. A value that fits 128 bits is still
+  quoted. (FU-MSG-P02).
+- The IAKERB acceptor (`gss::iakerb::Context::accept_sec_context`) leaves a
+  proxy token it refuses out of the `IAKERB-FINISHED` transcript, so an
+  application can present the same token again after a failed relay or a
+  refused request and the exchange completes; before, it failed with
+  `BadFinished` at the AP-REQ. (FU-IAK-P08).
 - The `dfl` replay cache refuses a symlink at its file name before it opens
   the file and never creates its file through a symlink: it opens an existing
   name without `O_CREAT` and creates an absent one with `O_CREAT | O_EXCL`, so
@@ -1778,8 +1806,10 @@ Client:
 - `Principal::parse_user` and `parse_service` turn the escapes `\n`, `\t`,
   `\b` and `\0` into the control characters, as MIT `krb5_parse_name` does,
   instead of the plain letters. (FU-CLI-P09).
-- A `KDC_ERR_PREAUTH_EXPIRED` reply restarts the stepwise AS exchange once, as
-  in MIT krb5; a second one ends it with the KDC error. (FU-CLI-P10).
+- A `KDC_ERR_PREAUTH_EXPIRED` reply restarts the stepwise AS exchange once
+  with a new nonce; a second one ends it with the KDC error, unless a followed
+  client referral started a new exchange in between. MIT krb5 restarts on
+  every such reply up to its loop bound of 16 requests. (FU-CLI-P10).
 - A failed refresh of the Tokio auto-renewal task is reported to the client
   trace guard as a failure event; the paced retry is unchanged. (FU-CLI-P11).
 - The kpasswd reply freshness window follows the profile `clockskew` instead
@@ -1811,12 +1841,34 @@ Client:
   `ResponseTooShort`. (FU-KPW-P08).
 - A registered preauthentication mechanism is started afresh, with its round
   count reset, when the stepwise AS exchange starts over after
-  `KDC_ERR_PREAUTH_EXPIRED`, as in MIT krb5; before, it kept the state of the
-  failed try. (FU-CLI-P20).
+  `KDC_ERR_PREAUTH_EXPIRED`, as MIT krb5 does for its preauthentication
+  modules; before, it kept the state of the failed try. The FAST armor, built-in
+  or custom, keeps its state across that restart, where MIT frees and chooses
+  it again. (FU-CLI-P20).
+- A followed client referral now lets the stepwise AS exchange restart once
+  again after `KDC_ERR_PREAUTH_EXPIRED` in the referred realm, as MIT krb5
+  does, instead of ending it with the KDC error. (FU-CLI-P29).
 - An armored exchange that does not expose its armor key binds the registered
   preauthentication mechanisms to the request body the armor actually sent:
   the engine reads the `canonicalize` option from the request the armor
   returns instead of predicting it. (FU-CLI-P21).
+- An AS or TGS reply whose `renew_till` is earlier than its `end_time` is no
+  longer refused with `ReplyTimeConstraint`: a login against a KDC that grants
+  such a ticket (`kinit -l 10h -r 2h`, a `ticket_lifetime` longer than
+  `renew_lifetime`) succeeds, as MIT krb5 accepts it; a reply that extends
+  `end_time` or `renew_till` beyond the request is still refused. (FU-CLI-P30).
+- A registered preauthentication mechanism that `preferred_preauth_types` names
+  ahead of `PA-OTP-CHALLENGE` is now answered ahead of the OTP prompt when the
+  KDC offers it, as the built-in mechanisms already are. (FU-OTP-P04).
+- A followed client referral now moves an explicit AS service set with
+  `InitCredsOptions::with_service` to the referred realm instead of failing the
+  reply of the new realm with `ServicePrincipalMismatch`. (FU-CLI-P26).
+- A followed client referral now keeps `disable_encrypted_timestamp` of the
+  first realm in force in the referred realm instead of sending the encrypted
+  timestamp there, as MIT krb5 does. (FU-CLI-P27).
+- Renewal of a cached TGT whose `renew_till` is earlier than its `end_time` is
+  no longer refused: `Tokio::renew_tgt` and the refresh path send the renewal
+  while the clock is before `renew_till`, as MIT krb5 does. (FU-CLI-P28).
 
 Transport:
 
@@ -1880,6 +1932,10 @@ Transport:
   `[fe80::1%eth0]:464` (with its zone) from `Config::configured_kpasswd_servers`;
   before, the zone was dropped or the value was cut to a malformed
   `[fe80:464`. (FU-DSC-P24).
+- A malformed `admin_server` entry (`host:`, `host:abc`, `[host]:abc`,
+  `http://adm.example/kpx`) is no longer rewritten into a server on port 464:
+  `Config::configured_kpasswd_servers` returns the entry as written and the
+  password-change servers refuse it with `InvalidKdcEndpoint`. (FU-DSC-P25).
 
 Gates, tests and CI:
 

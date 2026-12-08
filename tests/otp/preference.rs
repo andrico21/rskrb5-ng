@@ -3,18 +3,26 @@
 //! The caller's choice comes first: a preferred mechanism that is offered and usable
 //! ahead of `PA-OTP-CHALLENGE` is answered instead, and OTP is put to the caller
 //! only when none is. A preferred `PA-SPAKE` is answered only with the `spake` leaf, so
-//! its case lives in `tests/spake/otp_preference.rs`, which that leaf declares.
+//! its case lives in `tests/spake/otp_preference.rs`, which that leaf declares. A mechanism
+//! the caller registered answers ahead of OTP the same way.
 
+use alloc::sync::Arc;
 use std::time::SystemTime;
 
 use rasn::types::BitString;
-use rasn_kerberos::otp::{OtpFlags, OtpTokenInfo, PaOtpChallenge};
+use rasn_kerberos::{
+    PaData,
+    otp::{OtpFlags, OtpTokenInfo, PaOtpChallenge},
+};
 use rskrb5_ng::{
     Config,
     client::{
+        Password,
         principal::Principal,
         stepwise::{ExchangeStep, InitCreds, InitCredsOptions, Prompt, StepInput},
     },
+    crypto::CryptoPolicy,
+    extensions::{ClientPreauth, Extension, PreauthInput, PreauthState, ProviderError, Registry},
     preauth::{
         fast::{ArmorSource, Exchange, Policy as FastPolicy},
         otp::Policy,
@@ -112,5 +120,110 @@ fn a_disabled_preferred_mechanism_does_not_precede_otp() -> Result<(), TestError
         &[ENCRYPTED_CHALLENGE],
         disabled
     )?);
+    Ok(())
+}
+
+/// The PA type the registered mechanism answers (no built-in meaning).
+const REGISTERED: i32 = 1000;
+
+/// A PA type the KDC may offer that no mechanism registered.
+const UNREGISTERED: i32 = 1001;
+
+/// A registered mechanism that answers [`REGISTERED`] with a fixed value.
+struct Marker;
+
+impl PreauthState for Marker {
+    fn process(&mut self, input: &PreauthInput<'_>) -> Result<Vec<PaData>, ProviderError> {
+        Ok(vec![PaData {
+            r#type: input.pa_type,
+            value: b"marker".to_vec().into(),
+        }])
+    }
+}
+
+impl ClientPreauth for Marker {
+    fn id(&self) -> &'static str {
+        "marker"
+    }
+
+    fn pa_types(&self) -> &[i32] {
+        &[REGISTERED]
+    }
+
+    fn start(&self) -> Box<dyn PreauthState> {
+        Box::new(Self)
+    }
+}
+
+/// Whether the engine, with OTP installed and [`Marker`] registered, answers the KDC's
+/// offer of OTP and `offered` with a request (`false`) or puts OTP to the caller.
+fn asks_about_otp_with_a_registered_mechanism(
+    preferred: &[i32],
+    offered: &[i32],
+) -> Result<bool, TestError> {
+    let mut kdc = Kdc::new(
+        Offer::Of(PaOtpChallenge::new(
+            Vec::new().into(),
+            vec![OtpTokenInfo::new(OtpFlags(BitString::repeat(false, 32)))],
+        )),
+        b"123456",
+    )
+    .offering_also(offered);
+    let mut fast = Exchange::new(
+        FastPolicy::Required,
+        ArmorSource::Ticket(Box::new(kdc.armor_ticket()?)),
+    );
+    let config = Config::new();
+    let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
+    let mut registry = Registry::new();
+    registry.register(Extension::ClientPreauth(Arc::new(Marker)))?;
+    let options = InitCredsOptions::from_config(&config, SystemTime::now(), 7)?
+        .with_preferred_preauth_types(preferred.to_vec());
+    let mut exchange = InitCreds::with_password(
+        Principal::user(REALM, CLIENT),
+        Some(Password::from_vec(b"secret".to_vec())),
+        options,
+    )
+    .with_armor(&mut fast)
+    .with_preauth(registry.preauth_session(&config, &policy))
+    .with_otp(Policy::default());
+    let ExchangeStep::Outbound(probe) = exchange.step(StepInput::Start)? else {
+        return Err("the exchange starts with a request".into());
+    };
+    let reply = kdc.handle(probe.message())?;
+    Ok(matches!(
+        exchange.step(StepInput::Reply(&reply))?,
+        ExchangeStep::Prompt(Prompt::Otp {
+            client: _,
+            challenge: _
+        })
+    ))
+}
+
+/// A registered mechanism the caller names ahead of OTP is answered instead; OTP named
+/// first, or a PA type no mechanism registered, leaves OTP to the caller.
+#[test]
+fn a_registered_mechanism_named_first_precedes_otp() -> Result<(), TestError> {
+    for (preferred, offered, expected, what) in [
+        (
+            vec![REGISTERED, OTP],
+            vec![REGISTERED],
+            false,
+            "the registered mechanism first",
+        ),
+        (vec![OTP, REGISTERED], vec![REGISTERED], true, "OTP first"),
+        (
+            vec![UNREGISTERED, OTP],
+            vec![UNREGISTERED],
+            true,
+            "an offered type nobody registered",
+        ),
+    ] {
+        assert_eq!(
+            asks_about_otp_with_a_registered_mechanism(&preferred, &offered)?,
+            expected,
+            "{what}"
+        );
+    }
     Ok(())
 }

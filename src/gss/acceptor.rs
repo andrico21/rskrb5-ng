@@ -69,10 +69,8 @@ pub(super) fn new(
         .keytab
         .as_ref()
         .ok_or(Error::WrongCredentialUsage("accept"))?;
-    let mut validator = Validator::new(keytab);
-    if let Some(store) = &credential.replay {
-        validator = validator.with_replay_store(Arc::clone(store))?;
-    }
+    let mut validator =
+        Validator::new(keytab).with_replay_store(Arc::clone(cred::replay_store(credential)))?;
     if let Some(name) = &credential.name {
         validator.set_acceptor_name(cred::acceptor_name(name, options.ignore_acceptor_hostname));
     }

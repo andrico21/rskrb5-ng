@@ -29,8 +29,8 @@ use zeroize::Zeroizing;
 
 use super::{
     CCache, ContextFlags, Credential, CredentialUsage, EncryptionKey, Error, EstablishedContext,
-    Keytab, Name, NameKind, NameType, Principal, TransferBlob, TransferKey, TransferLedger,
-    context::Mechanism, pac, seq,
+    Keytab, Name, NameKind, NameType, OnceLock, Principal, TransferBlob, TransferKey,
+    TransferLedger, context::Mechanism, pac, seq,
 };
 use crate::crypto::{AesSha2Etype, CryptoPolicy};
 
@@ -447,6 +447,7 @@ fn get_credential(reader: &mut Reader<'_>) -> Result<Credential, Error> {
         password,
         keytab,
         replay: None,
+        default_replay: OnceLock::new(),
         verify_keytab,
         verify_server,
         impersonator,

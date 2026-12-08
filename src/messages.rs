@@ -557,7 +557,10 @@ where
     })
 }
 
-use crate::{der::decode_complete, error::Messages as Error};
+use crate::{
+    der::{decode_complete, integer_text},
+    error::Messages as Error,
+};
 
 /// Decode one complete value at a named message boundary.
 ///
@@ -580,7 +583,7 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
         return Err(Error::InvalidMessage {
             field,
             expected,
-            actual: actual.to_string(),
+            actual: integer_text(actual),
         });
     }
     Ok(())
@@ -598,7 +601,7 @@ pub(crate) fn microseconds(field: &'static str, value: &Integer) -> Result<u32, 
         .filter(|micros| *micros <= 999_999)
         .ok_or_else(|| Error::IntegerOutOfRange {
             field,
-            value: value.to_string(),
+            value: integer_text(value),
         })
 }
 

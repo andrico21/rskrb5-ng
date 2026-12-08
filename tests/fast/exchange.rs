@@ -45,7 +45,7 @@ pub(crate) fn keytab(kdc: &Kdc) -> Keytab {
 }
 
 /// The realm the referral tests are referred to.
-const OTHER: &str = "OTHER.TEST";
+pub(crate) const OTHER: &str = "OTHER.TEST";
 
 /// An anonymous-armor provider (the hook todo 8 fills with anonymous PKINIT)
 /// that hands out the KDC's armor TGT of whichever realm is asked for.
@@ -61,8 +61,19 @@ impl AnonymousArmor for PerRealm {
     }
 }
 
+/// An exchange that requires FAST, armored anonymously in [`REALM`] and in [`OTHER`].
+pub(crate) fn armored_in_both_realms(kdc: &Kdc) -> Result<Exchange, TestError> {
+    Ok(Exchange::new(
+        Policy::Required,
+        ArmorSource::Anonymous(Box::new(PerRealm(vec![
+            kdc.armor_ticket_in(REALM)?,
+            kdc.armor_ticket_in(OTHER)?,
+        ]))),
+    ))
+}
+
 /// The realm each request of `kdc` went to.
-fn request_realms(kdc: &Kdc) -> Result<Vec<String>, TestError> {
+pub(crate) fn request_realms(kdc: &Kdc) -> Result<Vec<String>, TestError> {
     kdc.requests()
         .iter()
         .map(|request| {
@@ -778,5 +789,105 @@ fn discovery_request_echoes_the_cookie_once() -> Result<(), TestError> {
         1,
         "{padata:?}"
     );
+    Ok(())
+}
+
+/// An explicit AS service moves to the referred realm with the client (MIT replaces the
+/// request's server realm when the client realm changes, `get_in_tkt.c:488-493,821-825,1745-1759`).
+#[test]
+fn an_explicit_service_follows_the_client_realm_across_a_referral() -> Result<(), TestError> {
+    let service = Principal::new(REALM, 2, ["kadmin", "changepw"]);
+    // control: no referral, explicit service in the client's realm completes.
+    let mut plain_kdc = Kdc::new();
+    let mut plain_fast = armored(&plain_kdc, Policy::Required)?;
+    let mut control = InitCreds::with_keytab(
+        Principal::user(REALM, CLIENT),
+        keytab(&plain_kdc),
+        options(true).with_service(service.clone()),
+    )
+    .with_armor(&mut plain_fast);
+    let done = drive(&mut plain_kdc, &mut control).map_err(|error| format!("control: {error}"))?;
+    assert_eq!(done.service().realm, REALM, "control");
+
+    let mut kdc = Kdc::referring(OTHER);
+    let mut fast = Exchange::new(
+        Policy::Required,
+        ArmorSource::Anonymous(Box::new(PerRealm(vec![
+            kdc.armor_ticket_in(REALM)?,
+            kdc.armor_ticket_in(OTHER)?,
+        ]))),
+    );
+    let mut exchange = InitCreds::with_keytab(
+        Principal::user(REALM, CLIENT),
+        keytab(&kdc),
+        options(true).with_service(service),
+    )
+    .with_armor(&mut fast);
+    let session = drive(&mut kdc, &mut exchange).map_err(|error| format!("referral: {error}"))?;
+    assert_eq!(
+        session.service().realm,
+        OTHER,
+        "the service follows the client realm"
+    );
+    Ok(())
+}
+
+/// The profile of a realm that sets `disable_encrypted_timestamp`.
+fn timestamp_disabled_for(realm: &str) -> Result<Config, TestError> {
+    Ok(Config::parse(&format!(
+        "[realms]\n {realm} = {{\n  disable_encrypted_timestamp = true\n }}\n"
+    ))?)
+}
+
+/// The encrypted timestamp stays disabled across a client referral, whichever realm sets it.
+///
+/// MIT never sets `encts_disabled` back to false and reads the referred realm's profile too
+/// (`get_in_tkt.c:758-772,815-818`).
+#[test]
+fn disabled_encrypted_timestamp_survives_a_referral() -> Result<(), TestError> {
+    let mut permitted = Kdc::referring_timestamp_only(OTHER);
+    let mut permitted_fast = Exchange::new(
+        Policy::Required,
+        ArmorSource::Anonymous(Box::new(PerRealm(vec![
+            permitted.armor_ticket_in(REALM)?,
+            permitted.armor_ticket_in(OTHER)?,
+        ]))),
+    );
+    drop(login(&mut permitted, &mut permitted_fast, true));
+    assert!(
+        permitted
+            .inner_padata()
+            .iter()
+            .any(|types| types.contains(&2_i32)),
+        "control: no realm disables it, so the referred realm gets the timestamp: {:?}",
+        permitted.inner_padata()
+    );
+    for (disabling, what) in [
+        (REALM, "the first realm disables it"),
+        (OTHER, "the referred realm disables it"),
+    ] {
+        let mut kdc = Kdc::referring_timestamp_only(OTHER);
+        let mut fast = Exchange::new(
+            Policy::Required,
+            ArmorSource::Anonymous(Box::new(PerRealm(vec![
+                kdc.armor_ticket_in(REALM)?,
+                kdc.armor_ticket_in(OTHER)?,
+            ]))),
+        );
+        let profile = timestamp_disabled_for(disabling)?;
+        let outcome = login_under(&mut kdc, &mut fast, (true, Some(&profile)));
+        assert!(
+            matches!(&outcome, Err(ClientError::EncryptedTimestampDisabled { realm }) if realm == OTHER),
+            "{what}: {:?}",
+            outcome.as_ref().err().map(ToString::to_string)
+        );
+        assert!(
+            kdc.inner_padata()
+                .iter()
+                .all(|types| !types.contains(&2_i32)),
+            "{what}: a request carried PA-ENC-TIMESTAMP: {:?}",
+            kdc.inner_padata()
+        );
+    }
     Ok(())
 }
