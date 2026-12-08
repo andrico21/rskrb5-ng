@@ -25,7 +25,8 @@ pub enum EndpointRole {
     /// A primary KDC: `primary_kdc` (then `master_kdc`), URI records flagged `m`,
     /// `_kerberos-master`, port 88.
     PrimaryKdc,
-    /// The administration server: `admin_server`, `_kerberos-adm`, port 749.
+    /// The administration server: `admin_server`, `_kerberos-adm`, port 749. TCP only
+    /// (MIT `no_udp`): a UDP or `Auto` request is answered with TCP endpoints, at every stage.
     Kadmin,
     /// The password-change server: `kpasswd_server`, `_kpasswd`, port 464.
     Kpasswd,
@@ -135,7 +136,8 @@ impl<'config> ServerLocator<'config> {
     /// modules before the profile; `None` skips that step. An empty list means that no step knows a server. For
     /// [`EndpointRole::Kpasswd`] the profile and DNS steps are those of
     /// [`Tokio::discover_kpasswd_servers`], and `registry` is the one asked for the `kadmin`
-    /// locators of its administrative stage as well.
+    /// locators of its administrative stage as well. For [`EndpointRole::Kadmin`] `protocol` is
+    /// ignored: every stage answers with TCP endpoints.
     ///
     /// # Security
     ///
@@ -163,6 +165,14 @@ impl<'config> ServerLocator<'config> {
         if realm.is_empty() {
             return Err(ConfigError::NoRealm(String::new()).into());
         }
+        // MIT asks for the administration server with `no_udp` (`changepw.c:69-70`,
+        // `locate_kdc.c:858`), at every stage; the password role is asked without it
+        // (`changepw.c:66-67`) and the KDC roles never are.
+        let protocol = if role == EndpointRole::Kadmin {
+            KdcProtocol::Tcp
+        } else {
+            protocol
+        };
         if let Some(found) = Self::provided(registry, realm, role, protocol)? {
             return Ok(found);
         }
@@ -273,16 +283,11 @@ impl<'config> ServerLocator<'config> {
         if !found.is_empty() {
             return Ok(found);
         }
-        let srv_protocol = if role == EndpointRole::Kadmin {
-            KdcProtocol::Tcp
-        } else {
-            protocol
-        };
         self.transport
             .discover_srv_endpoints(
                 role.srv_service(),
                 realm,
-                srv_protocol,
+                protocol,
                 sitename(self.config, realm),
             )
             .await
