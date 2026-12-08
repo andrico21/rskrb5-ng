@@ -30,7 +30,7 @@ use zeroize::Zeroizing;
 use super::{
     CCache, ContextFlags, Credential, CredentialUsage, EncryptionKey, Error, EstablishedContext,
     Keytab, Name, NameKind, NameType, OnceLock, Principal, TransferBlob, TransferKey,
-    TransferLedger, context::Mechanism, pac, seq,
+    TransferLedger, context::Mechanism, pac, seq, staging,
 };
 use crate::crypto::{AesSha2Etype, CryptoPolicy};
 
@@ -78,6 +78,7 @@ struct Writer {
 impl Writer {
     /// Append one byte.
     fn byte(&mut self, value: u8) {
+        staging::room(&mut self.out, 1);
         self.out.push(value);
     }
 
@@ -88,11 +89,13 @@ impl Writer {
 
     /// Append a big-endian `u32`.
     fn word(&mut self, value: u32) {
+        staging::room(&mut self.out, 4);
         self.out.extend_from_slice(&value.to_be_bytes());
     }
 
     /// Append a big-endian `u64`.
     fn long(&mut self, value: u64) {
+        staging::room(&mut self.out, 8);
         self.out.extend_from_slice(&value.to_be_bytes());
     }
 
@@ -106,6 +109,7 @@ impl Writer {
             maximum: MAX_BLOB,
             actual: value.len(),
         })?;
+        staging::room(&mut self.out, value.len().saturating_add(4));
         self.word(length);
         self.out.extend_from_slice(value);
         Ok(())
@@ -738,3 +742,14 @@ pub(super) fn import_credential(
     reader.finish()?;
     Ok(credential)
 }
+
+/// The payload writer's staging.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "export_tests.rs"]
+mod tests;

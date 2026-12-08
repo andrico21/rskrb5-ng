@@ -12,7 +12,7 @@ use core::iter;
 
 use zeroize::Zeroizing;
 
-use crate::error::Rpc as Error;
+use crate::{error::Rpc as Error, gss::staging};
 
 /// The zero padding after `length` opaque bytes: up to the next multiple of four.
 const fn padding(length: usize) -> usize {
@@ -36,6 +36,7 @@ impl Encoder {
     /// An unsigned 32-bit integer (RFC 4506 section 4.2).
     #[must_use]
     pub(crate) fn u32(mut self, value: u32) -> Self {
+        staging::room(&mut self.bytes, 4);
         self.bytes.extend_from_slice(&value.to_be_bytes());
         self
     }
@@ -44,6 +45,7 @@ impl Encoder {
     /// A signed 32-bit integer (RFC 4506 section 4.1).
     #[must_use]
     pub(crate) fn i32(mut self, value: i32) -> Self {
+        staging::room(&mut self.bytes, 4);
         self.bytes.extend_from_slice(&value.to_be_bytes());
         self
     }
@@ -58,6 +60,7 @@ impl Encoder {
     /// Bytes already encoded.
     #[must_use]
     pub(crate) fn raw(mut self, value: &[u8]) -> Self {
+        staging::room(&mut self.bytes, value.len());
         self.bytes.extend_from_slice(value);
         self
     }
@@ -81,10 +84,14 @@ impl Encoder {
                 maximum,
                 actual: value.len(),
             })?;
+        let fill = padding(value.len());
+        staging::room(
+            &mut self.bytes,
+            value.len().saturating_add(fill).saturating_add(4),
+        );
         self.bytes.extend_from_slice(&length.to_be_bytes());
         self.bytes.extend_from_slice(value);
-        self.bytes
-            .extend(iter::repeat_n(0_u8, padding(value.len())));
+        self.bytes.extend(iter::repeat_n(0_u8, fill));
         Ok(self)
     }
 
@@ -290,3 +297,14 @@ impl<'bytes> Decoder<'bytes> {
         Ok(count)
     }
 }
+
+/// The blocks an encoder outgrows.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "xdr_tests.rs"]
+mod tests;
