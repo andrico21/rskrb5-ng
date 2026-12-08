@@ -12,7 +12,7 @@ use md5::{Digest as _, Md5};
 use rasn::der;
 use rskrb5_ng::{
     ap_req,
-    error::Gss,
+    error::{Gss, Service},
     gss::{Accepted, Acceptor, AcceptorOptions, ChannelBindings, ContextFlags},
     service::Validator,
     spnego::Krb5MechToken,
@@ -304,5 +304,29 @@ fn dce_contexts_take_no_delegation() -> Result<(), TestError> {
     assert!(flags.contains(ContextFlags::DCE_STYLE));
     assert!(!flags.contains(ContextFlags::DELEG));
     assert!(accepted.context().delegated_credential().is_none());
+    Ok(())
+}
+
+/// An AP-REQ the acceptor refuses after its validation (a framed token that
+/// asks for DCE style) has already been committed to the replay store: the
+/// same token is then refused as a replay, not as the defect again.
+#[test]
+fn a_refused_framed_dce_ap_req_is_then_a_replay() -> Result<(), TestError> {
+    let mut request = Request::plain();
+    request.flags = ContextFlags::CONF
+        .union(ContextFlags::INTEG)
+        .union(ContextFlags::DCE_STYLE)
+        .bits();
+    let token = request.token()?;
+    let keys = keytab(&[HOST]);
+    let mut acceptor = Acceptor::from_validator(Validator::new(&keys), AcceptorOptions::new());
+    assert!(matches!(
+        acceptor.accept_sec_context(&token),
+        Err(Gss::DefectiveToken(_))
+    ));
+    assert!(matches!(
+        acceptor.accept_sec_context(&token),
+        Err(Gss::Service(Service::Replay))
+    ));
     Ok(())
 }

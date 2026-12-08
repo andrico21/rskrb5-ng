@@ -159,6 +159,25 @@ fn steps_out_of_order_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A failed step ends the initiator: even a step that would have worked is
+/// then out of order. (An out-of-order input does not end it, see
+/// `steps_out_of_order_are_refused`.)
+#[test]
+fn a_failed_step_ends_the_initiator() -> Result<(), TestError> {
+    let other =
+        Credential::from_ccache(cache(vec![cached(&ticket_for("other.example.com", &[])?)?]))?;
+    let mut initiator = Initiator::new(target(HOST)?, InitiatorOptions::new());
+    assert!(matches!(
+        initiator.init_sec_context(&other, None),
+        Err(Gss::NoCredential(_))
+    ));
+    assert!(matches!(
+        initiator.init_sec_context(&credential()?, None),
+        Err(Gss::UnexpectedStep(_))
+    ));
+    Ok(())
+}
+
 /// The acceptor refuses defective tokens and a replayed AP-REQ.
 #[test]
 fn acceptors_refuse_defective_and_replayed_tokens() -> Result<(), TestError> {

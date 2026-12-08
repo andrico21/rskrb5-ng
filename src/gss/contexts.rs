@@ -193,7 +193,8 @@ impl Initiator {
     /// [`Error::BadName`] for a target without a host, [`Error::NoCredential`]
     /// without a live ticket for the target, [`Error::NotNegotiated`] for a
     /// DCE-style request, and the token, AP-REQ, AP-REP and policy errors.
-    /// A failed step ends the context.
+    /// A failed step ends the context, except an out-of-order input
+    /// ([`Error::UnexpectedStep`]), which leaves it as it was.
     #[inline]
     pub fn init_sec_context(
         &mut self,
