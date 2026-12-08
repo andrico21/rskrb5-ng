@@ -5,50 +5,65 @@ use super::{Entry, classify, parse_port};
 /// A port is ASCII digits of a `u16`: no sign, no blank, no radix prefix.
 #[test]
 fn a_port_is_ascii_digits_of_a_u16() {
-    for (text, port) in [
-        ("0", Some(0)),
-        ("749", Some(749)),
-        ("65535", Some(0xFFFF)),
-        ("65536", None),
-        ("", None),
-        ("+749", None),
-        ("-1", None),
-        (" 749", None),
-        ("749 ", None),
-        ("7a", None),
-        ("0x10", None),
+    for row in [("0", 0), ("749", 749), ("65535", 0xFFFF)] {
+        assert_eq!(parse_port(row.0), Some(row.1), "{:?}", row.0);
+    }
+    for text in [
+        "65536", "", "+749", "-1", " 749", "749 ", "7a", "0x10", "\u{663}",
     ] {
-        assert_eq!(parse_port(text), port, "{text:?}");
+        assert_eq!(parse_port(text), None, "{text:?}");
     }
 }
 
-/// A host, a host and a port, a bracketed host and a bare IPv6 address keep their parts.
+/// A host or an address, with or without a port, keeps its parts.
 #[test]
 fn a_well_formed_entry_keeps_its_parts() {
-    let host = |host, port| Entry::Host { host, port };
-    let ipv6 = |text| Entry::Ipv6 { text };
-    for (text, expected) in [
-        ("host", host("host", None)),
-        ("host.", host("host.", None)),
-        ("192.0.2.7", host("192.0.2.7", None)),
-        ("host:749", host("host", Some(749))),
-        ("host:0", host("host", Some(0))),
-        ("192.0.2.7:65535", host("192.0.2.7", Some(0xFFFF))),
-        ("[host]", host("host", None)),
-        ("[host]:749", host("host", Some(749))),
-        ("[749]", host("749", None)),
-        ("[::1]", host("::1", None)),
-        ("[::1]:749", host("::1", Some(749))),
-        ("[fe80::1%eth0]:749", host("fe80::1%eth0", Some(749))),
-        ("::1", ipv6("::1")),
-        ("::", ipv6("::")),
-        ("2001:db8::1", ipv6("2001:db8::1")),
-        ("fe80::1%eth0", ipv6("fe80::1%eth0")),
-        ("fe80::1%lo", ipv6("fe80::1%lo")),
-        ("1:2:3:4:5:6:7:8", ipv6("1:2:3:4:5:6:7:8")),
-        ("::ffff:192.0.2.1", ipv6("::ffff:192.0.2.1")),
+    for row in [
+        ("host", "host"),
+        ("host.", "host."),
+        ("192.0.2.7", "192.0.2.7"),
+        ("[host]", "host"),
+        ("[749]", "749"),
+        ("[::1]", "::1"),
     ] {
-        assert_eq!(classify(text), expected, "{text:?}");
+        assert_eq!(
+            classify(row.0),
+            Entry::Host {
+                host: row.1,
+                port: None
+            },
+            "{:?}",
+            row.0
+        );
+    }
+    for row in [
+        ("host:749", "host", 749),
+        ("host:0", "host", 0),
+        ("192.0.2.7:65535", "192.0.2.7", 0xFFFF),
+        ("[host]:749", "host", 749),
+        ("[::1]:749", "::1", 749),
+        ("[fe80::1%eth0]:749", "fe80::1%eth0", 749),
+    ] {
+        assert_eq!(
+            classify(row.0),
+            Entry::Host {
+                host: row.1,
+                port: Some(row.2)
+            },
+            "{:?}",
+            row.0
+        );
+    }
+    for text in [
+        "::1",
+        "::",
+        "2001:db8::1",
+        "fe80::1%eth0",
+        "fe80::1%lo",
+        "1:2:3:4:5:6:7:8",
+        "::ffff:192.0.2.1",
+    ] {
+        assert_eq!(classify(text), Entry::Ipv6 { text }, "{text:?}");
     }
 }
 
@@ -75,8 +90,8 @@ fn a_text_that_names_no_server_is_malformed() {
         "host:port:80",
         "a:b:80",
         "a:b:c",
-        "http://adm.example/kpx",
-        "http://adm.example:8080/kpx",
+        "http:\x2f/adm.example/kpx",
+        "http:\x2f/adm.example:8080/kpx",
         "fe80::1%eth0:749",
         "fe80::1%a:b",
         ":::",
@@ -86,10 +101,10 @@ fn a_text_that_names_no_server_is_malformed() {
         "host\x7f:749",
         "a b",
         "a\0b",
-        "[",
+        "\u{5b}",
         "[]",
         "[]:749",
-        "[host",
+        "\u{5b}host",
         "[host]x",
         "[host]:",
         "[host]:+7",
@@ -97,9 +112,9 @@ fn a_text_that_names_no_server_is_malformed() {
         "[a b]",
         "[a:b]",
         "[a:b]:749",
-        "[a[b]",
+        "\u{5b}a\u{5b}b]",
         "[[::1]]",
-        "[http://adm.example:8080/kpx]:749",
+        "[http:\x2f/adm.example:8080/kpx]:749",
         "[::1]:70000",
     ] {
         assert_eq!(classify(text), Entry::Malformed, "{text:?}");
@@ -111,13 +126,13 @@ fn a_text_that_names_no_server_is_malformed() {
 #[cfg(feature = "tokio")]
 #[test]
 fn an_authority_brackets_an_ipv6_host() {
-    for (host, expected) in [
+    for row in [
         ("host", "host:749"),
         ("192.0.2.7", "192.0.2.7:749"),
         ("::1", "[::1]:749"),
         ("fe80::1%eth0", "[fe80::1%eth0]:749"),
         ("[::1]", "[::1]:749"),
     ] {
-        assert_eq!(super::authority(host, 749), expected, "{host}");
+        assert_eq!(super::authority(row.0, 749), row.1, "{:?}", row.0);
     }
 }

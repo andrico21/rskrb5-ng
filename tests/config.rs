@@ -253,6 +253,31 @@ mod tests {
         Ok(())
     }
 
+    /// The `kdc` relation names port 88 for a host without a port and keeps every other entry as
+    /// written, so that the endpoint parser names an entry that names no server.
+    #[test]
+    fn the_kdc_relation_names_port_88_only_for_a_host_without_a_port() -> Result<(), TestError> {
+        for (entry, expected) in [
+            ("kdc.example", "kdc.example:88"),
+            ("192.0.2.7", "192.0.2.7:88"),
+            ("[host]", "[host]:88"),
+            ("kdc.example:749", "kdc.example:749"),
+            ("[host]:749", "[host]:749"),
+            ("::1", "::1"),
+            ("[::1]", "[::1]"),
+            ("[fe80::1%eth0]", "[fe80::1%eth0]"),
+            ("749", "749"),
+            ("a b", "a b"),
+            ("[host]x", "[host]x"),
+            ("host:", "host:"),
+            ("a:b:80", "a:b:80"),
+        ] {
+            let config = Config::parse(&format!("[realms]\n A = {{\n kdc = {entry}\n }}\n"))?;
+            assert_eq!(config.configured_kdcs("A")?, [expected], "{entry}");
+        }
+        Ok(())
+    }
+
     /// Attaches a description to a failure, as `expect` would, but as an error
     /// that `?` propagates.
     trait Context<T> {
