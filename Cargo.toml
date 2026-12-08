@@ -269,7 +269,7 @@ rustls-rustcrypto = { version = "0.1.0-pre.0", default-features = false, feature
   "zeroize",
 ], optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", optional = true }
+serde_json = { version = "1.0.157", optional = true }
 sha1 = "0.11.0"
 sha2 = "0.11.0"
 spki = { version = "0.8.1", default-features = false, features = [
