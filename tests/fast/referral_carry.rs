@@ -221,6 +221,8 @@ fn a_referral_carries_the_request_template_to_the_referred_realm() -> Result<(),
     );
     let padata = kdc.inner_padata();
     assert_eq!(padata.first(), padata.get(1), "negotiation padata");
+    let nonces = kdc.inner_nonces();
+    assert_ne!(nonces.first(), nonces.get(1), "a new nonce for the referred request");
     Ok(())
 }
 
