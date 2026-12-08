@@ -1,17 +1,32 @@
+use alloc::collections::BTreeMap;
 use core::{cell::Cell, error};
 use std::{
     env, fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
     process::{self, Command},
+    thread::LocalKey,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use super::{Config, Error, LibDefaults, MAX_INCLUDE_BYTES, MAX_INCLUDE_DEPTH, MAX_INCLUDE_FILES};
+use super::{
+    Config, Error, LibDefaults, MAX_INCLUDE_BYTES, MAX_INCLUDE_DEPTH, MAX_INCLUDE_FILES, Realm,
+    Toggle,
+    section_values::{Location, Route, Value},
+};
 
 thread_local! {
     /// Suffix lines visited by include lookahead, isolated per test thread.
     pub(super) static LOOKAHEAD_SCANS: Cell<usize> = const { Cell::new(0) };
+    /// Profile entries and realm lookups visited while decoding realms, per test thread.
+    pub(super) static REALM_VISITS: Cell<usize> = const { Cell::new(0) };
+    /// Final-scope comparisons made by `Profile::closed`, per test thread.
+    pub(super) static FINAL_PROBES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Count one unit of work in `counter`.
+pub(super) fn bump(counter: &'static LocalKey<Cell<usize>>) {
+    counter.with(|count| count.set(count.get().saturating_add(1)));
 }
 
 /// Include runs scan their suffix at most once while resolving a pending scalar.
@@ -38,6 +53,223 @@ fn include_lookahead_work_is_linear() -> Result<(), Box<dyn error::Error>> {
         });
     }
     fs::remove_dir_all(directory)?;
+    Ok(())
+}
+
+/// The work counter after parsing `input`, which must be accepted.
+fn parse_work(
+    input: &str,
+    counter: &'static LocalKey<Cell<usize>>,
+) -> Result<usize, Box<dyn error::Error>> {
+    counter.with(|count| count.set(0));
+    drop(Config::parse(input)?);
+    Ok(counter.with(Cell::get))
+}
+
+/// `count` copies of `template`, each with `#` replaced by its index.
+fn numbered(count: u32, template: &str) -> String {
+    (0_u32..count).fold(String::new(), |mut text, index| {
+        text.push_str(&template.replace('#', &index.to_string()));
+        text
+    })
+}
+
+/// Decoding the realms visits each profile entry a bounded number of times,
+/// however many realms there are: no per-realm scan of every entry.
+#[test]
+fn realm_decoding_work_is_linear() -> Result<(), Box<dyn error::Error>> {
+    for template in [
+        "R#.EXAMPLE = {\n kdc = k#.example\n}\n",
+        "R#.EXAMPLE = {\n auth_to_local_names = {\n  u = v\n }\n}\n",
+    ] {
+        let input = format!("[realms]\n{}", numbered(2000, template));
+        let visits = parse_work(&input, &REALM_VISITS)?;
+        let lines = input.lines().count();
+        assert!(
+            visits <= lines.saturating_mul(8),
+            "realm decoding visited {visits} times for {lines} source lines"
+        );
+    }
+    Ok(())
+}
+
+/// Testing a section header against the final scopes costs at most one probe
+/// per path element, however many final scopes are already recorded.
+#[test]
+fn final_scope_checks_are_linear() -> Result<(), Box<dyn error::Error>> {
+    let input = numbered(2000, "[s#]*\n");
+    let probes = parse_work(&input, &FINAL_PROBES)?;
+    let lines = input.lines().count();
+    assert!(
+        probes <= lines.saturating_mul(8),
+        "final scope checks made {probes} comparisons for {lines} headers"
+    );
+    Ok(())
+}
+
+/// A profile whose realm, final-marker and local-name merging the linear-work
+/// rewrite of `Profile::finish` and `section_decode` must leave unchanged:
+/// duplicate realm names across sections, interleaved `[realms]` blocks, final
+/// scopes at three depths, `auth_to_local_names` that name a realm twice, and
+/// realm relations that merge (lists) or override (scalars, first value wins).
+const MERGE_PROFILE: &str = "[libdefaults]
+ default_realm = A.EXAMPLE
+[realms]
+ A.EXAMPLE = {
+  kdc = a1.example
+  admin_server = adm.a.example
+  default_domain = one.a.example
+  disable_encrypted_timestamp = true
+  http_anchors = FILE:/a/one
+  auth_to_local_names = {
+   alice = alice-one
+   bob = bob-one
+  }
+ }
+ B.EXAMPLE = {
+  kdc = b1.example
+ }*
+[domain_realm]*
+ .a.example = A.EXAMPLE
+[realms]
+ B.EXAMPLE = {
+  kdc = b2.example
+ }
+ A.EXAMPLE = {
+  kdc = a2.example:750
+  default_domain = two.a.example
+  disable_encrypted_timestamp = false
+  http_anchors = FILE:/a/two
+  auth_to_local_names = {
+   alice = alice-two
+   carol = carol-one
+  }
+ }
+ C.EXAMPLE = {
+  kdc = c1.example
+  kdc = c2.example
+  auth_to_local_names = {
+   dave = dave-one
+  }
+ }
+[capaths]*
+ A.EXAMPLE = {
+  B.EXAMPLE = .
+ }
+[capaths]
+ A.EXAMPLE = {
+  C.EXAMPLE = .
+ }
+[domain_realm]
+ .x.example = X.EXAMPLE
+[realms]
+ A.EXAMPLE = {
+  auth_to_local_names = {
+   dave = dave-two
+   alice = alice-three
+  }
+ }
+ D.EXAMPLE = {
+ }
+[realms]
+ C.EXAMPLE = {
+  auth_to_local_names = {
+   dave = dave-three
+  }
+ }
+";
+
+/// The realm the merge profile must produce for `name`, from its server lists,
+/// scalar `default_domain`, typed relations and local-name map.
+fn merged_realm(
+    name: &str,
+    kdc: &[&str],
+    domain: &str,
+    relations: Vec<(&str, Value)>,
+    names: &[(&str, &str)],
+) -> Result<Realm, Box<dyn error::Error>> {
+    let mut realm = Realm::new(name.to_owned())?;
+    realm.kdc = kdc.iter().map(|host| (*host).to_owned()).collect();
+    domain.clone_into(&mut realm.default_domain);
+    realm.relations = relations
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect();
+    realm.auth_to_local_names = names
+        .iter()
+        .map(|(user, local)| ((*user).to_owned(), (*local).to_owned()))
+        .collect();
+    Ok(realm)
+}
+
+/// The list value of a repeated realm relation.
+fn list(hosts: &[&str]) -> Value {
+    Value::List(hosts.iter().map(|host| (*host).to_owned()).collect())
+}
+
+/// Realm order, merged server lists, first-wins scalars, final scopes and the
+/// local-name maps of `MERGE_PROFILE`, pinned before the linear-work rewrite.
+#[test]
+fn merged_profile_decodes_to_the_pinned_config() -> Result<(), Box<dyn error::Error>> {
+    let config = Config::parse(MERGE_PROFILE)?;
+
+    let mut alpha = merged_realm(
+        "A.EXAMPLE",
+        &["a1.example:88", "a2.example:750"],
+        "one.a.example",
+        vec![
+            ("admin_server", list(&["adm.a.example"])),
+            ("default_domain", Value::Text("one.a.example".to_owned())),
+            (
+                "disable_encrypted_timestamp",
+                Value::Boolean(Toggle::from_bool(true)),
+            ),
+            (
+                "http_anchors",
+                Value::Locations(vec![
+                    Location::File("/a/one".to_owned()),
+                    Location::File("/a/two".to_owned()),
+                ]),
+            ),
+            ("kdc", list(&["a1.example", "a2.example:750"])),
+        ],
+        &[
+            ("alice", "alice-one"),
+            ("bob", "bob-one"),
+            ("carol", "carol-one"),
+            ("dave", "dave-two"),
+        ],
+    )?;
+    alpha.admin_server = vec!["adm.a.example".to_owned()];
+    let beta = merged_realm(
+        "B.EXAMPLE",
+        &["b1.example:88"],
+        "",
+        vec![("kdc", list(&["b1.example"]))],
+        &[],
+    )?;
+    let gamma = merged_realm(
+        "C.EXAMPLE",
+        &["c1.example:88", "c2.example:88"],
+        "",
+        vec![("kdc", list(&["c1.example", "c2.example"]))],
+        &[("dave", "dave-one")],
+    )?;
+    let delta = merged_realm("D.EXAMPLE", &[], "", Vec::new(), &[])?;
+
+    assert_eq!(config.realms, [alpha, beta, gamma, delta]);
+    assert_eq!(config.libdefaults.default_realm, "A.EXAMPLE");
+    assert_eq!(
+        config.domain_realm,
+        BTreeMap::from([(".a.example".to_owned(), "A.EXAMPLE".to_owned())])
+    );
+    assert_eq!(
+        config.capaths,
+        BTreeMap::from([(
+            "A.EXAMPLE".to_owned(),
+            BTreeMap::from([("B.EXAMPLE".to_owned(), Route::Direct)])
+        )])
+    );
     Ok(())
 }
 
