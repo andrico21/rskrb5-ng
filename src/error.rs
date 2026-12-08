@@ -2546,10 +2546,12 @@ pub enum Service {
     /// Validation time moved behind the cache's admission high-water mark.
     #[error("replay cache clock moved backwards")]
     ReplayCacheClockRollback,
-    /// All replay-cache slots contain live records.
+    /// The replay cache holds as many live records as it admits: either every slot of the
+    /// cache or, for one client, that client's share of the slots.
     #[error("replay cache capacity {capacity} exhausted")]
     ReplayCacheCapacityExceeded {
-        /// Immutable maximum number of live records.
+        /// The limit that refused the record: the cache's maximum number of live records, or
+        /// the per-client share when that was reached first.
         capacity: usize,
     },
     /// An authorization-data restriction cannot be safely interpreted.
