@@ -89,6 +89,12 @@ Features, dependencies and companion crate:
 - `url` is locked at 2.5.9 (RUSTSEC-2026-0592, FU-DEP-P01), and `cookie`, which
   the `http-client` leaf brings in through `cookie_store`, at 0.18.3
   (RUSTSEC-2026-0594 concerns its `private` feature, which is not enabled).
+- `serde_json` is locked at 1.0.157, and the `serde` feature requires at least
+  that release, which fixes RUSTSEC-2026-0649 (a `RawValue` built from a `Map`
+  skipped JSON validation) and RUSTSEC-2026-0650 (a stack overflow on untrusted
+  input); the crate only serializes with `to_string_pretty` and reads
+  `serde_json::Value` from the caller's deserializer, and enables no
+  `raw_value` feature (FU-DEP-P04).
 - The `closures` CI job checks 53 feature closures: the 36 core closures, each
   leaf flag on the default and on its minimal build, and all features
   (FU-CRY-P02).
