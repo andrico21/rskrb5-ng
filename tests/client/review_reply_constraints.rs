@@ -154,10 +154,11 @@ mod tests {
         Ok(())
     }
 
-    /// A reply whose `auth_time` is later than its `start_time` is valid: the MIT TGS KDC copies
-    /// the `auth_time` of the subject ticket and stamps `start_time` from its own clock
-    /// (`do_tgs_req.c:826-830`), so a clock behind the AS KDC's issues one, and no MIT client
-    /// compares the two (`get_in_tkt.c:212-272`, `gc_via_tkt.c:270-310`). Both processors import it.
+    /// A reply whose `auth_time` is later than its `start_time` is valid; both processors import it.
+    ///
+    /// The MIT TGS KDC copies the `auth_time` of the subject ticket and stamps `start_time` from
+    /// its own clock (`do_tgs_req.c:826-830`), so a clock behind the AS KDC's issues one, and no MIT
+    /// client compares the two (`get_in_tkt.c:212-272`, `gc_via_tkt.c:270-310`).
     #[test]
     fn authenticated_replies_accept_an_auth_time_after_start_time() -> Result<(), TestError> {
         let as_request = sample_request()?;

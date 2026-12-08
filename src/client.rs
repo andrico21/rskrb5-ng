@@ -6423,9 +6423,10 @@ mod tests {
         Ok(())
     }
 
-    /// Renewal needs the clock strictly before `renew_till`, which may precede `end_time`, and
-    /// does not look at `auth_time`: a TGS KDC whose clock is behind the AS KDC's issues a ticket
-    /// with `auth_time` later than `start_time`.
+    /// Renewal needs the clock strictly before `renew_till`, which may precede `end_time`.
+    ///
+    /// It does not look at `auth_time`: a TGS KDC whose clock is behind the AS KDC's issues a
+    /// ticket with `auth_time` later than `start_time`.
     #[cfg(feature = "tokio")]
     #[test]
     fn renewal_horizon_boundaries() -> Result<(), Error> {

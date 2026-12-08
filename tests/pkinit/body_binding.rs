@@ -4,6 +4,9 @@
 //! `paChecksum` and `paChecksum2` are computed by the client before it hands the request to the
 //! armor, and the KDC verifies them over the body it received (MIT `pkinit_srv.c:552-555`).
 
+use core::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use rasn::{der, types::Integer};
 use rasn_kerberos::{KerberosString, KerberosTime, KrbError, PrincipalName};
 use rskrb5_ng::{
@@ -66,10 +69,10 @@ fn referral(realm: &str, referred: &str) -> Result<Vec<u8>, TestError> {
                 .collect::<Result<_, _>>()?,
         })
     };
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_secs();
-    let whole = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+    let seconds = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let whole = UNIX_EPOCH
+        .checked_add(Duration::from_secs(seconds))
+        .ok_or("time")?;
     Ok(der::encode(&KrbError {
         pvno: Integer::from(5_i32),
         msg_type: Integer::from(30_i32),
@@ -87,12 +90,13 @@ fn referral(realm: &str, referred: &str) -> Result<Vec<u8>, TestError> {
     })?)
 }
 
-/// A PKINIT exchange never follows a client referral: the trust anchors and the certificate
-/// policy it carries are those of the realm it was built for, so the KDC's error ends it and the
-/// caller builds the exchange of the realm the error names (MIT reads `pkinit_anchors`,
-/// `pkinit_eku_checking` and the rest from the profile of the request's realm,
-/// `pkinit_clnt.c:766-768`). The first request of the exchange is sent in the state where a
-/// referral is considered.
+/// A PKINIT exchange never follows a client referral.
+///
+/// The trust anchors and the certificate policy it carries are those of the realm it was built
+/// for, so the KDC's error ends it and the caller builds the exchange of the realm the error
+/// names (MIT reads `pkinit_anchors`, `pkinit_eku_checking` and the rest from the profile of the
+/// request's realm, `pkinit_clnt.c:766-768`). The first request of the exchange is sent in the
+/// state where a referral is considered.
 #[test]
 fn a_pkinit_exchange_does_not_follow_a_client_referral() -> Result<(), TestError> {
     let mut engine = InitCreds::with_pkinit(
@@ -107,7 +111,7 @@ fn a_pkinit_exchange_does_not_follow_a_client_referral() -> Result<(), TestError
     let error = referral(first.realm(), "OTHER.TEST")?;
     let outcome = engine.step(StepInput::Reply(&error));
     assert!(
-        matches!(&outcome, Err(ClientError::Kdc(kdc)) if kdc.error_code() == 68),
+        matches!(&outcome, Err(ClientError::Kdc(kdc)) if kdc.error_code() == 68_i32),
         "{:?}",
         outcome
             .as_ref()

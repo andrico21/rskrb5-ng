@@ -34,9 +34,9 @@ use super::{
 /// PA-ENC-TIMESTAMP.
 const PA_ENC_TIMESTAMP: i32 = 2;
 
-/// Run a canonicalizing keytab exchange that sends an optimistic encrypted timestamp, armored in
-/// either realm, against `kdc`, under the profile that sets `disable_encrypted_timestamp` for
-/// `disabling` when given.
+/// Run a canonicalizing keytab exchange with an optimistic timestamp, armored in either realm.
+///
+/// The profile sets `disable_encrypted_timestamp` for `disabling` when given.
 fn optimistic_login(kdc: &mut Kdc, disabling: Option<&str>) -> Result<AsRepSession, ClientError> {
     let mut fast =
         armored_in_both_realms(kdc).map_err(|error| ClientError::Transport(error.to_string()))?;
@@ -131,9 +131,10 @@ fn a_password_exchange_keeps_its_password_across_a_referral() -> Result<(), Test
     Ok(())
 }
 
-/// The adopted KDC clock of the referred realm is the one that dates the encrypted challenge,
-/// and a referral error does not set it (MIT calls `note_req_timestamp` only for the errors that
-/// ask for preauthentication, `get_in_tkt.c:1727-1733`).
+/// The adopted KDC clock of the referred realm dates the encrypted challenge.
+///
+/// A referral error does not set it (MIT calls `note_req_timestamp` only for the errors that ask
+/// for preauthentication, `get_in_tkt.c:1727-1733`).
 #[test]
 fn kdc_timesync_dates_the_challenge_of_the_referred_realm() -> Result<(), TestError> {
     let ahead = 3600_u64;
@@ -160,9 +161,10 @@ fn kdc_timesync_dates_the_challenge_of_the_referred_realm() -> Result<(), TestEr
     Ok(())
 }
 
-/// The request template of the profile reaches the referred realm unchanged: the requested
-/// enctypes, the KDC options, the addresses, the ticket and renewable lifetimes and the
-/// negotiation padata of the first request to each realm are the same.
+/// The request template of the profile reaches the referred realm unchanged.
+///
+/// The requested enctypes, the KDC options, the addresses, the ticket and renewable lifetimes and
+/// the negotiation padata of the first request to each realm are the same.
 #[test]
 fn a_referral_carries_the_request_template_to_the_referred_realm() -> Result<(), TestError> {
     let profile = Config::parse(
@@ -180,12 +182,12 @@ fn a_referral_carries_the_request_template_to_the_referred_realm() -> Result<(),
     .with_armor(&mut fast);
     exchange.configure(&profile);
     drop(drive(&mut kdc, &mut exchange)?);
-    let [first, referred, ..] = kdc.requests() else {
+    let [sent_first, sent_referred, ..] = kdc.requests() else {
         return Err("fewer than two requests".into());
     };
-    let (rasn_kerberos::AsReq(first), rasn_kerberos::AsReq(referred)) =
-        (der::decode(first)?, der::decode(referred)?);
-    let (first, referred) = (first.req_body, referred.req_body);
+    let (rasn_kerberos::AsReq(first_request), rasn_kerberos::AsReq(referred_request)) =
+        (der::decode(sent_first)?, der::decode(sent_referred)?);
+    let (first, referred) = (first_request.req_body, referred_request.req_body);
     assert_eq!(first.realm.as_bytes(), REALM.as_bytes());
     assert_eq!(referred.realm.as_bytes(), OTHER.as_bytes());
     assert_eq!(referred.etype, first.etype, "etype");
@@ -240,9 +242,9 @@ fn a_registered_mechanism_answers_the_referred_realm() -> Result<(), TestError> 
     let config = Config::new();
     let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
     let mut registry = Registry::new();
-    registry.register(Extension::ClientPreauth(Arc::new(Recorder(Arc::clone(
-        &recorded,
-    )))))?;
+    registry.register(Extension::ClientPreauth(Arc::new(Recorder::new(
+        Arc::clone(&recorded),
+    ))))?;
     let options = InitCredsOptions::new(
         AsReq::new(SystemTime::now(), 0x2a2a_2a2a)
             .with_etypes(vec![18_i32])

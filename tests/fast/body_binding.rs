@@ -35,7 +35,14 @@ pub(crate) const MECHANISM_TYPE: i32 = 1000;
 pub(crate) type Bound = Arc<Mutex<Vec<Vec<u8>>>>;
 
 /// A mechanism that records the body it is given and answers with a marker.
-pub(crate) struct Recorder(pub(crate) Bound);
+pub(crate) struct Recorder(Bound);
+
+impl Recorder {
+    /// A mechanism that records into `bound`.
+    pub(crate) const fn new(bound: Bound) -> Self {
+        Self(bound)
+    }
+}
 
 impl PreauthState for Recorder {
     fn process(
@@ -103,9 +110,9 @@ fn bound_and_received(
     let config = Config::new();
     let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
     let mut registry = Registry::new();
-    registry.register(Extension::ClientPreauth(Arc::new(Recorder(Arc::clone(
-        &recorded,
-    )))))?;
+    registry.register(Extension::ClientPreauth(Arc::new(Recorder::new(
+        Arc::clone(&recorded),
+    ))))?;
     let options: InitCredsOptions =
         options(canonicalize).with_preferred_preauth_types(vec![MECHANISM_TYPE]);
     let unarmored = InitCreds::with_keytab(Principal::user(REALM, CLIENT), keytab(&kdc), options);
