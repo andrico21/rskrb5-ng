@@ -84,8 +84,9 @@ Features, dependencies and companion crate:
   `rskrb5-ng-os` (`publish = false`), which an application adds and registers
   itself (FU-OSS-P01, FU-OSS-P05).
 - `rustix` is the one new non-optional dependency, only on Unix systems other
-  than Linux and Android, only for the set-uid and set-gid check of the ambient
-  readers (FU-SEC-P01).
+  than Linux and Android, for the set-uid and set-gid check of the ambient
+  readers (FU-SEC-P01) and the effective user id of the default `dfl`
+  replay-cache file name (FU-DEP-P05).
 - `url` is locked at 2.5.9 (RUSTSEC-2026-0592, FU-DEP-P01), and `cookie`, which
   the `http-client` leaf brings in through `cookie_store`, at 0.18.3
   (RUSTSEC-2026-0594 concerns its `private` feature, which is not enabled).
