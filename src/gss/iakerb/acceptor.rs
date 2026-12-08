@@ -81,12 +81,17 @@ pub(super) fn step(
 
 /// A proxy token: answer realm discovery or relay one request.
 ///
+/// The bounds on the request (the rounds, the token and the transcript) are
+/// checked before the relay is called, and nothing is recorded until the
+/// answer is in hand: a refusal leaves the conversation as it was.
+///
 /// # Errors
 ///
 /// Returns the policy, relay and token errors.
 fn proxy(state: &mut State, relay: &mut dyn KdcRelay, token: &[u8]) -> Result<AcceptStep, Error> {
     state.conversation.check_round()?;
     let request = Token::decode(token)?;
+    state.conversation.check_fit(token)?;
     let answer = match (request.realm().is_empty(), request.message().is_empty()) {
         (true, true) => Token::new(state.policy.local_realm(), None, Vec::new()),
         (false, false) => relayed(&state.policy, relay, &request)?,

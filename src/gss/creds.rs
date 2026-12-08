@@ -181,7 +181,10 @@ impl Credential {
     /// that steps back by more than the skew, is refused with
     /// [`crate::error::Service::ReplayCacheCapacityExceeded`] or
     /// [`crate::error::Service::ReplayCacheClockRollback`] by every acceptor of
-    /// the credential; [`Acceptor`] says how to size or replace the store.
+    /// the credential. A store that holds 65,536 live records refuses every
+    /// client, whatever its share: eight principals at their share fill it, so
+    /// size the store for the number of distinct clients; [`Acceptor`] says how
+    /// to size or replace it.
     #[inline]
     #[must_use]
     pub const fn from_keytab(keytab: Keytab) -> Self {

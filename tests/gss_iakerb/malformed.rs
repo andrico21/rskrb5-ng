@@ -4,13 +4,13 @@ use rskrb5_ng::{
     error::Iakerb,
     gss::{
         Acceptor, AcceptorOptions, Credential, InitStep, InitiatorOptions,
-        iakerb::{AcceptStep, Context, token::Token},
+        iakerb::{AcceptStep, Context, RelayPolicy, token::Token},
     },
 };
 
 use super::{
     context::TestError,
-    kdc::Kdc,
+    kdc::{Kdc, Relay},
     seal::REALM,
     support::{NoRelay, config, establish, keytab, password_credential, policy, target},
 };
@@ -88,7 +88,7 @@ fn steps_out_of_turn_are_errors() -> Result<(), TestError> {
     let mut acceptor = Acceptor::new(&store, AcceptorOptions::new())?;
     let mut context = Context::acceptor(policy()?);
     let mut initiator = Context::initiator(&config()?, target()?, InitiatorOptions::new())?;
-    let mut relay = super::kdc::Relay::new(&kdc);
+    let mut relay = Relay::new(&kdc);
     let InitStep::Continue(mut next) = initiator.init_sec_context(&credential, None)? else {
         return Err("the first step sends a relay token".into());
     };
@@ -127,5 +127,74 @@ fn a_reordered_reply_is_refused() -> Result<(), TestError> {
         outcome.is_err(),
         "a reply without a KDC message must not complete the exchange"
     );
+    Ok(())
+}
+
+/// The initiator after its first request, and the acceptor's real answer to it.
+fn awaiting_the_answer(
+    credential: &Credential,
+    kdc: &Kdc,
+) -> Result<(Context, Vec<u8>), TestError> {
+    let mut initiator = Context::initiator(&config()?, target()?, InitiatorOptions::new())?;
+    let InitStep::Continue(request) = initiator.init_sec_context(credential, None)? else {
+        return Err("the first step sends a relay token".into());
+    };
+    let store = Credential::from_keytab(keytab());
+    let mut acceptor = Acceptor::new(&store, AcceptorOptions::new())?;
+    let mut relay = Relay::new(kdc);
+    let AcceptStep::Continue(answer) =
+        Context::acceptor(policy()?).accept_sec_context(&mut acceptor, &mut relay, &request)?
+    else {
+        return Err("a request is answered with a proxy token".into());
+    };
+    Ok((initiator, answer))
+}
+
+/// A token that is too large or that no proxy token decodes from is refused
+/// without ending the initiator: the acceptor's real answer is still taken.
+#[test]
+fn a_garbage_token_does_not_end_the_initiator() -> Result<(), TestError> {
+    let credential = password_credential(true)?;
+    let (mut initiator, answer) = awaiting_the_answer(&credential, &Kdc::new())?;
+    let oversize = vec![0x60; RelayPolicy::DEFAULT_MAX_MESSAGE_BYTES + 1];
+    let refused = initiator.init_sec_context(&credential, Some(&oversize));
+    assert!(
+        matches!(
+            refused,
+            Err(Iakerb::TokenTooLarge {
+                maximum: _,
+                actual: _
+            })
+        ),
+        "{refused:?}"
+    );
+    for junk in garbage() {
+        assert!(
+            initiator
+                .init_sec_context(&credential, Some(&junk))
+                .is_err(),
+            "the initiator took {} bytes",
+            junk.len()
+        );
+    }
+    let next = initiator.init_sec_context(&credential, Some(&answer))?;
+    assert!(matches!(next, InitStep::Continue(_)), "{next:?}");
+    Ok(())
+}
+
+/// A failure after the token was read (the acceptor reports that no KDC
+/// answered) ends the initiator: even the real answer is then out of turn.
+#[test]
+fn a_reported_relay_failure_ends_the_initiator() -> Result<(), TestError> {
+    let credential = password_credential(true)?;
+    let (mut initiator, answer) = awaiting_the_answer(&credential, &Kdc::new())?;
+    let no_kdc = Kdc::error(85, (1_i32, &["krbtgt", REALM]), None)?;
+    let refused = initiator.init_sec_context(
+        &credential,
+        Some(&Token::new(REALM, None, no_kdc).encode()?),
+    );
+    assert!(matches!(refused, Err(Iakerb::KdcNotFound)), "{refused:?}");
+    let after = initiator.init_sec_context(&credential, Some(&answer));
+    assert!(matches!(after, Err(Iakerb::UnexpectedStep(_))), "{after:?}");
     Ok(())
 }

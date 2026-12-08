@@ -193,7 +193,8 @@ impl Initiator {
     /// [`Error::BadName`] for a target without a host, [`Error::NoCredential`]
     /// without a live ticket for the target, [`Error::NotNegotiated`] for a
     /// DCE-style request, and the token, AP-REQ, AP-REP and policy errors.
-    /// A failed step ends the context.
+    /// A failed step ends the context, except an out-of-order input
+    /// ([`Error::UnexpectedStep`]), which leaves it as it was.
     #[inline]
     pub fn init_sec_context(
         &mut self,
@@ -326,7 +327,10 @@ impl AcceptorOptions {
 /// [`crate::error::Service::ReplayCacheCapacityExceeded`] or
 /// [`crate::error::Service::ReplayCacheClockRollback`] by every acceptor of the
 /// credential (the acceptance fails closed) until the evidence ages out or the
-/// clock catches up, and a new credential starts with an empty store. This
+/// clock catches up, and a new credential starts with an empty store. A store
+/// that holds 65,536 live records refuses every client, whatever its share:
+/// eight principals at their share fill it, so size the store (see below) for
+/// the number of distinct clients. This
 /// default is not MIT's, which opens the one `dfl:` file shared by every
 /// credential, process and restart. Build ONE credential for a service rather
 /// than one per negotiation, or name a `dfl:` or `file2:<path>` cache, so that

@@ -467,7 +467,9 @@ impl VerifiedApRep {
 /// occupies paired key, digest and expiry indexes. Capacity exhaustion rejects
 /// new records, never evicts live replay evidence. The default total is 65,536;
 /// each client realm/components identity gets one eighth (minimum one), tunable
-/// with [`Self::with_principal_capacity`]. Size both limits for expected traffic.
+/// with [`Self::with_principal_capacity`]. Size both limits for expected traffic:
+/// a cache that holds 65,536 live records refuses every client, whatever its
+/// share, and eight principals at the default share fill it.
 ///
 /// Its `Debug` output holds the limits and the number of records, never the
 /// records: they name the clients that authenticated.

@@ -155,6 +155,8 @@ fn a_transcript_overflow_leaves_the_acceptor_as_it_was() -> Result<(), TestError
         matches!(refused, Err(Iakerb::TranscriptTooLarge { maximum: _ })),
         "{refused:?}"
     );
+    // (a request that exactly fits is relayed; only its answer overflows)
+    assert_eq!(relay.asked.len(), 1, "the request fits and is relayed");
     // then the request is not in the transcript, and realm discovery still fits.
     let discovery = Token::new("", None, Vec::new()).encode()?;
     let answered = context.accept_sec_context(&mut acceptor, &mut relay, &discovery);
@@ -162,5 +164,64 @@ fn a_transcript_overflow_leaves_the_acceptor_as_it_was() -> Result<(), TestError
         matches!(answered, Ok(AcceptStep::Continue(_))),
         "{answered:?}"
     );
+    Ok(())
+}
+
+/// An over-bound request never reaches the application's relay, which is
+/// where the cost of a request lies.
+#[test]
+fn a_request_over_the_transcript_bound_is_not_relayed() -> Result<(), TestError> {
+    // Given a transcript bound one byte below the request,
+    let kdc = Kdc::new();
+    let credential = password_credential(true)?;
+    let mut initiator = Context::initiator(&config()?, target()?, InitiatorOptions::new())?;
+    let InitStep::Continue(request) = initiator.init_sec_context(&credential, None)? else {
+        return Err("the first step sends a relay token".into());
+    };
+    let store = Credential::from_keytab(keytab());
+    let mut acceptor = Acceptor::new(&store, AcceptorOptions::new())?;
+    let mut context =
+        Context::acceptor(policy()?.with_max_transcript_bytes(request.len().saturating_sub(1)));
+    let mut relay = Relay::new(&kdc);
+    // when the acceptor is given that request,
+    let refused = context.accept_sec_context(&mut acceptor, &mut relay, &request);
+    // then it is refused and the relay was never asked.
+    assert!(
+        matches!(refused, Err(Iakerb::TranscriptTooLarge { maximum: _ })),
+        "{refused:?}"
+    );
+    assert!(relay.asked.is_empty(), "the relay was asked");
+    Ok(())
+}
+
+/// A refused over-bound request counts no round, so presenting it again and
+/// again never costs the relay a call.
+#[test]
+fn a_refused_oversize_request_reaches_the_relay_every_time() -> Result<(), TestError> {
+    // Given a context with two rounds and a transcript bound below the request,
+    let kdc = Kdc::new();
+    let credential = password_credential(true)?;
+    let mut initiator = Context::initiator(&config()?, target()?, InitiatorOptions::new())?;
+    let InitStep::Continue(request) = initiator.init_sec_context(&credential, None)? else {
+        return Err("the first step sends a relay token".into());
+    };
+    let store = Credential::from_keytab(keytab());
+    let mut acceptor = Acceptor::new(&store, AcceptorOptions::new())?;
+    let bounded = policy()?
+        .with_max_rounds(2)
+        .with_max_transcript_bytes(request.len().saturating_sub(1));
+    let mut context = Context::acceptor(bounded);
+    let mut relay = Relay::new(&kdc);
+    // when the same request is presented fifty times,
+    for _attempt in 0_u8..50 {
+        let refused = context.accept_sec_context(&mut acceptor, &mut relay, &request);
+        // then every one is a size refusal (never a round limit),
+        assert!(
+            matches!(refused, Err(Iakerb::TranscriptTooLarge { maximum: _ })),
+            "{refused:?}"
+        );
+    }
+    // and the relay was never called.
+    assert!(relay.asked.is_empty(), "the relay was asked");
     Ok(())
 }
