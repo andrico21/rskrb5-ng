@@ -199,6 +199,15 @@ impl Kdc {
         }
     }
 
+    /// This KDC, whose `PREAUTH_REQUIRED` also offers `pa_type` and which answers an inner
+    /// request that carries it, whatever its value.
+    pub(crate) fn also_offering(self, pa_type: i32) -> Self {
+        Self {
+            extra_offer: Some(pa_type),
+            ..self
+        }
+    }
+
     /// The DER of the body of every inner request received.
     pub(crate) fn inner_bodies(&self) -> &[Vec<u8>] {
         &self.inner_bodies
@@ -248,6 +257,27 @@ impl Kdc {
         Self {
             referral: Some(Referral::Once(realm)),
             ..Self::new()
+        }
+    }
+
+    /// A KDC that refers requests to [`REALM`] to `realm` and answers the request to that realm
+    /// without preauthentication, for the password `password` salted with `salt`.
+    pub(crate) fn referring_without_preauthentication(
+        realm: &'static str,
+        password: &[u8],
+        salt: &str,
+    ) -> Result<Self, TestError> {
+        Ok(Self {
+            referral: Some(Referral::Once(realm)),
+            ..Self::without_preauthentication(password, salt)?
+        })
+    }
+
+    /// This KDC, with its clock `seconds` ahead of the client's.
+    pub(crate) fn running_ahead(self, seconds: u64) -> Self {
+        Self {
+            ahead: seconds,
+            ..self
         }
     }
 

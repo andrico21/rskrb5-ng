@@ -19,6 +19,10 @@ const VALIDATE: u32 = 0x0000_0001;
 
 /// Validate reply lifetimes and request-controlled capabilities, allowing shorter grants.
 ///
+/// The start time may not follow the end time (RFC 4120 section 3.3.3), but the authentication
+/// time may follow the start time: a TGS KDC copies the authentication time of the ticket it was
+/// asked about and stamps the start time from its own clock (MIT `do_tgs_req.c:826-830`).
+///
 /// # Errors
 /// Returns [`Error::ReplyTimeConstraint`] or [`Error::ReplyFlagConstraint`] on mismatch.
 pub(super) fn validate(
@@ -31,7 +35,7 @@ pub(super) fn validate(
     )));
     let flags = u32::from_be_bytes(ticket_flags_to_bytes(&reply.flags));
     let start = reply.start_time.as_ref().unwrap_or(&reply.auth_time);
-    (reply.auth_time <= *start && *start <= reply.end_time).ok_or(Error::ReplyTimeConstraint)?;
+    (*start <= reply.end_time).ok_or(Error::ReplyTimeConstraint)?;
     (request.till.0.timestamp() == 0 || reply.end_time <= request.till)
         .ok_or(Error::ReplyTimeConstraint)?;
     if let Some(from) = &request.from
