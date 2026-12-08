@@ -6,7 +6,10 @@ use super::{Admission, Error, Evidence, MemoryReplayStore, Store};
 use crate::service::{ReplayCache, SharedReplayCache};
 
 impl MemoryReplayStore {
-    /// An empty store with the default skew ceiling and capacity (65,536).
+    /// An empty store with the default skew ceiling and capacity (65,536
+    /// records, at most one eighth of them per client). A store that holds
+    /// 65,536 live records refuses every client, whatever its share, until
+    /// records age out; [`Self::with_limits`] sizes it.
     #[must_use]
     #[inline]
     pub fn new() -> Self {

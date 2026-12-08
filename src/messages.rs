@@ -596,13 +596,17 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
 /// Returns [`Error::IntegerOutOfRange`] naming `field` when the value is
 /// outside the protocol range.
 pub(crate) fn microseconds(field: &'static str, value: &Integer) -> Result<u32, Error> {
+    microseconds_value(value).ok_or_else(|| Error::IntegerOutOfRange {
+        field,
+        value: integer_text(value),
+    })
+}
+
+/// The value of an RFC 4120 Microseconds INTEGER, or `None` outside 0..=999999.
+pub(crate) fn microseconds_value(value: &Integer) -> Option<u32> {
     u32::try_from(value)
         .ok()
         .filter(|micros| *micros <= 999_999)
-        .ok_or_else(|| Error::IntegerOutOfRange {
-            field,
-            value: integer_text(value),
-        })
 }
 
 /// Build a principal summary from a Kerberos realm and principal name.

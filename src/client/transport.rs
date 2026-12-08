@@ -127,7 +127,11 @@ use super::{
 };
 use crate::{
     client::kpasswd::{BuiltKpasswdRequest, DEFAULT_CLOCK_SKEW, RequestOptions},
-    config::{Config, restrictions},
+    config::{
+        Config,
+        endpoint_text::{self, Entry},
+        restrictions,
+    },
     discovery::{
         locate::{EndpointRole, ServerLocator},
         realm::HostRealmResolver,
@@ -271,23 +275,33 @@ impl KdcEndpoint {
     /// `locate_kdc.c:216-231`), read by [`Url::parse`] with the default port
     /// 443 whatever `default_port` says; the endpoint has `protocol`
     /// [`KdcProtocol::Tcp`] whatever `protocol` says. Otherwise `value` is trimmed
-    /// with `str::trim`. A value that parses as a
-    /// `core::net::IpAddr` is the host, with `default_port` (so `fd00::1:88` is
-    /// an IPv6 address). A value that starts with `[` takes the host from between
-    /// that `[` and the first `]` (which must not contain another `[`), and after that `]` has either nothing (the port
-    /// is `default_port`) or a `:` and the port, which is ASCII digits only. Otherwise, when the text after
-    /// the last `:` is one or more ASCII digits and the text before it is not
-    /// empty and does not end in `:`, they are the port and the host; without
-    /// such a port the whole value is the host, with `default_port`. In a value
-    /// that does not start with `[`, a `[` or `]` is an ordinary character.
+    /// with `str::trim` and read in the first of these forms that fits:
+    ///
+    /// - a value that parses as a `core::net::IpAddr` is the host, with `default_port` (so
+    ///   `fd00::1:88` is an IPv6 address);
+    /// - a value that starts with `[` takes the host from between that `[` and the first `]`
+    ///   (which must not contain another `[`); after that `]` it has either nothing (the port is
+    ///   `default_port`) or a `:` and the port;
+    /// - when the text after the last `:` is one or more ASCII digits and the text before it
+    ///   neither is empty nor ends in `:`, they are the port and the host;
+    /// - a value that looks like an IPv6 address (ASCII hex digits, `.` and at least two `:`,
+    ///   then an optional `%zone`) is the host, with `default_port`;
+    /// - a value without a `:` is the host, with `default_port`.
+    ///
+    /// The port is ASCII digits only, without a sign or blank. A host is not empty, holds no
+    /// ASCII blank or control character, and holds a `:` only as an IPv6 address does. A value
+    /// of digits only is a port without a host, as MIT reads it. In a value that does not start
+    /// with `[`, a `[` or `]` is an ordinary character.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::InvalidKdcEndpoint`] when the trimmed `value` is empty;
-    /// when it starts with `[` and has no `]`, has nothing or another `[`
-    /// between the `[` and the first `]`, or has text after that `]` that does not
-    /// start with `:`; when a port is not ASCII digits of a `u16`; or when a value that does not start with
-    /// `[` has a single `:` and no such port. Returns [`Error::KdcProxy`] with
+    /// Returns [`Error::InvalidKdcEndpoint`] for a trimmed `value` that fits none of those
+    /// forms: an empty one; one of digits only; one that starts with `[` and has no `]`, has
+    /// no host or another `[` between the `[` and the first `]`, or has text after that `]`
+    /// that is not `:` and a port; one with a port that is not ASCII digits of a `u16`; one
+    /// whose host is empty or holds a blank or a control character; and one with a `:` that is
+    /// neither a port separator nor part of an IPv6 address (`host:`, `a:b:80`,
+    /// `http://adm.example:8080/kpx`). Returns [`Error::KdcProxy`] with
     /// [`crate::error::KdcProxy::InvalidUrl`] for an `https://` value that
     /// [`Url::parse`] refuses.
     #[inline]
@@ -330,11 +344,7 @@ impl KdcEndpoint {
     /// contains a `:` and does not start with `[`.
     #[inline]
     pub fn authority(&self) -> String {
-        if self.host.contains(':') && !self.host.starts_with('[') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
+        endpoint_text::authority(&self.host, self.port)
     }
 }
 
@@ -3020,65 +3030,11 @@ fn non_empty_kdc_response(response: Vec<u8>) -> Result<Vec<u8>, Error> {
 #[cfg(feature = "tokio")]
 pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(String, u16), Error> {
     let endpoint = value.trim();
-    if endpoint.is_empty() {
-        return Err(Error::InvalidKdcEndpoint(endpoint.to_owned()));
+    match endpoint_text::classify(endpoint) {
+        Entry::Host { host, port } => Ok((host.to_owned(), port.unwrap_or(default_port))),
+        Entry::Ipv6 { text } => Ok((text.to_owned(), default_port)),
+        Entry::Malformed => Err(Error::InvalidKdcEndpoint(endpoint.to_owned())),
     }
-
-    if endpoint.parse::<IpAddr>().is_ok() {
-        return Ok((endpoint.to_owned(), default_port));
-    }
-
-    if let Some(rest) = endpoint.strip_prefix('[') {
-        let Some((host, suffix)) = rest.split_once(']') else {
-            return Err(Error::InvalidKdcEndpoint(endpoint.to_owned()));
-        };
-        if host.is_empty() || host.contains('[') {
-            return Err(Error::InvalidKdcEndpoint(endpoint.to_owned()));
-        }
-        let port = if let Some(port) = suffix.strip_prefix(':') {
-            parse_kdc_port(endpoint, port)?
-        } else if suffix.is_empty() {
-            default_port
-        } else {
-            return Err(Error::InvalidKdcEndpoint(endpoint.to_owned()));
-        };
-        return Ok((host.to_owned(), port));
-    }
-
-    if let Some((host, port)) = endpoint.rsplit_once(':')
-        && !host.is_empty()
-        && !port.is_empty()
-        && port.chars().all(|ch| ch.is_ascii_digit())
-        && !host.ends_with(':')
-    {
-        return Ok((host.to_owned(), parse_kdc_port(endpoint, port)?));
-    }
-
-    if endpoint.matches(':').count() == 1 {
-        return Err(Error::InvalidKdcEndpoint(endpoint.to_owned()));
-    }
-
-    Ok((endpoint.to_owned(), default_port))
-}
-
-/// Parse a KDC port, quoting `endpoint` in the error.
-///
-/// The one port rule of endpoint literals and DNS server literals: ASCII digits
-/// only. MIT takes the port with `strtoul` (`src/lib/krb5/krb/parse_host_string.c:106`),
-/// which also accepts a sign and leading white space; neither is a port.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidKdcEndpoint`] for `endpoint` when `port` is not
-/// ASCII digits of a `u16`.
-#[cfg(feature = "tokio")]
-fn parse_kdc_port(endpoint: &str, port: &str) -> Result<u16, Error> {
-    if !port.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err(Error::InvalidKdcEndpoint(endpoint.to_owned()));
-    }
-    port.parse::<u16>()
-        .ok()
-        .ok_or_else(|| Error::InvalidKdcEndpoint(endpoint.to_owned()))
 }
 
 /// Resolve every address of an SRV target; IP literals pass through.
@@ -3287,7 +3243,7 @@ mod tests {
     fn endpoint_port_boundaries() -> Result<(), super::Error> {
         for (input, host, port) in [
             ("kdc:89", "kdc", 89),
-            ("host::89", "host::89", 88),
+            ("fe80::1%eth0", "fe80::1%eth0", 88),
             ("[::1]:65535", "::1", 0xFFFF),
         ] {
             assert_eq!(
@@ -3295,7 +3251,16 @@ mod tests {
                 (host.to_owned(), port)
             );
         }
-        for input in ["", ":88", "host:", "[::1]:65536"] {
+        for input in [
+            "",
+            ":88",
+            "host:",
+            "[::1]:65536",
+            "host::89",
+            "a:b:80",
+            "749",
+            "host :88",
+        ] {
             assert!(matches!(
                 super::parse_kdc_endpoint(input, 88),
                 Err(super::Error::InvalidKdcEndpoint(_))

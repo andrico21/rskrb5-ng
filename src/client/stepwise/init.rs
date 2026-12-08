@@ -267,10 +267,11 @@ const fn expects_reply(state: &State) -> bool {
 ///
 /// MIT `get_in_tkt.c` re-creates the per-request preauthentication context on the restart
 /// (`get_in_tkt.c:803-804`), as the engine does for the registered mechanisms, and differs in two
-/// ways: it restarts on every such reply until its loop bound of 16 requests
-/// (`init_creds_step_request`, `get_in_tkt.c:1716-1720`; `MAX_IN_TKT_LOOPS` at 398 and 1268), and
-/// it frees the FAST armor state and chooses the armor again (`krb5int_fast_free_state`,
-/// `get_in_tkt.c:795`; `krb5int_fast_as_armor`, 829).
+/// ways: it restarts on every such reply (`init_creds_step_reply`, `get_in_tkt.c:1716-1720`)
+/// until its loop bound of 16 requests (`MAX_IN_TKT_LOOPS`, 398, checked in
+/// `init_creds_step_request`, 1268, and counted in `krb5_init_creds_step`, 1922), and it frees the
+/// FAST armor state and chooses the armor again (`krb5int_fast_free_state`, `get_in_tkt.c:795`;
+/// `krb5int_fast_as_armor`, 829).
 ///
 /// # Errors
 /// Returns the typed failure of the new first request.
@@ -821,12 +822,19 @@ const KDC_ERR_WRONG_REALM: i32 = 68;
 ///
 /// Only when the caller asked for canonicalization and the armor
 /// authenticated the error: an unarmored referral could move the client to a
-/// realm an attacker chose. The exchange's round bound also bounds referrals. An
+/// realm an attacker chose. The exchange's round bound also bounds referrals.
+/// A PKINIT exchange never follows a client referral: the trust anchors and the certificate
+/// policy it carries are those of the realm it was built for, where MIT reads them from the
+/// profile of the realm each request goes to (`pkinit_clnt.c:766-768`), so the KDC's error ends
+/// the exchange and the caller builds the exchange of the realm that [`KdcError::client`] names.
+/// The first request of a PKINIT exchange is sent in [`State::Initial`], where a referral is
+/// considered, so the guard applies to it. An
 /// explicit service moves to the referred realm with the client (MIT rebuilds the
 /// server in the client's realm on every restart, `get_in_tkt.c:488-493,821-825`). A realm that
 /// disabled the encrypted timestamp keeps it disabled in the referred realm, and the referred
 /// realm's own setting applies too (MIT never sets `encts_disabled` back to false so that a
-/// referral cannot circumvent it, `get_in_tkt.c:815-818`).
+/// referral cannot circumvent it, `get_in_tkt.c:815-818`), so the first request to the referred
+/// realm carries no optimistic encrypted timestamp when either realm disables it.
 /// The referral starts a new exchange, which may restart once again after
 /// `KDC_ERR_PREAUTH_EXPIRED` (MIT sets `restarted` to false on a referral, `get_in_tkt.c:1756`).
 ///
@@ -836,7 +844,7 @@ fn client_referral(
     engine: &mut InitCreds<'_>,
     reply: &[u8],
 ) -> Result<Option<ExchangeStep>, Error> {
-    if !armored(engine) || !canonicalize_requested(engine) {
+    if engine.pkinit.is_some() || !armored(engine) || !canonicalize_requested(engine) {
         return Ok(None);
     }
     let Ok(error) = process_kdc_error(reply) else {
@@ -864,6 +872,7 @@ fn client_referral(
         let referred = engine.client.realm.clone();
         engine.options.timestamp_disabled.push(referred);
     }
+    spake::strip_timestamp(&engine.client, &mut engine.options);
     if let Some(service) = engine.options.service.as_mut() {
         service.realm.clone_from(&engine.client.realm);
     }

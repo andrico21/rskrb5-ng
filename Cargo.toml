@@ -306,7 +306,8 @@ zeroize = { version = "1", features = ["derive"] }
 # The one non-optional dependency (owner exception 2026-11-18, plan 2 D10):
 # the secure-environment check of src/secure_env.rs compares real and
 # effective ids on Unix systems other than Linux and Android, which read
-# AT_SECURE from /proc/self/auxv instead. Admission record:
+# AT_SECURE from /proc/self/auxv instead, and the effective user id of the
+# default `dfl` replay-cache file name (src/replay/dfl.rs). Admission record:
 # docs/dependency-admission.md#rustix.
 [target.'cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))'.dependencies]
 rustix = { version = "1.1.6", default-features = false, features = ["process"] }

@@ -18,6 +18,7 @@ use super::{
     server::{self, Script},
     support::{self, REALM},
 };
+use crate::closed_port::reserve_closed_tcp_port;
 
 /// A profile whose realm has the `admin_server` lines `values`.
 fn config(values: &[&str]) -> Result<Config, TestError> {
@@ -61,7 +62,32 @@ fn missing_or_malformed_admin_server_fails() -> Result<(), TestError> {
         matches!(missing, Err(Kadm5::NoAdminServer(_))),
         "{missing:?}"
     );
-    for value in ["host:", "host:port", "host:70000", "[2001:db8::1", ":749"] {
+    for value in [
+        "host:",
+        "host:port",
+        "host:7a",
+        "host:70000",
+        "host:65536",
+        "host:0",
+        "host:+749",
+        "host:-749",
+        "host: 749",
+        "[2001:db8::1]:+749",
+        "[2001:db8::1",
+        ":749",
+        "[]",
+        "host:749:extra",
+        "http://adm.example:8080/kpx",
+        "host :749",
+        "a b",
+        "host\t:749",
+        "[a b]:749",
+        "[a:b]",
+        "[a[b]",
+        "fe80::1%eth0:749",
+        "2001:db8::1",
+        "749",
+    ] {
         let malformed = kadm5::admin_server(&config(&[value])?, REALM);
         assert!(
             matches!(malformed, Err(Kadm5::BadAdminServer(_))),
@@ -91,5 +117,25 @@ async fn connect_uses_admin_server() -> Result<(), TestError> {
     assert_eq!(privileges.bits(), 0x0f);
     let seen = accept.await??.await??;
     assert!(seen.destroyed);
+    Ok(())
+}
+
+/// FU-KAD-P10: the error of a refused connect names an IPv6 admin server with brackets, as
+/// `KdcEndpoint::authority` names an endpoint: `::1:7749` would read as an IPv6 address.
+#[tokio::test]
+async fn connect_error_names_an_ipv6_server_with_brackets() -> Result<(), TestError> {
+    // Given a profile whose admin server is the IPv6 loopback address on a closed port.
+    let port = reserve_closed_tcp_port()?;
+    let config = config(&[&format!("[::1]:{port}")])?;
+    // When the client connects (nothing answers there, or the machine has no IPv6 loopback).
+    let credential = support::credential()?;
+    let failure = RemoteAdminClient::connect(&config, &credential, support::options())
+        .await
+        .err();
+    // Then the error names the server with brackets, whichever way the connect failed.
+    assert!(
+        matches!(&failure, Some(Kadm5::Connect { server, source: _ }) if *server == format!("[::1]:{port}")),
+        "{failure:?}"
+    );
     Ok(())
 }

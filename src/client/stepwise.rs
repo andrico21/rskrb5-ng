@@ -626,6 +626,12 @@ impl<'registry> InitCreds<'registry> {
     /// anonymous PKINIT (RFC 6112) with [`PkinitExchange::anonymous`] and
     /// [`AnonymousOptions::client`] as `client`. The reply key comes from the
     /// KDC's signed Diffie-Hellman value; no password is ever asked for.
+    ///
+    /// A PKINIT exchange never follows a client referral: the trust anchors and the certificate
+    /// policy it carries are those of the realm it was built for. A referral (RFC 6806 section 7)
+    /// in answer to its first request ends the exchange with the KDC's error, and the caller
+    /// builds [`PkinitExchange::from_config`] for the realm that
+    /// [`KdcError::client`](super::KdcError::client) names.
     #[inline]
     #[must_use]
     pub fn with_pkinit(

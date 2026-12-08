@@ -26,7 +26,12 @@ pub(super) struct Profile {
 impl Profile {
     /// Whether a path has already been finalized.
     pub(super) fn closed(&self, path: &[String]) -> bool {
-        self.finals.iter().any(|key| path.starts_with(key))
+        (1..=path.len()).any(|length| {
+            #[cfg(test)]
+            super::fork_tests::bump(&super::fork_tests::FINAL_PROBES);
+            path.get(..length)
+                .is_some_and(|prefix| self.finals.contains(prefix))
+        })
     }
 
     /// Check a child without rejecting the active block's own final marker.
@@ -41,13 +46,13 @@ impl Profile {
 
     /// Preserve realm appearance independently of relation sorting.
     pub(super) fn scope(&mut self, path: &[String]) {
-        let _: bool = self.scopes.insert(path.to_vec());
+        let first_sight = self.scopes.insert(path.to_vec());
         if let [section] = path {
             let _: bool = self.sections.insert(section.clone());
         }
-        if let [section, realm] = path
+        if first_sight
+            && let [section, realm] = path
             && section == "realms"
-            && !self.realms.contains(realm)
         {
             self.realms.push(realm.clone());
         }
@@ -82,23 +87,26 @@ impl Profile {
                 }
             }
         }
-        for name in &self.realms {
-            let mut lines = Vec::new();
-            for (path, values) in &self.values {
-                if let [section, realm, key] = path.as_slice()
-                    && section == "realms"
-                    && realm == name
-                {
-                    if matches!(
-                        key.as_str(),
-                        "kdc" | "admin_server" | "kpasswd_server" | "master_kdc" | "primary_kdc"
-                    ) {
-                        lines.extend_from_slice(values);
-                    } else {
-                        lines.extend(values.first().cloned());
-                    }
+        let mut realm_lines: BTreeMap<&str, Vec<Line>> = BTreeMap::new();
+        for (path, values) in &self.values {
+            #[cfg(test)]
+            super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
+            if let [section, realm, key] = path.as_slice()
+                && section == "realms"
+            {
+                let lines = realm_lines.entry(realm.as_str()).or_default();
+                if matches!(
+                    key.as_str(),
+                    "kdc" | "admin_server" | "kpasswd_server" | "master_kdc" | "primary_kdc"
+                ) {
+                    lines.extend_from_slice(values);
+                } else {
+                    lines.extend(values.first().cloned());
                 }
             }
+        }
+        for name in &self.realms {
+            let lines = realm_lines.remove(name.as_str()).unwrap_or_default();
             config.realms.push(Realm::parse(name, &lines)?);
         }
         config.libdefaults.validate_explicit_enctypes(enctypes)?;

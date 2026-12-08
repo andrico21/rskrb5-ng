@@ -643,7 +643,6 @@ does.
 | `rskrb5_ng::client::transport::order_srv_records` | `src/client/transport.rs` | - | orders DNS SRV records already decoded by the resolver (priority, weight, target, port); no byte or text parsing; covered by `srv_zero_draw_selects_zero_weight`, `srv_weight_boundaries_select_each_peer` and `srv_all_zero_weights_use_uniform_index` (src) |
 | `rskrb5_ng::client::transport::parse_dns_server` | `src/client/transport.rs` | `name_parse` |  |
 | `rskrb5_ng::client::transport::parse_kdc_endpoint` | `src/client/transport.rs` | `name_parse` |  |
-| `rskrb5_ng::client::transport::parse_kdc_port` | `src/client/transport.rs` | `name_parse` |  |
 | `rskrb5_ng::client::transport::resolve_dns_endpoint_host` | `src/client/transport.rs` | - | IP-literal check and resolver lookup on an SRV target name; the DNS reply is decoded by hickory-resolver |
 | `rskrb5_ng::client::transport::tests::parses_dns_server_override_ip_and_default_port` | `src/client/transport.rs` | - | unit test, not a parser |
 | `rskrb5_ng::client::transport::tests::parses_dns_server_override_ip_and_explicit_port` | `src/client/transport.rs` | - | unit test, not a parser |
@@ -671,6 +670,7 @@ does.
 | `rskrb5_ng::config::load::parse_with_roots` | `src/config/load.rs` | `krb5_conf` |  |
 | `rskrb5_ng::config::load::parse_with_roots_mode` | `src/config/load.rs` | `krb5_conf` |  |
 | `rskrb5_ng::config::include_source::read_include` | `src/config/include_source.rs` | `krb5_conf` |  |
+| `rskrb5_ng::config::endpoint_text::parse_port` | `src/config/endpoint_text.rs` | `name_parse` |  |
 | `rskrb5_ng::config::decode::parse_lines` | `src/config/decode.rs` | `krb5_conf` |  |
 | `rskrb5_ng::config::builders::parse_mode` | `src/config/builders.rs` | - | Typed mode accessor, not a parser. |
 | `rskrb5_ng::config::profile::Profile::finish` | `src/config/profile.rs` | `krb5_conf` | |

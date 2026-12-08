@@ -35,6 +35,11 @@ const PROFILE: AesSha2Etype = AesSha2Etype::Aes256;
 const MAX_COMPONENTS: usize = 8;
 /// The longest realm or component, in bytes.
 const MAX_PART_BYTES: usize = 255;
+/// The bytes of a sealed plaintext before the realm: the magic, the version, the
+/// id, the generation, the two instants, the name type and the component count.
+const PREFIX_LEN: usize = MAGIC.len() + 1 + 16 + 4 + 8 + 8 + 4 + 1;
+/// The length prefix of a realm or component.
+const LENGTH_LEN: usize = 2;
 
 /// What a sealed session holds besides the principal.
 pub(super) struct Fields {
@@ -69,23 +74,28 @@ fn put(out: &mut Vec<u8>, part: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Seal `principal` and `fields` under `key` into a cookie value.
+/// The plaintext of a session: the fields, then the principal.
 ///
 /// # Errors
 ///
-/// Returns [`Error::UnsupportedPrincipal`] for a principal that does not fit,
-/// and the random-source and sealing errors.
-pub(super) fn seal(
-    key: &TransferKey,
-    principal: &Principal,
-    fields: &Fields,
-) -> Result<String, Error> {
+/// Returns [`Error::UnsupportedPrincipal`] for a principal that does not fit.
+fn staged(principal: &Principal, fields: &Fields) -> Result<Zeroizing<Vec<u8>>, Error> {
     if principal.components.len() > MAX_COMPONENTS {
         return Err(Error::UnsupportedPrincipal {
             reason: "more than 8 name components",
         });
     }
-    let mut plain = Zeroizing::new(Vec::with_capacity(256));
+    let named = principal
+        .components
+        .iter()
+        .fold(principal.realm.len(), |total, component| {
+            total.saturating_add(component.len())
+        });
+    let mut plain = Zeroizing::new(Vec::with_capacity(
+        PREFIX_LEN.saturating_add(named).saturating_add(
+            LENGTH_LEN.saturating_mul(principal.components.len().saturating_add(1)),
+        ),
+    ));
     plain.extend_from_slice(&MAGIC);
     plain.push(VERSION);
     plain.extend_from_slice(&fields.id);
@@ -98,6 +108,21 @@ pub(super) fn seal(
     for component in &principal.components {
         put(&mut plain, component)?;
     }
+    Ok(plain)
+}
+
+/// Seal `principal` and `fields` under `key` into a cookie value.
+///
+/// # Errors
+///
+/// Returns [`Error::UnsupportedPrincipal`] for a principal that does not fit,
+/// and the random-source and sealing errors.
+pub(super) fn seal(
+    key: &TransferKey,
+    principal: &Principal,
+    fields: &Fields,
+) -> Result<String, Error> {
+    let plain = staged(principal, fields)?;
     let mut confounder = Zeroizing::new([0_u8; 16]);
     getrandom::fill(confounder.as_mut_slice()).map_err(Error::Random)?;
     let ciphertext = PROFILE
@@ -206,3 +231,14 @@ pub(super) fn open(key: &TransferKey, value: &str) -> Result<(Fields, Principal)
     }
     Ok((fields, Principal::new(realm, name_type, components)))
 }
+
+/// The plaintext staging of a session.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "blob_tests.rs"]
+mod tests;

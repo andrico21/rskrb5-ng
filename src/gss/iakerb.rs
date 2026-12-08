@@ -71,7 +71,8 @@ pub enum RelayFailure {
 ///
 /// The library never opens a socket to a KDC here. The implementation decides
 /// which servers a realm maps to, the transport and the retries; it is called
-/// only for requests the [`RelayPolicy`] already admitted, once per request.
+/// only for requests the [`RelayPolicy`] already admitted and whose size the
+/// token and transcript bounds already accepted, once per request.
 ///
 /// # Transport
 ///
@@ -240,11 +241,20 @@ impl fmt::Debug for AcceptStep {
 ///
 /// The initiator takes the credential at every step, as [`super::Initiator`]
 /// does; the acceptor takes the keytab-backed [`Acceptor`] and the application's
-/// [`KdcRelay`]. A failed step ends the initiator. A failed acceptor step
-/// (a refused realm or request, a failing relay or a relay reply that is not a
-/// KDC reply, a malformed token, a bound, a rejected AP-REQ) records nothing:
-/// the context stays as it was and the application may present another token,
-/// or the same one again.
+/// [`KdcRelay`].
+///
+/// A failed initiator step ends the context, except an out-of-order input and,
+/// while the exchange with the acceptor runs, a token that is too large,
+/// malformed or over the transcript bound: those leave it as it was, so the
+/// acceptor's real answer can still be given. A failed acceptor step never ends
+/// the context. A refused realm or request, a failing relay, a relay reply that
+/// is not a KDC reply, a malformed token and a bound record nothing (no
+/// transcript bytes, no round), so the application may present another token or
+/// the same one again. An AP-REQ the acceptor refuses before its replay check
+/// records nothing either; one it refuses after that check (a DCE-style
+/// mismatch, a delegated credential that does not decrypt, an AP-REP that
+/// cannot be built) is already in the replay store of the [`Acceptor`], and the
+/// same AP-REQ is then refused as a replay.
 #[non_exhaustive]
 pub struct Context {
     /// This end.
@@ -399,7 +409,8 @@ impl Context {
     /// # Security
     ///
     /// The relay is called only after the realm and the request passed the
-    /// policy. The context accepts at most one AP-REQ.
+    /// policy and the round, token and transcript bounds. The context accepts
+    /// at most one AP-REQ.
     #[inline]
     pub fn accept_sec_context(
         &mut self,
