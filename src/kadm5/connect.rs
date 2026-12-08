@@ -18,7 +18,7 @@ use super::{
 use crate::{
     config::{
         Config,
-        endpoint_text::{self, parse_port},
+        endpoint_text::{self, Entry},
     },
     error::{Kadm5 as Error, Rpc},
     gss::{Credential, Name},
@@ -27,17 +27,6 @@ use crate::{
 
 /// The most context-creation round trips: the krb5 mechanism needs one.
 const MAX_ROUNDS: usize = 8;
-
-/// A port of 1 to 65535, in ASCII digits.
-///
-/// # Errors
-///
-/// Returns [`Error::BadAdminServer`] for `value` when `text` is not such a port.
-fn port(text: &str, value: &str) -> Result<u16, Error> {
-    parse_port(text)
-        .filter(|number| *number != 0)
-        .ok_or_else(|| Error::BadAdminServer(value.to_owned()))
-}
 
 /// See [`super::admin_server`].
 ///
@@ -50,27 +39,15 @@ pub(super) fn admin_server(config: &Config, realm: &str) -> Result<AdminServer, 
         .realm(realm)
         .and_then(|entry| entry.admin_server.first())
         .ok_or_else(|| Error::NoAdminServer(realm.to_owned()))?;
-    let bad = || Error::BadAdminServer(value.clone());
-    let (host, port_text) = if let Some(bracketed) = value.strip_prefix('[') {
-        let (address, rest) = bracketed.split_once(']').ok_or_else(bad)?;
-        let port_text = match rest {
-            "" => None,
-            _ => Some(rest.strip_prefix(':').ok_or_else(bad)?),
-        };
-        (address, port_text)
-    } else {
-        match value.split_once(':') {
-            Some((name, rest)) => (name, Some(rest)),
-            None => (value.as_str(), None),
+    match endpoint_text::classify(value) {
+        Entry::Host { host, port } if port != Some(0) => Ok(AdminServer {
+            host: host.to_owned(),
+            port: port.unwrap_or(DEFAULT_PORT),
+        }),
+        Entry::Host { .. } | Entry::Ipv6 { .. } | Entry::Malformed => {
+            Err(Error::BadAdminServer(value.clone()))
         }
-    };
-    if host.is_empty() {
-        return Err(bad());
     }
-    Ok(AdminServer {
-        host: host.to_owned(),
-        port: port_text.map_or(Ok(DEFAULT_PORT), |text| port(text, value))?,
-    })
 }
 
 /// A TCP connection to the first address of `server` that accepts one

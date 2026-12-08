@@ -480,6 +480,7 @@ fn one_text_rule_reads_every_server_entry() -> Result<(), TestError> {
         "[a:b]:749",
         "[http://adm.example:8080/kpx]:749",
         "[[::1]]",
+        "fe80::1%eth0:749",
     ] {
         assert!(
             matches!(

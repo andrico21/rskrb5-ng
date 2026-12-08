@@ -75,6 +75,18 @@ fn missing_or_malformed_admin_server_fails() -> Result<(), TestError> {
         "[2001:db8::1]:+749",
         "[2001:db8::1",
         ":749",
+        "[]",
+        "host:749:extra",
+        "http://adm.example:8080/kpx",
+        "host :749",
+        "a b",
+        "host\t:749",
+        "[a b]:749",
+        "[a:b]",
+        "[a[b]",
+        "fe80::1%eth0:749",
+        "2001:db8::1",
+        "749",
     ] {
         let malformed = kadm5::admin_server(&config(&[value])?, REALM);
         assert!(

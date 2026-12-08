@@ -20,7 +20,7 @@ pub(crate) enum Entry<'text> {
     /// A host name or address, bracketed or not, and the port the entry names, if any.
     ///
     /// The host is never empty and holds no blank or control character; it holds a `:` only
-    /// as an IPv6 address does.
+    /// as a bracketed IPv6 address does.
     Host {
         /// The host, without brackets.
         host: &'text str,
@@ -61,7 +61,7 @@ pub(crate) fn classify(entry: &str) -> Entry<'_> {
         && port.bytes().all(|byte| byte.is_ascii_digit())
     {
         return match parse_port(port) {
-            Some(port) if is_host(host) => Entry::Host {
+            Some(port) if is_name(host) => Entry::Host {
                 host,
                 port: Some(port),
             },
@@ -69,7 +69,7 @@ pub(crate) fn classify(entry: &str) -> Entry<'_> {
         };
     }
     // A number alone is a port without a host (MIT `locate_srv_conf_1`, `locate_kdc.c:318-321`).
-    if !entry.contains(':') && is_host(entry) && !entry.bytes().all(|byte| byte.is_ascii_digit()) {
+    if is_name(entry) && !entry.bytes().all(|byte| byte.is_ascii_digit()) {
         return Entry::Host {
             host: entry,
             port: None,
@@ -101,17 +101,16 @@ fn bracketed(rest: &str) -> Entry<'_> {
         None => None,
     };
     match port {
-        Some(port) if is_host(host) && !host.contains('[') => Entry::Host { host, port },
+        Some(port) if (is_name(host) || is_ipv6_text(host)) && !host.contains('[') => {
+            Entry::Host { host, port }
+        }
         Some(_) | None => Entry::Malformed,
     }
 }
 
-/// Whether `host` can name a server: not empty, no ASCII blank or control character, and a
-/// colon only as part of an IPv6 address.
-fn is_host(host: &str) -> bool {
-    !host.is_empty()
-        && !host.bytes().any(is_blank_or_control)
-        && (!host.contains(':') || is_ipv6_text(host))
+/// Whether `host` is a host name: not empty, no ASCII blank or control character, no colon.
+fn is_name(host: &str) -> bool {
+    !host.is_empty() && !host.contains(':') && !host.bytes().any(is_blank_or_control)
 }
 
 /// Whether `text` is an IPv6 address, with an optional `%zone` that holds no `:`, `[`, `]`,
