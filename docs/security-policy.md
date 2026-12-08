@@ -395,9 +395,10 @@ The platform stores are not a leaf flag: they live in the companion crate
 transport of `KCM:` come from the workspace crate `rskrb5-ng-os`
 (`publish = false`), which an application adds itself: `rskrb5-ng` never
 depends on it and keeps `#![forbid(unsafe_code)]`. The companion confines its
-unsafe code to the OS calls, each with a `SAFETY` comment, copies every OS reply
-into owned values and parses it with safe code that Miri checks
-(`docs/dependency-admission.md`, section `rskrb5-ng-os`).
+unsafe code to the OS calls, each with a `SAFETY` comment, parses the LSA and
+Mach replies in place with safe code that Miri checks and copies only the parsed
+values into owned values, and copies what it reads from CCAPI objects into owned
+values (`docs/dependency-admission.md`, section `rskrb5-ng-os`).
 `MSLSA:` reads never ask a KDC for a ticket, and mutations of the logon session
 need `MslsaStore::with_mutation(true)`. A configuration whose
 `kcm_mach_service` names a service other than MIT's default while no Mach
