@@ -103,10 +103,15 @@ fn ticket_creds(state: &State, tgt: AsRepSession) -> Result<TicketCreds, Error> 
 /// Run the current exchange on `input` until it needs a KDC or finishes; a
 /// prompt goes to the responder and its answer back into the exchange.
 ///
+/// The exchange is stored as the phase only once its request is sent, so a
+/// request the bounds refuse leaves the context ended (`Phase::Done`), not
+/// half-advanced.
+///
 /// # Errors
 ///
 /// Returns the exchange errors, [`Error::UnsupportedPrompt`] without a
-/// responder and the responder's refusal as [`Error::Client`].
+/// responder, the responder's refusal as [`Error::Client`] and the bound
+/// errors of [`send`].
 fn advance(
     state: &mut State,
     sources: &mut Sources<'_>,
@@ -116,8 +121,9 @@ fn advance(
         match phase {
             Phase::As(mut exchange) => match exchange.step(input)? {
                 ExchangeStep::Outbound(outbound) => {
+                    let sent = send(state, &outbound)?;
                     state.phase = Phase::As(exchange);
-                    return send(state, &outbound);
+                    return Ok(sent);
                 }
                 ExchangeStep::Complete(tgt) => {
                     acquired::keep(state, &tgt);
@@ -136,8 +142,9 @@ fn advance(
             },
             Phase::Tgs(mut exchange) => match exchange.step(input)? {
                 ExchangeStep::Outbound(outbound) => {
+                    let sent = send(state, &outbound)?;
                     state.phase = Phase::Tgs(exchange);
-                    return send(state, &outbound);
+                    return Ok(sent);
                 }
                 ExchangeStep::Complete(ticket) => {
                     acquired::keep(state, &ticket);

@@ -243,12 +243,18 @@ impl fmt::Debug for AcceptStep {
 /// does; the acceptor takes the keytab-backed [`Acceptor`] and the application's
 /// [`KdcRelay`].
 ///
-/// A failed initiator step ends the context, except an out-of-order input and,
+/// A failed initiator step ends the context, whatever the error: every later
+/// call is [`Error::UnexpectedStep`]. That holds for an own request the bounds
+/// refuse (the cookie of the proxy is echoed, so a request can be larger than
+/// the answer it replies to) and for a wrong token where the AP-REP is awaited
+/// (its error is [`Error::UnexpectedStep`] too). Only an input is refused
+/// without ending it: one the phase does not take (a token before the first
+/// step, none while an answer is awaited, any after the context ended) and,
 /// while the exchange with the acceptor runs, a token that is too large,
-/// malformed or over the transcript bound: those leave it as it was, so the
-/// acceptor's real answer can still be given. A failed acceptor step never ends
-/// the context. A refused realm or request, a failing relay, a relay reply that
-/// is not a KDC reply, a malformed token and a bound record nothing (no
+/// malformed or over the transcript bound. Those leave the context as it was,
+/// so the acceptor's real answer can still be given. A failed acceptor step
+/// never ends the context. A refused realm or request, a failing relay, a relay
+/// reply that is not a KDC reply, a malformed token and a bound record nothing (no
 /// transcript bytes, no round), so the application may present another token or
 /// the same one again. An AP-REQ the acceptor refuses before its replay check
 /// records nothing either; one it refuses after that check (a DCE-style
