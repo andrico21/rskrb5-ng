@@ -1,15 +1,19 @@
 //! DNS URI records before SRV records, sites, roles, registered locators (MIT-dns-1, -2,
 //! -6, MIT-config-17, -46, MIT-plugin-6).
 
-use hickory_resolver::proto::{op::ResponseCode, rr::RecordType};
+use hickory_resolver::proto::{
+    op::ResponseCode,
+    rr::{Name, RData, RecordType, rdata::SRV},
+};
 use rskrb5_ng::{
     client::transport::{KdcEndpoint, KdcEndpointSource, KdcProtocol, Tokio},
     config::Config,
+    error::Client as ClientError,
 };
 
 use crate::{
     TestError,
-    fixture::{Dns, Reply, srv, uri},
+    fixture::{Dns, Reply, documentation, srv, uri},
 };
 
 /// The realm every test discovers.
@@ -340,5 +344,258 @@ async fn the_sites_uri_records_come_before_the_realms() -> Result<(), TestError>
         .discover_kdcs(&config(true, Some("branch"))?, REALM, KdcProtocol::Tcp)
         .await?;
     assert_eq!(authorities(&fallback), ["127.0.0.1:5088"]);
+    Ok(())
+}
+
+/// A label of 63 bytes, the longest a DNS name allows.
+const LABEL_63_HOST: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example";
+/// A label of 64 bytes, one more than a DNS name allows.
+const LABEL_64_HOST: &str =
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example";
+/// The usable record that follows an unusable one.
+const GOOD_URI: &str = "krb5srv::tcp:127.0.0.1:1088";
+
+/// The KDCs that URI discovery finds in `dns`, the discovery error included.
+async fn discover_uri(dns: &Dns) -> Result<Result<Vec<KdcEndpoint>, ClientError>, TestError> {
+    Ok(via(dns)?
+        .discover_kdcs(&config(true, None)?, REALM, KdcProtocol::Tcp)
+        .await)
+}
+
+/// FU-DSC-P34: a URI target that forms no DNS name is skipped.
+///
+/// With an explicit DNS server the next record is used, as MIT skips an entry whose lookup
+/// gives `EAI_NONAME` (`sendto_kdc.c:773-779`); the name that forms but is unknown is
+/// skipped the same way.
+#[tokio::test]
+async fn a_uri_target_that_forms_no_dns_name_is_skipped() -> Result<(), TestError> {
+    for bad in [
+        "a..b",
+        LABEL_64_HOST,
+        "a\u{1}b.example",
+        "a_b.example",
+        "-a.example",
+        "a/b",
+        "a%b",
+        "missing.example",
+    ] {
+        // Given a record for `bad` before a usable one.
+        let dns = Dns::start([(
+            KDC_URI,
+            RecordType::Unknown(256),
+            Reply::Records(vec![
+                uri(0, &format!("krb5srv::tcp:{bad}:88")),
+                uri(1, GOOD_URI),
+            ]),
+        )])
+        .await?;
+        // When the KDCs are discovered, then the usable record answers.
+        let found = discover_uri(&dns)
+            .await?
+            .map_err(|error| format!("{bad:?}: {error}"))?;
+        assert_eq!(authorities(&found), ["127.0.0.1:1088"], "{bad:?}");
+    }
+    Ok(())
+}
+
+/// FU-DSC-P34: a set none of whose targets forms a name is the endpoint failure that a set
+/// of unknown targets is, with one entry for the set.
+#[tokio::test]
+async fn a_set_of_unformable_targets_is_an_endpoint_failure() -> Result<(), TestError> {
+    // Given records that name no formable host.
+    let dns = Dns::start([(
+        KDC_URI,
+        RecordType::Unknown(256),
+        Reply::Records(vec![
+            uri(0, "krb5srv::tcp:a..b:88"),
+            uri(1, "krb5srv::tcp:c..d:88"),
+        ]),
+    )])
+    .await?;
+    // When the KDCs are discovered, then the failure names the set once.
+    let found = discover_uri(&dns).await?;
+    assert!(
+        matches!(&found, Err(ClientError::KdcEndpointFailures { failures, realm: _, protocol: _ }) if failures.len() == 1),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+/// FU-DSC-P34 neighbours: a label of 63 bytes is a name and is looked up, one of 64 bytes is
+/// not and is never asked.
+#[tokio::test]
+async fn a_63_byte_label_is_looked_up_and_a_64_byte_label_is_not() -> Result<(), TestError> {
+    // Given both hosts in records, the 63-byte one with an address.
+    let dns = Dns::start([
+        (
+            KDC_URI,
+            RecordType::Unknown(256),
+            Reply::Records(vec![
+                uri(0, &format!("krb5srv::tcp:{LABEL_64_HOST}:88")),
+                uri(1, &format!("krb5srv::tcp:{LABEL_63_HOST}:2088")),
+                uri(2, GOOD_URI),
+            ]),
+        ),
+        (
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example.",
+            RecordType::A,
+            Reply::Records(vec![documentation()]),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered, then the 63-byte host's address comes before the literal.
+    let found = discover_uri(&dns).await?;
+    assert_eq!(
+        authorities(&found?),
+        vec!["192.0.2.7:2088".to_owned(), "127.0.0.1:1088".to_owned()]
+    );
+    // and only the 63-byte name was asked.
+    let questions = dns.questions()?;
+    assert!(
+        questions
+            .iter()
+            .any(|question| question.contains(LABEL_63_HOST)),
+        "{questions:?}"
+    );
+    assert!(
+        !questions
+            .iter()
+            .any(|question| question.contains(LABEL_64_HOST)),
+        "{questions:?}"
+    );
+    Ok(())
+}
+
+/// FU-DSC-P34 neighbour: a target with a non-ASCII label is looked up by its punycode name.
+#[tokio::test]
+async fn an_internationalized_target_is_looked_up_by_its_punycode_name() -> Result<(), TestError> {
+    // Given a record for `h\u{e9}st.example` and an address for its punycode form.
+    let dns = Dns::start([
+        (
+            KDC_URI,
+            RecordType::Unknown(256),
+            Reply::Records(vec![
+                uri(0, "krb5srv::tcp:h\u{e9}st.example:88"),
+                uri(1, GOOD_URI),
+            ]),
+        ),
+        (
+            "xn--hst-bma.example.",
+            RecordType::A,
+            Reply::Records(vec![documentation()]),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered, then the address of the punycode name comes first.
+    let found = discover_uri(&dns).await?;
+    assert_eq!(authorities(&found?), ["192.0.2.7:88", "127.0.0.1:1088"]);
+    Ok(())
+}
+
+/// FU-DSC-P34 neighbours: the root name is skipped and an IP literal passes through, in a
+/// URI target and in an SRV target.
+#[tokio::test]
+async fn the_root_name_is_skipped_and_an_ip_literal_passes_through() -> Result<(), TestError> {
+    // Given a URI record for the root name before a literal, and a root SRV target before a literal.
+    let dns = Dns::start([
+        (
+            KDC_URI,
+            RecordType::Unknown(256),
+            Reply::Records(vec![uri(0, "krb5srv::tcp:.:88"), uri(1, GOOD_URI)]),
+        ),
+        (
+            "_kerberos._tcp.test.gokrb5.",
+            RecordType::SRV,
+            Reply::Records(vec![srv(0, 88, ".")?, srv(1, 2088, "127.0.0.1.")?]),
+        ),
+    ])
+    .await?;
+    // When each kind is discovered, then the literal is the one server.
+    let by_uri = discover_uri(&dns).await?;
+    assert_eq!(authorities(&by_uri?), vec!["127.0.0.1:1088".to_owned()]);
+    let by_srv = via(&dns)?
+        .discover_kdcs(&config(false, None)?, REALM, KdcProtocol::Tcp)
+        .await;
+    assert_eq!(authorities(&by_srv?), vec!["127.0.0.1:2088".to_owned()]);
+    Ok(())
+}
+
+/// FU-DSC-P34: an SRV target is looked up when it forms a name and skipped when it does not.
+///
+/// An underscore label (as Active Directory hosts have) is refused by the strict parser and
+/// formed by the relaxed one; the set's other targets are used.
+#[tokio::test]
+async fn an_srv_target_is_looked_up_when_it_forms_a_name_and_skipped_when_it_does_not()
+-> Result<(), TestError> {
+    // Given targets `dc_1` (with an address), a name with a blank in its label, and a literal.
+    let blank = Name::from_labels([b"a b".as_slice(), b"test".as_slice()])?;
+    let dns = Dns::start([
+        (
+            "_kerberos._tcp.test.gokrb5.",
+            RecordType::SRV,
+            Reply::Records(vec![
+                srv(0, 88, "dc_1.test.gokrb5.")?,
+                RData::SRV(SRV::new(1, 0, 89, blank)),
+                srv(2, 90, "127.0.0.1.")?,
+            ]),
+        ),
+        (
+            "dc_1.test.gokrb5.",
+            RecordType::A,
+            Reply::Records(vec![documentation()]),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered, then the formable names are used in service order.
+    let found = via(&dns)?
+        .discover_kdcs(&config(false, None)?, REALM, KdcProtocol::Tcp)
+        .await;
+    assert_eq!(
+        authorities(&found?),
+        vec!["192.0.2.7:88".to_owned(), "127.0.0.1:90".to_owned()]
+    );
+    Ok(())
+}
+
+/// FU-DSC-P34 neighbour: a lookup that fails for another reason than a name that cannot be
+/// formed stays a hard error, the records that follow are not used.
+#[tokio::test]
+async fn a_servfail_on_a_uri_target_stays_a_hard_error() -> Result<(), TestError> {
+    // Given a formable host whose address lookup answers SERVFAIL, before a literal.
+    let dns = Dns::start([
+        (
+            KDC_URI,
+            RecordType::Unknown(256),
+            Reply::Records(vec![
+                uri(0, "krb5srv::tcp:broken.example:88"),
+                uri(1, GOOD_URI),
+            ]),
+        ),
+        (
+            "broken.example.",
+            RecordType::A,
+            Reply::Code(ResponseCode::ServFail),
+        ),
+        (
+            "broken.example.",
+            RecordType::AAAA,
+            Reply::Code(ResponseCode::ServFail),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered, then the lookup error aborts the discovery.
+    let found = discover_uri(&dns).await?;
+    assert!(
+        matches!(
+            &found,
+            Err(ClientError::DnsSrvLookup {
+                realm: _,
+                protocol: _,
+                message: _
+            })
+        ),
+        "{found:?}"
+    );
     Ok(())
 }

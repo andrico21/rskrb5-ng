@@ -19,7 +19,7 @@ pub(crate) struct Resolved {
     /// Endpoints in service order.
     pub endpoints: Vec<KdcEndpoint>,
     /// One `target <name>: <reason>` entry for each target skipped because it
-    /// has no address data.
+    /// has no address data or forms no DNS name.
     pub failures: Vec<String>,
 }
 
@@ -51,13 +51,15 @@ impl Resolved {
 /// Resolve selected SRV targets while preserving their service order.
 ///
 /// Only with `resolve_targets` (an explicit DNS server); otherwise each target
-/// name is kept as the endpoint host and is looked up when it is contacted. A
-/// target without address data is skipped and reported in
-/// [`Resolved::failures`].
+/// name is kept as the endpoint host and is looked up when it is contacted, so
+/// the same record fails or is skipped per endpoint there. A target that
+/// [`resolve_dns_endpoint_host`] gives no address, because it has no address
+/// data or forms no DNS name, is skipped and reported in
+/// [`Resolved::failures`]; the targets after it are still resolved.
 ///
 /// # Errors
 /// Returns the lookup error of a target whose lookup failed for another reason
-/// than having no address data.
+/// than having no address data or forming no name.
 ///
 /// # Cancel safety
 /// cancel-safe: DNS lookups change no credential state.
