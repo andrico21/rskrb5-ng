@@ -112,7 +112,7 @@ fn strip_prefix_ignore_case<'text>(text: &'text str, prefix: &str) -> Option<&'t
 }
 
 /// Split `host[:port]` as MIT's `k5_parse_host_string` does, through the one rule that reads
-/// every server entry ([`endpoint_text::classify`]).
+/// every server entry of the profile.
 ///
 /// A URI record is unauthenticated DNS data, so it is held to the text the profile accepts: the
 /// port is ASCII digits only (MIT takes `strtoul`, which also accepts a sign,
