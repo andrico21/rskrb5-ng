@@ -400,23 +400,30 @@ mod tests {
         ])
     }
 
-    /// What a raw decoder did with a part: `Ok` accepted it, `Err(Some(text))` refused it
-    /// with an `InvalidMessage`-style error quoting `text`, `Err(None)` failed otherwise.
-    type Outcome = Result<(), Option<String>>;
+    /// The `(field, expected, actual)` of an `InvalidMessage`-style error.
+    type Refusal = (&'static str, i32, String);
 
-    /// The decoder error carrying the quoted INTEGER, as an [`Outcome`].
+    /// What a raw decoder did with a part: `Ok` accepted it, `Err(Some(refusal))` refused it
+    /// with an `InvalidMessage`-style error, `Err(None)` failed otherwise.
+    type Outcome = Result<(), Option<Refusal>>;
+
+    /// The decoder error carrying the field and the quoted INTEGER, as an [`Outcome`].
     macro_rules! outcome {
         ($result:expr, $error:ident :: $variant:ident) => {
             match $result {
                 Ok(_) => Ok(()),
-                Err($error::$variant { actual, .. }) => Err(Some(actual)),
+                Err($error::$variant {
+                    field,
+                    expected,
+                    actual,
+                }) => Err(Some((field, expected, actual))),
                 Err(_) => Err(None),
             }
         };
     }
 
-    /// Every raw decoder of a part with a Microseconds field, run on a part whose
-    /// `cusec` or `usec` is `value` (RFC 4120 `Microseconds ::= INTEGER (0..999999)`).
+    /// Every raw decoder of a part with a Microseconds field, and the KRB-PRIV builder, run on
+    /// a part whose `cusec` or `usec` is `value` (RFC 4120 `Microseconds ::= INTEGER (0..999999)`).
     fn microseconds_outcomes(
         value: &Integer,
     ) -> Result<Vec<(&'static str, Outcome)>, Box<dyn Error>> {
@@ -449,6 +456,9 @@ mod tests {
             "743E303CA003020105A103020114A21F301DA00A04086B72623564617461A40F300DA003020102A106040412D00023A30F300DA003020101A106040431323334",
         )?)?;
         safe.body.usec = Some(value.clone());
+        let mut built =
+            krb_priv::EncKrbPrivPartOptions::new(krb_priv::ipv4_host_address([127, 0, 0, 1]));
+        built.usec = Some(value.clone());
         Ok(vec![
             (
                 "authenticator cusec",
@@ -492,6 +502,19 @@ mod tests {
                     SafeError::InvalidMessage
                 ),
             ),
+            (
+                "krb-priv builder usec",
+                outcome!(
+                    krb_priv::build_krb_priv_with_confounder(
+                        b"x",
+                        built,
+                        &EncryptionKey::new(18, vec![0x11; 32]),
+                        None,
+                        &[0; 16]
+                    ),
+                    PrivError::InvalidMessage
+                ),
+            ),
         ])
     }
 
@@ -519,6 +542,34 @@ mod tests {
         Ok(())
     }
 
+    /// A refused Microseconds INTEGER has one shape wherever it is refused, at decode and at
+    /// build: `field` names the message field, `expected` is the upper bound and `actual` the
+    /// value (FU-MSG-P06).
+    #[test]
+    fn microseconds_refusals_have_one_shape() -> Result<(), Box<dyn Error>> {
+        let mut shapes = Vec::new();
+        for value in [-1_i32, 1_000_000_i32] {
+            for (name, outcome) in microseconds_outcomes(&Integer::from(value))? {
+                let (field, expected, actual) = outcome
+                    .err()
+                    .flatten()
+                    .ok_or_else(|| format!("{name}: no InvalidMessage for {value}"))?;
+                shapes.push((
+                    name,
+                    ["cusec", "usec"].contains(&field),
+                    expected,
+                    actual == value.to_string(),
+                ));
+            }
+        }
+        let wrong: Vec<_> = shapes
+            .iter()
+            .filter(|(_name, named, expected, quoted)| !named || *expected != 999_999 || !quoted)
+            .collect();
+        assert!(wrong.is_empty(), "refusals of another shape: {wrong:?}");
+        Ok(())
+    }
+
     /// Every decoder that quotes a peer's header INTEGER in its error quotes at most
     /// `MAX_INTEGER_TEXT` characters of a 64 KiB value (FU-MSG-P02).
     #[test]
@@ -526,7 +577,15 @@ mod tests {
         let mut too_long = Vec::new();
         let microseconds = microseconds_outcomes(&wide_integer()?)?
             .into_iter()
-            .map(|(name, outcome)| (name, outcome.err().flatten()))
+            .map(|(name, outcome)| {
+                (
+                    name,
+                    outcome
+                        .err()
+                        .flatten()
+                        .map(|(_field, _expected, actual)| actual),
+                )
+            })
             .collect();
         for (name, found) in [
             ap_and_ticket_texts()?,

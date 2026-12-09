@@ -7,7 +7,7 @@ use crate::{
     crypto::selection,
     der::{decode_complete, encrypted_der, integer_text},
     keytab::EncryptionKey,
-    messages::{microseconds_value, secret_der::SecretDer},
+    messages::{check_microseconds, secret_der::SecretDer},
 };
 
 /// Kerberos protocol version number carried in every message (RFC 4120).
@@ -63,7 +63,13 @@ pub fn encode(ap_rep: &rasn_kerberos::ApRep) -> Result<Vec<u8>, Error> {
 #[inline]
 pub fn decode_enc_ap_rep_part(bytes: &[u8]) -> Result<rasn_kerberos::EncApRepPart, Error> {
     let part = decode_der::<rasn_kerberos::EncApRepPart>("EncApRepPart", bytes)?;
-    validate_microseconds("cusec", &part.cusec)?;
+    check_microseconds("cusec", &part.cusec, |field, expected, actual| {
+        Error::InvalidMessage {
+            field,
+            expected,
+            actual,
+        }
+    })?;
     Ok(part)
 }
 
@@ -228,23 +234,6 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
             field,
             expected,
             actual: integer_text(actual),
-        });
-    }
-    Ok(())
-}
-
-/// Check that a decoded RFC 4120 `Microseconds` field is in `0..=999999`.
-///
-/// # Errors
-///
-/// Returns [`Error::InvalidMessage`] naming `field` when the value is outside the
-/// protocol range, whatever its width.
-fn validate_microseconds(field: &'static str, value: &Integer) -> Result<(), Error> {
-    if microseconds_value(value).is_none() {
-        return Err(Error::InvalidMessage {
-            field,
-            expected: 999_999,
-            actual: integer_text(value),
         });
     }
     Ok(())
