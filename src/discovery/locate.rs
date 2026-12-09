@@ -338,8 +338,10 @@ pub(crate) async fn uri_servers(
 /// streams; an MS-KKDCP record counts as a stream, and its target must be an
 /// `https://` URL, MIT `locate_kdc.c:683-690`) and, for
 /// [`EndpointRole::PrimaryKdc`], when it lacks the `m` flag. Targets that are not
-/// literals are kept as names, or resolved by `resolve`; a proxy URL is kept as it
-/// is, because TLS verifies its host name.
+/// literals are kept as names, or resolved by `resolve` (then a name that has no
+/// address or forms no DNS name is skipped, see
+/// [`srv_targets::resolve`]); a proxy URL is kept as it is, because TLS verifies
+/// its host name.
 fn uri_targets(
     records: &[(u16, Vec<u8>)],
     role: EndpointRole,
@@ -377,11 +379,14 @@ enum UriTarget {
     Proxy(Url),
 }
 
-/// Resolve the targets of URI records as SRV targets are resolved.
+/// Resolve the targets of URI records as SRV targets are resolved: the skip rule
+/// of [`srv_targets::resolve`] applies to each.
 ///
 /// # Errors
 ///
-/// Returns the error of [`srv_targets::resolve`].
+/// Returns the error of [`srv_targets::resolve`], and
+/// [`Error::KdcEndpointFailures`] when no endpoint resulted and a target was
+/// skipped.
 ///
 /// # Cancel safety
 ///

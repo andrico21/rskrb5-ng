@@ -3037,11 +3037,15 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
     }
 }
 
-/// Resolve every address of an SRV target; IP literals pass through.
+/// Resolve every address of an SRV or URI record target; IP literals pass through.
 ///
-/// A name that does not exist or has no address data gives an empty list: the
-/// target is skipped, as MIT skips an entry whose lookup gives `EAI_NONAME` or
-/// `EAI_NODATA` (`src/lib/krb5/os/sendto_kdc.c:773-779`).
+/// A name that does not exist, has no address data or cannot be formed as a DNS
+/// name (an empty or longer than 63 bytes label, a control character) gives an
+/// empty list: the target is skipped, as MIT skips an entry whose lookup gives
+/// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
+/// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`). The name is formed by
+/// the relaxed rule, so an underscore label (an Active Directory host name) is
+/// looked up.
 ///
 /// # Errors
 ///
@@ -3069,7 +3073,10 @@ async fn resolve_dns_endpoint_host(
     } else {
         format!("{target}.")
     };
-    match resolver.lookup_ip(lookup_name.as_str()).await {
+    let Ok(name) = rr::Name::from_str_relaxed(&lookup_name) else {
+        return Ok(Vec::new());
+    };
+    match resolver.lookup_ip(name).await {
         Ok(lookup) => Ok(lookup.iter().map(|ip| ip.to_string()).collect()),
         Err(source) if source.is_no_records_found() => Ok(Vec::new()),
         Err(source) => Err(Error::DnsSrvLookup {
