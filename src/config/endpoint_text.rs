@@ -4,8 +4,8 @@
 //! The `kdc`, `kpasswd_server`, `master_kdc`, `primary_kdc` and `admin_server` relations, the
 //! server locator and the password-change fallback of `admin_server` read an entry through
 //! [`classify`] and every port text through [`parse_port`], so one text is accepted or refused
-//! alike by every consumer, white space at the edges included. This is the lowest layer that all of them reach: the module has no
-//! feature gate.
+//! alike by every consumer, white space at the edges included. This is the lowest layer that all
+//! of them reach: the module has no feature gate.
 //!
 //! MIT `k5_parse_host_string` (`src/lib/krb5/krb/parse_host_string.c:68-120`) takes the port
 //! with `strtoul`, which also accepts a sign and leading white space, and ends a host at the
