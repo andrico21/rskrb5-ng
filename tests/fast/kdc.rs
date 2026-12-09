@@ -410,18 +410,10 @@ impl Kdc {
             Some(Referral::Once(referred) | Referral::Bouncing(referred))
                 if context.realm == REALM =>
             {
-                return armored_error(
-                    &context,
-                    &inner,
-                    (68_i32, referred, self.referral_cookie.as_deref()),
-                );
+                return self.referral_error(&context, &inner, referred);
             }
             Some(Referral::Bouncing(referred)) if context.realm == referred => {
-                return armored_error(
-                    &context,
-                    &inner,
-                    (68_i32, REALM, self.referral_cookie.as_deref()),
-                );
+                return self.referral_error(&context, &inner, REALM);
             }
             Some(_) | None => {}
         }
@@ -457,6 +449,18 @@ impl Kdc {
             }
             None => self.preauth_required(&context, &inner),
         }
+    }
+
+    /// The armored `KDC_ERR_WRONG_REALM` that refers the client to `realm`, with the referral
+    /// cookie when this KDC has one.
+    fn referral_error(
+        &self,
+        context: &Context,
+        inner: &KrbFastReq,
+        realm: &str,
+    ) -> Result<Vec<u8>, TestError> {
+        let cookie = self.referral_cookie.as_deref();
+        armored_error(context, inner, (68_i32, realm, cookie))
     }
 
     /// The armored `PREAUTH_REQUIRED` that offers the encrypted challenge.
