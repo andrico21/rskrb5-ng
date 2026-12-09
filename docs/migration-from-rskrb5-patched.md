@@ -505,13 +505,19 @@ microseconds field remains valid. Generic DER codecs are unchanged.
 
 ### Strict Microseconds domain (RSK-985742B6)
 
-Service AP-REQ acceptance and `ValidatedApReq` AP-REP construction/verification
-now reject microseconds outside 0..=999999 using `Service::IntegerOutOfRange`
-(v0.2.2 `service::Error::IntegerOutOfRange`, raised only for integers that do
-not fit `u32`; `authenticator.cusec` or `ap-rep.cusec`). Values at or above one
-million are not normalized into additional seconds. Construction rechecks the
-mutable public `authenticator_cusec` field. Zero and 999999 remain valid. Public
-signatures and error variants are unchanged.
+The decoders refuse a `cusec` or `usec` outside 0..=999999 (the raw
+`ap_req::decode_authenticator`, `ap_rep::decode_enc_ap_rep_part`,
+`krb_priv::decode_enc_krb_priv_part`, `krb_cred::decode_enc_krb_cred_part` and
+`krb_safe::decode`), so Service AP-REQ acceptance, `ValidatedApReq::verify_ap_rep`
+and the SPNEGO verification report `Service::InvalidMessage` with field `cusec`
+(expected 999999) for such a value. v0.2.2 reported
+`Service::IntegerOutOfRange` for the same input, so a caller that matched that
+variant for a hostile authenticator must match `InvalidMessage` as well.
+`Service::IntegerOutOfRange` (v0.2.2 `service::Error::IntegerOutOfRange`, raised
+only for integers that do not fit `u32`) remains for building a reply from a
+mutated public `authenticator_cusec` field. Values at or above one million are
+not normalized into additional seconds. Zero and 999999 remain valid. Public
+signatures are unchanged.
 
 ### Bounded replay-cache lifecycle (RSK-7D80FA41)
 
@@ -1436,6 +1442,11 @@ fn insert(client: &mut Tokio, session: TgsRepSession) -> Result<(), Client> {
   `set_checksum` and `WrapToken::encrypt_payload_with_confounder`; v0.2.2
   returned `Spnego::Crypto` (invalid key length) for the first two and
   `UnsupportedEtype` for the third.
+- The field `kvno` of `error::Messages::KvnoOutOfRange` and
+  `error::KrbErrorCodec::KvnoOutOfRange` is a `String` (v0.2.2: an ASN.1
+  `Integer`). It holds the decimal value of the peer's key version, or a fixed
+  phrase for an integer wider than 128 bits. This breaks a struct pattern that
+  binds `kvno` as an integer: format or compare the text instead (FU-ERR-P06).
 - New variants: `error::Spnego::{InvalidFieldOrder, NonminimalLength}`,
   `error::Service::PacClientMismatch`, `error::Kadmin::UnauthenticatedRejection`
   and those named in the sections above.
