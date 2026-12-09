@@ -485,9 +485,9 @@ fn one_text_rule_reads_every_server_entry() -> Result<(), TestError> {
         "::1%",
         "::1%%",
         "::1%a%b",
-        "::1%a]b",
-        "::1%a[b",
-        "fe80::1%[x",
+        "::1%a\u{5d}b",
+        "::1%a\u{5b}b",
+        "fe80::1%\u{5b}x",
         "[::1%]:749",
     ] {
         let result = KdcEndpoint::configured(KdcProtocol::Tcp, text);
