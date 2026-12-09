@@ -87,6 +87,12 @@ Features, dependencies and companion crate:
   than Linux and Android, for the set-uid and set-gid check of the ambient
   readers (FU-SEC-P01) and the effective user id of the default `dfl`
   replay-cache file name (FU-DEP-P05).
+- The library compiles for Android (`aarch64-linux-android` and
+  `x86_64-linux-android`; a compile check only, nothing runs on Android), and
+  there the `%{uid}` and `%{euid}` tokens of credential file names and the
+  default `dfl` replay-cache file name read the process identity from
+  `/proc/self/status` as on Linux; the `%{uid}` expansion of the config
+  template and the kernel keyring store stay Linux-only. (FU-DEP-P07).
 - `url` is locked at 2.5.9 (RUSTSEC-2026-0592, FU-DEP-P01), and `cookie`, which
   the `http-client` leaf brings in through `cookie_store`, at 0.18.3
   (RUSTSEC-2026-0594 concerns its `private` feature, which is not enabled).
@@ -1716,17 +1722,34 @@ Service and replay cache:
   caller that matches on either variant and uses the field as an integer.
   (FU-ERR-P06).
 - The `Debug` text of `messages::EncryptedData` shows the key version as quoted
-  decimal text (`Some("5")` where it printed `Some(5)`), and as a fixed text
-  for an INTEGER wider than 128 bits, so formatting a peer-sized key version is
-  no longer quadratic. (FU-MSG-P03).
+  decimal text (`Some("5")` where it printed `Some(Integer(Primitive(5)))`),
+  and as a fixed text for an INTEGER wider than 128 bits, so formatting a
+  peer-sized key version is no longer quadratic. (FU-MSG-P03).
 - The raw decoders `ap_req::decode_authenticator`,
   `ap_rep::decode_enc_ap_rep_part`, `krb_priv::decode_enc_krb_priv_part` (and
-  the `kadmin` one), `krb_cred::decode_enc_krb_cred_part` and
-  `krb_safe::decode` refuse a `cusec` or `usec` outside 0 to 999999 with
-  `InvalidMessage`, as RFC 4120 requires, instead of returning the value;
-  `validate_ap_req` and the AP-REP verification of the service and SPNEGO paths
-  report `InvalidMessage` (field `cusec`) for such a value, where they reported
-  `IntegerOutOfRange`. (FU-MSG-P04).
+  the `kadmin` one, which reports `InvalidKerberosMessage`),
+  `krb_cred::decode_enc_krb_cred_part` and `krb_safe::decode` refuse a `cusec`
+  or `usec` outside 0 to 999999 with `InvalidMessage`, as RFC 4120 requires,
+  instead of returning the value, and so do the `decrypt_*` functions that
+  decode through them. As a consequence `validate_ap_req` and the AP-REP
+  verification of the service and SPNEGO paths report `InvalidMessage` (field
+  `cusec`) for such a value, where they reported `IntegerOutOfRange`;
+  `verify_kpasswd_ap_rep` reports `InvalidMessage` (field `cusec`) for such an
+  AP-REP, where it reported `KpasswdReplyControl` (the password change wraps it
+  in `KpasswdOutcomeUnknown`, as it wrapped the old error);
+  `AuthContext::rd_priv`, `rd_safe` and `rd_cred` report the codec
+  `InvalidMessage` (field `usec`), where they reported `TimeOutOfRange`; and
+  the GSS initiator reports the AP-REP `InvalidMessage`, where it reported
+  `DefectiveToken`, while the DCE-style acceptor now refuses the initiator
+  AP-REP, which it did not check. (FU-MSG-P04).
+- `krb_priv::build_krb_priv_with_confounder` names the field `usec` in the
+  `InvalidMessage` it returns for a `usec` outside 0 to 999999 (it was the text
+  `usec upper bound (minimum 0)`), the field the decoders name. (FU-MSG-P06).
+- `AuthContext::rd_cred` reports the refusal of a KRB-CRED that authenticated
+  under the receive sub-key (`InvalidMessage` for a `usec` outside 0 to 999999,
+  `Decode` for a malformed plaintext) instead of the integrity failure of the
+  session key it tries next; a message that opens under no key still reports
+  the integrity failure. (FU-MSG-P08).
 - The IAKERB acceptor (`gss::iakerb::Context::accept_sec_context`) leaves a
   proxy token it refuses out of the `IAKERB-FINISHED` transcript, so an
   application can present the same token again after a failed relay or a
@@ -1735,6 +1758,11 @@ Service and replay cache:
 - The IAKERB acceptor refuses a request that is over the token or transcript
   bound before it calls the application's `KdcRelay`, so an over-bound request
   no longer costs a KDC round trip. (FU-IAK-P09).
+- The IAKERB initiator now ends the context when it cannot send its own next
+  request (the echoed proxy cookie makes it exceed the token bound, or the
+  round or transcript bound is reached): every later call returns
+  `UnexpectedStep`, as documented, where it was left half-advanced before.
+  (FU-IAK-P11).
 - The `dfl` replay cache refuses a symlink at its file name before it opens
   the file and never creates its file through a symlink: it opens an existing
   name without `O_CREAT` and creates an absent one with `O_CREAT | O_EXCL`, so
@@ -1981,9 +2009,11 @@ Transport:
   `kpasswd_server`, `master_kdc`, `primary_kdc` and `admin_server` entries and
   the locators, refuses with `InvalidKdcEndpoint` a text with a colon that is
   neither a port separator nor part of an IPv6 address
-  (`http://adm.example:8080/kpx`, `adm.example:749:extra`, `a:b:80`), a bare
-  number (`749`), a bracketed text that is neither an address nor a host name,
-  and a host with a blank or control character (`host :749`). (FU-DSC-P28).
+  (`http://adm.example:8080/kpx`, `adm.example:749:extra`, `a:b:80`), an
+  unbracketed IPv6 address followed by a port (`fe80::1%eth0:749`,
+  `::ffff:192.0.2.1:749`: an address with a port needs brackets), a bare number
+  (`749`), a bracketed text that is neither an address nor a host name, and a
+  host with a blank or control character (`host :749`). (FU-DSC-P28).
 - `kadm5::admin_server` refuses an `admin_server` entry whose port carries a
   sign (`host:+749`), whose host holds a blank or control character, or that is
   a bare number, with `BadAdminServer`, as every other parser of the relation
@@ -1993,6 +2023,17 @@ Transport:
 - `ServerLocator::locate` for `EndpointRole::Kadmin` is TCP only at every
   stage, as in MIT krb5: a UDP or `Auto` request returns TCP endpoints, where
   the profile `admin_server` used to come back as a UDP endpoint. (FU-DSC-P27).
+- A server entry whose IPv6 address ends in an empty or repeated zone (`::1%`
+  or `::1%%`) is no longer read as a server: the zone must be one non-empty
+  name, and the entry is refused like any other malformed host. (FU-DSC-P29).
+- A DNS URI record whose target is a bracketed text that is not an address or a
+  host name, or whose host holds a blank or a control character, is skipped:
+  the record target is read by the same rule as a `krb5.conf` server entry.
+  (FU-DSC-P30).
+- Unicode white space at the edge of a server entry (such as a no-break space
+  after a host) is removed by every reader of the entry, so `kdc = host`
+  followed by a no-break space names the host, and the administration client
+  accepts the same padded `admin_server` as the password change. (FU-DSC-P31).
 
 Gates, tests and CI:
 
@@ -2147,6 +2188,11 @@ Further behaviour changes of this release:
 - Only NXDOMAIN and an empty NOERROR answer skip an SRV target: any other
   lookup error (SERVFAIL, refusal, timeout) fails the discovery with one
   `DnsSrvLookup` whose message is `target <name>: <error>` (FU-DSC-P03).
+- With an explicit DNS server, a URI or SRV record whose target cannot form a
+  DNS name (an empty or over-long label, a control character) is now skipped
+  and the next record is used, and a name with an underscore label is looked up
+  instead of failing the discovery of the whole role; a failing resolver
+  (SERVFAIL, refusal, timeout) still aborts it. (FU-DSC-P34).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).
