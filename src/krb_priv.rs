@@ -360,9 +360,9 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
 /// Returns [`Error::InvalidMessage`] naming `field` when the value is outside the
 /// protocol range, whatever its width.
 fn validate_microseconds(field: &'static str, value: &Integer) -> Result<(), Error> {
-    check_microseconds(field, value, |field, expected, actual| {
+    check_microseconds(field, value, |name, expected, actual| {
         Error::InvalidMessage {
-            field,
+            field: name,
             expected,
             actual,
         }

@@ -341,11 +341,18 @@ TEST.GOKRB5 = {{
 
         assert!(matches!(
             refusal(1_000_000)?,
-            Error::InvalidMessage { field: "cusec", .. }
+            Error::InvalidMessage {
+                field: "cusec",
+                expected: _,
+                actual: _
+            }
         ));
         assert!(matches!(
             refusal(999_999)?,
-            Error::KpasswdApRepTimestampMismatch { .. }
+            Error::KpasswdApRepTimestampMismatch {
+                expected: _,
+                actual: _
+            }
         ));
         Ok(())
     }

@@ -68,7 +68,11 @@ fn a_credential_refused_after_it_authenticated_reports_its_own_error() -> Result
     assert!(
         matches!(
             &range,
-            Err(Error::Cred(CredError::InvalidMessage { field: "usec", .. }))
+            Err(Error::Cred(CredError::InvalidMessage {
+                field: "usec",
+                expected: _,
+                actual: _
+            }))
         ),
         "{}",
         shown(&range)
@@ -79,7 +83,13 @@ fn a_credential_refused_after_it_authenticated_reports_its_own_error() -> Result
         CredentialTransport::Encrypted,
     );
     assert!(
-        matches!(&malformed, Err(Error::Cred(CredError::Decode { .. }))),
+        matches!(
+            &malformed,
+            Err(Error::Cred(CredError::Decode {
+                target: _,
+                message: _
+            }))
+        ),
         "{}",
         shown(&malformed)
     );
@@ -90,7 +100,7 @@ fn a_credential_refused_after_it_authenticated_reports_its_own_error() -> Result
 #[test]
 fn the_key_trial_still_ends_in_an_integrity_failure_for_a_wrong_key() -> Result<(), TestError> {
     for key in [initiator_subkey(), session_key()] {
-        for usec in [0, 999_999] {
+        for usec in [0_i32, 999_999_i32] {
             let delivered = receiver_with_subkey()?.rd_cred(
                 &sealed_with_usec(usec, &key)?,
                 CredentialTransport::Encrypted,
@@ -104,7 +114,11 @@ fn the_key_trial_still_ends_in_an_integrity_failure_for_a_wrong_key() -> Result<
         assert!(
             matches!(
                 &range,
-                Err(Error::Cred(CredError::InvalidMessage { field: "usec", .. }))
+                Err(Error::Cred(CredError::InvalidMessage {
+                    field: "usec",
+                    expected: _,
+                    actual: _
+                }))
             ),
             "{}",
             shown(&range)

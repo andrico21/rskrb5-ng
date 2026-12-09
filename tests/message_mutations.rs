@@ -564,7 +564,9 @@ mod tests {
         }
         let wrong: Vec<_> = shapes
             .iter()
-            .filter(|(_name, named, expected, quoted)| !named || *expected != 999_999 || !quoted)
+            .filter(|(_name, named, expected, quoted)| {
+                !named || *expected != 999_999_i32 || !quoted
+            })
             .collect();
         assert!(wrong.is_empty(), "refusals of another shape: {wrong:?}");
         Ok(())

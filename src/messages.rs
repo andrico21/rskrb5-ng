@@ -612,9 +612,10 @@ pub(crate) fn microseconds_value(value: &Integer) -> Option<u32> {
         .filter(|micros| *micros <= MICROSECONDS_MAX.unsigned_abs())
 }
 
-/// Check that a `cusec` or `usec` INTEGER is in `0..=999999`; one shape for every refusal:
-/// `refuse` builds the module's `InvalidMessage` from the field, the upper bound as
-/// `expected`, and the value as bounded text, whatever its width.
+/// Check that a `cusec` or `usec` INTEGER is in `0..=999999`.
+///
+/// One shape for every refusal: `refuse` builds the module's `InvalidMessage` from the field,
+/// the upper bound as `expected`, and the value as bounded text, whatever its width.
 ///
 /// # Errors
 ///

@@ -159,7 +159,10 @@ pub(super) fn read_cred(
                 // Only what a key that does not open the message produces goes on to the
                 // next key; a refusal found in a message that authenticated ends the trial.
                 Err(
-                    error @ (KrbCred::KeyEtypeMismatch { .. }
+                    error @ (KrbCred::KeyEtypeMismatch {
+                        key_etype: _,
+                        encrypted_data_etype: _,
+                    }
                     | KrbCred::UnsupportedEtype(_)
                     | KrbCred::Crypto(_)),
                 ) => failure = Error::from(error),
