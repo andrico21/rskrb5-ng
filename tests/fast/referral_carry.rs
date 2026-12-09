@@ -164,7 +164,9 @@ fn kdc_timesync_dates_the_challenge_of_the_referred_realm() -> Result<(), TestEr
 /// The request template of the profile reaches the referred realm unchanged.
 ///
 /// The requested enctypes, the KDC options, the addresses, the ticket and renewable lifetimes and
-/// the negotiation padata of the first request to each realm are the same.
+/// the negotiation padata of the first request to each realm are the same, even when the
+/// armored referral error carried a cookie: the state of the first realm's KDC is not echoed to
+/// the referred realm's KDC.
 #[test]
 fn a_referral_carries_the_request_template_to_the_referred_realm() -> Result<(), TestError> {
     let profile = Config::parse(
@@ -172,7 +174,7 @@ fn a_referral_carries_the_request_template_to_the_referred_realm() -> Result<(),
          noaddresses = false\n extra_addresses = 10.1.2.3\n canonicalize = true\n \
          default_tkt_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n",
     )?;
-    let mut kdc = Kdc::referring(OTHER);
+    let mut kdc = Kdc::referring_with_cookie(OTHER, b"referral-state".to_vec());
     let mut fast = armored_in_both_realms(&kdc)?;
     let mut exchange = InitCreds::with_keytab(
         Principal::user(REALM, CLIENT),

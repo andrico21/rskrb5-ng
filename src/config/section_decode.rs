@@ -3,7 +3,7 @@
 use alloc::collections::BTreeMap;
 
 use super::{
-    Config, ConfigDiagnostic, Error, Line, ParseMode, parse_assignment, realm_values,
+    Config, ConfigDiagnostic, Error, Line, ParseMode, Realm, parse_assignment, realm_values,
     section_values::Route,
 };
 
@@ -70,7 +70,7 @@ pub(super) fn finish(
     config: &mut Config,
     values: &BTreeMap<Vec<String>, Vec<Line>>,
 ) -> Result<(), Error> {
-    let positions = realm_positions(config);
+    let positions = RealmIndex::of(&config.realms);
     for (path, lines) in values {
         let Some(first) = lines.first() else {
             continue;
@@ -114,12 +114,7 @@ pub(super) fn finish(
             [section, realm, subsection, name]
                 if section == "realms" && subsection == "auth_to_local_names" =>
             {
-                #[cfg(test)]
-                super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
-                if let Some(entry) = positions
-                    .get(realm)
-                    .and_then(|&index| config.realms.get_mut(index))
-                {
+                if let Some(entry) = positions.entry(&mut config.realms, realm) {
                     drop(
                         entry
                             .auth_to_local_names
@@ -156,13 +151,30 @@ pub(super) fn finish(
     Ok(())
 }
 
-/// Where each realm of `config` sits in `config.realms`, by name (the first of equal names).
-fn realm_positions(config: &Config) -> BTreeMap<String, usize> {
-    let mut positions = BTreeMap::new();
-    for (index, realm) in config.realms.iter().enumerate() {
-        let _: &mut usize = positions.entry(realm.name.clone()).or_insert(index);
+/// Where each realm of a list sits, by name (the first of equal names).
+///
+/// Each lookup counts as one unit of work in the linearity tests: a scan of the realm list for
+/// every relation is quadratic, so the realms are found through this index and through nothing
+/// else.
+struct RealmIndex(BTreeMap<String, usize>);
+
+impl RealmIndex {
+    /// The index of `realms`.
+    fn of(realms: &[Realm]) -> Self {
+        let mut positions = BTreeMap::new();
+        for (index, realm) in realms.iter().enumerate() {
+            let _: &mut usize = positions.entry(realm.name.clone()).or_insert(index);
+        }
+        Self(positions)
     }
-    positions
+
+    /// The realm called `name` in `realms`, which is the list this index was made of.
+    fn entry<'list>(&self, realms: &'list mut [Realm], name: &str) -> Option<&'list mut Realm> {
+        #[cfg(test)]
+        super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
+        let &index = self.0.get(name)?;
+        realms.get_mut(index)
+    }
 }
 
 /// Classify a `disable` or `enable_only` control after its typed admission.
@@ -238,15 +250,13 @@ pub(super) fn realms(
 ) -> Result<(), Error> {
     use super::realm_relations::REALM_RELATIONS;
     let mode = config.libdefaults.parse_mode();
-    let positions = realm_positions(config);
+    let positions = RealmIndex::of(&config.realms);
     for (path, lines) in values {
         #[cfg(test)]
         super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
         if let [section, name, key] = path.as_slice()
             && section == "realms"
-            && let Some(realm) = positions
-                .get(name)
-                .and_then(|&index| config.realms.get_mut(index))
+            && let Some(realm) = positions.entry(&mut config.realms, name)
         {
             let repeated = REALM_RELATIONS
                 .iter()
