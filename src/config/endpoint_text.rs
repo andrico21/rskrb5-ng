@@ -27,7 +27,8 @@ pub(crate) enum Entry<'text> {
         /// The port the entry names, `None` when it names none.
         port: Option<u16>,
     },
-    /// A bare IPv6 address: colons, no brackets, no port. The text may end in a `%zone`.
+    /// A bare IPv6 address: colons, no brackets, no port. The text may end in a `%zone` that
+    /// names one scope.
     Ipv6 {
         /// The whole entry.
         text: &'text str,
@@ -115,14 +116,25 @@ fn is_name(host: &str) -> bool {
     !host.is_empty() && !host.contains(':') && !host.bytes().any(is_blank_or_control)
 }
 
-/// Whether `text` is an IPv6 address, with an optional `%zone` that holds no `:`, `[`, `]`,
-/// blank or control character.
+/// Whether `text` is an IPv6 address, with an optional `%zone`.
+///
+/// A zone is one name, as `getaddrinfo` reads a scope: not empty, and with no further `%`,
+/// `:`, `[`, `]`, blank or control character.
 fn is_ipv6_text(text: &str) -> bool {
-    let (address, zone) = text.split_once('%').unwrap_or((text, ""));
-    address.parse::<Ipv6Addr>().is_ok()
+    let (address, zone) = match text.split_once('%') {
+        Some((address, zone)) => (address, Some(zone)),
+        None => (text, None),
+    };
+    address.parse::<Ipv6Addr>().is_ok() && zone.is_none_or(is_zone)
+}
+
+/// Whether `zone` is a zone name: not empty, no `%`, `:`, `[` or `]`, no ASCII blank or
+/// control character.
+fn is_zone(zone: &str) -> bool {
+    !zone.is_empty()
         && !zone
             .bytes()
-            .any(|byte| is_blank_or_control(byte) || matches!(byte, b':' | b'[' | b']'))
+            .any(|byte| is_blank_or_control(byte) || matches!(byte, b'%' | b':' | b'[' | b']'))
 }
 
 /// Whether `byte` is the ASCII blank or an ASCII control character (tab, line feed and

@@ -85,6 +85,10 @@ fn missing_or_malformed_admin_server_fails() -> Result<(), TestError> {
         "[a:b]",
         "[a[b]",
         "fe80::1%eth0:749",
+        "::1%",
+        "[::1%]:749",
+        "[::1%%]:749",
+        "::1%a]b",
         "2001:db8::1",
         "749",
     ] {

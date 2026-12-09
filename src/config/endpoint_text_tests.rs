@@ -43,6 +43,7 @@ fn a_well_formed_entry_keeps_its_parts() {
         ("[host]:749", "host", 749),
         ("[::1]:749", "::1", 749),
         ("[fe80::1%eth0]:749", "fe80::1%eth0", 749),
+        ("[fe80::1%1]:749", "fe80::1%1", 749),
     ] {
         assert_eq!(
             classify(row.0),
@@ -60,8 +61,12 @@ fn a_well_formed_entry_keeps_its_parts() {
         "2001:db8::1",
         "fe80::1%eth0",
         "fe80::1%lo",
+        "fe80::1%1",
+        "fe80::1%eth0.1",
+        "fe80::1%\u{e9}th0",
         "1:2:3:4:5:6:7:8",
         "::ffff:192.0.2.1",
+        "::ffff:1.2.3.4%eth0",
     ] {
         assert_eq!(classify(text), Entry::Ipv6 { text }, "{text:?}");
     }
@@ -94,6 +99,20 @@ fn a_text_that_names_no_server_is_malformed() {
         "http:\x2f/adm.example:8080/kpx",
         "fe80::1%eth0:749",
         "fe80::1%a:b",
+        // An IPv6 zone is one non-empty name: no empty zone, no second `%`, no bracket, no colon
+        // (FU-DSC-P29, FU-TST-P15).
+        "::1%",
+        "::1%%",
+        "fe80::1%eth0%",
+        "::1%a%b",
+        "::1%a]b",
+        "::1%a[b",
+        "fe80::1%[x",
+        "fe80::1%x]",
+        "[::1%]",
+        "[::1%]:749",
+        "[::1%%]:749",
+        "[fe80::1%eth0%1]",
         ":::",
         "1:2:3:4:5:6:7:8:9",
         "host :749",
