@@ -357,7 +357,8 @@ pub trait IdentityProvider: Send + Sync {
 ///
 /// `FILE:` and `DIR:` locations and `ENV:` references to them name the
 /// candidates; `pkinit_cert_match` chooses exactly one (MIT
-/// `pkinit_identity.c:560-640`, `pkinit_matching.c`).
+/// `pkinit_identity.c:398-446` for the location types and `:590-612` for the
+/// choice, `pkinit_matching.c`).
 ///
 /// Without rules exactly one identity must be configured. With rules the
 /// first rule that selects exactly one candidate wins; no match, an ambiguous

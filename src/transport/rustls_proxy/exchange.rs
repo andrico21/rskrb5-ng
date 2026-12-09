@@ -2,9 +2,11 @@
 //!
 //! The request is `POST /<path> HTTP/1.1` with `Host`, `Content-Type:
 //! application/kerberos`, `Content-Length`, `Cache-Control: no-cache`, `Pragma:
-//! no-cache` and `Connection: close`, the headers of MIT's `make_proxy_request`
-//! (`sendto_kdc.c:633-641`) on HTTP/1.1. Only a `200` response is accepted, and its
-//! body is read frame by frame up to the request's `max_response`.
+//! no-cache` and `Connection: close`. MIT's `make_proxy_request`
+//! (`sendto_kdc.c:633-642`) sends `Host`, `Cache-Control`, `Pragma`, `User-Agent`,
+//! `Content-type` and `Content-Length` over HTTP/1.0 and no `Connection` header; the
+//! `Connection: close` and the version are this crate's. Only a `200` response is
+//! accepted, and its body is read frame by frame up to the request's `max_response`.
 
 use core::{
     convert::Infallible,

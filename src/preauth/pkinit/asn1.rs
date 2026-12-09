@@ -70,7 +70,7 @@ pub(super) struct PkAuthenticator {
     /// The client time.
     #[rasn(tag(explicit(1)))]
     pub ctime: KerberosTime,
-    /// The request nonce (MIT reuses the AS-REQ nonce, `pkinit_clnt.c:127-132`).
+    /// The request nonce (MIT reuses the AS-REQ nonce, `pkinit_clnt.c:129-134`).
     #[rasn(tag(explicit(2)))]
     pub nonce: u32,
     /// SHA-1 of the KDC-REQ-BODY.
