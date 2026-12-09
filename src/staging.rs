@@ -33,6 +33,23 @@ pub(crate) fn room(bytes: &mut Zeroizing<Vec<u8>>, extra: usize) {
     tests::observe(before, &outgrown);
 }
 
+/// The parts joined into one zeroizing block of exactly their total length.
+///
+/// The block is sized before the first part is copied, so it is never
+/// reallocated and its owner wipes the only copy. A plain `[a, b].concat()` of
+/// secret parts builds a `Vec` that is freed at the end of the statement
+/// without erasure.
+#[cfg(feature = "spnego")]
+pub(crate) fn concat(parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
+    let mut joined = Zeroizing::new(Vec::with_capacity(
+        parts.iter().map(|part| part.len()).sum(),
+    ));
+    for part in parts {
+        joined.extend_from_slice(part);
+    }
+    joined
+}
+
 /// The blocks [`room`] replaced, and what they held when it did.
 #[cfg(test)]
 #[expect(

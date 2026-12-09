@@ -12,7 +12,7 @@ use zeroize::{Zeroize as _, Zeroizing};
 
 use super::{AuthorizationDataEntry, Credential};
 #[cfg(feature = "serde")]
-use crate::keytab::key_bytes::Bytes as KeyBytes;
+use crate::{keytab::key_bytes::Bytes as KeyBytes, staging};
 
 /// Serialize payload bytes without creating an intermediate copy.
 /// # Errors
@@ -65,12 +65,7 @@ impl<'de> Visitor<'de> for Bytes {
     {
         let mut bytes = Zeroizing::new(Vec::new());
         while let Some(byte) = seq.next_element()? {
-            if bytes.len() == bytes.capacity() {
-                let mut replacement =
-                    Zeroizing::new(Vec::with_capacity(bytes.len().saturating_mul(2).max(8)));
-                replacement.extend_from_slice(&bytes);
-                bytes = replacement;
-            }
+            staging::room(&mut bytes, 1);
             bytes.push(byte);
         }
         Ok(bytes)

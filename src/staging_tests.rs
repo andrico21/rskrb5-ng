@@ -4,6 +4,8 @@ use core::{cell::RefCell, error::Error};
 
 use zeroize::Zeroizing;
 
+#[cfg(feature = "spnego")]
+use super::concat;
 use super::room;
 
 /// What a replaced block held, and whether every byte was zero after the wipe.
@@ -63,5 +65,30 @@ fn the_replacement_holds_the_room_and_doubles() -> Result<(), Box<dyn Error>> {
     wide.extend_from_slice(&[1; 8]);
     room(&mut wide, 100);
     assert!(wide.capacity() >= live + 100, "holds the room asked for");
+    Ok(())
+}
+
+/// The join is one block of exactly the summed length, in a zeroizing owner,
+/// and it never goes through `room`, so no earlier block is replaced.
+#[cfg(feature = "spnego")]
+#[test]
+fn the_join_is_one_exact_zeroizing_block() -> Result<(), Box<dyn Error>> {
+    let owner: fn(&[&[u8]]) -> Zeroizing<Vec<u8>> = concat;
+    drop(outgrown());
+    let cases: [&[&[u8]]; 4] = [&[], &[b""], &[b"ab", b"", b"cde"], &[&[0x7E; 40], &[1; 24]]];
+    for parts in cases {
+        let total = parts
+            .iter()
+            .map(|part| part.len())
+            .try_fold(0_usize, usize::checked_add)
+            .ok_or("the lengths overflow")?;
+        let joined = owner(parts);
+        assert_eq!(joined.as_slice(), parts.concat());
+        assert_eq!(joined.capacity(), total, "the block is sized once");
+    }
+    assert!(
+        outgrown().is_empty(),
+        "nothing is replaced and copied again"
+    );
     Ok(())
 }

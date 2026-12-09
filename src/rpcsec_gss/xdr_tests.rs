@@ -3,7 +3,7 @@
 use core::error::Error;
 
 use super::Encoder;
-use crate::gss::staging::tests::outgrown;
+use crate::staging::tests::outgrown;
 
 /// A block that is too small is replaced and the owner it replaces is wiped,
 /// so the bytes of the old block are never freed unerased.
@@ -68,5 +68,33 @@ fn many_small_writes_replace_the_block_logarithmically() -> Result<(), Box<dyn E
         "{replaced} blocks replaced for 10,000 writes"
     );
     assert_eq!(encoded.finish().len(), 40_004);
+    Ok(())
+}
+
+/// The room `opaque` asks for holds the length word, the bytes and the padding,
+/// so no write of the value grows the block again.
+#[test]
+fn opaque_asks_for_its_length_bytes_and_padding_at_once() -> Result<(), Box<dyn Error>> {
+    for length in 0..=16_usize {
+        let secret = vec![0xA5_u8; length];
+        let encoder = Encoder::new().opaque("secret", &secret, 16)?;
+        let framed = 4 + length.next_multiple_of(4);
+        assert_eq!(encoder.bytes.len(), framed, "length {length}");
+        assert_eq!(encoder.bytes.capacity(), framed, "length {length}");
+    }
+    Ok(())
+}
+
+/// `i32` and `raw` replace a full block, as `u32` does.
+#[cfg(feature = "tokio")]
+#[test]
+fn i32_and_raw_replace_a_full_block() -> Result<(), Box<dyn Error>> {
+    drop(outgrown());
+    let _pair = Encoder::new().i32(-1).i32(2);
+    let [(first, first_wiped)] = outgrown().try_into().map_err(|_events| "one block")?;
+    assert_eq!((first, first_wiped), (vec![0xFF; 4], true));
+    let _joined = Encoder::new().u32(7).raw(&[1, 2, 3]);
+    let [(second, second_wiped)] = outgrown().try_into().map_err(|_events| "one block")?;
+    assert_eq!((second, second_wiped), (7_u32.to_be_bytes().to_vec(), true));
     Ok(())
 }

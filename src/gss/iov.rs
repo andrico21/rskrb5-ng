@@ -26,6 +26,7 @@ use super::{
 use crate::{
     crypto::{AesSha2Etype, KerberosEtype},
     spnego::{GSS_TOKEN_FLAG_SEALED, GSS_TOKEN_FLAG_SENT_BY_ACCEPTOR},
+    staging,
 };
 
 /// The RFC 4121 per-message token header length.
@@ -762,7 +763,10 @@ fn open(
                 .decrypt_message(key.value(), &joined, seal)
                 .map_err(|_failure| Error::BadSignature)?,
         );
-        cipher.split(&[vec![0; confounder].as_slice(), &message].concat())
+        cipher.split(&staging::concat(&[
+            vec![0; confounder].as_slice(),
+            &message,
+        ]))
     };
     let copy = plain.trailer.get(ec..).unwrap_or_default();
     let same = copy.get(..4) == header.get(..4)
