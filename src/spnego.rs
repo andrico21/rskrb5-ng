@@ -2310,11 +2310,11 @@ impl InitiatorContext {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Decode`], [`Error::InvalidMessage`], [`Error::UnsupportedEtype`],
-    /// [`Error::ApRepKeyEtypeMismatch`] or [`Error::Crypto`] when the AP-REP cannot be decoded or
-    /// decrypted with the session key, [`Error::Crypto`] also when the crypto policy refuses the
-    /// AP-REP encryption type or the acceptor subkey, [`Error::TimeOverflow`] or
-    /// [`Error::IntegerOutOfRange`] when its timestamp cannot be represented, and
+    /// Returns [`Error::Decode`], [`Error::InvalidMessage`] (also for a `cusec` outside
+    /// `0..=999999`), [`Error::UnsupportedEtype`], [`Error::ApRepKeyEtypeMismatch`] or
+    /// [`Error::Crypto`] when the AP-REP cannot be decoded or decrypted with the session key,
+    /// [`Error::Crypto`] also when the crypto policy refuses the AP-REP encryption type or the
+    /// acceptor subkey, [`Error::TimeOverflow`] when its timestamp cannot be represented, and
     /// [`Error::ApRepTimestampMismatch`] when it does not echo the authenticator timestamp.
     #[inline]
     pub fn verify_ap_rep(&self, bytes: &[u8]) -> Result<VerifiedApRep, Error> {

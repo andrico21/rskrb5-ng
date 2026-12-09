@@ -27,7 +27,7 @@ const FIXTURE_CRED: &str = concat!(
 );
 
 /// The gokrb5 `EncKrbCredPart` fixture with two ticket infos.
-const FIXTURE_PART: &str = concat!(
+pub(super) const FIXTURE_PART: &str = concat!(
     "7D8202233082021FA08201DA308201D63081E8A0133011A003020101A10A040831",
     "32333435363738A1101B0E415448454E412E4D49542E454455A21A3018A0030201",
     "01A111300F1B066866747361691B056578747261A307030500FEDCBA98A411180F",
@@ -48,7 +48,7 @@ const FIXTURE_PART: &str = concat!(
 );
 
 /// The fixture credentials with an AES256 session key and AES ticket each, which the import policy admits.
-fn credentials() -> Result<Vec<Credential>, TestError> {
+pub(super) fn credentials() -> Result<Vec<Credential>, TestError> {
     let mut wrapped = krb_cred::decode(&hex::decode(FIXTURE_CRED)?)?;
     let part = decode_enc_krb_cred_part(&hex::decode(FIXTURE_PART)?)?;
     for ticket in &mut wrapped.tickets {

@@ -325,6 +325,38 @@ TEST.GOKRB5 = {{
         Ok(())
     }
 
+    /// Pins that a kpasswd AP-REP whose `cusec` is outside 0..=999999 is refused as an invalid
+    /// message, as the decoder refuses it for every other AP-REP, and that 999999 gets past it.
+    #[test]
+    fn rejects_kpasswd_reply_ap_rep_microseconds_out_of_range() -> Result<(), TestError> {
+        let built = sample_built_kpasswd_request()?;
+        let refusal = |cusec| -> Result<Error, TestError> {
+            let ap_rep = kpasswd_ap_rep(&built, cusec)?;
+            let reply = KpasswdReply::parse(&kpasswd_reply_with_ap_rep(&built, &ap_rep)?)
+                .context("kpasswd reply parses")?;
+            verify_kpasswd_ap_rep(&reply, &built)
+                .err()
+                .context("the AP-REP is refused")
+        };
+
+        assert!(matches!(
+            refusal(1_000_000)?,
+            Error::InvalidMessage {
+                field: "cusec",
+                expected: _,
+                actual: _
+            }
+        ));
+        assert!(matches!(
+            refusal(999_999)?,
+            Error::KpasswdApRepTimestampMismatch {
+                expected: _,
+                actual: _
+            }
+        ));
+        Ok(())
+    }
+
     /// Pins a password change through a cached `kadmin/changepw` ticket against an authenticated reply.
     #[cfg(feature = "tokio")]
     #[test]
