@@ -21,7 +21,7 @@ use sha2::{Sha256, Sha384};
 use zeroize::Zeroizing;
 
 use super::{
-    ContextFlags, EncryptionKey, Error, EstablishedContext, IovBuffer, IovKind, Unwrapped,
+    ContextFlags, EncryptionKey, Error, EstablishedContext, IovBuffer, IovKind, Unwrapped, staging,
 };
 use crate::{
     crypto::{AesSha2Etype, KerberosEtype},
@@ -762,7 +762,10 @@ fn open(
                 .decrypt_message(key.value(), &joined, seal)
                 .map_err(|_failure| Error::BadSignature)?,
         );
-        cipher.split(&[vec![0; confounder].as_slice(), &message].concat())
+        cipher.split(&staging::concat(&[
+            vec![0; confounder].as_slice(),
+            &message,
+        ]))
     };
     let copy = plain.trailer.get(ec..).unwrap_or_default();
     let same = copy.get(..4) == header.get(..4)
