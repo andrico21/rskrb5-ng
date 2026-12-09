@@ -79,8 +79,9 @@ pub fn decode_enc_krb_cred_part(bytes: &[u8]) -> Result<rasn_kerberos::EncKrbCre
 ///
 /// Returns [`Error::KeyEtypeMismatch`] when the key's enctype differs from the
 /// encrypted part's, [`Error::UnsupportedEtype`] for an enctype that is not
-/// implemented, [`Error::Crypto`] when decryption fails, and [`Error::Decode`]
-/// when the plaintext is not a DER `EncKrbCredPart`.
+/// implemented, [`Error::Crypto`] when decryption fails, [`Error::Decode`]
+/// when the plaintext is not a DER `EncKrbCredPart`, and [`Error::InvalidMessage`]
+/// when its `usec` is outside `0..=999999`.
 #[inline]
 pub fn decrypt_krb_cred_enc_part(
     krb_cred: &rasn_kerberos::KrbCred,

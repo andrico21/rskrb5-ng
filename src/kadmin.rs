@@ -150,7 +150,8 @@ pub fn encode_krb_priv(krb_priv: &rasn_kerberos::KrbPriv) -> Result<Vec<u8>, Err
 ///
 /// # Errors
 ///
-/// Returns [`Error::Decode`] when `bytes` is not a DER `EncKrbPrivPart`.
+/// Returns [`Error::Decode`] when `bytes` is not a DER `EncKrbPrivPart`, and
+/// [`Error::InvalidKerberosMessage`] when its `usec` is outside `0..=999999`.
 #[inline]
 pub fn decode_enc_krb_priv_part(bytes: &[u8]) -> Result<rasn_kerberos::EncKrbPrivPart, Error> {
     krb_priv::decode_enc_krb_priv_part(bytes).map_err(krb_priv_error)
@@ -162,8 +163,9 @@ pub fn decode_enc_krb_priv_part(bytes: &[u8]) -> Result<rasn_kerberos::EncKrbPri
 ///
 /// Returns [`Error::KeyEtypeMismatch`] when the key's enctype differs from
 /// the encrypted part's, [`Error::UnsupportedEtype`] for an enctype that is not
-/// implemented, [`Error::Crypto`] when decryption fails, and [`Error::Decode`]
-/// when the plaintext is not a DER `EncKrbPrivPart`.
+/// implemented, [`Error::Crypto`] when decryption fails, [`Error::Decode`]
+/// when the plaintext is not a DER `EncKrbPrivPart`, and
+/// [`Error::InvalidKerberosMessage`] when its `usec` is outside `0..=999999`.
 #[inline]
 pub fn decrypt_krb_priv_enc_part(
     krb_priv: &rasn_kerberos::KrbPriv,

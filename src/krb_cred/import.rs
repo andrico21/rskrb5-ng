@@ -31,7 +31,8 @@ pub fn decrypted(
 ///
 /// # Errors
 /// Rejects wrapping/ticket enctypes before decryption and session enctypes as
-/// soon as authenticated plaintext exposes them, before credential conversion.
+/// soon as authenticated plaintext exposes them, before credential conversion,
+/// and returns [`Error::InvalidMessage`] for a `usec` outside `0..=999999`.
 #[inline]
 pub fn decrypt(
     policy: &CryptoPolicy,
@@ -50,7 +51,8 @@ pub fn decrypt(
 /// Decode and import a protected KRB-CRED under explicit runtime policy.
 ///
 /// # Errors
-/// Returns policy, DER or authenticated conversion errors.
+/// Returns policy, DER, `usec` range ([`Error::InvalidMessage`]) or authenticated
+/// conversion errors.
 #[inline]
 pub fn decode_decrypt(
     policy: &CryptoPolicy,

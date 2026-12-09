@@ -100,8 +100,9 @@ pub fn encode_authenticator(
 ///
 /// Returns [`Error::KeyEtypeMismatch`] when the key's enctype differs from the
 /// authenticator's, [`Error::UnsupportedEtype`] for an enctype that is not
-/// implemented, [`Error::Crypto`] when decryption fails, and [`Error::Decode`]
-/// when the plaintext is not a DER Authenticator.
+/// implemented, [`Error::Crypto`] when decryption fails, [`Error::Decode`]
+/// when the plaintext is not a DER Authenticator, and [`Error::InvalidMessage`]
+/// when its `cusec` is outside `0..=999999`.
 #[inline]
 pub fn decrypt_ap_req_authenticator(
     ap_req: &rasn_kerberos::ApReq,

@@ -366,10 +366,11 @@ pub fn build_kpasswd_request(
 /// # Errors
 ///
 /// Returns [`Error::MissingKpasswdApRep`] when a non-error reply carries no
-/// AP-REP, an AP-REP validation or decryption error, a time conversion error
-/// (including [`Error::TimeOverflow`]) when the reply timestamp is out of
-/// range, and [`Error::KpasswdApRepTimestampMismatch`] when the reply does not
-/// echo the request authenticator timestamp.
+/// AP-REP, an AP-REP validation or decryption error (including
+/// [`Error::InvalidMessage`] for a `cusec` outside `0..=999999`), a time
+/// conversion error (including [`Error::TimeOverflow`]) when the reply
+/// timestamp is out of range, and [`Error::KpasswdApRepTimestampMismatch`]
+/// when the reply does not echo the request authenticator timestamp.
 #[inline]
 pub fn verify_kpasswd_ap_rep(
     reply: &kadmin::Reply,

@@ -79,8 +79,9 @@ pub fn decode_enc_ap_rep_part(bytes: &[u8]) -> Result<rasn_kerberos::EncApRepPar
 ///
 /// Returns [`Error::KeyEtypeMismatch`] when the key's enctype differs from the
 /// encrypted part's, [`Error::UnsupportedEtype`] for an enctype that is not
-/// implemented, [`Error::Crypto`] when decryption fails, and [`Error::Decode`]
-/// when the plaintext is not a DER `EncAPRepPart`.
+/// implemented, [`Error::Crypto`] when decryption fails, [`Error::Decode`]
+/// when the plaintext is not a DER `EncAPRepPart`, and [`Error::InvalidMessage`]
+/// when its `cusec` is outside `0..=999999`.
 #[inline]
 pub fn decrypt_ap_rep_enc_part(
     ap_rep: &rasn_kerberos::ApRep,
