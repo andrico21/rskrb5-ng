@@ -5,8 +5,9 @@ use std::{
     io::{self, Write as _},
     path::{Path, PathBuf},
     process::{self, Command},
-    thread::LocalKey,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::mpsc,
+    thread::{self, LocalKey},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use super::{
@@ -20,7 +21,7 @@ thread_local! {
     pub(super) static LOOKAHEAD_SCANS: Cell<usize> = const { Cell::new(0) };
     /// Profile entries and realm lookups visited while decoding realms, per test thread.
     pub(super) static REALM_VISITS: Cell<usize> = const { Cell::new(0) };
-    /// Final-scope comparisons made by `Profile::closed`, per test thread.
+    /// Probes of the final scopes made while testing section headers, per test thread.
     pub(super) static FINAL_PROBES: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -104,6 +105,55 @@ fn final_scope_checks_are_linear() -> Result<(), Box<dyn error::Error>> {
         probes <= lines.saturating_mul(8),
         "final scope checks made {probes} comparisons for {lines} headers"
     );
+    Ok(())
+}
+
+/// Parse `input` on a worker thread and fail when it is not done within `bound`.
+///
+/// A parse that takes minutes must fail the test, not hold it: the worker is left to finish
+/// (or to end with the test process) once the bound has passed.
+fn parse_within(input: String, bound: Duration) -> Result<(), Box<dyn error::Error>> {
+    let (done, finished) = mpsc::channel();
+    let _worker = thread::spawn(move || {
+        let outcome = Config::parse(&input)
+            .map(drop)
+            .map_err(|error| error.to_string());
+        drop(done.send(outcome));
+    });
+    match finished.recv_timeout(bound) {
+        Ok(outcome) => Ok(outcome?),
+        Err(_late) => Err(format!("the parse did not finish within {bound:?}").into()),
+    }
+}
+
+/// The coarse guard of the counters above, where time itself is under test: profiles of tens of
+/// thousands of realms, of local names in one realm and of final sections each parse within ten
+/// seconds. A counter sees only the lookups it sits in, so a scan of every entry once per
+/// realm, of the realm list once per relation or of every final scope once per header bumps
+/// none and is caught here: each of those takes half a minute or more at these sizes, while the
+/// linear parse takes about a second or less in the debug profile.
+#[test]
+fn large_profiles_parse_within_a_coarse_bound() -> Result<(), Box<dyn error::Error>> {
+    const BOUND: Duration = Duration::from_secs(10);
+    const COUNT: u32 = 32_000;
+    let realms = numbered(
+        COUNT,
+        "R#.EXAMPLE = {\n kdc = k#.example\n admin_server = a#.example\n}\n",
+    );
+    let last_realm = numbered(2 * COUNT, "  u# = v\n");
+    for (shape, input) in [
+        ("realms", format!("[realms]\n{realms}")),
+        (
+            "local names of the last realm",
+            format!(
+                "[realms]\n{realms}L.EXAMPLE = {{\n auth_to_local_names = {{\n{last_realm} }}\n}}\n"
+            ),
+        ),
+        ("final sections", numbered(COUNT, "[s#]*\n")),
+    ] {
+        parse_within(input, BOUND)
+            .map_err(|error| format!("{shape} of {COUNT} blocks: {error}"))?;
+    }
     Ok(())
 }
 
