@@ -482,6 +482,13 @@ fn one_text_rule_reads_every_server_entry() -> Result<(), TestError> {
         "[http:\x2f/adm.example:8080/kpx]:749",
         "[[::1]]",
         "fe80::1%eth0:749",
+        "::1%",
+        "::1%%",
+        "::1%a%b",
+        "::1%a\u{5d}b",
+        "::1%a\u{5b}b",
+        "fe80::1%\u{5b}x",
+        "[::1%]:749",
     ] {
         let result = KdcEndpoint::configured(KdcProtocol::Tcp, text);
         assert!(

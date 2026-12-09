@@ -4,8 +4,8 @@
 //! The `kdc`, `kpasswd_server`, `master_kdc`, `primary_kdc` and `admin_server` relations, the
 //! server locator and the password-change fallback of `admin_server` read an entry through
 //! [`classify`] and every port text through [`parse_port`], so one text is accepted or refused
-//! alike by every consumer. This is the lowest layer that all of them reach: the module has no
-//! feature gate.
+//! alike by every consumer, white space at the edges included. This is the lowest layer that all
+//! of them reach: the module has no feature gate.
 //!
 //! MIT `k5_parse_host_string` (`src/lib/krb5/krb/parse_host_string.c:68-120`) takes the port
 //! with `strtoul`, which also accepts a sign and leading white space, and ends a host at the
@@ -27,7 +27,8 @@ pub(crate) enum Entry<'text> {
         /// The port the entry names, `None` when it names none.
         port: Option<u16>,
     },
-    /// A bare IPv6 address: colons, no brackets, no port. The text may end in a `%zone`.
+    /// A bare IPv6 address: colons, no brackets, no port. The text may end in a `%zone` that
+    /// names one scope.
     Ipv6 {
         /// The whole entry.
         text: &'text str,
@@ -46,20 +47,26 @@ pub(crate) fn parse_port(text: &str) -> Option<u16> {
     text.parse().ok()
 }
 
-/// Classify the text of one server entry, as it stands: the caller trims it first when its
-/// source allows padding (`KdcEndpoint::configured_with_default_port` does).
+/// `entry` without the white space at its edges: the characters `str::trim` removes, Unicode
+/// white space included.
+///
+/// The profile removes only ASCII padding, so Unicode white space reaches every reader of an
+/// entry. This is the one place that says which characters are padding: [`classify`] reads the
+/// text through it, and a reader that names the entry in a message or a URL takes it from here.
+pub(crate) fn trimmed(entry: &str) -> &str {
+    entry.trim()
+}
+
+/// Classify the text of one server entry, without the white space at its edges ([`trimmed`]).
 pub(crate) fn classify(entry: &str) -> Entry<'_> {
-    if is_ipv6_text(entry) {
-        return Entry::Ipv6 { text: entry };
+    let text = trimmed(entry);
+    if is_ipv6_text(text) {
+        return Entry::Ipv6 { text };
     }
-    if let Some(rest) = entry.strip_prefix('[') {
+    if let Some(rest) = text.strip_prefix('[') {
         return bracketed(rest);
     }
-    if let Some((host, digits)) = entry.rsplit_once(':')
-        && !host.ends_with(':')
-        && !digits.is_empty()
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
+    if let Some((host, digits)) = text.rsplit_once(':') {
         return match parse_port(digits) {
             Some(port) if is_name(host) => Entry::Host {
                 host,
@@ -69,9 +76,9 @@ pub(crate) fn classify(entry: &str) -> Entry<'_> {
         };
     }
     // A number alone is a port without a host (MIT `locate_srv_conf_1`, `locate_kdc.c:318-321`).
-    if is_name(entry) && !entry.bytes().all(|byte| byte.is_ascii_digit()) {
+    if is_name(text) && !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Entry::Host {
-            host: entry,
+            host: text,
             port: None,
         };
     }
@@ -115,14 +122,25 @@ fn is_name(host: &str) -> bool {
     !host.is_empty() && !host.contains(':') && !host.bytes().any(is_blank_or_control)
 }
 
-/// Whether `text` is an IPv6 address, with an optional `%zone` that holds no `:`, `[`, `]`,
-/// blank or control character.
+/// Whether `text` is an IPv6 address, with an optional `%zone`.
+///
+/// A zone is one name, as `getaddrinfo` reads a scope: not empty, and with no further `%`,
+/// `:`, `[`, `]`, blank or control character.
 fn is_ipv6_text(text: &str) -> bool {
-    let (address, zone) = text.split_once('%').unwrap_or((text, ""));
-    address.parse::<Ipv6Addr>().is_ok()
+    let (address, zone) = match text.split_once('%') {
+        Some((address, zone)) => (address, Some(zone)),
+        None => (text, None),
+    };
+    address.parse::<Ipv6Addr>().is_ok() && zone.is_none_or(is_zone)
+}
+
+/// Whether `zone` is a zone name: not empty, no `%`, `:`, `[` or `]`, no ASCII blank or
+/// control character.
+fn is_zone(zone: &str) -> bool {
+    !zone.is_empty()
         && !zone
             .bytes()
-            .any(|byte| is_blank_or_control(byte) || matches!(byte, b':' | b'[' | b']'))
+            .any(|byte| is_blank_or_control(byte) || matches!(byte, b'%' | b':' | b'[' | b']'))
 }
 
 /// Whether `byte` is the ASCII blank or an ASCII control character (tab, line feed and

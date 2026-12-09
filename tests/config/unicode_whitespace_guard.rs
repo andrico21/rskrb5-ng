@@ -27,14 +27,25 @@ mod tests {
     use crate::whitespace_scan::{Allowed, Tree, scan, verdict};
 
     /// The reviewed uses (todo 64 and todo 69 call inventories).
-    const ALLOWLIST: [Allowed; 1] = [Allowed {
-        file: "src/config/values.rs",
-        function: "parse_duration",
-        api: "split_whitespace",
-        reason: "standalone public gokrb5 parse_duration compatibility API on a caller \
-                 string, not profile text; profile durations decode through \
-                 libdefaults/duration.rs",
-    }];
+    const ALLOWLIST: [Allowed; 2] = [
+        Allowed {
+            file: "src/config/endpoint_text.rs",
+            function: "trimmed",
+            api: "trim",
+            reason: "the one owner of the padding of a server entry (a value the profile \
+                     reader has already cut, whose ASCII padding it removed): every reader \
+                     of an entry (kdc, kpasswd_server, admin_server, the locator, the URI \
+                     record host) removes the same Unicode white space here",
+        },
+        Allowed {
+            file: "src/config/values.rs",
+            function: "parse_duration",
+            api: "split_whitespace",
+            reason: "standalone public gokrb5 parse_duration compatibility API on a caller \
+                     string, not profile text; profile durations decode through \
+                     libdefaults/duration.rs",
+        },
+    ];
 
     /// Check one fixture source named `fixture.rs` against `allowlist`.
     fn fixture(source: &str, allowlist: &[Allowed]) -> Vec<String> {

@@ -230,11 +230,22 @@ mod tests {
             ("a b:749", "a b:749"),
             ("[a b]:749", "[a b]:749"),
             ("[a:b]", "[a:b]"),
+            // An IPv6 zone is one non-empty name (FU-DSC-P29, FU-TST-P15).
+            ("::1%", "::1%"),
+            ("::1%%", "::1%%"),
+            ("::1%a%b", "::1%a%b"),
+            ("::1%a]b", "::1%a]b"),
+            ("::1%a[b", "::1%a[b"),
+            ("fe80::1%[x", "fe80::1%[x"),
+            ("[::1%]:749", "[::1%]:749"),
             // The forms of an address and a host that the neighbours of those faults leave alone.
             ("1:2:3:4:5:6:7:8", "[1:2:3:4:5:6:7:8]:464"),
             ("::ffff:192.0.2.1", "[::ffff:192.0.2.1]:464"),
             ("fe80::1%lo", "[fe80::1%lo]:464"),
             ("::1%eth0", "[::1%eth0]:464"),
+            ("fe80::1%1", "[fe80::1%1]:464"),
+            ("::ffff:1.2.3.4%eth0", "[::ffff:1.2.3.4%eth0]:464"),
+            ("fe80::1%\u{e9}th0", "[fe80::1%\u{e9}th0]:464"),
             ("[host]:749", "host:464"),
             ("[host]", "host:464"),
             ("host.", "host.:464"),
@@ -271,6 +282,13 @@ mod tests {
             ("[host]x", "[host]x"),
             ("host:", "host:"),
             ("a:b:80", "a:b:80"),
+            // White space at the edges is not part of the entry, whichever form it takes
+            // (FU-DSC-P31): the stored text is the trimmed one.
+            ("kdc.example\u{a0}", "kdc.example:88"),
+            ("\u{3000}[host]\u{2003}", "[host]:88"),
+            ("kdc.example:749\u{a0}", "kdc.example:749"),
+            ("\u{85}[host]:749\u{2028}", "[host]:749"),
+            ("\u{a0}::1\u{3000}", "::1"),
         ] {
             let config = Config::parse(&format!("[realms]\n A = {{\n kdc = {entry}\n }}\n"))?;
             assert_eq!(config.configured_kdcs("A")?, [expected], "{entry}");

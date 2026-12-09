@@ -154,16 +154,15 @@ pub(super) fn admin_kpasswd_servers(realm: &Realm) -> Vec<String> {
 /// configured, so that the endpoint parser (`KdcEndpoint::configured_with_default_port`)
 /// refuses it by name where the servers are used.
 ///
-/// An `https://` entry (MIT `parse_uri_if_https`, `locate_kdc.c:217-230`) stays
-/// the complete KDC proxy URL, port and path included: the proxy forwards the
-/// password change, and the proxy URL parser (`transport::proxy::Url::parse`)
-/// validates it where the endpoint is used. MIT also rewrites a proxy entry's
-/// port to 464 (`changepw.c:76-84`), which names an HTTPS origin nobody
-/// configured; this keeps the configured origin instead.
+/// An `https://` entry (MIT `parse_uri_if_https`, `locate_kdc.c:217-230`) is
+/// malformed for [`endpoint_text::classify`] (a `:` that is neither a port
+/// separator nor part of an address), so it stays as written, the complete KDC
+/// proxy URL, port and path included: the proxy forwards the password change,
+/// and the proxy URL parser (`transport::proxy::Url::parse`) validates it where
+/// the endpoint is used. MIT also rewrites a proxy entry's port to 464
+/// (`changepw.c:76-84`), which names an HTTPS origin nobody configured; this
+/// keeps the configured origin instead.
 fn kpasswd_fallback(admin: &str) -> String {
-    if admin.starts_with("https://") {
-        return admin.to_owned();
-    }
     match endpoint_text::classify(admin) {
         Entry::Host { host, port: _ } if !host.contains(':') => format!("{host}:464"),
         Entry::Host {
