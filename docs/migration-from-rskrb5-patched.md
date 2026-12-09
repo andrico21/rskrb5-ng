@@ -1160,9 +1160,10 @@ drop(defaults);
   by default one eighth of the capacity (at least one record). Set it with
   `ReplayCache::with_principal_capacity(usize)`. A principal over its share gets
   `error::Service::ReplayCacheCapacityExceeded { capacity }` with its share as
-  `capacity`. Live evidence is never evicted. A cache that holds `capacity` live
-  records refuses every client, whatever its share: at the default share eight
-  principals fill it.
+  `capacity`. Live evidence is never evicted. A cache that holds as many live
+  records as its total capacity (65,536 by default) refuses every client,
+  whatever its share: at the default share eight principals fill the default
+  cache.
 - Admission expires records through an ordered index (v0.2.2 expired nothing at
   admission; only an explicit `clear_older_than` scan did) (FU-SVC-04,
   FU-SVC-05).

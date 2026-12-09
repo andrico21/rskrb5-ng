@@ -54,10 +54,12 @@ pub enum Replay {
         /// The file-size bound.
         maximum_bytes: u64,
     },
-    /// Every slot holds live evidence (memory store).
+    /// The replay cache holds as many live records as it admits: either all of its
+    /// slots or, for one client, that client's share of them (memory store).
     #[error("replay cache capacity {capacity} exhausted")]
     Capacity {
-        /// The bound on live records.
+        /// The limit that refused the record: the cache's capacity or the client's share
+        /// (0 when the share is zero).
         capacity: usize,
     },
     /// A validator's clock skew exceeds the store's retention ceiling.

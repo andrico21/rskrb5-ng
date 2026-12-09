@@ -669,11 +669,11 @@ pub fn accept_request<B>(
 /// Whether `error` is a fault of the server, not a failure of the client's credentials.
 ///
 /// These are the faults of the replay cache: its lock is poisoned, the validation clock moved
-/// behind its high-water mark, all its slots hold live records, or a replay store cannot prove
-/// freshness (a full, corrupt, unsafe or failing cache file). `NegotiateService` answers such a
-/// request `500 Internal Server Error`, with the error as an `Arc<Http>` response extension,
-/// instead of a `401`; a handler built on
-/// [`accept_request`] should do the same for an [`Error::Spnego`] that passes this test.
+/// behind its high-water mark, all its slots or the client's share of them hold live records,
+/// or a replay store cannot prove freshness (a full, corrupt, unsafe or failing cache file).
+/// `NegotiateService` answers such a request `500 Internal Server Error`, with the error as an
+/// `Arc<Http>` response extension, instead of a `401`; a handler built on [`accept_request`]
+/// should do the same for an [`Error::Spnego`] that passes this test.
 #[inline]
 #[must_use]
 pub const fn is_internal_fault(error: &SpnegoError) -> bool {

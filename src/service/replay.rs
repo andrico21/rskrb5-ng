@@ -75,8 +75,9 @@ impl ReplayCache {
     /// refuses new records. Existing evidence is retained even if over the new
     /// limit. A capacity of one cannot reserve room for another client. Multiple
     /// colluding principals may still exhaust the global bound, and a cache that
-    /// holds `capacity` live records refuses every client, whatever its share:
-    /// at the default share (one eighth) eight principals fill it.
+    /// holds as many live records as its total capacity (65,536 by default)
+    /// refuses every client, whatever its share; at the default share eight
+    /// principals fill the default cache.
     #[must_use]
     #[inline]
     pub fn with_principal_capacity(mut self, capacity: usize) -> Self {
