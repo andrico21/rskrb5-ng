@@ -21,11 +21,12 @@ use sha2::{Sha256, Sha384};
 use zeroize::Zeroizing;
 
 use super::{
-    ContextFlags, EncryptionKey, Error, EstablishedContext, IovBuffer, IovKind, Unwrapped, staging,
+    ContextFlags, EncryptionKey, Error, EstablishedContext, IovBuffer, IovKind, Unwrapped,
 };
 use crate::{
     crypto::{AesSha2Etype, KerberosEtype},
     spnego::{GSS_TOKEN_FLAG_SEALED, GSS_TOKEN_FLAG_SENT_BY_ACCEPTOR},
+    staging,
 };
 
 /// The RFC 4121 per-message token header length.

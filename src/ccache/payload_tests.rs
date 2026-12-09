@@ -167,4 +167,35 @@ mod tests {
         }
         Ok(())
     }
+
+    /// A payload that outgrows its block is grown through the shared staging rule:
+    /// every block it replaces held a prefix of the payload and was wiped.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_deserialized_payload_erases_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
+        use crate::{ccache::payload::deserialize, staging::tests::outgrown};
+
+        // Given a 40-byte payload as a serde sequence.
+        let payload: Vec<u8> = (1..=40).collect();
+        let wire = serde_json::to_string(&payload)?;
+        drop(outgrown());
+        // When the payload visitor collects it byte by byte.
+        let bytes = deserialize(&mut serde_json::Deserializer::from_str(&wire))?;
+        // Then the bytes are intact and each replaced block was a wiped prefix of them.
+        assert_eq!(bytes.as_slice(), payload);
+        let replaced = outgrown();
+        assert!(!replaced.is_empty(), "the payload never outgrew a block");
+        for (before, wiped) in replaced {
+            assert_eq!(
+                before.as_slice(),
+                payload.get(..before.len()).ok_or("prefix")?
+            );
+            assert!(
+                wiped,
+                "a replaced block kept {} payload bytes",
+                before.len()
+            );
+        }
+        Ok(())
+    }
 }

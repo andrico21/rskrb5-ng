@@ -2,7 +2,7 @@
 //! staging that never frees an unerased copy.
 
 use super::Writer;
-use crate::{gss::staging::tests::outgrown, keytab::EncryptionKey};
+use crate::{keytab::EncryptionKey, staging::tests::outgrown};
 
 /// A key is copied only after its room exists: no block the writer replaced ever
 /// held a key byte, whatever the key's length, and every replaced block was wiped.

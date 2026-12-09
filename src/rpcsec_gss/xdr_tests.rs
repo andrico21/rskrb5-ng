@@ -3,7 +3,7 @@
 use core::error::Error;
 
 use super::Encoder;
-use crate::gss::staging::tests::outgrown;
+use crate::staging::tests::outgrown;
 
 /// A block that is too small is replaced and the owner it replaces is wiped,
 /// so the bytes of the old block are never freed unerased.
