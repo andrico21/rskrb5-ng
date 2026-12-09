@@ -159,6 +159,22 @@ value are value data.
   refused whatever their case, where MIT ignores a name it does not know.
 - Leading whitespace before a directive is accepted. No dynamic module code is
   loaded.
+- One text rule reads every server entry of `kdc`, `kpasswd_server`,
+  `master_kdc`, `primary_kdc` and `admin_server`, and the host of a DNS URI
+  record target; MIT reads an entry with `k5_parse_host_string`
+  ([parse_host_string.c:68-120](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/lib/krb5/krb/parse_host_string.c#L68-L120)).
+  White space at the edges of an entry, Unicode white space included, is removed
+  by every reader, although the profile itself keeps Unicode space as value data.
+  A bare IPv6 address (`::1`, `fe80::1%eth0`, one non-empty zone name) is accepted
+  by the endpoint readers and refused by the URI-record reader; MIT refuses it,
+  because a leading colon is an error and the host ends at the first colon. An
+  empty or repeated zone is refused. A host with a blank or control character
+  inside it, a signed or blank-padded port, text after `]`, an unclosed `[`,
+  bracket text that is not a host name or an IPv6 address and a port that is not
+  ASCII digits of a `u16` are refused where MIT accepts or misreads them
+  (`kdc.example.com :88` is that host on the default port in MIT, `strtoul` takes
+  `+88` and ` 88`). An unbracketed IPv6 address followed by a port
+  (`fe80::1%eth0:88`) is refused, as MIT refuses it.
 - The unquoted value-suffix `value*` final form is a gokrb5 extension. It
   applies to every relation except the rule-language `auth_to_local` and
   `pkinit_cert_match` values, and the `*` is dropped from the value. v0.2.2

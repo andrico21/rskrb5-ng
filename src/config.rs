@@ -514,7 +514,7 @@ impl Config {
 
     /// Resolve a DNS name to a Kerberos realm using `[domain_realm]`.
     ///
-    /// The host name is folded to lower case (RFC 4120 section 6.1, MIT
+    /// The host name is folded to lower case (RFC 4120 section 6.2.1, MIT
     /// `hostrealm.c`) while realm values stay case-sensitive; a profile key
     /// with an upper-case letter is never stored, as MIT never matches it.
     /// Lookup order: the exact hostname first, then the most specific suffix,

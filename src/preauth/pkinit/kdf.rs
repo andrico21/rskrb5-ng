@@ -1,5 +1,5 @@
 //! The RFC 8636 key derivation and the RFC 4556 `octetstring2key` (MIT 1.22.2
-//! `pkinit_crypto_openssl.c:2569-2640,2717-2861`).
+//! `pkinit_crypto_openssl.c:2574-2640,2717-2861`).
 
 use rasn::{der as rasn_der, types::OctetString};
 use rasn_kerberos::{KerberosString, PrincipalName};

@@ -411,9 +411,11 @@ So, per D11, the stores live in the workspace member `rskrb5-ng-os`:
   unsafe block and declaration carries `#[expect(unsafe_code, reason)]`, and
   every unsafe block a `SAFETY` comment; `profile_eq.py` and
   `completeness_check.py` hold that manifest equal to the core profile. The LSA
-  and Mach replies are parsed in place by safe code that Miri checks, and only
-  the parsed values are copied into owned values; the CCAPI path copies what it
-  reads from CCAPI objects into owned values.
+  reply is parsed in place by safe code that Miri checks, and only the parsed
+  values are copied into owned values. The Mach reply's framing is parsed in
+  place in the aligned receive buffer, and the KCM body it carries, in-band or
+  out-of-line, is copied into an erasing owner before the KCM client parses it.
+  The CCAPI path copies what it reads from CCAPI objects into owned values.
 
 ## Baseline
 

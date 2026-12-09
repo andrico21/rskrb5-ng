@@ -894,7 +894,7 @@ fn armored(engine: &InitCreds<'_>) -> bool {
 /// protects the request binds to.
 ///
 /// An armor may set the canonicalization option in the body it sends (the built-in one does when
-/// the caller asked, `armor::wrap`, RFC 6806 section 11), and an unarmored request never does
+/// the caller asked, `armor::wrap`, RFC 6806 section 3), and an unarmored request never does
 /// (`build_as_req`). The engine reads the option from the request the armor returned instead of
 /// predicting it, so an armor that does not expose its key is bound correctly too. MIT encodes the
 /// body its mechanisms bind to after it sets the option (`get_in_tkt.c:922-930,1283-1285`) and
