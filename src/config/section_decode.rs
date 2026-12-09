@@ -172,7 +172,8 @@ impl RealmIndex {
     fn entry<'list>(&self, realms: &'list mut [Realm], name: &str) -> Option<&'list mut Realm> {
         #[cfg(test)]
         super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
-        self.0.get(name).and_then(|&index| realms.get_mut(index))
+        let &index = self.0.get(name)?;
+        realms.get_mut(index)
     }
 }
 
