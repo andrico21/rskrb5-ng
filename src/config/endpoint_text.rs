@@ -66,11 +66,7 @@ pub(crate) fn classify(entry: &str) -> Entry<'_> {
     if let Some(rest) = entry.strip_prefix('[') {
         return bracketed(rest);
     }
-    if let Some((host, digits)) = entry.rsplit_once(':')
-        && !host.ends_with(':')
-        && !digits.is_empty()
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
+    if let Some((host, digits)) = entry.rsplit_once(':') {
         return match parse_port(digits) {
             Some(port) if is_name(host) => Entry::Host {
                 host,
