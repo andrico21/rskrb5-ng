@@ -411,10 +411,10 @@ UDP response limits now reject oversized responses with the new
 ### Credential filename identity tokens
 
 `%{uid}` and `%{euid}` in keytab and credential-cache names now use the
-Linux process's real and effective UIDs from `/proc/self/status`, respectively.
-The `UID` environment variable is never read for expansion. Missing or malformed
-procfs identity data, and all non-Linux platforms including macOS and Windows,
-return the new `error::Ccache::IdentityUnavailable` or
+Linux or Android process's real and effective UIDs from `/proc/self/status`,
+respectively. The `UID` environment variable is never read for expansion.
+Missing or malformed procfs identity data, and every platform other than Linux
+and Android, macOS and Windows included, return the new `error::Ccache::IdentityUnavailable` or
 `error::Keytab::IdentityUnavailable` variant. Use explicitly resolved literal
 paths on those platforms; token-free names do not require procfs.
 
@@ -3224,8 +3224,9 @@ by group:
   `TgsRequestParts::new(options, confounder, subkey).with_timestamp(timestamp,
   cusec)`.
 - **Behaviour to re-check:** RC4 and DES3 are off unless `allow_rc4` or
-  `allow_des3` is set, `%{uid}`/`%{euid}` in file names work only on Linux,
-  and every change listed under "Review backlog behaviour changes" above.
+  `allow_des3` is set, `%{uid}`/`%{euid}` in file names work only on Linux and
+  Android, and every change listed under "Review backlog behaviour changes"
+  above.
 
 These are the first-pass compiler errors; fixing them can surface more (for
 example exhaustive matches over other enums that are now non-exhaustive).

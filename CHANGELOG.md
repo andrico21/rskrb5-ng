@@ -777,8 +777,8 @@ Ccache, keytab and credential files:
 - Serde rejects ccache versions outside 1-4 (RSK-01B7A90E).
 - Keytab serialization rejects counts, strings, keys and enctypes the parser
   would reject (RSK-98FEE876).
-- `%{uid}` and `%{euid}` come from `/proc/self/status` on Linux and never from
-  the environment. **On macOS, Windows and other platforms these tokens now
+- `%{uid}` and `%{euid}` come from `/proc/self/status` on Linux and Android and
+  never from the environment. **On macOS, Windows and other platforms these tokens now
   fail with `IdentityUnavailable`** (RSK-DC80DC52, run-2 lead
   `file-name/uid-token-environment-substitution`).
 - Credential files are saved with mode 0600 on Unix, through a new file and
