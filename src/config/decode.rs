@@ -207,9 +207,11 @@ pub(super) fn parse_ip_addresses(value: &str) -> Result<Vec<IpAddr>, Error> {
         .collect()
 }
 
-/// Append a default port to a host without a port. An entry that names a server is kept without
-/// the white space at its edges, as every reader of it reads it; any other entry stays as
-/// written, so that the endpoint parser names it where the servers are used.
+/// Append a default port to a host without a port.
+///
+/// An entry that names a server is kept without the white space at its edges, as every reader of
+/// it reads it; any other entry stays as written, so that the endpoint parser names it where the
+/// servers are used.
 pub(super) fn add_default_port(value: &str, port: u16) -> String {
     let text = endpoint_text::trimmed(value);
     match endpoint_text::classify(text) {

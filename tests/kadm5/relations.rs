@@ -42,7 +42,11 @@ fn admin_server_selects_host_and_port() -> Result<(), TestError> {
         (&["[2001:db8::1]:750"], "2001:db8::1", 750),
         (&["[2001:db8::1]"], "2001:db8::1", 749),
         // Unicode white space at the edge is not part of the entry (FU-DSC-P31).
-        (&["kadmin.example.com:7749\u{a0}"], "kadmin.example.com", 7749),
+        (
+            &["kadmin.example.com:7749\u{a0}"],
+            "kadmin.example.com",
+            7749,
+        ),
         (&["\u{3000}kadmin.example.com"], "kadmin.example.com", 749),
         (&["\u{2003}[2001:db8::1]:750\u{2028}"], "2001:db8::1", 750),
         (

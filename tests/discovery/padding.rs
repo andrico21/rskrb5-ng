@@ -6,6 +6,8 @@
 //! readers. Each reader must return, for a padded text, what it returns for the text without
 //! padding.
 
+#[cfg(feature = "spnego")]
+use rskrb5_ng::kadm5;
 use rskrb5_ng::{
     client::transport::{KdcEndpoint, KdcProtocol, Tokio},
     config::Config,
@@ -40,23 +42,27 @@ async fn located(name: &str, text: &str, role: EndpointRole) -> Result<Verdict, 
         .locate(None, "A", role, KdcProtocol::Tcp)
         .await
         .ok()
-        .and_then(|servers| servers.first().map(|server| (server.host.clone(), server.port)));
+        .and_then(|servers| {
+            servers
+                .first()
+                .map(|server| (server.host.clone(), server.port))
+        });
     Ok(found)
 }
 
-/// What `kadm5::admin_server` says about `text`, where that module exists.
+/// What `kadm5::admin_server` says about the profile `config`, where that module exists.
 #[cfg(feature = "spnego")]
-fn kadm5_verdict(text: &str) -> Result<Option<(&'static str, Verdict)>, TestError> {
-    let server = rskrb5_ng::kadm5::admin_server(&profile("admin_server", text)?, "A")
+fn kadm5_verdicts(config: &Config) -> Vec<(&'static str, Verdict)> {
+    let server = kadm5::admin_server(config, "A")
         .ok()
         .map(|server| (server.host().to_owned(), server.port()));
-    Ok(Some(("kadm5::admin_server", server)))
+    vec![("kadm5::admin_server", server)]
 }
 
 /// Without the `spnego` feature there is no administration client to ask.
 #[cfg(not(feature = "spnego"))]
-fn kadm5_verdict(_text: &str) -> Result<Option<(&'static str, Verdict)>, TestError> {
-    Ok(None)
+const fn kadm5_verdicts(_config: &Config) -> Vec<(&'static str, Verdict)> {
+    Vec::new()
 }
 
 /// What every reader of the text rule says about `text`, by reader name.
@@ -90,7 +96,7 @@ async fn readers(text: &str) -> Result<Vec<(&'static str, Verdict)>, TestError> 
         ),
         ("uri::host_port", uri::host_port(text, 88)),
     ];
-    verdicts.extend(kadm5_verdict(text)?);
+    verdicts.extend(kadm5_verdicts(&profile("admin_server", text)?));
     Ok(verdicts)
 }
 
@@ -166,7 +172,8 @@ async fn padding_never_makes_a_text_name_a_server() -> Result<(), TestError> {
 /// A blank is ASCII (as MIT reads it): Unicode white space inside a host is a character of the
 /// name, and every reader reads the same name.
 #[tokio::test]
-async fn unicode_white_space_inside_a_host_is_read_alike_by_every_reader() -> Result<(), TestError> {
+async fn unicode_white_space_inside_a_host_is_read_alike_by_every_reader() -> Result<(), TestError>
+{
     for ch in unicode_white_space() {
         let text = format!("ho{ch}st");
         let named: Vec<_> = readers(&text)

@@ -59,14 +59,14 @@ pub(crate) fn trimmed(entry: &str) -> &str {
 
 /// Classify the text of one server entry, without the white space at its edges ([`trimmed`]).
 pub(crate) fn classify(entry: &str) -> Entry<'_> {
-    let entry = trimmed(entry);
-    if is_ipv6_text(entry) {
-        return Entry::Ipv6 { text: entry };
+    let text = trimmed(entry);
+    if is_ipv6_text(text) {
+        return Entry::Ipv6 { text };
     }
-    if let Some(rest) = entry.strip_prefix('[') {
+    if let Some(rest) = text.strip_prefix('[') {
         return bracketed(rest);
     }
-    if let Some((host, digits)) = entry.rsplit_once(':') {
+    if let Some((host, digits)) = text.rsplit_once(':') {
         return match parse_port(digits) {
             Some(port) if is_name(host) => Entry::Host {
                 host,
@@ -76,9 +76,9 @@ pub(crate) fn classify(entry: &str) -> Entry<'_> {
         };
     }
     // A number alone is a port without a host (MIT `locate_srv_conf_1`, `locate_kdc.c:318-321`).
-    if is_name(entry) && !entry.bytes().all(|byte| byte.is_ascii_digit()) {
+    if is_name(text) && !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Entry::Host {
-            host: entry,
+            host: text,
             port: None,
         };
     }
