@@ -9,7 +9,7 @@ use rskrb5_ng::{
 };
 
 use super::{
-    context::TestError,
+    context::{Context as _, TestError},
     kdc::{Kdc, Relay},
     seal::REALM,
     support::{NoRelay, config, establish, keytab, password_credential, policy, target},
@@ -130,6 +130,19 @@ fn a_reordered_reply_is_refused() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The acceptor's real answer to the initiator's `request`.
+fn answer_to(kdc: &Kdc, request: &[u8]) -> Result<Vec<u8>, TestError> {
+    let store = Credential::from_keytab(keytab());
+    let mut acceptor = Acceptor::new(&store, AcceptorOptions::new())?;
+    let mut relay = Relay::new(kdc);
+    let AcceptStep::Continue(answer) =
+        Context::acceptor(policy()?).accept_sec_context(&mut acceptor, &mut relay, request)?
+    else {
+        return Err("a request is answered with a proxy token".into());
+    };
+    Ok(answer)
+}
+
 /// The initiator after its first request, and the acceptor's real answer to it.
 fn awaiting_the_answer(
     credential: &Credential,
@@ -139,15 +152,7 @@ fn awaiting_the_answer(
     let InitStep::Continue(request) = initiator.init_sec_context(credential, None)? else {
         return Err("the first step sends a relay token".into());
     };
-    let store = Credential::from_keytab(keytab());
-    let mut acceptor = Acceptor::new(&store, AcceptorOptions::new())?;
-    let mut relay = Relay::new(kdc);
-    let AcceptStep::Continue(answer) =
-        Context::acceptor(policy()?).accept_sec_context(&mut acceptor, &mut relay, &request)?
-    else {
-        return Err("a request is answered with a proxy token".into());
-    };
-    Ok((initiator, answer))
+    Ok((initiator, answer_to(kdc, &request)?))
 }
 
 /// A token that is too large or that no proxy token decodes from is refused
@@ -196,5 +201,82 @@ fn a_reported_relay_failure_ends_the_initiator() -> Result<(), TestError> {
     assert!(matches!(refused, Err(Iakerb::KdcNotFound)), "{refused:?}");
     let after = initiator.init_sec_context(&credential, Some(&answer));
     assert!(matches!(after, Err(Iakerb::UnexpectedStep(_))), "{after:?}");
+    Ok(())
+}
+
+/// `answer` re-wrapped with the longest proxy cookie that still makes a token
+/// within the message bound.
+fn with_longest_cookie(answer: &[u8]) -> Result<Vec<u8>, TestError> {
+    let reply = Token::decode(answer)?;
+    (0..=RelayPolicy::DEFAULT_MAX_MESSAGE_BYTES)
+        .rev()
+        .find_map(|length| {
+            Token::new(
+                reply.realm(),
+                Some(vec![0x55; length]),
+                reply.message().to_vec(),
+            )
+            .encode()
+            .ok()
+        })
+        .context("a proxy token at the message bound")
+}
+
+/// A cookie at the bound makes the initiator's next request unsendable.
+///
+/// The initiator echoes the proxy's cookie, so `inflated` (an answer with a
+/// cookie at the bound) makes that request too large. Require that refusal, and
+/// that it ends the initiator: nothing was sent, so even the real `answer` and
+/// a first step are out of turn.
+fn assert_ended_by_an_unsendable_request(
+    mut initiator: Context,
+    credential: &Credential,
+    (inflated, answer): (&[u8], &[u8]),
+) {
+    let refused = initiator.init_sec_context(credential, Some(inflated));
+    assert!(
+        matches!(
+            refused,
+            Err(Iakerb::TokenTooLarge {
+                maximum: _,
+                actual: _
+            })
+        ),
+        "{refused:?}"
+    );
+    let after = initiator.init_sec_context(credential, Some(answer));
+    assert!(matches!(after, Err(Iakerb::UnexpectedStep(_))), "{after:?}");
+    let restart = initiator.init_sec_context(credential, None);
+    assert!(
+        matches!(restart, Err(Iakerb::UnexpectedStep(_))),
+        "{restart:?}"
+    );
+    assert!(!initiator.is_established());
+}
+
+/// The second AS request echoes the cookie of the first answer: the refusal of
+/// that request ends the initiator.
+#[test]
+fn an_unsendable_request_ends_the_initiator() -> Result<(), TestError> {
+    let credential = password_credential(true)?;
+    let (initiator, answer) = awaiting_the_answer(&credential, &Kdc::new())?;
+    let inflated = with_longest_cookie(&answer)?;
+    assert_ended_by_an_unsendable_request(initiator, &credential, (&inflated, &answer));
+    Ok(())
+}
+
+/// The first TGS request echoes the cookie of the answer that completed the AS
+/// exchange: the refusal of that request ends the initiator.
+#[test]
+fn an_unsendable_ticket_request_ends_the_initiator() -> Result<(), TestError> {
+    let kdc = Kdc::new();
+    let credential = password_credential(true)?;
+    let (mut initiator, answer) = awaiting_the_answer(&credential, &kdc)?;
+    let InitStep::Continue(second) = initiator.init_sec_context(&credential, Some(&answer))? else {
+        return Err("the AS exchange asks again with its pre-authentication".into());
+    };
+    let as_reply = answer_to(&kdc, &second)?;
+    let inflated = with_longest_cookie(&as_reply)?;
+    assert_ended_by_an_unsendable_request(initiator, &credential, (&inflated, &as_reply));
     Ok(())
 }
