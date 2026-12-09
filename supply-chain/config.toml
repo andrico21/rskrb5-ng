@@ -284,7 +284,7 @@ criteria = "safe-to-deploy"
 notes = "http-client leaf (plan 2 todo 26): doc-comment proc macro of cookie_store, compile time only; docs/dependency-admission.md#cookie_store"
 
 [[exemptions.ecdsa]]
-version = "0.17.0"
+version = "0.17.1"
 criteria = "safe-to-deploy"
 notes = "kkdcp-rustls leaf (plan 2 todo 16); docs/dependency-admission.md#rustls-rustcrypto; pkinit leaf (plan 2 todo 8): docs/dependency-admission.md#rsa"
 
@@ -906,7 +906,7 @@ version = "1.0.28"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_bytes]]
@@ -914,11 +914,11 @@ version = "0.11.19"
 criteria = "safe-to-run"
 
 [[exemptions.serde_core]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_derive]]
-version = "1.0.229"
+version = "1.0.230"
 criteria = "safe-to-deploy"
 
 [[exemptions.serde_json]]
