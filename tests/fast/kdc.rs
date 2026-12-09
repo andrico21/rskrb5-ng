@@ -100,6 +100,8 @@ pub(crate) struct Kdc {
     cookie: Vec<u8>,
     /// How requests are referred.
     referral: Option<Referral>,
+    /// The cookie the armored referral error carries, if any.
+    referral_cookie: Option<Vec<u8>>,
     /// The positions, from zero, of the requests answered with `KDC_ERR_PREAUTH_EXPIRED`.
     expired: Vec<usize>,
     /// How many seconds the KDC clock runs ahead of the client's.
@@ -135,6 +137,7 @@ impl Kdc {
             challenge_verified: false,
             cookie: b"MIT\x01cookie-state".to_vec(),
             referral: None,
+            referral_cookie: None,
             expired: Vec::new(),
             ahead: 0,
             challenge_time: None,
@@ -257,6 +260,16 @@ impl Kdc {
         Self {
             referral: Some(Referral::Once(realm)),
             ..Self::new()
+        }
+    }
+
+    /// A KDC that refers requests to [`REALM`] to `realm`, and whose armored referral error
+    /// carries `cookie` (`PA-FX-COOKIE`, RFC 6113 section 5.4.3), as a KDC that keeps state of
+    /// the exchange does.
+    pub(crate) fn referring_with_cookie(realm: &'static str, cookie: Vec<u8>) -> Self {
+        Self {
+            referral_cookie: Some(cookie),
+            ..Self::referring(realm)
         }
     }
 
@@ -391,16 +404,24 @@ impl Kdc {
             .expired
             .contains(&self.requests.len().saturating_sub(1))
         {
-            return armored_error(&context, &inner, (90_i32, &context.realm));
+            return armored_error(&context, &inner, (90_i32, &context.realm, None));
         }
         match self.referral {
             Some(Referral::Once(referred) | Referral::Bouncing(referred))
                 if context.realm == REALM =>
             {
-                return armored_error(&context, &inner, (68_i32, referred));
+                return armored_error(
+                    &context,
+                    &inner,
+                    (68_i32, referred, self.referral_cookie.as_deref()),
+                );
             }
             Some(Referral::Bouncing(referred)) if context.realm == referred => {
-                return armored_error(&context, &inner, (68_i32, REALM));
+                return armored_error(
+                    &context,
+                    &inner,
+                    (68_i32, REALM, self.referral_cookie.as_deref()),
+                );
             }
             Some(_) | None => {}
         }
@@ -776,17 +797,19 @@ fn enc_part(
 }
 
 /// The armored error `code` that names `realm` as the client's (for `KDC_ERR_WRONG_REALM`, the
-/// realm the client is referred to).
+/// realm the client is referred to), with the `PA-FX-COOKIE` `cookie` when there is one.
 fn armored_error(
     context: &Context,
     inner: &KrbFastReq,
-    (code, realm): (i32, &str),
+    (code, realm, cookie): (i32, &str, Option<&[u8]>),
 ) -> Result<Vec<u8>, TestError> {
     let mut failure = error(inner, None, SystemTime::now())?;
     failure.error_code = code;
     failure.crealm = Some(string(realm)?);
+    let mut padata = vec![pa(PA_FX_ERROR, der::encode(&failure)?)];
+    padata.extend(cookie.map(|value| pa(PA_FX_COOKIE, value.to_vec())));
     let response = KrbFastResponse {
-        padata: vec![pa(PA_FX_ERROR, der::encode(&failure)?)],
+        padata,
         strengthen_key: None,
         finished: None,
         nonce: context.nonce,
