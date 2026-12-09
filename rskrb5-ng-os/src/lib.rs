@@ -25,11 +25,13 @@
 //!
 //! The unsafe code is confined to the OS calls of `windows/lsa.rs`,
 //! `macos/mach.rs` and `macos/ccapi.rs`; each block has a `SAFETY` comment
-//! and an `#[expect(unsafe_code)]`. The LSA and Mach replies are parsed in
-//! place by safe, bounds-checked code that Miri checks (`mig`, `lsa_wire`,
-//! `principal_text`), and only the parsed values are copied into owned
-//! values; the CCAPI path copies the bytes of the credentials it reads from
-//! the objects CCAPI holds into owned values. `MSLSA:`
+//! and an `#[expect(unsafe_code)]`. The LSA reply is parsed in place by safe,
+//! bounds-checked code that Miri checks (`lsa_wire`, `principal_text`), and
+//! only the parsed values are copied into owned values. The framing of the
+//! Mach reply (`mig`) is parsed in place in the aligned receive buffer, and
+//! the KCM body it carries, in-band or out-of-line, is copied into an erasing
+//! owner before the KCM client parses it. The CCAPI path copies what it reads
+//! from CCAPI objects into owned values. `MSLSA:`
 //! mutations act on the whole logon session and need
 //! `MslsaStore::with_mutation(true)`. Reads never ask a KDC for a ticket.
 
