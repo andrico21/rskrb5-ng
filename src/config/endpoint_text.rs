@@ -4,7 +4,7 @@
 //! The `kdc`, `kpasswd_server`, `master_kdc`, `primary_kdc` and `admin_server` relations, the
 //! server locator and the password-change fallback of `admin_server` read an entry through
 //! [`classify`] and every port text through [`parse_port`], so one text is accepted or refused
-//! alike by every consumer. This is the lowest layer that all of them reach: the module has no
+//! alike by every consumer, white space at the edges included. This is the lowest layer that all of them reach: the module has no
 //! feature gate.
 //!
 //! MIT `k5_parse_host_string` (`src/lib/krb5/krb/parse_host_string.c:68-120`) takes the port
@@ -47,9 +47,19 @@ pub(crate) fn parse_port(text: &str) -> Option<u16> {
     text.parse().ok()
 }
 
-/// Classify the text of one server entry, as it stands: the caller trims it first when its
-/// source allows padding (`KdcEndpoint::configured_with_default_port` does).
+/// `entry` without the white space at its edges: the characters `str::trim` removes, Unicode
+/// white space included.
+///
+/// The profile removes only ASCII padding, so Unicode white space reaches every reader of an
+/// entry. This is the one place that says which characters are padding: [`classify`] reads the
+/// text through it, and a reader that names the entry in a message or a URL takes it from here.
+pub(crate) fn trimmed(entry: &str) -> &str {
+    entry.trim()
+}
+
+/// Classify the text of one server entry, without the white space at its edges ([`trimmed`]).
 pub(crate) fn classify(entry: &str) -> Entry<'_> {
+    let entry = trimmed(entry);
     if is_ipv6_text(entry) {
         return Entry::Ipv6 { text: entry };
     }

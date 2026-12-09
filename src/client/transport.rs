@@ -3029,11 +3029,12 @@ fn non_empty_kdc_response(response: Vec<u8>) -> Result<Vec<u8>, Error> {
 /// [`KdcEndpoint::configured_with_default_port`] documents.
 #[cfg(feature = "tokio")]
 pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(String, u16), Error> {
-    let endpoint = value.trim();
-    match endpoint_text::classify(endpoint) {
+    match endpoint_text::classify(value) {
         Entry::Host { host, port } => Ok((host.to_owned(), port.unwrap_or(default_port))),
         Entry::Ipv6 { text } => Ok((text.to_owned(), default_port)),
-        Entry::Malformed => Err(Error::InvalidKdcEndpoint(endpoint.to_owned())),
+        Entry::Malformed => Err(Error::InvalidKdcEndpoint(
+            endpoint_text::trimmed(value).to_owned(),
+        )),
     }
 }
 

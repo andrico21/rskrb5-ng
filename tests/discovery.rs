@@ -124,6 +124,17 @@ mod exchange_registry;
 #[path = "discovery/acquisition.rs"]
 mod acquisition;
 
+/// Unicode white space at the edge of a server entry, read by every reader.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "discovery/padding.rs"]
+mod padding;
+
 /// The URI record target and host splitting.
 #[cfg(test)]
 #[expect(

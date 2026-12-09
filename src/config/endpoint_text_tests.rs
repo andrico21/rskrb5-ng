@@ -25,6 +25,11 @@ fn a_well_formed_entry_keeps_its_parts() {
         ("[host]", "host"),
         ("[749]", "749"),
         ("[::1]", "::1"),
+        // White space at the edges is no part of the entry: ASCII padding and Unicode padding
+        // (NBSP, U+3000) are removed, here and not by each reader (FU-DSC-P31).
+        (" host\t", "host"),
+        ("\u{a0}host\u{3000}", "host"),
+        ("\u{2003}[host]\u{85}", "host"),
     ] {
         assert_eq!(
             classify(row.0),
@@ -44,6 +49,9 @@ fn a_well_formed_entry_keeps_its_parts() {
         ("[::1]:749", "::1", 749),
         ("[fe80::1%eth0]:749", "fe80::1%eth0", 749),
         ("[fe80::1%1]:749", "fe80::1%1", 749),
+        ("host:749 ", "host", 749),
+        ("\u{a0}host:749\u{2028}", "host", 749),
+        ("\u{3000}[::1]:749 ", "::1", 749),
     ] {
         assert_eq!(
             classify(row.0),
@@ -70,6 +78,13 @@ fn a_well_formed_entry_keeps_its_parts() {
     ] {
         assert_eq!(classify(text), Entry::Ipv6 { text }, "{text:?}");
     }
+    // The text of a bare address is the text without its padding.
+    assert_eq!(
+        classify("\u{a0}fe80::1%eth0\u{3000}"),
+        Entry::Ipv6 {
+            text: "fe80::1%eth0"
+        }
+    );
 }
 
 /// Every neighbour of a predicate names no server: a port, an empty part, a colon, a blank, a
@@ -79,6 +94,8 @@ fn a_text_that_names_no_server_is_malformed() {
     for text in [
         "",
         " ",
+        "\u{a0}",
+        "\u{a0}:749",
         "749",
         "0",
         ":",
@@ -88,7 +105,6 @@ fn a_text_that_names_no_server_is_malformed() {
         "host:+749",
         "host:-749",
         "host: 749",
-        "host:749 ",
         "host:7a",
         "host:65536",
         "host:749:extra",

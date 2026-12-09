@@ -282,6 +282,13 @@ mod tests {
             ("[host]x", "[host]x"),
             ("host:", "host:"),
             ("a:b:80", "a:b:80"),
+            // White space at the edges is not part of the entry, whichever form it takes
+            // (FU-DSC-P31): the stored text is the trimmed one.
+            ("kdc.example\u{a0}", "kdc.example:88"),
+            ("\u{3000}[host]\u{2003}", "[host]:88"),
+            ("kdc.example:749\u{a0}", "kdc.example:749"),
+            ("\u{85}[host]:749\u{2028}", "[host]:749"),
+            ("\u{a0}::1\u{3000}", "::1"),
         ] {
             let config = Config::parse(&format!("[realms]\n A = {{\n kdc = {entry}\n }}\n"))?;
             assert_eq!(config.configured_kdcs("A")?, [expected], "{entry}");
