@@ -603,13 +603,13 @@ pub(crate) fn microseconds(field: &'static str, value: &Integer) -> Result<u32, 
 }
 
 /// The upper bound of an RFC 4120 Microseconds INTEGER.
-const MICROSECONDS_MAX: u32 = 999_999;
+const MICROSECONDS_MAX: i32 = 999_999;
 
 /// The value of an RFC 4120 Microseconds INTEGER, or `None` outside 0..=999999.
 pub(crate) fn microseconds_value(value: &Integer) -> Option<u32> {
     u32::try_from(value)
         .ok()
-        .filter(|micros| *micros <= MICROSECONDS_MAX)
+        .filter(|micros| *micros <= MICROSECONDS_MAX.unsigned_abs())
 }
 
 /// Check that a `cusec` or `usec` INTEGER is in `0..=999999`; one shape for every refusal:
@@ -627,7 +627,7 @@ pub(crate) fn check_microseconds<E>(
     if microseconds_value(value).is_some() {
         return Ok(());
     }
-    Err(refuse(field, 999_999, integer_text(value)))
+    Err(refuse(field, MICROSECONDS_MAX, integer_text(value)))
 }
 
 /// Build a principal summary from a Kerberos realm and principal name.

@@ -384,7 +384,6 @@ pub fn verify_kpasswd_ap_rep(
     let enc_part =
         decrypt_ap_rep_enc_part(ap_rep, request.ap_req().session_key()).map_err(ap_rep_error)?;
     messages::whole_seconds(&enc_part.ctime)
-        .and_then(|()| messages::microseconds("ap-rep.cusec", &enc_part.cusec).map(|_value| ()))
         .map_err(|_invalid| Error::KpasswdReplyControl("AP-REP time range"))?;
     let ctime = system_time_from_kerberos_time(&enc_part.ctime)?;
     let cusec = integer_to_u32("ap-rep.cusec", &enc_part.cusec)?;
@@ -460,7 +459,7 @@ pub(super) fn validated_result(
     match (&part.timestamp, &part.usec) {
         (Some(time), Some(usec)) => {
             let micros = integer_to_u32("krb-priv.usec", usec)?;
-            if micros > 999_999 || time.0.timestamp_subsec_nanos() != 0 {
+            if time.0.timestamp_subsec_nanos() != 0 {
                 return Err(Error::KpasswdReplyControl("time range"));
             }
             let actual = system_time_from_kerberos_time(time)?
