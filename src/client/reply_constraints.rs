@@ -19,9 +19,13 @@ const VALIDATE: u32 = 0x0000_0001;
 
 /// Validate reply lifetimes and request-controlled capabilities, allowing shorter grants.
 ///
-/// The start time may not follow the end time (RFC 4120 section 3.3.3), but the authentication
-/// time may follow the start time: a TGS KDC copies the authentication time of the ticket it was
-/// asked about and stamps the start time from its own clock (MIT `do_tgs_req.c:826-830`).
+/// The start time may not follow the end time: a KDC refuses such a request with
+/// `KDC_ERR_NEVER_VALID` (RFC 4120 section 7.5.9), and this client refuses a reply that grants it.
+/// MIT's client compares the two times nowhere (`get_in_tkt.c:207-270` `verify_as_reply`,
+/// `gc_via_tkt.c:279-306` `krb5int_process_tgs_reply`), so the check is stricter than MIT's.
+/// The authentication time may follow the start time: a TGS KDC copies the authentication time of
+/// the ticket it was asked about and stamps the start time from its own clock (MIT
+/// `do_tgs_req.c:826-830`).
 ///
 /// # Errors
 /// Returns [`Error::ReplyTimeConstraint`] or [`Error::ReplyFlagConstraint`] on mismatch.

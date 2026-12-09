@@ -1039,7 +1039,7 @@ impl<'keytab> Validator<'keytab> {
     /// Evaluate AD-AND-OR authorization data with `conditions`.
     ///
     /// Without an evaluator the acceptor refuses AD-AND-OR, as RFC 4120
-    /// section 5.2.6.2 requires of a server that does not implement it.
+    /// section 5.2.6.3 requires of a server that does not implement it.
     #[must_use]
     #[inline]
     pub fn with_authorization_conditions(

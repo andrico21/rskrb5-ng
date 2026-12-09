@@ -157,11 +157,11 @@ mod tests;
 pub const PA_PK_AS_REQ: i32 = 16;
 /// `PA-PK-AS-REP` (RFC 4556 section 3.2.3).
 pub const PA_PK_AS_REP: i32 = 17;
-/// `PA-PKINIT-KX` (RFC 6112 section 6).
+/// `PA-PKINIT-KX` (RFC 6112 section 7).
 pub const PA_PKINIT_KX: i32 = 147;
-/// `PA-AS-FRESHNESS` (RFC 8070 section 4).
+/// `PA-AS-FRESHNESS` (RFC 8070 section 3).
 pub const PA_AS_FRESHNESS: i32 = 150;
-/// `KEY_USAGE_PA_PKINIT_KX` (RFC 6112 section 6).
+/// `KEY_USAGE_PA_PKINIT_KX` (RFC 6112 section 7).
 pub const KEY_USAGE_PA_PKINIT_KX: u32 = 44;
 /// `request-anonymous`, KDC option bit 16 (RFC 6112 section 4.1).
 pub const KDC_OPTION_REQUEST_ANONYMOUS: u32 = 0x0000_8000;
