@@ -47,10 +47,12 @@ pub(crate) fn concat(parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
     for part in parts {
         joined.extend_from_slice(part);
     }
+    #[cfg(test)]
+    tests::observe_join(joined.len());
     joined
 }
 
-/// The blocks [`room`] replaced, and what they held when it did.
+/// The blocks [`room`] replaced and the joins `concat` made, as the tests observe them.
 #[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,

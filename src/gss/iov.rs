@@ -1061,4 +1061,4 @@ pub(super) fn unwrap_aead(
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "iov_tests.rs"]
-mod tests;
+pub(super) mod tests;
