@@ -66,7 +66,7 @@ fn attribute(oid: ObjectIdentifier, value: Any) -> Result<Attribute, Error> {
 }
 
 /// The DER `ContentInfo` of a `SignedData` over `content` of `content_type`,
-/// signed by `signer_identity`, or unsigned (RFC 6112 section 4.1) without one.
+/// signed by `signer_identity`, or unsigned (RFC 6112 section 4.1.1) without one.
 ///
 /// # Errors
 /// Returns the encoding errors and the signer's failure.

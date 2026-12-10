@@ -114,7 +114,7 @@ pub(crate) fn reply_key(
     )
 }
 
-/// Check a fully anonymous reply (RFC 6112 section 4.1).
+/// Check a fully anonymous reply (RFC 6112 section 7).
 ///
 /// MIT `get_in_tkt.c:139-203` `verify_anonymous`: the session key must be
 /// `KRB-FX-CF2(kdc_key, reply_key, "PKINIT", "KEYEXCHANGE")` with the KDC

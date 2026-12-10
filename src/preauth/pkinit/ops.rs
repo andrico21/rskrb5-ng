@@ -229,7 +229,7 @@ pub(super) fn reply(
     }
 }
 
-/// RFC 6112 section 4.1: the session key equals
+/// RFC 6112 section 7: the session key equals
 /// `KRB-FX-CF2(kdc_key, reply_key, "PKINIT", "KEYEXCHANGE")`, compared in
 /// constant time.
 ///
