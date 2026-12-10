@@ -12,10 +12,10 @@ use super::{Error, RelayPolicy, conversation::Conversation};
 #[test]
 fn the_initiator_record_refuses_the_27th_round() -> Result<(), Error> {
     let mut record = Conversation::with_defaults();
-    for _ in 0..26 {
+    for _ in 0_u8..26 {
         drop(record.produce(vec![0])?);
     }
-    for _ in 0..2 {
+    for _ in 0_u8..2 {
         assert!(matches!(
             record.produce(vec![0]),
             Err(Error::RoundLimit { maximum: 26 })
@@ -42,7 +42,7 @@ fn the_initiator_record_refuses_a_token_over_the_message_bound() -> Result<(), E
     };
     assert!(refused(record.check_size(0x4_0001)));
     assert!(refused(record.append(&vec![0; 0x4_0001])));
-    assert!(record.transcript().is_empty());
+    assert_eq!(record.transcript(), Vec::<u8>::new());
     Ok(())
 }
 
@@ -51,7 +51,7 @@ fn the_initiator_record_refuses_a_token_over_the_message_bound() -> Result<(), E
 #[test]
 fn the_initiator_record_refuses_a_transcript_over_its_bound() -> Result<(), Error> {
     let mut record = Conversation::with_defaults();
-    for _ in 0..4 {
+    for _ in 0_u8..4 {
         record.append(&vec![0; RelayPolicy::DEFAULT_MAX_MESSAGE_BYTES])?;
     }
     assert_eq!(record.transcript().len(), 0x10_0000);

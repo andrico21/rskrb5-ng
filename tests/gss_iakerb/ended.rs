@@ -8,6 +8,7 @@
 //! decodes from) keep the context, and their rows say so.
 
 use rskrb5_ng::{
+    ccache::{CCache, Principal},
     client::stepwise::{Answer, Prompt, Responder},
     error::{Client, Gss, Iakerb},
     extensions::ProviderError,
@@ -115,9 +116,9 @@ fn drive(
     let mut relay = Relay::new(kdc);
     let mut initiator = Context::initiator(&config()?, target()?, options)?;
     let mut input: Option<Vec<u8>> = None;
-    for _ in 0..40 {
-        let step = initiator.init_sec_context(credential, input.as_deref())?;
-        let (InitStep::Continue(token) | InitStep::Complete(Some(token))) = step else {
+    for _ in 0_u8..40 {
+        let turn = initiator.init_sec_context(credential, input.as_deref())?;
+        let (InitStep::Continue(token) | InitStep::Complete(Some(token))) = turn else {
             return Err("the initiator sends a token".into());
         };
         let tag = Token::decode(&token)
@@ -187,9 +188,11 @@ fn fresh(credential: Credential, responder: bool) -> Result<Case, TestError> {
 /// A credential that names the client and holds neither a password, a keytab
 /// nor a ticket.
 fn name_only() -> Result<Credential, TestError> {
-    Ok(Credential::from_ccache(rskrb5_ng::ccache::CCache::new(
-        rskrb5_ng::ccache::Principal::new(REALM, 1, vec![USER.to_owned()]),
-    ))?)
+    Ok(Credential::from_ccache(CCache::new(Principal::new(
+        REALM,
+        1,
+        vec![USER.to_owned()],
+    )))?)
 }
 
 /// The initiator that awaits the answer to the first request carrying `tag`,
@@ -211,20 +214,9 @@ fn awaiting(kdc: &Kdc, tag: u8, failing: Vec<u8>) -> Result<Case, TestError> {
 }
 
 /// The initiator that awaits the AP-REP, failing on `failing`.
-fn awaiting_the_ap_rep(kdc: &Kdc, failing: Option<Vec<u8>>) -> Result<Case, TestError> {
+fn awaiting_the_ap_rep(kdc: &Kdc, failing: Vec<u8>) -> Result<Case, TestError> {
     let credential = password_credential(true)?;
     let (context, real) = drive((kdc, &credential), InitiatorOptions::new(), &Stop::Complete)?;
-    let failing = match failing {
-        Some(token) => token,
-        None => {
-            let (_, other) = drive(
-                (&Kdc::new(), &credential),
-                InitiatorOptions::new(),
-                &Stop::Complete,
-            )?;
-            other
-        }
-    };
     Ok(Case {
         context,
         credential,
@@ -232,6 +224,17 @@ fn awaiting_the_ap_rep(kdc: &Kdc, failing: Option<Vec<u8>>) -> Result<Case, Test
         failing: Some(failing),
         real,
     })
+}
+
+/// The AP-REP of another context: another KDC's exchange.
+fn another_ap_rep() -> Result<Vec<u8>, TestError> {
+    let credential = password_credential(true)?;
+    let (_, other) = drive(
+        (&Kdc::new(), &credential),
+        InitiatorOptions::new(),
+        &Stop::Complete,
+    )?;
+    Ok(other)
 }
 
 /// The AP-REP of `kdc`'s exchange with its application tag spoiled, so that
@@ -243,12 +246,14 @@ fn spoiled_ap_rep(kdc: &Kdc) -> Result<Vec<u8>, TestError> {
         .windows(3)
         .position(|window| window == [0x02, 0x00, 0x6f])
         .context("the AP-REP application tag")?;
-    *token.get_mut(at + 2).context("the tag byte")? = 0xff;
+    *token
+        .get_mut(at.saturating_add(2))
+        .context("the tag byte")? = 0xff;
     Ok(token)
 }
 
-/// Every failure arm of the initiator and the two documented exceptions.
-fn rows() -> Vec<Row> {
+/// The arms of the first step, the responder and the realm discovery.
+fn opening_rows() -> Vec<Row> {
     vec![
         Row {
             arm: "start: an acceptor credential",
@@ -303,6 +308,12 @@ fn rows() -> Vec<Row> {
             },
             after: After::Ended,
         },
+    ]
+}
+
+/// The arms of the relayed AS and TGS exchanges.
+fn exchange_rows() -> Vec<Row> {
+    vec![
         Row {
             arm: "proxied: KDC_NOT_FOUND",
             reason: |error| matches!(error, Iakerb::KdcNotFound),
@@ -351,6 +362,12 @@ fn rows() -> Vec<Row> {
             build: |kdc| awaiting(kdc, TGS_REQ, proxy(vec![0x6d, 0x00])?),
             after: After::Ended,
         },
+    ]
+}
+
+/// The arms of the AP exchange and the two documented exceptions.
+fn closing_rows() -> Vec<Row> {
+    vec![
         Row {
             arm: "ap_request: a DCE-style request",
             reason: |error| matches!(error, Iakerb::Gss(Gss::NotNegotiated(_))),
@@ -371,36 +388,44 @@ fn rows() -> Vec<Row> {
         Row {
             arm: "reply: an IAKERB proxy token where the AP-REP is awaited",
             reason: |error| matches!(error, Iakerb::UnexpectedStep(_)),
-            build: |kdc| awaiting_the_ap_rep(kdc, Some(stray()?)),
+            build: |kdc| awaiting_the_ap_rep(kdc, stray()?),
             after: After::Ended,
         },
         Row {
             arm: "reply: bytes that do not frame",
             reason: |error| matches!(error, Iakerb::BadToken(_)),
-            build: |kdc| awaiting_the_ap_rep(kdc, Some(vec![0xff; 8])),
+            build: |kdc| awaiting_the_ap_rep(kdc, vec![0xff; 8]),
             after: After::Ended,
         },
         Row {
             arm: "reply: an empty token",
             reason: |error| matches!(error, Iakerb::BadToken(_)),
-            build: |kdc| awaiting_the_ap_rep(kdc, Some(Vec::new())),
+            build: |kdc| awaiting_the_ap_rep(kdc, Vec::new()),
             after: After::Ended,
         },
         Row {
             arm: "reply: an AP-REP frame whose body does not decode",
             reason: |error| matches!(error, Iakerb::ApRep(_)),
-            build: |kdc| awaiting_the_ap_rep(kdc, Some(spoiled_ap_rep(kdc)?)),
+            build: |kdc| awaiting_the_ap_rep(kdc, spoiled_ap_rep(kdc)?),
             after: After::Ended,
         },
         Row {
             arm: "reply: the AP-REP of another context",
             reason: |error| matches!(error, Iakerb::Gss(_)),
-            build: |kdc| awaiting_the_ap_rep(kdc, None),
+            build: |kdc| awaiting_the_ap_rep(kdc, another_ap_rep()?),
             after: After::Ended,
         },
         Row {
             arm: "exception: a token over the message bound",
-            reason: |error| matches!(error, Iakerb::TokenTooLarge { .. }),
+            reason: |error| {
+                matches!(
+                    error,
+                    Iakerb::TokenTooLarge {
+                        maximum: _,
+                        actual: _
+                    }
+                )
+            },
             build: |kdc| {
                 awaiting(
                     kdc,
@@ -417,6 +442,14 @@ fn rows() -> Vec<Row> {
             after: After::Kept,
         },
     ]
+}
+
+/// Every failure arm of the initiator and the two documented exceptions.
+fn rows() -> Vec<Row> {
+    let mut all = opening_rows();
+    all.extend(exchange_rows());
+    all.extend(closing_rows());
+    all
 }
 
 /// Every failure arm of the initiator ends the context; the documented
