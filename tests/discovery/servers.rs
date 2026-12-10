@@ -696,3 +696,58 @@ async fn a_realm_that_forms_no_owner_name_is_a_lookup_error_without_a_question()
     }
     Ok(())
 }
+
+/// FU-DSC-P37: an SRV target is looked up under the name the record carries.
+///
+/// A label of raw UTF-8 bytes and a label that holds a dot both went through text and back
+/// and were asked under another name; the question is the record's own name.
+#[tokio::test]
+async fn an_srv_target_is_looked_up_by_the_name_of_its_record() -> Result<(), TestError> {
+    // Given targets whose labels are raw bytes, each with an address at exactly that name.
+    let utf8 = Name::from_labels(["h\u{e9}st".as_bytes(), b"example"])?;
+    let dotted = Name::from_labels([b"a.b".as_slice(), b"example"])?;
+    let (utf8_owner, dotted_owner): (&'static str, &'static str) = (
+        Box::leak(utf8.to_ascii().to_ascii_lowercase().into_boxed_str()),
+        Box::leak(dotted.to_ascii().to_ascii_lowercase().into_boxed_str()),
+    );
+    let dns = Dns::start([
+        (
+            "_kerberos._tcp.test.gokrb5.",
+            RecordType::SRV,
+            Reply::Records(vec![
+                RData::SRV(SRV::new(0, 0, 89, utf8)),
+                RData::SRV(SRV::new(1, 0, 90, dotted)),
+                srv(2, 2088, "127.0.0.1.")?,
+            ]),
+        ),
+        (
+            utf8_owner,
+            RecordType::A,
+            Reply::Records(vec![documentation()]),
+        ),
+        (
+            dotted_owner,
+            RecordType::A,
+            Reply::Records(vec![documentation()]),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered.
+    let found = via(&dns)?
+        .discover_kdcs(&config(false, None)?, REALM, KdcProtocol::Tcp)
+        .await;
+    // Then each target's own address comes before the literal,
+    assert_eq!(
+        authorities(&found?),
+        ["192.0.2.7:89", "192.0.2.7:90", "127.0.0.1:2088"]
+    );
+    // and the questions are the records' names.
+    let questions = dns.questions()?;
+    for owner in [utf8_owner, dotted_owner] {
+        assert!(
+            questions.iter().any(|question| question.ends_with(owner)),
+            "{owner}: {questions:?}"
+        );
+    }
+    Ok(())
+}

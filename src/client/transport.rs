@@ -2691,11 +2691,14 @@ impl Tokio {
                 (
                     srv.priority,
                     srv.weight,
-                    srv.target.to_utf8().trim_end_matches('.').to_owned(),
+                    srv_targets::Target {
+                        text: srv.target.to_utf8().trim_end_matches('.').to_owned(),
+                        name: Some(srv.target.clone()),
+                    },
                     srv.port,
                 )
             })
-            .filter(|(_, _, target, _)| !target.is_empty() && target != ".")
+            .filter(|(_, _, target, _)| !target.text.is_empty() && target.text != ".")
             .collect::<Vec<_>>();
         order_srv_records(&mut records, srv_draw)?;
         Ok(Some(srv_targets::SrvAnswer {
@@ -2952,7 +2955,7 @@ fn refuse_disabled_timestamp(config: &Config, request: &BuiltAsReq) -> Result<()
 ///
 /// # Errors
 /// Returns the draw error or a transport error for an invalid draw.
-fn order_srv_records<F>(records: &mut [(u16, u16, String, u16)], mut draw: F) -> Result<(), Error>
+fn order_srv_records<T, F>(records: &mut [(u16, u16, T, u16)], mut draw: F) -> Result<(), Error>
 where
     F: FnMut(u64) -> Result<u64, Error>,
 {
@@ -3054,13 +3057,17 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 
 /// Resolve every address of an SRV or URI record target; IP literals pass through.
 ///
-/// A name that does not exist, has no address data or cannot be formed as a DNS
-/// name (an empty or longer than 63 bytes label, a control character) gives an
-/// empty list: the target is skipped, as MIT skips an entry whose lookup gives
-/// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
-/// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`). The name is formed by
-/// the relaxed rule, so an underscore label (an Active Directory host name) is
+/// The name of an SRV target is the one its record carries and is looked up as
+/// it is. The name of a URI target is formed from its text by the relaxed rule
+/// ([`owner_name`]), so an underscore label (an Active Directory host name) is
 /// looked up.
+///
+/// A name that does not exist, has no address data or cannot be formed as a DNS
+/// name (an empty or longer than 63 bytes label, a control character, in a URI
+/// target's text) gives an empty list: the target is skipped, as MIT skips an
+/// entry whose lookup gives `EAI_NONAME` or `EAI_NODATA`, which is what
+/// `getaddrinfo` gives a name it cannot form
+/// (`src/lib/krb5/os/sendto_kdc.c:773-779`).
 ///
 /// # Errors
 ///
@@ -3077,19 +3084,24 @@ async fn resolve_dns_endpoint_host(
     resolver: &TokioResolver,
     realm: &str,
     protocol: KdcProtocol,
-    target: &str,
+    target: &srv_targets::Target,
 ) -> Result<Vec<String>, Error> {
-    if target.parse::<IpAddr>().is_ok() {
-        return Ok(vec![target.to_owned()]);
+    let text = target.text.as_str();
+    if text.parse::<IpAddr>().is_ok() {
+        return Ok(vec![text.to_owned()]);
     }
 
-    let lookup_name = if target.ends_with('.') {
-        target.to_owned()
+    let name = if let Some(name) = &target.name {
+        name.clone()
     } else {
-        format!("{target}.")
-    };
-    let Ok(name) = rr::Name::from_str_relaxed(&lookup_name) else {
-        return Ok(Vec::new());
+        let mut fully_qualified = text.to_owned();
+        if !fully_qualified.ends_with('.') {
+            fully_qualified.push('.');
+        }
+        let Ok(name) = owner_name(&fully_qualified) else {
+            return Ok(Vec::new());
+        };
+        name
     };
     match resolver.lookup_ip(name).await {
         Ok(lookup) => Ok(lookup.iter().map(|ip| ip.to_string()).collect()),
@@ -3097,7 +3109,7 @@ async fn resolve_dns_endpoint_host(
         Err(source) => Err(Error::DnsSrvLookup {
             realm: realm.to_owned(),
             protocol,
-            message: format!("target {target}: {source}"),
+            message: format!("target {text}: {source}"),
         }),
     }
 }

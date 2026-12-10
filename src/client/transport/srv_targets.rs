@@ -1,8 +1,21 @@
 //! Ordered SRV target address resolution.
 
+use hickory_resolver::proto::rr;
+
 use super::{
     Error, KdcEndpoint, KdcEndpointSource, KdcProtocol, TokioResolver, resolve_dns_endpoint_host,
 };
+
+/// The target of an SRV or URI record.
+pub(crate) struct Target {
+    /// The host text: the endpoint host kept when targets are not resolved, and
+    /// the name of a URI target.
+    pub text: String,
+    /// The DNS name an SRV record carries, looked up as it is: its text form
+    /// would read back as another name for a label of raw bytes. `None` for a URI
+    /// target, whose name is formed from `text`.
+    pub name: Option<rr::Name>,
+}
 
 /// One SRV answer before its targets are resolved.
 pub(crate) struct SrvAnswer {
@@ -11,7 +24,7 @@ pub(crate) struct SrvAnswer {
     /// A record named the root target, which stands for no service.
     pub root: bool,
     /// `(priority, weight, target, port)` of the non-root records in service order.
-    pub records: Vec<(u16, u16, String, u16)>,
+    pub records: Vec<(u16, u16, Target, u16)>,
 }
 
 /// The endpoints of an SRV set and the targets that gave none.
@@ -67,7 +80,7 @@ pub(crate) async fn resolve(
     resolver: &TokioResolver,
     realm: &str,
     protocol: KdcProtocol,
-    records: Vec<(u16, u16, String, u16)>,
+    records: Vec<(u16, u16, Target, u16)>,
     resolve_targets: bool,
 ) -> Result<Resolved, Error> {
     let mut endpoints = Vec::with_capacity(records.len());
@@ -76,12 +89,12 @@ pub(crate) async fn resolve(
         let hosts = if resolve_targets {
             let hosts = resolve_dns_endpoint_host(resolver, realm, protocol, &target).await?;
             if hosts.is_empty() {
-                failures.push(format!("target {target}: no address records found"));
+                failures.push(format!("target {}: no address records found", target.text));
                 continue;
             }
             hosts
         } else {
-            vec![target]
+            vec![target.text]
         };
         endpoints.extend(hosts.into_iter().map(|host| KdcEndpoint {
             protocol,
