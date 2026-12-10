@@ -27,7 +27,7 @@ mod tests {
     use crate::whitespace_scan::{Allowed, Tree, scan, verdict};
 
     /// The reviewed uses (todo 64 and todo 69 call inventories).
-    const ALLOWLIST: [Allowed; 2] = [
+    const ALLOWLIST: [Allowed; 3] = [
         Allowed {
             file: "src/config/endpoint_text.rs",
             function: "trimmed",
@@ -36,6 +36,14 @@ mod tests {
                      reader has already cut, whose ASCII padding it removed): every reader \
                      of an entry (kdc, kpasswd_server, admin_server, the locator, the URI \
                      record host) removes the same Unicode white space here",
+        },
+        Allowed {
+            file: "src/config/endpoint_text.rs",
+            function: "is_name",
+            api: "is_whitespace",
+            reason: "the same predicate as `str::trim`, the padding `trimmed` owns, asked of \
+                     the first character of a bracketed host: a host that starts with it is \
+                     padding, not a name, and every reader refuses the entry alike",
         },
         Allowed {
             file: "src/config/values.rs",

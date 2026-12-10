@@ -123,7 +123,18 @@ const NAMED: [(&str, &str, u16); 7] = [
 ];
 
 /// Texts that name no server whatever is around them: a blank or a colon inside, an empty part.
-const UNNAMED: [&str; 7] = ["", "host:", "a:b", "host :749", "ho st", "[]", "[host"];
+const UNNAMED: [&str; 9] = [
+    "",
+    "host:",
+    "a:b",
+    "host :749",
+    "ho st",
+    "[]",
+    "[host",
+    // A bracketed host that starts with Unicode white space is padding, not a name (FU-DSC-P39).
+    "[\u{a0}host]",
+    "[\u{3000}host]:749",
+];
 
 /// A padded entry is read as the entry without padding, by every reader.
 #[tokio::test]
