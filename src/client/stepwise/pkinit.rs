@@ -8,7 +8,7 @@
 //! reply key comes from the KDC's PA-PK-AS-REP, strengthened under FAST, and a
 //! fully anonymous reply must prove its session key with `PA-PKINIT-KX`
 //! (`get_in_tkt.c:139-203`). After PKINIT has started, nothing else is tried
-//! (MIT `disable_fallback`, `pkinit_clnt.c:160`).
+//! (MIT `disable_fallback`, `pkinit_clnt.c:162`).
 
 use std::time::SystemTime;
 

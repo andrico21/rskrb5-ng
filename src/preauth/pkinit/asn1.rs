@@ -13,7 +13,7 @@ use rasn::{
 };
 use rasn_kerberos::{KerberosTime, Microseconds, PrincipalName, Realm};
 
-/// `id-pkinit-kdf-ah-sha1` (RFC 8636 section 8).
+/// `id-pkinit-kdf-ah-sha1` (RFC 8636 section 6).
 pub(super) const KDF_SHA1: &[u32] = &[1, 3, 6, 1, 5, 2, 3, 6, 1];
 /// `id-pkinit-kdf-ah-sha256`.
 pub(super) const KDF_SHA256: &[u32] = &[1, 3, 6, 1, 5, 2, 3, 6, 2];
@@ -50,7 +50,8 @@ pub(super) struct PaPkAsReq {
     pub kdc_pk_id: Option<OctetString>,
 }
 
-/// `PAChecksum2` (RFC 8636 section 4).
+/// `PAChecksum2`, as MIT 1.22.2 encodes it (`asn1_k_encode.c:1397-1416`); the final
+/// RFC 8636 text does not define it.
 #[derive(AsnType, Clone, Debug, Decode, Encode, Eq, PartialEq)]
 pub(super) struct PaChecksum2 {
     /// The digest of the KDC-REQ-BODY.
@@ -70,7 +71,7 @@ pub(super) struct PkAuthenticator {
     /// The client time.
     #[rasn(tag(explicit(1)))]
     pub ctime: KerberosTime,
-    /// The request nonce (MIT reuses the AS-REQ nonce, `pkinit_clnt.c:127-132`).
+    /// The request nonce (MIT reuses the AS-REQ nonce, `pkinit_clnt.c:129-134`).
     #[rasn(tag(explicit(2)))]
     pub nonce: u32,
     /// SHA-1 of the KDC-REQ-BODY.
@@ -84,7 +85,7 @@ pub(super) struct PkAuthenticator {
     pub pa_checksum2: Option<PaChecksum2>,
 }
 
-/// `KDFAlgorithmId` (RFC 8636 section 4).
+/// `KDFAlgorithmId` (RFC 8636 section 6).
 #[derive(AsnType, Clone, Debug, Decode, Encode, Eq, PartialEq)]
 pub(super) struct KdfAlgorithmId {
     /// The KDF.
@@ -138,7 +139,7 @@ pub(super) enum PaPkAsRep {
     EncKeyPack(OctetString),
 }
 
-/// `KDCDHKeyInfo` (RFC 4556 section 3.2.3.1).
+/// `KDCDHKeyInfo` (RFC 4556 section 3.2.3).
 #[derive(AsnType, Clone, Debug, Decode, Encode, Eq, PartialEq)]
 pub(super) struct KdcDhKeyInfo {
     /// The KDC's public value: a DER INTEGER or an EC point.

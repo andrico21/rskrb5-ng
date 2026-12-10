@@ -93,6 +93,22 @@ fn host_and_port_are_split_by_the_endpoint_rule() -> Result<(), TestError> {
         ("88", None),
         ("", None),
         ("host name", None),
+        // The record is the least trusted server text: what the profile refuses is refused here
+        // (FU-DSC-P30): a bracket that holds no address, a blank or a control character.
+        ("[a:b]", None),
+        ("[a:b]:88", None),
+        ("[g::1]", None),
+        ("[http:\x2f/x]:749", None),
+        ("[a b]", None),
+        ("[a b]:88", None),
+        ("a\u{1}b", None),
+        ("a\nb:88", None),
+        ("a\u{1}b:88", None),
+        ("a[b", None),
+        ("fe80::1", None),
+        ("[::1%]", None),
+        ("[host]", Some(("host", 88))),
+        ("[fe80::1%eth0]:1088", Some(("fe80::1%eth0", 1088))),
     ] {
         assert_eq!(
             uri::host_port(text, 88),

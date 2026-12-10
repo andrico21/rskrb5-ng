@@ -12,7 +12,7 @@ use core::iter;
 
 use zeroize::Zeroizing;
 
-use crate::{error::Rpc as Error, gss::staging};
+use crate::{error::Rpc as Error, staging};
 
 /// The zero padding after `length` opaque bytes: up to the next multiple of four.
 const fn padding(length: usize) -> usize {

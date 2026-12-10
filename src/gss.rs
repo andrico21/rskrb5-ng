@@ -99,8 +99,6 @@ pub mod negoex;
 mod prf;
 /// The sequence and replay window.
 mod seq;
-/// Zeroizing staging buffers that grow without leaving an unerased copy.
-pub(crate) mod staging;
 
 include!("gss/types.rs");
 include!("gss/creds.rs");

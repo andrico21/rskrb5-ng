@@ -30,9 +30,12 @@ use zeroize::Zeroizing;
 use super::{
     CCache, ContextFlags, Credential, CredentialUsage, EncryptionKey, Error, EstablishedContext,
     Keytab, Name, NameKind, NameType, OnceLock, Principal, TransferBlob, TransferKey,
-    TransferLedger, context::Mechanism, pac, seq, staging,
+    TransferLedger, context::Mechanism, pac, seq,
 };
-use crate::crypto::{AesSha2Etype, CryptoPolicy};
+use crate::{
+    crypto::{AesSha2Etype, CryptoPolicy},
+    staging,
+};
 
 /// The magic of a transfer blob.
 const MAGIC: [u8; 4] = *b"GSSX";

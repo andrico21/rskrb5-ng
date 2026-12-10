@@ -411,10 +411,10 @@ UDP response limits now reject oversized responses with the new
 ### Credential filename identity tokens
 
 `%{uid}` and `%{euid}` in keytab and credential-cache names now use the
-Linux process's real and effective UIDs from `/proc/self/status`, respectively.
-The `UID` environment variable is never read for expansion. Missing or malformed
-procfs identity data, and all non-Linux platforms including macOS and Windows,
-return the new `error::Ccache::IdentityUnavailable` or
+Linux or Android process's real and effective UIDs from `/proc/self/status`,
+respectively. The `UID` environment variable is never read for expansion.
+Missing or malformed procfs identity data, and every platform other than Linux
+and Android, macOS and Windows included, return the new `error::Ccache::IdentityUnavailable` or
 `error::Keytab::IdentityUnavailable` variant. Use explicitly resolved literal
 paths on those platforms; token-free names do not require procfs.
 
@@ -505,13 +505,19 @@ microseconds field remains valid. Generic DER codecs are unchanged.
 
 ### Strict Microseconds domain (RSK-985742B6)
 
-Service AP-REQ acceptance and `ValidatedApReq` AP-REP construction/verification
-now reject microseconds outside 0..=999999 using `Service::IntegerOutOfRange`
-(v0.2.2 `service::Error::IntegerOutOfRange`, raised only for integers that do
-not fit `u32`; `authenticator.cusec` or `ap-rep.cusec`). Values at or above one
-million are not normalized into additional seconds. Construction rechecks the
-mutable public `authenticator_cusec` field. Zero and 999999 remain valid. Public
-signatures and error variants are unchanged.
+The decoders refuse a `cusec` or `usec` outside 0..=999999 (the raw
+`ap_req::decode_authenticator`, `ap_rep::decode_enc_ap_rep_part`,
+`krb_priv::decode_enc_krb_priv_part`, `krb_cred::decode_enc_krb_cred_part` and
+`krb_safe::decode`), so Service AP-REQ acceptance, `ValidatedApReq::verify_ap_rep`
+and the SPNEGO verification report `Service::InvalidMessage` with field `cusec`
+(expected 999999) for such a value. v0.2.2 reported
+`Service::IntegerOutOfRange` for the same input, so a caller that matched that
+variant for a hostile authenticator must match `InvalidMessage` as well.
+`Service::IntegerOutOfRange` (v0.2.2 `service::Error::IntegerOutOfRange`, raised
+only for integers that do not fit `u32`) remains for building a reply from a
+mutated public `authenticator_cusec` field. Values at or above one million are
+not normalized into additional seconds. Zero and 999999 remain valid. Public
+signatures are unchanged.
 
 ### Bounded replay-cache lifecycle (RSK-7D80FA41)
 
@@ -1160,9 +1166,10 @@ drop(defaults);
   by default one eighth of the capacity (at least one record). Set it with
   `ReplayCache::with_principal_capacity(usize)`. A principal over its share gets
   `error::Service::ReplayCacheCapacityExceeded { capacity }` with its share as
-  `capacity`. Live evidence is never evicted. A cache that holds `capacity` live
-  records refuses every client, whatever its share: at the default share eight
-  principals fill it.
+  `capacity`. Live evidence is never evicted. A cache that holds as many live
+  records as its total capacity (65,536 by default) refuses every client,
+  whatever its share: at the default share eight principals fill the default
+  cache.
 - Admission expires records through an ordered index (v0.2.2 expired nothing at
   admission; only an explicit `clear_older_than` scan did) (FU-SVC-04,
   FU-SVC-05).
@@ -1435,6 +1442,11 @@ fn insert(client: &mut Tokio, session: TgsRepSession) -> Result<(), Client> {
   `set_checksum` and `WrapToken::encrypt_payload_with_confounder`; v0.2.2
   returned `Spnego::Crypto` (invalid key length) for the first two and
   `UnsupportedEtype` for the third.
+- The field `kvno` of `error::Messages::KvnoOutOfRange` and
+  `error::KrbErrorCodec::KvnoOutOfRange` is a `String` (v0.2.2: an ASN.1
+  `Integer`). It holds the decimal value of the peer's key version, or a fixed
+  phrase for an integer wider than 128 bits. This breaks a struct pattern that
+  binds `kvno` as an integer: format or compare the text instead (FU-ERR-P06).
 - New variants: `error::Spnego::{InvalidFieldOrder, NonminimalLength}`,
   `error::Service::PacClientMismatch`, `error::Kadmin::UnauthenticatedRejection`
   and those named in the sections above.
@@ -3212,8 +3224,9 @@ by group:
   `TgsRequestParts::new(options, confounder, subkey).with_timestamp(timestamp,
   cusec)`.
 - **Behaviour to re-check:** RC4 and DES3 are off unless `allow_rc4` or
-  `allow_des3` is set, `%{uid}`/`%{euid}` in file names work only on Linux,
-  and every change listed under "Review backlog behaviour changes" above.
+  `allow_des3` is set, `%{uid}`/`%{euid}` in file names work only on Linux and
+  Android, and every change listed under "Review backlog behaviour changes"
+  above.
 
 These are the first-pass compiler errors; fixing them can surface more (for
 example exhaustive matches over other enums that are now non-exhaustive).

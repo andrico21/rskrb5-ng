@@ -20,7 +20,7 @@ thread_local! {
     pub(super) static LOOKAHEAD_SCANS: Cell<usize> = const { Cell::new(0) };
     /// Profile entries and realm lookups visited while decoding realms, per test thread.
     pub(super) static REALM_VISITS: Cell<usize> = const { Cell::new(0) };
-    /// Final-scope comparisons made by `Profile::closed`, per test thread.
+    /// Probes of the final scopes made while testing section headers, per test thread.
     pub(super) static FINAL_PROBES: Cell<usize> = const { Cell::new(0) };
 }
 

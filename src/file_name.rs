@@ -397,8 +397,8 @@ fn is_windows_drive_path(prefix: &str, path: &str) -> bool {
 
 /// Expand the `%{uid}` and `%{euid}` tokens in a credential file path.
 ///
-/// Linux reads real/effective identities from `/proc/self/status`. Other
-/// platforms reject these tokens; no environment variable supplies identity.
+/// Linux and Android read real/effective identities from `/proc/self/status`.
+/// Other platforms reject these tokens; no environment variable supplies identity.
 ///
 /// # Errors
 ///
@@ -413,12 +413,12 @@ pub(crate) fn expand_path_tokens(value: &str) -> Result<String, Error> {
         .replace("%{euid}", &effective.to_string()))
 }
 
-/// Real and effective Linux identities, without consulting ambient UID text.
+/// Real and effective Linux and Android identities, without consulting ambient UID text.
 ///
 /// # Errors
 ///
 /// Returns [`Error::IdentityUnavailable`] for unsupported or unavailable procfs.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn process_identity() -> Result<(u32, u32), Error> {
     let status =
         fs::read_to_string("/proc/self/status").map_err(|_io| Error::IdentityUnavailable)?;
@@ -440,12 +440,12 @@ pub(crate) fn process_identity() -> Result<(u32, u32), Error> {
     Ok((real, effective))
 }
 
-/// Unsupported platforms cannot infer identities for token expansion.
+/// Platforms other than Linux and Android cannot infer identities for token expansion.
 ///
 /// # Errors
 ///
 /// Always returns [`Error::IdentityUnavailable`].
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 pub(crate) const fn process_identity() -> Result<(u32, u32), Error> {
     Err(Error::IdentityUnavailable)
 }

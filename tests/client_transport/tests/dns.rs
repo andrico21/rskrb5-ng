@@ -112,6 +112,43 @@ fn a_malformed_kdc_or_kpasswd_server_entry_is_refused_by_name() -> Result<(), Te
     })
 }
 
+/// Unicode white space at the edge of a `kdc`, `kpasswd_server` or `admin_server` entry is not part
+/// of the host (FU-DSC-P31): the host is discovered as it would be without the padding.
+#[test]
+fn a_unicode_padded_entry_names_its_host_without_the_padding() -> Result<(), TestError> {
+    runtime()?.block_on(async {
+        for (relation, entry, port) in [
+            ("kdc", "host\u{a0}", 88),
+            ("kdc", "\u{3000}host:749\u{2003}", 749),
+            ("kpasswd_server", "host\u{a0}", 464),
+            ("kpasswd_server", "\u{a0}host:749", 749),
+            ("admin_server", "host\u{a0}", 464),
+            ("admin_server", "host:749\u{a0}", 464),
+        ] {
+            // Given a realm whose only server is the padded entry.
+            let config = Config::parse(&format!(
+                "[libdefaults]\ndns_lookup_kdc = false\n[realms]\nTEST.GOKRB5 = {{\n {relation} = {entry}\n}}\n"
+            ))?;
+            // When the servers are discovered, then the host has no padding.
+            let found = if relation == "kdc" {
+                Tokio::new()
+                    .discover_kdcs(&config, "TEST.GOKRB5", KdcProtocol::Tcp)
+                    .await?
+            } else {
+                Tokio::new()
+                    .discover_kpasswd_servers(&config, "TEST.GOKRB5", KdcProtocol::Tcp)
+                    .await?
+            };
+            assert_eq!(
+                found.iter().map(|endpoint| (endpoint.host.as_str(), endpoint.port)).collect::<Vec<_>>(),
+                [("host", port)],
+                "{relation} = {entry:?}"
+            );
+        }
+        Ok(())
+    })
+}
+
 /// Every well-formed `admin_server` form is rewritten into an endpoint the parser accepts, on port 464.
 #[test]
 fn a_well_formed_admin_server_entry_parses_on_port_464() -> Result<(), TestError> {

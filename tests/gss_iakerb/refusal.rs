@@ -135,7 +135,8 @@ fn a_refused_request_leaves_the_acceptor_as_it_was() -> Result<(), TestError> {
 }
 
 /// A request whose answer would overflow the transcript is refused without a
-/// trace in it: a small token still fits afterwards.
+/// trace in it, no round included: with one round allowed, a small token is
+/// still answered afterwards.
 #[test]
 fn a_transcript_overflow_leaves_the_acceptor_as_it_was() -> Result<(), TestError> {
     // Given a transcript bound that holds the first request but not its answer,
@@ -147,7 +148,11 @@ fn a_transcript_overflow_leaves_the_acceptor_as_it_was() -> Result<(), TestError
     };
     let store = Credential::from_keytab(keytab());
     let mut acceptor = Acceptor::new(&store, AcceptorOptions::new())?;
-    let mut context = Context::acceptor(policy()?.with_max_transcript_bytes(request.len()));
+    let mut context = Context::acceptor(
+        policy()?
+            .with_max_rounds(1)
+            .with_max_transcript_bytes(request.len()),
+    );
     let mut relay = Relay::new(&kdc);
     // when the acceptor refuses that request,
     let refused = context.accept_sec_context(&mut acceptor, &mut relay, &request);
@@ -157,7 +162,8 @@ fn a_transcript_overflow_leaves_the_acceptor_as_it_was() -> Result<(), TestError
     );
     // (a request that exactly fits is relayed; only its answer overflows)
     assert_eq!(relay.asked.len(), 1, "the request fits and is relayed");
-    // then the request is not in the transcript, and realm discovery still fits.
+    // then the request is not in the transcript, the refused answer used no round,
+    // and realm discovery still fits.
     let discovery = Token::new("", None, Vec::new()).encode()?;
     let answered = context.accept_sec_context(&mut acceptor, &mut relay, &discovery);
     assert!(
@@ -197,7 +203,8 @@ fn a_request_over_the_transcript_bound_is_not_relayed() -> Result<(), TestError>
 /// A refused over-bound request counts no round, so presenting it again and
 /// again never costs the relay a call.
 #[test]
-fn a_refused_oversize_request_reaches_the_relay_every_time() -> Result<(), TestError> {
+fn an_oversize_request_never_reaches_the_relay_however_often_it_is_presented()
+-> Result<(), TestError> {
     // Given a context with two rounds and a transcript bound below the request,
     let kdc = Kdc::new();
     let credential = password_credential(true)?;

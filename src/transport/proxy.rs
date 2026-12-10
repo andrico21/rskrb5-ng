@@ -64,7 +64,8 @@ impl Url {
     /// The proxy URL of a server entry, `None` when the entry does not start with
     /// `https://` (the value is then a `host[:port]` endpoint).
     ///
-    /// `value` is trimmed with `str::trim`. After `https://`, the text up to the first
+    /// `value` is trimmed with `str::trim`, as every server entry is, because the scheme and the
+    /// path are read from the trimmed text. After `https://`, the text up to the first
     /// `/` is the host and optional port, read as [`KdcEndpoint::configured`] reads a
     /// server entry, with the default port 443; the rest is the path. This crate
     /// refuses what MIT would put on the wire unchecked: user information (`@`), a
@@ -81,7 +82,7 @@ impl Url {
     /// or a path byte that is not visible ASCII or is `#`.
     #[inline]
     pub fn parse(value: &str) -> Result<Option<Self>, Error> {
-        let trimmed = value.trim();
+        let trimmed = endpoint_text::trimmed(value);
         let Some(rest) = trimmed.strip_prefix(SCHEME) else {
             return Ok(None);
         };

@@ -2,20 +2,22 @@
 
 use std::{env, path::PathBuf};
 
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 use rustix::process::geteuid;
 
 use super::Error;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 use crate::file_name::process_identity;
 use crate::secure_env;
 
-/// The effective user id the `dfl` file name and owner check use.
+/// The effective user id the `dfl` file name and owner check use, read from
+/// `/proc/self/status` on Linux and on Android (Android follows Linux for the
+/// process identity).
 ///
 /// # Errors
 ///
 /// Returns [`Error::IdentityUnavailable`] when this platform cannot report it.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub(super) fn effective_uid() -> Result<u32, Error> {
     process_identity()
         .map(|(_real, effective)| effective)
@@ -23,12 +25,12 @@ pub(super) fn effective_uid() -> Result<u32, Error> {
 }
 
 /// The effective user id (`rustix`, the one dependency of this crate on these
-/// platforms).
+/// platforms: the Unix systems other than Linux and Android).
 ///
 /// # Errors
 ///
 /// Returns [`Error::IdentityUnavailable`] for the invalid id `-1`.
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
 pub(super) fn effective_uid() -> Result<u32, Error> {
     let raw = geteuid().as_raw();
     if raw == u32::MAX {

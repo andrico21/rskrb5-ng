@@ -245,8 +245,9 @@ impl ValidatedApReq {
     /// # Errors
     ///
     /// Returns [`Error::TimeOverflow`] when the authenticator time is not a
-    /// representable Kerberos time, and an encoding, crypto or key-type error
-    /// when the AP-REP cannot be encrypted or encoded.
+    /// representable Kerberos time, [`Error::IntegerOutOfRange`] when the
+    /// retained `cusec` is outside `0..=999999`, and an encoding, crypto or
+    /// key-type error when the AP-REP cannot be encrypted or encoded.
     #[inline]
     pub fn build_ap_rep_with_confounder(
         &self,
@@ -288,8 +289,9 @@ impl ValidatedApReq {
     /// # Errors
     ///
     /// Returns a decode, crypto or key-type error when the reply cannot be
-    /// decoded or decrypted with the session key, a time or integer error when
-    /// its timestamp is out of range, and [`Error::ApRepTimestampMismatch`]
+    /// decoded or decrypted with the session key, [`Error::InvalidMessage`]
+    /// when its `cusec` is outside `0..=999999`, a time error when its
+    /// timestamp is out of range, and [`Error::ApRepTimestampMismatch`]
     /// when its timestamp differs from the AP-REQ authenticator's.
     #[inline]
     pub fn verify_ap_rep(&self, bytes: &[u8]) -> Result<VerifiedApRep, Error> {
@@ -1039,7 +1041,7 @@ impl<'keytab> Validator<'keytab> {
     /// Evaluate AD-AND-OR authorization data with `conditions`.
     ///
     /// Without an evaluator the acceptor refuses AD-AND-OR, as RFC 4120
-    /// section 5.2.6.2 requires of a server that does not implement it.
+    /// section 5.2.6.3 requires of a server that does not implement it.
     #[must_use]
     #[inline]
     pub fn with_authorization_conditions(
@@ -1079,8 +1081,9 @@ impl<'keytab> Validator<'keytab> {
     ///
     /// Returns a decode error for a malformed AP-REQ, [`Error::Keytab`] when
     /// no keytab key matches the ticket, a crypto, key-type or PAC error when
-    /// the ticket, authenticator or PAC fails to decrypt or verify, and the
-    /// policy errors [`Error::TicketNotYetValid`], [`Error::TicketExpired`],
+    /// the ticket, authenticator or PAC fails to decrypt or verify,
+    /// [`Error::InvalidMessage`] when the authenticator's `cusec` is outside
+    /// `0..=999999`, and the policy errors [`Error::TicketNotYetValid`], [`Error::TicketExpired`],
     /// [`Error::BadClientAddress`], [`Error::RequiredClientAddressMissing`],
     /// [`Error::ClientPrincipalMismatch`], [`Error::ClockSkew`] and
     /// [`Error::Replay`]. A poisoned shared replay cache returns

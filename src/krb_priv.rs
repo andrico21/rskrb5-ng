@@ -7,7 +7,7 @@ use crate::{
     crypto::selection,
     der::{decode_complete, encrypted_der, integer_text},
     keytab::EncryptionKey,
-    messages::microseconds_value,
+    messages::check_microseconds,
 };
 
 /// Kerberos protocol version used by KRB-PRIV.
@@ -233,14 +233,8 @@ where
             actual: timestamp.0.timestamp_subsec_nanos().to_string(),
         });
     }
-    if let Some(usec) = &options.usec
-        && !u32::try_from(usec).is_ok_and(|value| value <= 999_999)
-    {
-        return Err(Error::InvalidMessage {
-            field: "usec upper bound (minimum 0)",
-            expected: 999_999,
-            actual: integer_text(usec),
-        });
+    if let Some(usec) = &options.usec {
+        validate_microseconds("usec", usec)?;
     }
     let enc_part = build_enc_krb_priv_part(user_data, options);
     let plaintext = Zeroizing::new(encode_enc_krb_priv_part(&enc_part)?);
@@ -287,8 +281,9 @@ pub fn encrypt_krb_priv_enc_part(
 ///
 /// Returns [`Error::KeyEtypeMismatch`] when the key's enctype differs from the
 /// encrypted part's, [`Error::UnsupportedEtype`] for an enctype that is not
-/// implemented, [`Error::Crypto`] when decryption fails, and [`Error::Decode`]
-/// when the plaintext is not a DER `EncKrbPrivPart`.
+/// implemented, [`Error::Crypto`] when decryption fails, [`Error::Decode`]
+/// when the plaintext is not a DER `EncKrbPrivPart`, and [`Error::InvalidMessage`]
+/// when its `usec` is outside `0..=999999`.
 #[inline]
 pub fn decrypt_krb_priv_enc_part(
     krb_priv: &rasn_kerberos::KrbPriv,
@@ -358,21 +353,20 @@ fn validate_integer(field: &'static str, actual: &Integer, expected: i32) -> Res
     Ok(())
 }
 
-/// Check that a decoded RFC 4120 `Microseconds` field is in `0..=999999`.
+/// Check that a RFC 4120 `Microseconds` field is in `0..=999999`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::InvalidMessage`] naming `field` when the value is outside the
 /// protocol range, whatever its width.
 fn validate_microseconds(field: &'static str, value: &Integer) -> Result<(), Error> {
-    if microseconds_value(value).is_none() {
-        return Err(Error::InvalidMessage {
-            field,
-            expected: 999_999,
-            actual: integer_text(value),
-        });
-    }
-    Ok(())
+    check_microseconds(field, value, |name, expected, actual| {
+        Error::InvalidMessage {
+            field: name,
+            expected,
+            actual,
+        }
+    })
 }
 
 use crate::error::KrbPriv as Error;

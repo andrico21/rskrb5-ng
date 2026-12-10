@@ -103,9 +103,10 @@ rust_symbols = [
 test_names = [
   "tests/fast/exchange.rs::client_referrals_are_followed_only_when_armored_and_asked_for",
   "tests/fast/exchange.rs::canonicalization_is_accepted_only_under_fast",
+  "tests/pkinit/body_binding.rs::a_pkinit_exchange_does_not_follow_a_client_referral",
 ]
 feature_flags = []
-security_divergence = "Client referrals and canonicalized client names are accepted only from FAST-authenticated replies when the caller asked for canonicalization: an armored KDC_ERR_WRONG_REALM or C_PRINCIPAL_UNKNOWN restarts the exchange in the named realm (re-armored for it, Required fails closed without armor), and a changed client is taken only from `KrbFastFinished`. MIT 1.22.2 also follows unarmored referrals and accepts a changed client from an unarmored AS-REP (get_in_tkt.c:227-238,1745-1762). The live MIT fixture has no cross-realm client alias, so the referral is proven against the deterministic FAST KDC only."
+security_divergence = "Client referrals and canonicalized client names are accepted only from FAST-authenticated replies when the caller asked for canonicalization: an armored KDC_ERR_WRONG_REALM or C_PRINCIPAL_UNKNOWN restarts the exchange in the named realm (re-armored for it, Required fails closed without armor), and a changed client is taken only from `KrbFastFinished`. MIT 1.22.2 also follows unarmored referrals and accepts a changed client from an unarmored AS-REP (get_in_tkt.c:227-238,1745-1762). The live MIT fixture has no cross-realm client alias, so the referral is proven against the deterministic FAST KDC only. A PKINIT exchange (certificate login or anonymous PKINIT) never follows a client referral, where MIT follows it and reads `pkinit_anchors` and the certificate policy of the referred realm (pkinit_clnt.c:766-768): the KDC error ends the exchange and the caller builds the exchange of the realm `KdcError::client` names."
 disposition = "WP-05"
 closing_plan = 2
 closing_todo = 7
@@ -414,7 +415,7 @@ test_names = [
   "tests/interop_gss_ext/legs.rs::dce_style_contexts_establish_between_rust_and_mit_both_ways",
 ]
 feature_flags = []
-security_divergence = ""
+security_divergence = "`cusec` and `usec` outside 0..=999999 are refused at decode (RFC 4120); MIT accepts any int32."
 disposition = "WP-12"
 closing_plan = 2
 closing_todo = 19
@@ -440,7 +441,7 @@ test_names = [
   "tests/krb_error.rs::decodes_and_roundtrips_gokrb5_krb_error_fixture",
 ]
 feature_flags = ["messages"]
-security_divergence = "KRB-SAFE accepts keyed checksums only; unkeyed checksum types are RejectedFeature::UnauthenticatedChecksum."
+security_divergence = "KRB-SAFE accepts keyed checksums only; unkeyed checksum types are RejectedFeature::UnauthenticatedChecksum. `cusec` and `usec` outside 0..=999999 are refused at decode (RFC 4120); MIT accepts any int32."
 disposition = "ALREADY"
 contributors = []
 doc_anchor = "docs/security-policy.md#unauthenticated-checksum"
@@ -2593,10 +2594,11 @@ test_names = [
   "tests/kadm5/relations.rs::admin_server_selects_host_and_port",
   "tests/kadm5/relations.rs::missing_or_malformed_admin_server_fails",
   "tests/kadm5/relations.rs::connect_uses_admin_server",
+  "tests/discovery/residuals.rs::one_text_rule_reads_every_server_entry",
   "tests/interop_kadm5/scenarios.rs::administrator_operations_take_effect",
 ]
 feature_flags = []
-security_divergence = ""
+security_divergence = "One text rule reads every server entry of `kdc`, `kpasswd_server`, `master_kdc`, `primary_kdc` and `admin_server` (the profile, the server locator, the password-change fallback of `admin_server` and the kadm5 connector), and the host of a DNS URI record target, where MIT reads an entry with `k5_parse_host_string` (parse_host_string.c:68-120). White space at the edges of an entry, Unicode white space included, is removed by every reader; a blank or control character inside an entry is refused. This crate accepts a bare IPv6 address with no port (`::1`, `fe80::1%eth0`, one non-empty zone name) in the endpoint readers, which MIT refuses (parse_host_string.c:83 and :96-100: a leading colon is EINVAL and the host ends at the first colon); the URI-record reader refuses a bare address, since a record target is `host[:port]`. An empty or repeated zone (`fe80::1%`, `fe80::1%a%b`) is refused. It refuses what MIT accepts or misreads: a host with a blank inside it (`kdc.example.com :88` is that host on the default port in MIT, parse_host_string.c:98-100), a signed or blank-padded port (`strtoul` takes `+88` and ` 88`, :106), text after `]` (`[host]x`, :91-95), an unclosed `[` and bracket text that is neither a host name nor an IPv6 address. An unbracketed IPv6 address followed by a port (`fe80::1%eth0:88`) is refused, as MIT refuses it."
 disposition = "WP-15"
 closing_plan = 2
 closing_todo = 24

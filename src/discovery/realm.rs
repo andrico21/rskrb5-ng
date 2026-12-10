@@ -355,7 +355,7 @@ fn clean(host: &str) -> Option<String> {
 }
 
 /// Whether `name` looks like an IPv4 or IPv6 address (MIT `k5_is_numeric_address`,
-/// `src/lib/krb5/os/hostrealm.c:230-251`).
+/// `src/lib/krb5/os/hostrealm.c:316-339`).
 fn is_numeric_address(name: &str) -> bool {
     let ipv4 = name
         .bytes()

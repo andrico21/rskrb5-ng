@@ -275,35 +275,42 @@ impl KdcEndpoint {
     /// `locate_kdc.c:216-231`), read by [`Url::parse`] with the default port
     /// 443 whatever `default_port` says; the endpoint has `protocol`
     /// [`KdcProtocol::Tcp`] whatever `protocol` says. Otherwise `value` is trimmed
-    /// with `str::trim` and read in the first of these forms that fits:
+    /// with `str::trim` (Unicode white space included, as every reader of a server entry trims
+    /// it) and read in the first of these forms that fits:
     ///
-    /// - a value that parses as a `core::net::IpAddr` is the host, with `default_port` (so
-    ///   `fd00::1:88` is an IPv6 address);
+    /// - a value that `core::net::Ipv6Addr` parses, with an optional `%zone`, is the host, with
+    ///   `default_port` (so `fd00::1:88` is an IPv6 address); this form is checked first. A zone
+    ///   is one name: it is not empty and holds no `%`, `:`, `[`, `]`, blank or control
+    ///   character;
     /// - a value that starts with `[` takes the host from between that `[` and the first `]`
-    ///   (which must not contain another `[`); after that `]` it has either nothing (the port is
-    ///   `default_port`) or a `:` and the port;
-    /// - when the text after the last `:` is one or more ASCII digits and the text before it
-    ///   neither is empty nor ends in `:`, they are the port and the host;
-    /// - a value that looks like an IPv6 address (ASCII hex digits, `.` and at least two `:`,
-    ///   then an optional `%zone`) is the host, with `default_port`;
+    ///   (an IPv6 address as above or a host name, which must not contain another `[`); after
+    ///   that `]` it has either nothing (the port is `default_port`) or a `:` and the port;
+    /// - when the text after the last `:` is one or more ASCII digits and the text before it is
+    ///   a host name (see below, so it holds no `:`), they are the port and the host. An IPv6
+    ///   address with a port needs brackets: an unbracketed `fe80::1%eth0:749` or
+    ///   `::ffff:192.0.2.1:749` is refused as ambiguous, as MIT refuses it
+    ///   (`k5_parse_host_string` ends a host at the first colon and reads the rest as the port,
+    ///   `src/lib/krb5/krb/parse_host_string.c:98-108`);
     /// - a value without a `:` is the host, with `default_port`.
     ///
-    /// The port is ASCII digits only, without a sign or blank. A host is not empty, holds no
-    /// ASCII blank or control character, and holds a `:` only as an IPv6 address does. A value
-    /// of digits only is a port without a host, as MIT reads it. In a value that does not start
-    /// with `[`, a `[` or `]` is an ordinary character.
+    /// The port is ASCII digits only, without a sign or blank. A host name is not empty, holds
+    /// no ASCII blank or control character and no `:`. A value of digits only is a port without
+    /// a host, as MIT reads it. In a value that does not start with `[`, a `[` or `]` is an
+    /// ordinary character.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidKdcEndpoint`] for a trimmed `value` that fits none of those
-    /// forms: an empty one; one of digits only; one that starts with `[` and has no `]`, has
-    /// no host or another `[` between the `[` and the first `]`, or has text after that `]`
-    /// that is not `:` and a port; one with a port that is not ASCII digits of a `u16`; one
-    /// whose host is empty or holds a blank or a control character; and one with a `:` that is
-    /// neither a port separator nor part of an IPv6 address (`host:`, `a:b:80`,
-    /// `http://adm.example:8080/kpx`). Returns [`Error::KdcProxy`] with
-    /// [`crate::error::KdcProxy::InvalidUrl`] for an `https://` value that
-    /// [`Url::parse`] refuses.
+    /// forms: an empty one (or one of white space only); one of digits only; one that starts
+    /// with `[` and has no `]`, has no host or another `[` between the `[` and the first `]`, or
+    /// has text after that `]` that is not `:` and a port; one with a port that is not ASCII
+    /// digits of a `u16`; one whose host is empty or holds a blank or a control character; one
+    /// with a `:` that is neither a port separator nor part of an IPv6 address (`host:`,
+    /// `a:b:80`, `http://adm.example:8080/kpx`); and one that looks like an IPv6 address but is
+    /// not one or has an empty or repeated zone (`:::`, `1::2::3`, `1:2:3:4:5:6:7:8:9`, `::1%`,
+    /// `::1%%`, and `fe80::1%eth0:749`, an address with a port and no brackets). Returns
+    /// [`Error::KdcProxy`] with [`crate::error::KdcProxy::InvalidUrl`] for an `https://` value
+    /// that [`Url::parse`] refuses.
     #[inline]
     pub fn configured_with_default_port(
         protocol: KdcProtocol,
@@ -3029,19 +3036,24 @@ fn non_empty_kdc_response(response: Vec<u8>) -> Result<Vec<u8>, Error> {
 /// [`KdcEndpoint::configured_with_default_port`] documents.
 #[cfg(feature = "tokio")]
 pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(String, u16), Error> {
-    let endpoint = value.trim();
-    match endpoint_text::classify(endpoint) {
+    match endpoint_text::classify(value) {
         Entry::Host { host, port } => Ok((host.to_owned(), port.unwrap_or(default_port))),
         Entry::Ipv6 { text } => Ok((text.to_owned(), default_port)),
-        Entry::Malformed => Err(Error::InvalidKdcEndpoint(endpoint.to_owned())),
+        Entry::Malformed => Err(Error::InvalidKdcEndpoint(
+            endpoint_text::trimmed(value).to_owned(),
+        )),
     }
 }
 
-/// Resolve every address of an SRV target; IP literals pass through.
+/// Resolve every address of an SRV or URI record target; IP literals pass through.
 ///
-/// A name that does not exist or has no address data gives an empty list: the
-/// target is skipped, as MIT skips an entry whose lookup gives `EAI_NONAME` or
-/// `EAI_NODATA` (`src/lib/krb5/os/sendto_kdc.c:773-779`).
+/// A name that does not exist, has no address data or cannot be formed as a DNS
+/// name (an empty or longer than 63 bytes label, a control character) gives an
+/// empty list: the target is skipped, as MIT skips an entry whose lookup gives
+/// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
+/// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`). The name is formed by
+/// the relaxed rule, so an underscore label (an Active Directory host name) is
+/// looked up.
 ///
 /// # Errors
 ///
@@ -3069,7 +3081,10 @@ async fn resolve_dns_endpoint_host(
     } else {
         format!("{target}.")
     };
-    match resolver.lookup_ip(lookup_name.as_str()).await {
+    let Ok(name) = rr::Name::from_str_relaxed(&lookup_name) else {
+        return Ok(Vec::new());
+    };
+    match resolver.lookup_ip(name).await {
         Ok(lookup) => Ok(lookup.iter().map(|ip| ip.to_string()).collect()),
         Err(source) if source.is_no_records_found() => Ok(Vec::new()),
         Err(source) => Err(Error::DnsSrvLookup {

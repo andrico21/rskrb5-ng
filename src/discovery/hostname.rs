@@ -87,7 +87,7 @@ impl CanonicalizationPolicy {
     }
 
     /// Whether each form of the host name is made with DNS, in the order to try
-    /// them (MIT `k5_canonprinc`, `sn2princ.c:301-327`): `true` is DNS only,
+    /// them (MIT `k5_canonprinc`, `sn2princ.c:270-308`): `true` is DNS only,
     /// `false` none, and `fallback` none first, then DNS.
     #[must_use]
     #[inline]
@@ -195,7 +195,7 @@ impl CanonicalizationPolicy {
 
     /// Run `attempt` with the canonical names of `host` in order, made lazily,
     /// until one succeeds (MIT `k5_canonprinc` with `krb5_tkt_creds_step`,
-    /// `sn2princ.c:270-307`, `get_creds.c:1292-1305`).
+    /// `sn2princ.c:270-308`, `get_creds.c:1292-1305`).
     ///
     /// A name is made only when the one before it did not do: with `fallback`
     /// the host itself is tried first and DNS is asked only after the KDC said

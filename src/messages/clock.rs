@@ -30,17 +30,15 @@ pub(super) fn kerberos_time(at: SystemTime) -> Result<(KerberosTime, Integer), E
 ///
 /// # Errors
 ///
-/// Returns [`Error::TimeOutOfRange`] for a time or microseconds Kerberos cannot carry.
+/// Returns [`Error::TimeOutOfRange`] for a time Kerberos cannot carry. The caller read `usec`
+/// from a decoder that refuses a value outside `0..=999999`.
 pub(super) fn system_time(
     time: &KerberosTime,
     usec: Option<&Integer>,
 ) -> Result<SystemTime, Error> {
     let micros = match usec {
         None => 0,
-        Some(value) => u32::try_from(value)
-            .ok()
-            .filter(|micros| *micros <= 999_999)
-            .ok_or(Error::TimeOutOfRange)?,
+        Some(value) => u32::try_from(value).map_err(|_wide| Error::TimeOutOfRange)?,
     };
     let whole = UNIX_EPOCH
         .checked_add(Duration::from_secs(

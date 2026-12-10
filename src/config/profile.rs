@@ -8,13 +8,81 @@ use super::{Config, EnctypeDefaults as _, EnctypeParseState, Error, Line, ParseM
 /// A section/subsection path followed by its relation name.
 type Key = Vec<String>;
 
+/// The final relation and subsection paths, probed one path at a time.
+///
+/// Every probe counts as one unit of work in the linearity tests, and the set is private, so a
+/// scan of every final scope cannot be written outside this type without bypassing it.
+#[derive(Default)]
+struct Finals(BTreeSet<Key>);
+
+impl Finals {
+    /// Whether exactly `path` is final.
+    fn contains(&self, path: &[String]) -> bool {
+        #[cfg(test)]
+        super::fork_tests::bump(&super::fork_tests::FINAL_PROBES);
+        self.0.contains(path)
+    }
+
+    /// Whether `path` or one of its prefixes is final: one probe per path element.
+    fn covers(&self, path: &[String]) -> bool {
+        (1..=path.len()).any(|length| {
+            path.get(..length)
+                .is_some_and(|prefix| self.contains(prefix))
+        })
+    }
+
+    /// Record `path` as final.
+    fn insert(&mut self, path: Key) {
+        let _: bool = self.0.insert(path);
+    }
+}
+
+/// The lines each realm contributes, gathered in one pass over the profile entries.
+///
+/// Gathering visits each entry once and taking a realm costs one probe, both counted by the
+/// linearity tests: the per-realm scan of every entry that this replaces is quadratic.
+struct RealmLines<'values>(BTreeMap<&'values str, Vec<Line>>);
+
+impl<'values> RealmLines<'values> {
+    /// The lines of every realm relation in `values`: the lists of servers whole, every other
+    /// relation by its first value.
+    fn gather(values: &'values BTreeMap<Key, Vec<Line>>) -> Self {
+        let mut by_realm: BTreeMap<&str, Vec<Line>> = BTreeMap::new();
+        for (path, lines) in values {
+            #[cfg(test)]
+            super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
+            if let [section, realm, key] = path.as_slice()
+                && section == "realms"
+            {
+                let gathered = by_realm.entry(realm.as_str()).or_default();
+                if matches!(
+                    key.as_str(),
+                    "kdc" | "admin_server" | "kpasswd_server" | "master_kdc" | "primary_kdc"
+                ) {
+                    gathered.extend_from_slice(lines);
+                } else {
+                    gathered.extend(lines.first().cloned());
+                }
+            }
+        }
+        Self(by_realm)
+    }
+
+    /// The lines of the realm `name`, which no later call returns again.
+    fn take(&mut self, name: &str) -> Vec<Line> {
+        #[cfg(test)]
+        super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
+        self.0.remove(name).unwrap_or_default()
+    }
+}
+
 /// Relations in source order and scopes closed against later contributions.
 #[derive(Default)]
 pub(super) struct Profile {
     /// Ordered values; scalar consumers select the first element.
     values: BTreeMap<Key, Vec<Line>>,
     /// Final relation or subsection paths.
-    finals: BTreeSet<Key>,
+    finals: Finals,
     /// Realm names in first appearance order, including empty realms.
     realms: Vec<String>,
     /// Section headers, including empty sections.
@@ -26,12 +94,7 @@ pub(super) struct Profile {
 impl Profile {
     /// Whether a path has already been finalized.
     pub(super) fn closed(&self, path: &[String]) -> bool {
-        (1..=path.len()).any(|length| {
-            #[cfg(test)]
-            super::fork_tests::bump(&super::fork_tests::FINAL_PROBES);
-            path.get(..length)
-                .is_some_and(|prefix| self.finals.contains(prefix))
-        })
+        self.finals.covers(path)
     }
 
     /// Check a child without rejecting the active block's own final marker.
@@ -41,7 +104,7 @@ impl Profile {
 
     /// Close a scope after its defining block is complete.
     pub(super) fn finalize(&mut self, path: Key) {
-        let _: bool = self.finals.insert(path);
+        self.finals.insert(path);
     }
 
     /// Preserve realm appearance independently of relation sorting.
@@ -87,27 +150,11 @@ impl Profile {
                 }
             }
         }
-        let mut realm_lines: BTreeMap<&str, Vec<Line>> = BTreeMap::new();
-        for (path, values) in &self.values {
-            #[cfg(test)]
-            super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
-            if let [section, realm, key] = path.as_slice()
-                && section == "realms"
-            {
-                let lines = realm_lines.entry(realm.as_str()).or_default();
-                if matches!(
-                    key.as_str(),
-                    "kdc" | "admin_server" | "kpasswd_server" | "master_kdc" | "primary_kdc"
-                ) {
-                    lines.extend_from_slice(values);
-                } else {
-                    lines.extend(values.first().cloned());
-                }
-            }
-        }
+        let mut realm_lines = RealmLines::gather(&self.values);
         for name in &self.realms {
-            let lines = realm_lines.remove(name.as_str()).unwrap_or_default();
-            config.realms.push(Realm::parse(name, &lines)?);
+            config
+                .realms
+                .push(Realm::parse(name, &realm_lines.take(name))?);
         }
         config.libdefaults.validate_explicit_enctypes(enctypes)?;
         if mode == ParseMode::Strict

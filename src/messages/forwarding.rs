@@ -156,7 +156,17 @@ pub(super) fn read_cred(
                     decrypted = Some(found);
                     break;
                 }
-                Err(error) => failure = Error::from(error),
+                // Only what a key that does not open the message produces goes on to the
+                // next key; a refusal found in a message that authenticated ends the trial.
+                Err(
+                    error @ (KrbCred::KeyEtypeMismatch {
+                        key_etype: _,
+                        encrypted_data_etype: _,
+                    }
+                    | KrbCred::UnsupportedEtype(_)
+                    | KrbCred::Crypto(_)),
+                ) => failure = Error::from(error),
+                Err(error) => return Err(error.into()),
             }
         }
         decrypted.ok_or(failure)?
