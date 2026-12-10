@@ -115,10 +115,7 @@ async fn uri_at(
         protocol,
         message: format!("URI {name}: {source}"),
     })?;
-    let lookup = match resolver
-        .lookup(owner, RecordType::Unknown(URI_TYPE))
-        .await
-    {
+    let lookup = match resolver.lookup(owner, RecordType::Unknown(URI_TYPE)).await {
         Ok(lookup) => lookup,
         Err(source) if source.is_no_records_found() => return Ok(None),
         Err(source) => {

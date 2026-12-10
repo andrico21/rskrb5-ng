@@ -380,7 +380,14 @@ async fn a_host_that_forms_no_owner_name_is_a_lookup_error_without_a_question()
         .await;
     // Then it is a lookup error and nothing was asked.
     assert!(
-        matches!(&found, Err(ClientError::DnsSrvLookup { .. })),
+        matches!(
+            &found,
+            Err(ClientError::DnsSrvLookup {
+                realm: _,
+                protocol: _,
+                message: _
+            })
+        ),
         "{found:?}"
     );
     assert_eq!(dns.questions()?, Vec::<String>::new());

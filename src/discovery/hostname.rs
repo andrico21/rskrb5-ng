@@ -144,8 +144,8 @@ impl CanonicalizationPolicy {
         let mut canonical = host.to_owned();
         let mut address = host.parse::<IpAddr>().ok();
         if address.is_none()
-            && let Ok(name) = owner_name(host)
-            && let Ok(lookup) = resolver.lookup_ip(name).await
+            && let Ok(owner) = owner_name(host)
+            && let Ok(lookup) = resolver.lookup_ip(owner).await
         {
             address = lookup.iter().next();
             if let Some(name) = lookup

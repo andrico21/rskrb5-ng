@@ -689,7 +689,14 @@ async fn a_realm_that_forms_no_owner_name_is_a_lookup_error_without_a_question()
             .await;
         // Then the discovery fails as a lookup error, and nothing was asked.
         assert!(
-            matches!(&found, Err(ClientError::DnsSrvLookup { .. })),
+            matches!(
+                &found,
+                Err(ClientError::DnsSrvLookup {
+                    realm: _,
+                    protocol: _,
+                    message: _
+                })
+            ),
             "{uri_lookup}: {found:?}"
         );
         assert_eq!(dns.questions()?, Vec::<String>::new(), "{uri_lookup}");
@@ -770,7 +777,12 @@ async fn an_unformable_target_and_a_name_without_records_fail_for_different_reas
         .await?;
         // When the KDCs are discovered, then the set is one endpoint failure.
         let found = discover_uri(&dns).await?;
-        let Err(ClientError::KdcEndpointFailures { failures, .. }) = &found else {
+        let Err(ClientError::KdcEndpointFailures {
+            failures,
+            realm: _,
+            protocol: _,
+        }) = &found
+        else {
             return Err(format!("{target:?}: {found:?}").into());
         };
         let [entry] = failures.as_slice() else {
