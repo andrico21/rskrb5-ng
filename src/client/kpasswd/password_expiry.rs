@@ -13,7 +13,7 @@ use crate::{
     kadmin::{ChangePasswordResult, KPASSWD_SOFTERROR, result_text::ResultCode},
 };
 
-/// MIT asks for a new password three times at most (`gic_pwd.c:248`).
+/// MIT asks for a new password three times at most (`gic_pwd.c:256`).
 const NEW_PASSWORD_TRIES: u8 = 3;
 
 /// Why the responder is asked for a new password.

@@ -197,7 +197,7 @@ fn a_login_that_needs_no_change_reports_the_expiry_and_asks_for_nothing() -> Res
     })
 }
 
-/// A soft error is retried with the server's reason, three tries in all (MIT `gic_pwd.c:248`).
+/// A soft error is retried with the server's reason, three tries in all (MIT `gic_pwd.c:256`).
 #[test]
 fn a_soft_error_is_retried_with_the_servers_reason() -> Result<(), TestError> {
     runtime()?.block_on(async {
