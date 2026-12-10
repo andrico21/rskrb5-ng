@@ -231,7 +231,7 @@ pub fn verify_cammac(cammac: &Cammac, key: &EncryptionKey) -> Result<(), Error> 
 }
 
 /// Decode the DER of an AD-AUTHENTICATION-INDICATOR element, `SEQUENCE OF
-/// UTF8String` (RFC 8129 section 4; MIT `k5_authind_decode`,
+/// UTF8String` (RFC 8129 section 3; MIT `k5_authind_decode`,
 /// `src/lib/krb5/krb/authdata_dec.c:260-296`).
 ///
 /// # Errors

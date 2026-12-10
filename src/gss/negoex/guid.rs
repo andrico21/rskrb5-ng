@@ -1,6 +1,6 @@
 /// A 16-byte GUID in its wire order (`Data1`, `Data2` and `Data3` little endian).
 ///
-/// Formats as MIT's trace does (`negoex_util.c:134-143`): `c0a28569-66ac-0000-0000-000000000000`.
+/// Formats as MIT's trace does (`negoex_util.c:142-151`): `c0a28569-66ac-0000-0000-000000000000`.
 ///
 /// # Errors
 ///

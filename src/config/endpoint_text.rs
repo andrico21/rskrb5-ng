@@ -7,7 +7,7 @@
 //! alike by every consumer, white space at the edges included. This is the lowest layer that all
 //! of them reach: the module has no feature gate.
 //!
-//! MIT `k5_parse_host_string` (`src/lib/krb5/krb/parse_host_string.c:68-120`) takes the port
+//! MIT `k5_parse_host_string` (`src/lib/krb5/krb/parse_host_string.c:69-124`) takes the port
 //! with `strtoul`, which also accepts a sign and leading white space, and ends a host at the
 //! first blank or colon. This crate takes ASCII digits only and refuses a host that holds a
 //! blank, a control character or a colon that is not part of an IPv6 address.

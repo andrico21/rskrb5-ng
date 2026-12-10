@@ -362,7 +362,7 @@ impl PreauthSession<'_> {
 }
 
 /// Selector priority: authoritative selectors run before heuristic ones
-/// (MIT `ccselect.c:162-185`).
+/// (MIT `ccselect.c:165-188`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum Priority {

@@ -245,7 +245,7 @@ impl Context {
     }
 
     /// The same context sending no optimistic `AP_REQUEST` in its first token
-    /// when `optimistic` is false (MIT `NEGOEX_NO_OPTIMISTIC_TOKEN`, `negoex_ctx.c:255-258`).
+    /// when `optimistic` is false (MIT `NEGOEX_NO_OPTIMISTIC_TOKEN`, `negoex_ctx.c:293`).
     #[inline]
     #[must_use]
     pub const fn with_optimistic_token(mut self, optimistic: bool) -> Self {

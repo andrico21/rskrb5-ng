@@ -63,7 +63,7 @@ fn anchors_place_the_collection() -> Result<(), TestError> {
 }
 
 /// The session anchor writes the user session keyring when the process has
-/// no session of its own (`cc_keyring.c:197-207`).
+/// no session of its own (`cc_keyring.c:306-324`).
 #[test]
 fn session_anchor_avoids_creating_a_private_session() -> Result<(), TestError> {
     let (fake, engine) = kernel();
@@ -75,7 +75,7 @@ fn session_anchor_avoids_creating_a_private_session() -> Result<(), TestError> {
 
 /// The persistent keyring of another user is refused by the kernel, and a
 /// name that is not a user id is MIT `KRB5_KCC_INVALID_UID`
-/// (`cc_keyring.c:456-473`).
+/// (`cc_keyring.c:491-495`).
 #[test]
 fn persistent_keyring_of_another_user_is_refused() -> Result<(), TestError> {
     let (_fake, engine) = kernel();
@@ -105,7 +105,7 @@ fn persistent_keyring_of_another_user_is_refused() -> Result<(), TestError> {
 }
 
 /// Without a persistent keyring the user keyring serves the caller's own id
-/// and no other (`cc_keyring.c:182-195`).
+/// and no other (`cc_keyring.c:285-289`).
 #[test]
 fn persistent_keyring_falls_back_to_the_user_keyring() -> Result<(), TestError> {
     let (fake, engine) = kernel();
@@ -129,7 +129,7 @@ fn persistent_keyring_falls_back_to_the_user_keyring() -> Result<(), TestError> 
 
 /// A new cache is an empty keyring with the name `krb_ccache_` and eight
 /// letters or digits, uninitialized until it has a principal
-/// (`cc_keyring.c:575-640`).
+/// (`cc_keyring.c:199-200,648-700`).
 #[test]
 fn new_unique_reserves_a_name() -> Result<(), TestError> {
     let (fake, engine) = kernel();
@@ -215,7 +215,7 @@ fn switch_changes_the_primary() -> Result<(), TestError> {
 }
 
 /// A residual that names a cache is a collection of that cache, in which a
-/// new cache cannot be created (`cc_keyring.c:944-951`).
+/// new cache cannot be created (`cc_keyring.c:1147-1153`).
 #[test]
 fn subsidiary_residual_is_a_single_cache() -> Result<(), TestError> {
     let (_fake, engine) = kernel();

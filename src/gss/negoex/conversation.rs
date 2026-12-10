@@ -9,11 +9,11 @@ const MAX_EXTENSIONS: usize = 16;
 /// The most alerts in one `ALERT_MESSAGE`.
 const MAX_ALERTS: usize = 16;
 
-/// The `MESSAGE_HEADER` signature, `0x535458454F47454E` little endian (`gssapiP_negoex.h:53`).
+/// The `MESSAGE_HEADER` signature, `0x535458454F47454E` little endian (`gssapiP_negoex.h:41`).
 const SIGNATURE: [u8; 8] = *b"NEGOEXTS";
 /// Bytes of the `MESSAGE_HEADER` every message starts with.
 const HEADER_LEN: usize = 40;
-/// Header bytes of a `NEGO_MESSAGE` (`gssapiP_negoex.h:68`).
+/// Header bytes of a `NEGO_MESSAGE` (`gssapiP_negoex.h:60`).
 const NEGO_HEADER_LEN: usize = 96;
 /// Header bytes of an `EXCHANGE_MESSAGE`.
 const EXCHANGE_HEADER_LEN: usize = 64;
@@ -115,7 +115,7 @@ fn index(value: u32) -> Result<usize, Negoex> {
 }
 
 /// The `count` elements of `width` bytes at `offset` in `message`, which must
-/// lie inside it (MIT `vector_base`, `negoex_util.c:146-153`).
+/// lie inside it (MIT `vector_base`, `negoex_util.c:165-172`).
 ///
 /// # Errors
 ///
@@ -133,7 +133,7 @@ fn vector(message: &[u8], offset: u32, count: usize, width: usize) -> Result<&[u
 /// The sequence number and conversation id of one `NegoEx` exchange.
 ///
 /// One counter covers the messages both sides send, as in MIT
-/// (`negoex_seqnum`, `negoex_util.c:243,276`): an initiator starts at 0 with an
+/// (`negoex_seqnum`, `negoex_util.c:402,406-411,439`): an initiator starts at 0 with an
 /// id it chose, an acceptor learns the id from the message with sequence number 0.
 /// [`Conversation::parse`] changes nothing when a token is refused.
 #[derive(Clone, Copy, Debug)]

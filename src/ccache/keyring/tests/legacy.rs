@@ -9,7 +9,7 @@ use crate::ccache::{
 /// The legacy cache is visible to old code.
 ///
 /// It is linked into the session keyring, holds `user` keys and no time
-/// offsets, and destroy unlinks it again (`cc_keyring.c:325-350,442-476`).
+/// offsets, and destroy unlinks it again (`cc_keyring.c:711-726,797-798,804-805,872-874`).
 #[test]
 fn legacy_cache_is_visible_to_old_code() -> Result<(), TestError> {
     let (fake, engine) = kernel();
@@ -73,7 +73,7 @@ fn old_kernel_falls_back_to_user_keys() -> Result<(), TestError> {
 }
 
 /// The old legacy cache in the session keyring joins a new legacy collection
-/// (`cc_keyring.c:611-621`).
+/// (`cc_keyring.c:606-615`).
 #[test]
 fn legacy_collection_adopts_the_old_cache() -> Result<(), TestError> {
     use crate::ccache::keyring::backend::Backend as _;
@@ -93,7 +93,7 @@ fn legacy_collection_adopts_the_old_cache() -> Result<(), TestError> {
     Ok(())
 }
 
-/// The KDC time offsets travel in a key of their own (`cc_keyring.c:1397-1414`).
+/// The KDC time offsets travel in a key of their own (`cc_keyring.c:1425-1446`).
 #[test]
 fn replace_keeps_the_time_offsets() -> Result<(), TestError> {
     let (fake, engine) = kernel();

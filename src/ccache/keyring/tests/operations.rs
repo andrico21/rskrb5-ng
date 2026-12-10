@@ -10,7 +10,7 @@ use crate::ccache::{
 };
 
 /// Resolving creates the collection and its primary-name key, once, and names
-/// the primary cache (`cc_keyring.c:513-535,604-646`).
+/// the primary cache (`cc_keyring.c:524-552,591-604`).
 #[test]
 fn resolve_creates_the_collection_and_primary_name() -> Result<(), TestError> {
     let (fake, engine) = kernel();
@@ -37,7 +37,7 @@ fn resolve_creates_the_collection_and_primary_name() -> Result<(), TestError> {
     Ok(())
 }
 
-/// The empty collection has the primary cache `tkt` (`cc_keyring.c:604-609`).
+/// The empty collection has the primary cache `tkt` (`cc_keyring.c:594-597`).
 #[test]
 fn empty_collection_names_tkt() -> Result<(), TestError> {
     let (_fake, engine) = kernel();
@@ -69,7 +69,7 @@ fn uninitialized_cache_is_not_found() -> Result<(), TestError> {
 }
 
 /// The principal key holds the principal in the version 4 file encoding
-/// (`cc_keyring.c:1331-1371`).
+/// (`cc_keyring.c:1380-1414`).
 #[test]
 fn initialize_writes_the_principal_key() -> Result<(), TestError> {
     let (fake, engine) = kernel();
@@ -96,7 +96,7 @@ fn initialize_writes_the_principal_key() -> Result<(), TestError> {
 }
 
 /// A credential is one key named by its server, in the version 4 encoding, of
-/// type `big_key` (`cc_keyring.c:112-123,725-745`); the key and the cache expire
+/// type `big_key` (`cc_keyring.c:135-138,704-727,730-768,1339-1347`); the key and the cache expire
 /// with the credential.
 #[test]
 fn store_adds_one_key_per_credential() -> Result<(), TestError> {
@@ -157,7 +157,7 @@ fn store_adds_one_key_per_credential() -> Result<(), TestError> {
 
 /// A credential for the same server replaces the key; an expired credential
 /// leaves its key without a timeout and the cache expiring in a second
-/// (`cc_keyring.c:340-381,1349-1357`).
+/// (`cc_keyring.c:730-766,1339-1349`).
 #[test]
 fn store_replaces_by_server_and_expires_stale_caches() -> Result<(), TestError> {
     let (fake, engine) = kernel();
@@ -208,7 +208,7 @@ fn remove_unlinks_matching_credentials() -> Result<(), TestError> {
 }
 
 /// Initializing again empties the cache; destroying removes it from the
-/// collection (`cc_keyring.c:442-476,517-541`).
+/// collection (`cc_keyring.c:834-852,856-875`).
 #[test]
 fn initialize_clears_and_destroy_unlinks() -> Result<(), TestError> {
     let (fake, engine) = kernel();

@@ -43,7 +43,7 @@ const FLAG_PRE_AUTHENT: u32 = 10;
 /// KDC error code of failed pre-authentication (the replaced password).
 const KDC_ERR_PREAUTH_FAILED: i32 = 24;
 
-/// The banner of an expired password (MIT `gic_pwd.c:243`).
+/// The banner of an expired password (MIT `gic_pwd.c:253-254`).
 const EXPIRED_BANNER: &str = "Password expired.  You must change it now.";
 
 /// 2037-06-15T00:00:00Z, the password expiry of `expiringpw`.

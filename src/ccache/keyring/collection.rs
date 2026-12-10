@@ -1,4 +1,4 @@
-//! A keyring collection as a [`CacheCollection`] (`cc_keyring.c:1085-1220`).
+//! A keyring collection as a [`CacheCollection`] (`cc_keyring.c:1124-1193,1505-1681`).
 
 use std::io;
 
@@ -19,7 +19,7 @@ use crate::ccache::{
 #[path = "collection_tests.rs"]
 mod unique_name_tests;
 
-/// How often a unique name is drawn before giving up (`cc_keyring.c:600`).
+/// How often a unique name is drawn before giving up (`cc_keyring.c:665`).
 const UNIQUE_ATTEMPTS: usize = 100;
 /// The characters of the random part of a unique name.
 const NAME_ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -232,7 +232,7 @@ impl CacheCollection for Single {
     }
 
     /// MIT refuses a new cache beside a subsidiary default
-    /// (`KRB5_DCC_CANNOT_CREATE`, `cc_keyring.c:944-951`).
+    /// (`KRB5_DCC_CANNOT_CREATE`, `cc_keyring.c:1147-1153`).
     fn new_unique(&self) -> Result<Box<dyn CacheHandle>, Error> {
         Err(Fault::SubsidiaryCollection.into())
     }

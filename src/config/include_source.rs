@@ -10,7 +10,7 @@ use crate::error::Config as Error;
 
 /// Whether `name` is one an `includedir` accepts, per MIT's `valid_name`.
 ///
-/// MIT's rule (`krb5-1.21-final`, `src/util/profile/prof_parse.c:224-243`):
+/// MIT's rule (`krb5-1.22.2-final`, `src/util/profile/prof_parse.c:237-256`):
 /// dotfiles - "editor or filesystem artifacts" - are skipped, a name ending in
 /// `.conf` is included, and so is a name made only of alphanumeric characters,
 /// dashes and underscores. Like MIT's, it works on the name's bytes.
