@@ -599,3 +599,100 @@ async fn a_servfail_on_a_uri_target_stays_a_hard_error() -> Result<(), TestError
     );
     Ok(())
 }
+
+/// FU-DSC-P35: a realm with an underscore label is discovered by SRV and by URI.
+///
+/// The owner name is formed by the relaxed rule that targets already use (FU-DSC-P34), so
+/// the question is sent; the strict parser refused it and no question was asked.
+#[tokio::test]
+async fn a_realm_with_an_underscore_label_is_discovered_by_srv_and_by_uri() -> Result<(), TestError>
+{
+    let realm = "MY_REALM.EXAMPLE";
+    // Given the records of a realm whose name has an underscore label.
+    let dns = Dns::start([
+        (
+            "_kerberos._tcp.my_realm.example.",
+            RecordType::SRV,
+            Reply::Records(vec![srv(0, 88, "127.0.0.1.")?]),
+        ),
+        (
+            "_kerberos.my_realm.example.",
+            RecordType::Unknown(256),
+            Reply::Records(vec![uri(0, GOOD_URI)]),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered by SRV, then the SRV record's server is used.
+    let by_srv = via(&dns)?
+        .discover_kdcs(&config(false, None)?, realm, KdcProtocol::Tcp)
+        .await;
+    assert_eq!(authorities(&by_srv?), ["127.0.0.1:88"]);
+    // and by URI, then the URI record's server is used.
+    let by_uri = via(&dns)?
+        .discover_kdcs(&config(true, None)?, realm, KdcProtocol::Tcp)
+        .await;
+    assert_eq!(authorities(&by_uri?), ["127.0.0.1:1088"]);
+    Ok(())
+}
+
+/// FU-DSC-P35: a site with an underscore label is asked before the realm, by SRV and by URI.
+#[tokio::test]
+async fn a_site_with_an_underscore_label_is_asked_before_the_realm() -> Result<(), TestError> {
+    // Given a site `site_1` and the realm's own name, each with a server.
+    let dns = Dns::start([
+        (
+            "_kerberos._tcp.site_1._sites.test.gokrb5.",
+            RecordType::SRV,
+            Reply::Records(vec![srv(0, 3088, "127.0.0.1.")?]),
+        ),
+        (
+            "_kerberos._tcp.test.gokrb5.",
+            RecordType::SRV,
+            Reply::Records(vec![srv(0, 4088, "127.0.0.1.")?]),
+        ),
+        (
+            "_kerberos.site_1._sites.test.gokrb5.",
+            RecordType::Unknown(256),
+            Reply::Records(vec![uri(0, "krb5srv::tcp:127.0.0.1:5088")]),
+        ),
+        (
+            KDC_URI,
+            RecordType::Unknown(256),
+            Reply::Records(vec![uri(0, "krb5srv::tcp:127.0.0.1:6088")]),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered for that site by SRV and by URI.
+    let by_srv = via(&dns)?
+        .discover_kdcs(&config(false, Some("site_1"))?, REALM, KdcProtocol::Tcp)
+        .await;
+    let by_uri = via(&dns)?
+        .discover_kdcs(&config(true, Some("site_1"))?, REALM, KdcProtocol::Tcp)
+        .await;
+    // Then the site's servers answer, not the realm's.
+    assert_eq!(authorities(&by_srv?), ["127.0.0.1:3088"]);
+    assert_eq!(authorities(&by_uri?), ["127.0.0.1:5088"]);
+    Ok(())
+}
+
+/// FU-DSC-P35: a realm whose owner name not even the relaxed rule forms keeps the error of a
+/// failed lookup and sends no question (FU-DSC-P11: a broken query must not choose another name).
+#[tokio::test]
+async fn a_realm_that_forms_no_owner_name_is_a_lookup_error_without_a_question()
+-> Result<(), TestError> {
+    for uri_lookup in [false, true] {
+        // Given a peer that would answer anything.
+        let dns = Dns::start([]).await?;
+        // When the KDCs of a realm with an empty label are discovered.
+        let found = via(&dns)?
+            .discover_kdcs(&config(uri_lookup, None)?, "A..B", KdcProtocol::Tcp)
+            .await;
+        // Then the discovery fails as a lookup error, and nothing was asked.
+        assert!(
+            matches!(&found, Err(ClientError::DnsSrvLookup { .. })),
+            "{uri_lookup}: {found:?}"
+        );
+        assert_eq!(dns.questions()?, Vec::<String>::new(), "{uri_lookup}");
+    }
+    Ok(())
+}

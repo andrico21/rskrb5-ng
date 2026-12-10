@@ -135,7 +135,7 @@ use crate::{
     discovery::{
         locate::{EndpointRole, ServerLocator},
         realm::HostRealmResolver,
-        records::{dns_resolver, lookup_name},
+        records::{dns_resolver, lookup_name, owner_name},
     },
     error::Config as ConfigError,
     extensions::Registry,
@@ -2608,7 +2608,9 @@ impl Tokio {
     /// # Errors
     ///
     /// Returns [`Error::DnsSrvLookup`] when the SRV lookup fails for a reason
-    /// other than absence, and the error of the weighted draw.
+    /// other than absence or when the name forms no DNS name even by the relaxed
+    /// rule of [`owner_name`] (no question is sent), and the error of the
+    /// weighted draw.
     ///
     /// # Cancel safety
     ///
@@ -2654,7 +2656,12 @@ impl Tokio {
         realm: &str,
         protocol: KdcProtocol,
     ) -> Result<Option<srv_targets::SrvAnswer>, Error> {
-        let lookup = match resolver.srv_lookup(query).await {
+        let owner = owner_name(query).map_err(|source| Error::DnsSrvLookup {
+            realm: realm.to_owned(),
+            protocol,
+            message: source.to_string(),
+        })?;
+        let lookup = match resolver.srv_lookup(owner).await {
             Ok(lookup) => lookup,
             Err(source) if source.is_no_records_found() => return Ok(None),
             Err(source) => {

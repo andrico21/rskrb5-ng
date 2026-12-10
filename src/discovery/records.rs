@@ -6,7 +6,10 @@ use hickory_resolver::{
     TokioResolver,
     config::{ConnectionConfig, NameServerConfig, ResolverConfig},
     net::runtime,
-    proto::rr::{RData, RecordType},
+    proto::{
+        ProtoError,
+        rr::{Name, RData, RecordType},
+    },
 };
 
 use crate::{client::transport::KdcProtocol, discovery::uri, error::Client as Error};
@@ -69,6 +72,22 @@ pub(crate) fn lookup_name(
     name
 }
 
+/// The DNS name of `text` by the relaxed rule, the one rule that forms the owner name of
+/// every discovery lookup and the host of a target.
+///
+/// The resolver's own conversion of a `&str` (`Name::from_utf8`) refuses an underscore
+/// label that does not start the label (an Active Directory host or realm name such as
+/// `MY_REALM.EXAMPLE`), so no question would be sent; MIT sends whatever text it was given
+/// (`src/lib/krb5/os/dnssrv.c:56-77`, `dnsglue.c:93-161`).
+///
+/// # Errors
+///
+/// Returns the parse error of a name that even the relaxed rule refuses (an empty label, a
+/// label longer than 63 bytes, a control character): the caller keeps that name unasked.
+pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
+    Name::from_str_relaxed(text)
+}
+
 /// The URI records of one name as `(priority, target)`, ordered by priority.
 ///
 /// MIT collects `priority`, `weight` and the target text and orders by priority
@@ -79,7 +98,8 @@ pub(crate) fn lookup_name(
 /// # Errors
 ///
 /// Returns [`Error::DnsSrvLookup`] when the lookup fails for another reason than
-/// finding no record.
+/// finding no record, or when `name` forms no DNS name ([`owner_name`]), in which
+/// case no question is sent.
 ///
 /// # Cancel safety
 ///
@@ -90,7 +110,15 @@ async fn uri_at(
     realm: &str,
     protocol: KdcProtocol,
 ) -> Result<Option<Vec<(u16, Vec<u8>)>>, Error> {
-    let lookup = match resolver.lookup(name, RecordType::Unknown(URI_TYPE)).await {
+    let owner = owner_name(name).map_err(|source| Error::DnsSrvLookup {
+        realm: realm.to_owned(),
+        protocol,
+        message: format!("URI {name}: {source}"),
+    })?;
+    let lookup = match resolver
+        .lookup(owner, RecordType::Unknown(URI_TYPE))
+        .await
+    {
         Ok(lookup) => lookup,
         Err(source) if source.is_no_records_found() => return Ok(None),
         Err(source) => {
@@ -162,7 +190,8 @@ pub(crate) async fn uri_records(
 /// # Errors
 ///
 /// Returns [`Error::DnsSrvLookup`] when the lookup fails for another reason than
-/// finding no record: a failing name never lets the lookup continue at its
+/// finding no record, or when `name` forms no DNS name ([`owner_name`]; no
+/// question is sent): a failing name never lets the lookup continue at its
 /// parent, which would choose a realm by breaking a query.
 ///
 /// # Cancel safety
@@ -173,7 +202,12 @@ pub(crate) async fn txt_realm(
     name: &str,
     realm: &str,
 ) -> Result<Option<String>, Error> {
-    let lookup = match resolver.txt_lookup(name).await {
+    let owner = owner_name(name).map_err(|source| Error::DnsSrvLookup {
+        realm: realm.to_owned(),
+        protocol: KdcProtocol::Auto,
+        message: format!("TXT {name}: {source}"),
+    })?;
+    let lookup = match resolver.txt_lookup(owner).await {
         Ok(lookup) => lookup,
         Err(source) if source.is_no_records_found() => return Ok(None),
         Err(source) => {
