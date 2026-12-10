@@ -166,8 +166,10 @@ value are value data.
   White space at the edges of an entry, Unicode white space included, is removed
   by every reader, although the profile itself keeps Unicode space as value data.
   A bare IPv6 address (`::1`, `fe80::1%eth0`, one non-empty zone name) is accepted
-  by the endpoint readers and refused by the URI-record reader; MIT refuses it,
-  because a leading colon is an error and the host ends at the first colon. An
+  by the endpoint readers and refused by the URI-record reader and by
+  `kadm5::admin_server`, which also refuses a port of 0 (MIT's `atoi` takes it);
+  MIT refuses the bare address, because a leading colon is an error and the host
+  ends at the first colon. An
   empty or repeated zone is refused. A host with a blank or control character
   inside it, a signed or blank-padded port, text after `]`, an unclosed `[`,
   bracket text that is not a host name or an IPv6 address and a port that is not
