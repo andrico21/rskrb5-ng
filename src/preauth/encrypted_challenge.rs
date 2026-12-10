@@ -68,8 +68,9 @@ impl EncryptedChallenge {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Codec`] for a time before the epoch or a fractional
-    /// second, and the encryption errors.
+    /// Returns [`Error::Malformed`] for a time before the epoch, a fractional
+    /// second or `usec` outside `0..=999999`, [`Error::Codec`] when the value
+    /// cannot be encoded, and the encryption errors.
     #[inline]
     pub fn padata(&self, (at, usec): (SystemTime, u32)) -> Result<PaData, Error> {
         let fractional = Error::Malformed {
@@ -82,8 +83,14 @@ impl EncryptedChallenge {
                 structure: "PA-ENC-TS-ENC",
                 reason: "the time is before the epoch",
             })?;
-        if since.subsec_nanos() != 0 || !microseconds_fit(usec) {
+        if since.subsec_nanos() != 0 {
             return Err(fractional);
+        }
+        if !microseconds_fit(usec) {
+            return Err(Error::Malformed {
+                structure: "PA-ENC-TS-ENC",
+                reason: "the microseconds are outside 0..=999999",
+            });
         }
         let whole = UNIX_EPOCH
             .checked_add(Duration::from_secs(since.as_secs()))
