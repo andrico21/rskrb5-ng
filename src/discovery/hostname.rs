@@ -113,8 +113,7 @@ impl CanonicalizationPolicy {
     /// `rdns` the name of a reverse lookup of the first address replaces that. A
     /// lookup that fails leaves the name as it was (MIT ignores every lookup
     /// failure here, `sn2princ.c:107-128`). A name longer than a DNS name, or one
-    /// that forms no DNS name even by the relaxed rule of [`owner_name`], is never
-    /// looked up.
+    /// that forms no DNS name even by the relaxed rule, is never looked up.
     ///
     /// # Security
     ///
