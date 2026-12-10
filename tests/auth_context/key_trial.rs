@@ -172,3 +172,22 @@ fn a_key_the_policy_refuses_ends_the_trial() -> Result<(), TestError> {
     );
     Ok(())
 }
+
+/// Pins the order of the trial: the receive sub-key first, the session key last, so a message that opens under neither reports the failure of the session key, whatever the sub-key's enctype (MIT `krb5_rd_cred` tries `recv_subkey`, then `key`).
+#[test]
+fn a_message_that_opens_under_no_key_reports_the_session_key_failure() -> Result<(), TestError> {
+    let aes128 = EncryptionKey::new(17, vec![0x22; 16]);
+    let stranger = EncryptionKey::new(18, vec![0x77; 32]);
+    let mut receiver =
+        acceptor(MessagePolicy::new(), FIXTURE_TIME)?.with_subkeys(None, Some(aes128));
+    let refused = receiver.rd_cred(
+        &sealed_with_usec(5, &stranger)?,
+        CredentialTransport::Encrypted,
+    );
+    assert!(
+        matches!(&refused, Err(Error::Cred(CredError::Crypto(_)))),
+        "{}",
+        shown(&refused)
+    );
+    Ok(())
+}
