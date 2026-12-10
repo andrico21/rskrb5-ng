@@ -3,6 +3,8 @@
 use core::error::Error;
 
 use super::Encoder;
+#[cfg(feature = "tokio")]
+use crate::staging::tests::joins;
 use crate::staging::tests::outgrown;
 
 /// A block that is too small is replaced and the owner it replaces is wiped,
@@ -96,5 +98,129 @@ fn i32_and_raw_replace_a_full_block() -> Result<(), Box<dyn Error>> {
     let _joined = Encoder::new().u32(7).raw(&[1, 2, 3]);
     let [(second, second_wiped)] = outgrown().try_into().map_err(|_events| "one block")?;
     assert_eq!((second, second_wiped), (7_u32.to_be_bytes().to_vec(), true));
+    Ok(())
+}
+
+/// The room a block has left.
+fn spare(encoder: &Encoder) -> usize {
+    encoder.bytes.capacity().saturating_sub(encoder.bytes.len())
+}
+
+/// One write of `needed` bytes, tried after 16 amounts of live bytes, three times each.
+///
+/// The three states are the block as the earlier writes left it, and the block
+/// filled with filler bytes until exactly `needed` and `needed - 1` bytes of
+/// spare room are left (a fixed count of fillers, so an encoder that over-asks
+/// fails the test instead of looping). A block with less spare room than the
+/// write needs is replaced once, by a wipe of exactly the live bytes, otherwise
+/// it is kept, so a write that asks for one byte too many, too few, none or no
+/// room at all is told apart from one that asks for exactly its size.
+fn the_write_asks_for_exactly_its_size(
+    needed: usize,
+    write: impl Fn(Encoder) -> Result<Encoder, Box<dyn Error>>,
+) -> Result<(), Box<dyn Error>> {
+    for live in 1..=16_usize {
+        for slack in [None, Some(needed.saturating_sub(1)), Some(needed)] {
+            let mut encoder = Encoder::new().raw(&vec![0xA5; live]).raw(&[0xA5]);
+            let filler = slack.map_or(0, |left| spare(&encoder).saturating_sub(left));
+            for _ in 0..filler {
+                encoder = encoder.raw(&[0xA5]);
+            }
+            let held = encoder.bytes.to_vec();
+            let full = spare(&encoder) < needed;
+            drop(outgrown());
+            let _written = write(encoder)?;
+            let replaced = outgrown();
+            if full {
+                assert_eq!(
+                    replaced,
+                    [(held, true)],
+                    "{live} live, slack {slack:?}: a write of {needed} bytes found the block full"
+                );
+            } else {
+                assert!(
+                    replaced.is_empty(),
+                    "{live} live, slack {slack:?}: a write of {needed} bytes replaced a block with room"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `u32` asks for its four bytes, no more and no less.
+#[test]
+fn u32_asks_for_exactly_four_bytes() -> Result<(), Box<dyn Error>> {
+    the_write_asks_for_exactly_its_size(4, |encoder| Ok(encoder.u32(7)))
+}
+
+/// `i32` and `bool` ask for their four bytes, no more and no less.
+#[cfg(feature = "tokio")]
+#[test]
+fn i32_and_bool_ask_for_exactly_four_bytes() -> Result<(), Box<dyn Error>> {
+    the_write_asks_for_exactly_its_size(4, |encoder| Ok(encoder.i32(-7)))?;
+    the_write_asks_for_exactly_its_size(4, |encoder| Ok(encoder.bool(true)))
+}
+
+/// `raw` asks for the length of the bytes it copies, no more and no less.
+#[test]
+fn raw_asks_for_exactly_its_length() -> Result<(), Box<dyn Error>> {
+    for length in 1..=6_usize {
+        let value = vec![0x3C_u8; length];
+        the_write_asks_for_exactly_its_size(length, |encoder| Ok(encoder.raw(&value)))?;
+    }
+    Ok(())
+}
+
+/// `opaque` asks for its length word, its bytes and its padding, no more and
+/// no less, for every padding.
+#[test]
+fn opaque_asks_for_exactly_its_framed_size() -> Result<(), Box<dyn Error>> {
+    for length in 0..=8_usize {
+        let value = vec![0x3C_u8; length];
+        let framed = 4 + length.next_multiple_of(4);
+        the_write_asks_for_exactly_its_size(framed, |encoder| {
+            Ok(encoder.opaque("value", &value, 8)?)
+        })?;
+    }
+    Ok(())
+}
+
+/// `nullstring` frames its text and its NUL like `opaque` and asks for exactly
+/// that, and an absent string is one word.
+#[cfg(feature = "tokio")]
+#[test]
+fn nullstring_asks_for_exactly_its_framed_size() -> Result<(), Box<dyn Error>> {
+    for length in 0..=7_usize {
+        let text = vec![0x3C_u8; length];
+        let framed = 4 + (length + 1).next_multiple_of(4);
+        the_write_asks_for_exactly_its_size(framed, |encoder| {
+            Ok(encoder.nullstring("text", Some(&text), 8)?)
+        })?;
+    }
+    the_write_asks_for_exactly_its_size(4, |encoder| Ok(encoder.nullstring("text", None, 8)?))
+}
+
+/// A string's text and its NUL are joined once, in one block of exactly their
+/// length, so the staging copy of a password is never reallocated and freed
+/// unerased.
+#[cfg(feature = "tokio")]
+#[test]
+fn nullstring_joins_its_text_and_nul_in_one_exact_block() -> Result<(), Box<dyn Error>> {
+    for length in 0..=7_usize {
+        let text = vec![0xA5_u8; length];
+        drop(joins());
+        let encoded = Encoder::new().nullstring("text", Some(&text), 8)?.finish();
+
+        assert_eq!(joins(), [length + 1], "text of {length} bytes");
+        let mut expected = u32::try_from(length + 1)?.to_be_bytes().to_vec();
+        expected.extend_from_slice(&text);
+        expected.push(0);
+        expected.resize(expected.len().next_multiple_of(4), 0);
+        assert_eq!(encoded.as_slice(), expected.as_slice(), "length {length}");
+    }
+    drop(joins());
+    drop(Encoder::new().nullstring("text", None, 8)?);
+    assert!(joins().is_empty(), "an absent string joins nothing");
     Ok(())
 }
