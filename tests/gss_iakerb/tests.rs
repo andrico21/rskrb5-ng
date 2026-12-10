@@ -49,6 +49,10 @@ mod finished;
 #[path = "malformed.rs"]
 mod malformed;
 
+/// A failed initiator step ends the context.
+#[path = "ended.rs"]
+mod ended;
+
 /// The AP exchange shared with the krb5 mechanism.
 #[path = "shared.rs"]
 mod shared;
