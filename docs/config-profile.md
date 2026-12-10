@@ -162,7 +162,7 @@ value are value data.
 - One text rule reads every server entry of `kdc`, `kpasswd_server`,
   `master_kdc`, `primary_kdc` and `admin_server`, and the host of a DNS URI
   record target; MIT reads an entry with `k5_parse_host_string`
-  ([parse_host_string.c:68-120](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/lib/krb5/krb/parse_host_string.c#L68-L120)).
+  ([parse_host_string.c:69-124](https://github.com/krb5/krb5/blob/krb5-1.22.2-final/src/lib/krb5/krb/parse_host_string.c#L69-L124)).
   White space at the edges of an entry, Unicode white space included, is removed
   by every reader, although the profile itself keeps Unicode space as value data.
   A bare IPv6 address (`::1`, `fe80::1%eth0`, one non-empty zone name) is accepted
