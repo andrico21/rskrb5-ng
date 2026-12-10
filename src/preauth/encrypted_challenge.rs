@@ -27,7 +27,7 @@ use super::fast::{
     PA_ENCRYPTED_CHALLENGE,
     keys::{cf2, decode, encode, open, seal},
 };
-use crate::{error::Fast as Error, keytab::EncryptionKey};
+use crate::{error::Fast as Error, keytab::EncryptionKey, messages::microseconds_fit};
 
 /// `KEY_USAGE_ENC_CHALLENGE_CLIENT`.
 pub const KEY_USAGE_ENC_CHALLENGE_CLIENT: u32 = 54;
@@ -82,7 +82,7 @@ impl EncryptedChallenge {
                 structure: "PA-ENC-TS-ENC",
                 reason: "the time is before the epoch",
             })?;
-        if since.subsec_nanos() != 0 || usec >= 1_000_000 {
+        if since.subsec_nanos() != 0 || !microseconds_fit(usec) {
             return Err(fractional);
         }
         let whole = UNIX_EPOCH
