@@ -17,6 +17,17 @@ pub(crate) struct Target {
     pub name: Option<rr::Name>,
 }
 
+/// What the lookup of one target's addresses gave.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum HostLookup {
+    /// The addresses, as text, of a target that has some (an IP literal is its own).
+    Addresses(Vec<String>),
+    /// The name was asked and has no address data.
+    NoRecords,
+    /// The text forms no DNS name, so no question was sent.
+    NoName,
+}
+
 /// One SRV answer before its targets are resolved.
 pub(crate) struct SrvAnswer {
     /// The answer held at least one record, a root one included.
@@ -32,7 +43,7 @@ pub(crate) struct Resolved {
     /// Endpoints in service order.
     pub endpoints: Vec<KdcEndpoint>,
     /// One `target <name>: <reason>` entry for each target skipped because it
-    /// has no address data or forms no DNS name.
+    /// has no address data (it was asked) or forms no DNS name (it was not).
     pub failures: Vec<String>,
 }
 
@@ -67,8 +78,9 @@ impl Resolved {
 /// name is kept as the endpoint host and is looked up when it is contacted, so
 /// the same record fails or is skipped per endpoint there. A target that
 /// [`resolve_dns_endpoint_host`] gives no address, because it has no address
-/// data or forms no DNS name, is skipped and reported in
-/// [`Resolved::failures`]; the targets after it are still resolved.
+/// data ([`HostLookup::NoRecords`]) or forms no DNS name ([`HostLookup::NoName`]),
+/// is skipped and reported in [`Resolved::failures`] with that reason; the
+/// targets after it are still resolved.
 ///
 /// # Errors
 /// Returns the lookup error of a target whose lookup failed for another reason
@@ -87,12 +99,17 @@ pub(crate) async fn resolve(
     let mut failures = Vec::new();
     for (_, _, target, port) in records {
         let hosts = if resolve_targets {
-            let hosts = resolve_dns_endpoint_host(resolver, realm, protocol, &target).await?;
-            if hosts.is_empty() {
-                failures.push(format!("target {}: no address records found", target.text));
-                continue;
+            match resolve_dns_endpoint_host(resolver, realm, protocol, &target).await? {
+                HostLookup::Addresses(hosts) => hosts,
+                HostLookup::NoRecords => {
+                    failures.push(format!("target {}: no address records found", target.text));
+                    continue;
+                }
+                HostLookup::NoName => {
+                    failures.push(format!("target {}: forms no DNS name", target.text));
+                    continue;
+                }
             }
-            hosts
         } else {
             vec![target.text]
         };
@@ -119,8 +136,8 @@ pub(crate) async fn resolve(
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
-    use super::{Error, KdcProtocol, resolve};
-    use crate::client::transport::dns_resolver;
+    use super::{Error, HostLookup, KdcProtocol, Target, resolve};
+    use crate::client::transport::{dns_resolver, resolve_dns_endpoint_host};
 
     /// No SRV answers means no endpoints, not a target resolution failure.
     #[tokio::test]
@@ -133,6 +150,31 @@ mod tests {
             endpoints.is_empty(),
             "empty answers must yield no endpoints"
         );
+        Ok(())
+    }
+
+    /// A URI target that forms no DNS name is `NoName`, not the `NoRecords` of a name that was
+    /// asked, and an IP literal is its own address; none of these sends a question.
+    #[tokio::test]
+    async fn a_target_that_forms_no_name_is_told_from_an_address() -> Result<(), Error> {
+        let resolver = dns_resolver(None)?;
+        for (text, expected) in [
+            ("a..b", HostLookup::NoName),
+            ("a\u{1}b.example", HostLookup::NoName),
+            (
+                "127.0.0.1",
+                HostLookup::Addresses(vec!["127.0.0.1".to_owned()]),
+            ),
+        ] {
+            let target = Target {
+                text: text.to_owned(),
+                name: None,
+            };
+            let found =
+                resolve_dns_endpoint_host(&resolver, "TEST.GOKRB5", KdcProtocol::Tcp, &target)
+                    .await?;
+            assert_eq!(found, expected, "{text:?}");
+        }
         Ok(())
     }
 }

@@ -751,3 +751,36 @@ async fn an_srv_target_is_looked_up_by_the_name_of_its_record() -> Result<(), Te
     }
     Ok(())
 }
+
+/// FU-DSC-P36: a target that forms no DNS name fails for another reason than a name that was
+/// asked and has no records: the entry says which, whatever its target.
+///
+/// The target is cut out of each entry, so what is compared is the reason and not its wording.
+#[tokio::test]
+async fn an_unformable_target_and_a_name_without_records_fail_for_different_reasons()
+-> Result<(), TestError> {
+    let mut reasons = Vec::new();
+    for target in ["a..b", "missing.example"] {
+        // Given a set with this one target.
+        let dns = Dns::start([(
+            KDC_URI,
+            RecordType::Unknown(256),
+            Reply::Records(vec![uri(0, &format!("krb5srv::tcp:{target}:88"))]),
+        )])
+        .await?;
+        // When the KDCs are discovered, then the set is one endpoint failure.
+        let found = discover_uri(&dns).await?;
+        let Err(ClientError::KdcEndpointFailures { failures, .. }) = &found else {
+            return Err(format!("{target:?}: {found:?}").into());
+        };
+        let [entry] = failures.as_slice() else {
+            return Err(format!("{target:?}: {failures:?}").into());
+        };
+        assert!(entry.contains(target), "{target:?}: {entry:?}");
+        reasons.push(entry.replace(target, ""));
+    }
+    // Then the two reasons differ.
+    assert_eq!(reasons.len(), 2);
+    assert_ne!(reasons.first(), reasons.get(1), "{reasons:?}");
+    Ok(())
+}

@@ -650,7 +650,8 @@ pub enum Client {
         /// One `authority: error` entry per endpoint of that pass, in the order
         /// tried; for a discovery failure, one entry per published record set
         /// none of whose targets resolved (`target <name>: <reason>` joined by
-        /// `; `), the UDP set first.
+        /// `; `, the reason being that the name has no address data or that it
+        /// forms no DNS name), the UDP set first.
         failures: Vec<String>,
     },
     /// Tokio transport exchange timed out.

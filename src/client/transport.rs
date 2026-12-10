@@ -3062,12 +3062,13 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 /// ([`owner_name`]), so an underscore label (an Active Directory host name) is
 /// looked up.
 ///
-/// A name that does not exist, has no address data or cannot be formed as a DNS
-/// name (an empty or longer than 63 bytes label, a control character, in a URI
-/// target's text) gives an empty list: the target is skipped, as MIT skips an
-/// entry whose lookup gives `EAI_NONAME` or `EAI_NODATA`, which is what
-/// `getaddrinfo` gives a name it cannot form
-/// (`src/lib/krb5/os/sendto_kdc.c:773-779`).
+/// A name that does not exist or has no address data gives
+/// [`srv_targets::HostLookup::NoRecords`]; the text of a URI target that cannot be
+/// formed as a DNS name (an empty or longer than 63 bytes label, a control
+/// character) gives [`srv_targets::HostLookup::NoName`] and no question is sent.
+/// Either way the target is skipped, as MIT skips an entry whose lookup gives
+/// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
+/// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`).
 ///
 /// # Errors
 ///
@@ -3085,10 +3086,10 @@ async fn resolve_dns_endpoint_host(
     realm: &str,
     protocol: KdcProtocol,
     target: &srv_targets::Target,
-) -> Result<Vec<String>, Error> {
+) -> Result<srv_targets::HostLookup, Error> {
     let text = target.text.as_str();
     if text.parse::<IpAddr>().is_ok() {
-        return Ok(vec![text.to_owned()]);
+        return Ok(srv_targets::HostLookup::Addresses(vec![text.to_owned()]));
     }
 
     let name = if let Some(name) = &target.name {
@@ -3099,13 +3100,20 @@ async fn resolve_dns_endpoint_host(
             fully_qualified.push('.');
         }
         let Ok(name) = owner_name(&fully_qualified) else {
-            return Ok(Vec::new());
+            return Ok(srv_targets::HostLookup::NoName);
         };
         name
     };
     match resolver.lookup_ip(name).await {
-        Ok(lookup) => Ok(lookup.iter().map(|ip| ip.to_string()).collect()),
-        Err(source) if source.is_no_records_found() => Ok(Vec::new()),
+        Ok(lookup) => {
+            let hosts: Vec<String> = lookup.iter().map(|ip| ip.to_string()).collect();
+            Ok(if hosts.is_empty() {
+                srv_targets::HostLookup::NoRecords
+            } else {
+                srv_targets::HostLookup::Addresses(hosts)
+            })
+        }
+        Err(source) if source.is_no_records_found() => Ok(srv_targets::HostLookup::NoRecords),
         Err(source) => Err(Error::DnsSrvLookup {
             realm: realm.to_owned(),
             protocol,
