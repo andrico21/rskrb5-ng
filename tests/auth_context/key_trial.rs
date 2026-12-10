@@ -2,7 +2,8 @@
 
 use rasn::{der, types::Integer};
 use rskrb5_ng::{
-    crypto::KerberosEtype,
+    config::Config,
+    crypto::{CryptoPolicy, KerberosEtype},
     error::{AuthMessage as Error, KrbCred as CredError},
     keytab::EncryptionKey,
     krb_cred::{self, decode_enc_krb_cred_part},
@@ -146,6 +147,26 @@ fn the_key_trial_still_ends_in_an_integrity_failure_for_a_wrong_key() -> Result<
     );
     assert!(
         matches!(&refused, Err(Error::Cred(CredError::Crypto(_)))),
+        "{}",
+        shown(&refused)
+    );
+    Ok(())
+}
+
+/// Pins that a key the crypto policy refuses ends the trial with the policy refusal, before the next key is tried: a sub-key of an enctype the policy does not permit is not skipped in favour of the session key that would have opened the message.
+#[test]
+fn a_key_the_policy_refuses_ends_the_trial() -> Result<(), TestError> {
+    let config = Config::parse("[libdefaults]\n permitted_enctypes = aes256-cts-hmac-sha1-96\n")?;
+    let policy = MessagePolicy::new()
+        .with_crypto_policy(CryptoPolicy::from_libdefaults(&config.libdefaults)?);
+    let aes128 = EncryptionKey::new(17, vec![0x22; 16]);
+    let mut receiver = acceptor(policy, FIXTURE_TIME)?.with_subkeys(None, Some(aes128));
+    let refused = receiver.rd_cred(
+        &sealed_with_usec(5, &session_key())?,
+        CredentialTransport::Encrypted,
+    );
+    assert!(
+        matches!(&refused, Err(Error::Policy(_))),
         "{}",
         shown(&refused)
     );
