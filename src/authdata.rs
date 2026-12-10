@@ -1,4 +1,4 @@
-//! AD-KDC-ISSUED and AD-AND-OR authorization data (RFC 4120 section 5.2.6.2),
+//! AD-KDC-ISSUED and AD-AND-OR authorization data (RFC 4120 sections 5.2.6.2 and 5.2.6.3),
 //! AD-CAMMAC (RFC 7751) and authentication indicators (RFC 8129).
 //!
 //! The acceptor ([`crate::service::Validator`]) uses these helpers; they are
