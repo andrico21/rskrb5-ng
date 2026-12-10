@@ -131,6 +131,13 @@ fn a_text_that_names_no_server_is_malformed() {
         "[::1%]",
         "[::1%]:749",
         "[::1%%]:749",
+        // ... and no ASCII blank or control character (FU-TST-P20).
+        "::1%a b",
+        "::1%a\tb",
+        "::1%a\u{1}b",
+        "::1%a\x7fb",
+        "[::1%a b]:749",
+        "[::1%a\tb]",
         "[fe80::1%eth0%1]",
         ":::",
         "1:2:3:4:5:6:7:8:9",

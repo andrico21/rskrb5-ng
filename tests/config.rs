@@ -287,6 +287,10 @@ mod tests {
             ("[host]x", "[host]x"),
             ("host:", "host:"),
             ("a:b:80", "a:b:80"),
+            // An entry that names no server stays as written, the Unicode padding included: only
+            // an entry that names a server is stored trimmed (FU-TST-P20).
+            ("\u{a0}a b\u{a0}", "\u{a0}a b\u{a0}"),
+            ("\u{3000}host:\u{85}", "\u{3000}host:\u{85}"),
             // White space at the edges is not part of the entry, whichever form it takes
             // (FU-DSC-P31): the stored text is the trimmed one.
             ("kdc.example\u{a0}", "kdc.example:88"),
