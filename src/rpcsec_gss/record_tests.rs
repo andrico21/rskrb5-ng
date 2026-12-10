@@ -39,7 +39,7 @@ fn assert_erased(message: &[u8]) {
 /// A record reassembled from several fragments replaces and wipes every block
 /// it outgrows, and the message it returns is intact.
 #[test]
-fn decode_erases_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
+fn a_decoded_record_erases_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
     let (wire, message) = record(&SIZES)?;
     drop(outgrown());
     let (decoded, consumed) = decode(&wire)?.ok_or("an incomplete record")?;
@@ -52,7 +52,7 @@ fn decode_erases_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
 /// The room asked for each fragment is its length: a fragment longer than the
 /// bytes held leaves a block of exactly the bytes held and the fragment.
 #[test]
-fn decode_asks_room_for_exactly_the_fragment() -> Result<(), Box<dyn Error>> {
+fn a_decoded_record_is_staged_with_the_room_of_its_fragments() -> Result<(), Box<dyn Error>> {
     let (wire, message) = record(&[4, 10])?;
     let (decoded, _consumed) = decode(&wire)?.ok_or("an incomplete record")?;
     assert_eq!(decoded.as_slice(), message.as_slice());
@@ -72,8 +72,12 @@ mod stream {
     use crate::{rpcsec_gss::record::read, staging::tests::outgrown};
 
     /// A record read from a stream replaces and wipes every block it outgrows.
+    ///
+    /// # Cancel safety
+    ///
+    /// Cancellation drops the read of an in-memory slice; nothing is left behind.
     #[tokio::test]
-    async fn read_erases_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
+    async fn a_streamed_record_erases_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
         let (wire, message) = record(&SIZES)?;
         drop(outgrown());
         let read = read(&mut wire.as_slice()).await?;
@@ -83,8 +87,13 @@ mod stream {
     }
 
     /// The room asked for each fragment is its length.
+    ///
+    /// # Cancel safety
+    ///
+    /// Cancellation drops the read of an in-memory slice; nothing is left behind.
     #[tokio::test]
-    async fn read_asks_room_for_exactly_the_fragment() -> Result<(), Box<dyn Error>> {
+    async fn a_streamed_record_is_staged_with_the_room_of_its_fragments()
+    -> Result<(), Box<dyn Error>> {
         let (wire, message) = record(&[4, 10])?;
         let read = read(&mut wire.as_slice()).await?;
         assert_eq!(read.as_slice(), message.as_slice());
