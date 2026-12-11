@@ -514,7 +514,14 @@ async fn a_kpasswd_realm_that_forms_no_owner_name_is_a_lookup_error_not_the_admi
                 .await;
             // Then the lookup failed, and nothing was asked.
             assert!(
-                matches!(&found, Err(ClientError::DnsSrvLookup { .. })),
+                matches!(
+                    &found,
+                    Err(ClientError::DnsSrvLookup {
+                        realm: _,
+                        protocol: _,
+                        message: _
+                    })
+                ),
                 "{uri_lookup} {protocol:?}: {found:?}"
             );
             assert_eq!(
@@ -529,7 +536,14 @@ async fn a_kpasswd_realm_that_forms_no_owner_name_is_a_lookup_error_not_the_admi
             .send_to_kpasswd_realm(&profile, KdcProtocol::Auto, "A..B", b"request")
             .await;
         assert!(
-            matches!(&sent, Err(ClientError::DnsSrvLookup { .. })),
+            matches!(
+                &sent,
+                Err(ClientError::DnsSrvLookup {
+                    realm: _,
+                    protocol: _,
+                    message: _
+                })
+            ),
             "{uri_lookup} send: {sent:?}"
         );
         assert_eq!(dns.questions()?, Vec::<String>::new(), "{uri_lookup} send");

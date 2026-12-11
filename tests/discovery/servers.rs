@@ -935,7 +935,11 @@ async fn lookup_reason(realm: &str, uri_lookup: bool) -> Result<String, TestErro
         .discover_kdcs(&config(uri_lookup, None)?, realm, KdcProtocol::Tcp)
         .await;
     match found {
-        Err(ClientError::DnsSrvLookup { message, .. }) => Ok(message),
+        Err(ClientError::DnsSrvLookup {
+            message,
+            realm: _,
+            protocol: _,
+        }) => Ok(message),
         other => Err(format!("{realm:?} {uri_lookup}: {other:?}").into()),
     }
 }

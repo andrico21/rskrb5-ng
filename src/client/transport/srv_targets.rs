@@ -199,10 +199,11 @@ mod tests {
         Ok(())
     }
 
-    /// FU-DSC-P42: the text kept for an SRV target is the wire text of its name, the text MIT
-    /// hands to `getaddrinfo`: a punycode label stays as it is (the resolver's `Display` decodes
-    /// it to Unicode, a name no zone holds), a byte that is not a host-name byte is escaped, and
-    /// only the one dot that roots the name is cut, so the root is the empty text.
+    /// FU-DSC-P42: the text kept for an SRV target is the wire text of its name.
+    ///
+    /// A punycode label stays as it is (the resolver's `Display` decodes it to Unicode, a name no
+    /// zone holds), a byte that is not a host-name byte is escaped, and only the one dot that
+    /// roots the name is cut, so the root is the empty text.
     #[test]
     fn an_srv_target_text_is_the_wire_form_of_its_name() -> Result<(), Box<dyn StdError>> {
         let dotted_last = Name::from_labels([b"x".as_slice(), b"a."])?;
@@ -236,14 +237,14 @@ mod tests {
         let resolver = dns_resolver(None)?;
         let name = Name::from_ascii("xn--hst-sna.example.")?;
         let records = vec![(0, 0, Target::of_srv(&name), 88)];
-        let resolved = resolve(&resolver, "TEST.GOKRB5", KdcProtocol::Tcp, records, false).await?;
-        let hosts: Vec<&str> = resolved
+        let set = resolve(&resolver, "TEST.GOKRB5", KdcProtocol::Tcp, records, false).await?;
+        let hosts: Vec<&str> = set
             .endpoints
             .iter()
             .map(|endpoint| endpoint.host.as_str())
             .collect();
         assert_eq!(hosts, ["xn--hst-sna.example"]);
-        assert!(resolved.failures.is_empty());
+        assert_eq!(set.failures, Vec::<String>::new());
         Ok(())
     }
 }
