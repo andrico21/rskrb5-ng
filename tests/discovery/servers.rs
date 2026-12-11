@@ -13,7 +13,7 @@ use rskrb5_ng::{
 
 use crate::{
     TestError,
-    fixture::{Dns, Reply, documentation, srv, uri},
+    fixture::{Dns, Reply, documentation, srv, txt, uri},
 };
 
 /// The realm every test discovers.
@@ -884,5 +884,46 @@ async fn a_rooted_uri_target_is_looked_up_like_the_bare_one() -> Result<(), Test
             .map_err(|error| format!("{target:?}: {error}"))?;
         assert_eq!(authorities(&found), ["192.0.2.7:88"], "{target:?}");
     }
+    Ok(())
+}
+
+/// FU-DSC-P43: an address answer that holds no address record is a target without records.
+///
+/// The resolver returns a successful lookup whose answer section holds no address when the
+/// address is only in the additional section; the target gives no endpoint, and a set none of
+/// whose targets does is the endpoint failure of a set of unknown targets.
+#[tokio::test]
+async fn a_target_whose_answer_holds_no_address_is_a_target_without_records()
+-> Result<(), TestError> {
+    // Given a target whose address answer is a text record with the address in the additional section.
+    let dns = Dns::start([
+        (
+            "_kerberos._tcp.test.gokrb5.",
+            RecordType::SRV,
+            Reply::Records(vec![srv(0, 88, "t.example.")?]),
+        ),
+        (
+            "t.example.",
+            RecordType::A,
+            Reply::WithAdditional(vec![txt("not an address")], vec![documentation()]),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered, then the set is one endpoint failure that names the target.
+    let found = via(&dns)?
+        .discover_kdcs(&config(false, None)?, REALM, KdcProtocol::Tcp)
+        .await;
+    let Err(ClientError::KdcEndpointFailures {
+        failures,
+        realm: _,
+        protocol: _,
+    }) = &found
+    else {
+        return Err(format!("{found:?}").into());
+    };
+    let [entry] = failures.as_slice() else {
+        return Err(format!("{failures:?}").into());
+    };
+    assert!(entry.contains("t.example"), "{entry:?}");
     Ok(())
 }

@@ -2698,7 +2698,7 @@ impl Tokio {
                     srv.port,
                 )
             })
-            .filter(|(_, _, target, _)| !target.text.is_empty() && target.text != ".")
+            .filter(|(_, _, target, _)| !target.text.is_empty())
             .collect::<Vec<_>>();
         order_srv_records(&mut records, srv_draw)?;
         Ok(Some(srv_targets::SrvAnswer {
