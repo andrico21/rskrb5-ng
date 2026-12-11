@@ -12,6 +12,7 @@ use md5::{Digest as _, Md5};
 use rasn::{der, types::Integer};
 use rskrb5_ng::{
     ap_req,
+    config::Config,
     crypto::{CryptoPolicy, KerberosEtype},
     error::{Gss, KrbCred, Service},
     gss::{Accepted, Acceptor, AcceptorOptions, ChannelBindings, ContextFlags},
@@ -621,6 +622,41 @@ fn a_cleartext_delegated_credential_is_refused() -> Result<(), TestError> {
             ),
             "sub-key {subkey:?}: {refusal:?}"
         );
+    }
+    Ok(())
+}
+
+/// The delegated credential is imported under the acceptor's own policy, ticket by ticket
+/// (FU-TST-P26).
+///
+/// The default policy refuses an RC4 ticket and a validator narrowed to AES256 refuses an AES128
+/// one, so the validator's policy (not the default) and the checked import (not the raw
+/// conversion) each decide a case here; an AES256 ticket is admitted by both.
+#[test]
+fn a_delegated_credential_is_imported_under_the_acceptors_policy() -> Result<(), TestError> {
+    let config = Config::parse("[libdefaults]\npermitted_enctypes = aes256-cts-hmac-sha1-96\n")?;
+    let narrow = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
+    for (policy, ticket_etype, refused) in [
+        (CryptoPolicy::default(), 23, true),
+        (CryptoPolicy::default(), 18, false),
+        (narrow.clone(), 17, true),
+        (narrow, 18, false),
+    ] {
+        let credential = credentials_message(
+            vec![forwarded(USER, &["krbtgt", REALM], ticket_etype)?],
+            Some(&session_key()),
+        )?;
+        let result = accept_under(
+            &delegation(credential, None),
+            AcceptorOptions::new(),
+            &policy,
+        );
+        assert_eq!(
+            matches!(result, Err(Gss::DelegatedCredential(_))),
+            refused,
+            "ticket etype {ticket_etype}"
+        );
+        assert_eq!(result.is_ok(), !refused, "ticket etype {ticket_etype}");
     }
     Ok(())
 }
