@@ -109,6 +109,25 @@ fn missing_or_malformed_admin_server_fails() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The entry that does not parse is named without the padding at its edges, as every reader of
+/// a server entry names it (FU-DSC-P40).
+#[test]
+fn a_malformed_admin_server_is_named_without_its_padding() -> Result<(), TestError> {
+    for (value, named) in [
+        ("a b", "a b"),
+        ("\u{a0}a b\u{a0}", "a b"),
+        ("\u{3000}host:\u{85}", "host:"),
+        ("\u{2003}[\u{a0}host]\u{a0}", "[\u{a0}host]"),
+    ] {
+        let malformed = kadm5::admin_server(&config(&[value])?, REALM);
+        assert!(
+            matches!(&malformed, Err(Kadm5::BadAdminServer(entry)) if entry == named),
+            "{value:?}: {malformed:?}"
+        );
+    }
+    Ok(())
+}
+
 /// `RemoteAdminClient::connect` reaches the server `admin_server` names.
 #[tokio::test]
 async fn connect_uses_admin_server() -> Result<(), TestError> {

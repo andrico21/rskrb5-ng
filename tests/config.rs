@@ -230,6 +230,11 @@ mod tests {
             ("a b:749", "a b:749"),
             ("[a b]:749", "[a b]:749"),
             ("[a:b]", "[a:b]"),
+            // A bracketed host that starts with Unicode white space is padding, so the entry
+            // names no server, whichever way the text is read back (FU-DSC-P39).
+            ("[\u{a0}host]", "[\u{a0}host]"),
+            ("[\u{a0}]", "[\u{a0}]"),
+            ("[\u{3000}host]:749", "[\u{3000}host]:749"),
             // An IPv6 zone is one non-empty name (FU-DSC-P29, FU-TST-P15).
             ("::1%", "::1%"),
             ("::1%%", "::1%%"),
@@ -282,6 +287,10 @@ mod tests {
             ("[host]x", "[host]x"),
             ("host:", "host:"),
             ("a:b:80", "a:b:80"),
+            // An entry that names no server stays as written, the Unicode padding included: only
+            // an entry that names a server is stored trimmed (FU-TST-P20).
+            ("\u{a0}a b\u{a0}", "\u{a0}a b\u{a0}"),
+            ("\u{3000}host:\u{85}", "\u{3000}host:\u{85}"),
             // White space at the edges is not part of the entry, whichever form it takes
             // (FU-DSC-P31): the stored text is the trimmed one.
             ("kdc.example\u{a0}", "kdc.example:88"),

@@ -271,12 +271,13 @@ impl KdcEndpoint {
     /// Create a configured endpoint from a `host[:port]` value and default port, or
     /// a KDC proxy endpoint from an `https://` URL.
     ///
-    /// A value that starts with `https://` is an MS-KKDCP proxy URL (MIT
-    /// `locate_kdc.c:216-231`), read by [`Url::parse`] with the default port
-    /// 443 whatever `default_port` says; the endpoint has `protocol`
-    /// [`KdcProtocol::Tcp`] whatever `protocol` says. Otherwise `value` is trimmed
-    /// with `str::trim` (Unicode white space included, as every reader of a server entry trims
-    /// it) and read in the first of these forms that fits:
+    /// `value` is trimmed with `str::trim` first (Unicode white space included, as every reader
+    /// of a server entry trims it), so a padded `https://` value is a proxy URL as well (MIT
+    /// compares the text from its first byte). A trimmed value that starts with `https://`
+    /// (lower case, as MIT compares it) is an MS-KKDCP proxy URL (MIT
+    /// `locate_kdc.c:216-231`), read by [`Url::parse`] with the default port 443 whatever
+    /// `default_port` says; the endpoint has `protocol` [`KdcProtocol::Tcp`] whatever
+    /// `protocol` says. Any other trimmed value is read in the first of these forms that fits:
     ///
     /// - a value that `core::net::Ipv6Addr` parses, with an optional `%zone`, is the host, with
     ///   `default_port` (so `fd00::1:88` is an IPv6 address); this form is checked first. A zone
@@ -294,9 +295,10 @@ impl KdcEndpoint {
     /// - a value without a `:` is the host, with `default_port`.
     ///
     /// The port is ASCII digits only, without a sign or blank. A host name is not empty, holds
-    /// no ASCII blank or control character and no `:`. A value of digits only is a port without
-    /// a host, as MIT reads it. In a value that does not start with `[`, a `[` or `]` is an
-    /// ordinary character.
+    /// no ASCII blank or control character and no `:`, and does not start with white space (a
+    /// bracketed host can: `[\u{a0}host]` is refused, as that white space is padding). A value
+    /// of digits only is a port without a host, as MIT reads it. In a value that does not start
+    /// with `[`, a `[` or `]` is an ordinary character.
     ///
     /// # Errors
     ///
@@ -304,13 +306,14 @@ impl KdcEndpoint {
     /// forms: an empty one (or one of white space only); one of digits only; one that starts
     /// with `[` and has no `]`, has no host or another `[` between the `[` and the first `]`, or
     /// has text after that `]` that is not `:` and a port; one with a port that is not ASCII
-    /// digits of a `u16`; one whose host is empty or holds a blank or a control character; one
-    /// with a `:` that is neither a port separator nor part of an IPv6 address (`host:`,
-    /// `a:b:80`, `http://adm.example:8080/kpx`); and one that looks like an IPv6 address but is
-    /// not one or has an empty or repeated zone (`:::`, `1::2::3`, `1:2:3:4:5:6:7:8:9`, `::1%`,
-    /// `::1%%`, and `fe80::1%eth0:749`, an address with a port and no brackets). Returns
-    /// [`Error::KdcProxy`] with [`crate::error::KdcProxy::InvalidUrl`] for an `https://` value
-    /// that [`Url::parse`] refuses.
+    /// digits of a `u16`; one whose host is empty, holds a blank or a control character, or
+    /// starts with white space; one with a `:` that is neither a port separator nor part of an
+    /// IPv6 address (`host:`, `a:b:80`, `http://adm.example:8080/kpx`); and one that looks like
+    /// an IPv6 address but is not one or has an empty or repeated zone (`:::`, `1::2::3`,
+    /// `1:2:3:4:5:6:7:8:9`, `::1%`, `::1%%`, and `fe80::1%eth0:749`, an address with a port and
+    /// no brackets). Returns [`Error::KdcProxy`] with
+    /// [`crate::error::KdcProxy::InvalidUrl`] for an `https://` value that [`Url::parse`]
+    /// refuses.
     #[inline]
     pub fn configured_with_default_port(
         protocol: KdcProtocol,
