@@ -514,8 +514,9 @@ fn a_delegated_credential_refused_after_it_authenticated_reports_its_own_error()
 /// The neighbours of the refusal above (FU-MSG-P09).
 ///
 /// Both ends of the Microseconds range open under either key and reach the credential check. A
-/// message that opens under no key is an integrity failure, reported for the key tried last:
-/// the session key (MIT's order tries the sub-key first), whatever the sub-key's enctype.
+/// message that opens under no key reports the failure of the key tried last, the session key
+/// (MIT's order tries the sub-key first), whatever the sub-key's enctype: the integrity failure
+/// for a message of the session key's enctype, `KeyEtypeMismatch` for one of another enctype.
 #[test]
 fn the_delegated_key_trial_opens_under_either_key_and_ends_in_an_integrity_failure()
 -> Result<(), TestError> {
@@ -537,6 +538,24 @@ fn the_delegated_key_trial_opens_under_either_key_and_ends_in_an_integrity_failu
         let refusal = delegating(sealed_credential(5, &stranger)?, subkey.clone());
         assert!(
             matches!(&refusal, Some(Gss::DelegatedCredential(KrbCred::Crypto(_)))),
+            "sub-key {subkey:?}: {refusal:?}"
+        );
+    }
+    let other_etype = EncryptionKey::new(17, vec![0x44; 16]);
+    for subkey in [
+        None,
+        Some(initiator_subkey()),
+        Some(EncryptionKey::new(17, vec![0x22; 16])),
+    ] {
+        let refusal = delegating(sealed_credential(5, &other_etype)?, subkey.clone());
+        assert!(
+            matches!(
+                &refusal,
+                Some(Gss::DelegatedCredential(KrbCred::KeyEtypeMismatch {
+                    key_etype: 18_i32,
+                    encrypted_data_etype: 17_i32
+                }))
+            ),
             "sub-key {subkey:?}: {refusal:?}"
         );
     }

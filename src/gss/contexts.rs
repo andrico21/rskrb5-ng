@@ -403,8 +403,11 @@ impl<'keytab> Acceptor<'keytab> {
     /// [`Error::DefectiveChecksum`] for a malformed authenticator checksum,
     /// [`Error::BadBindings`] for mismatched bindings or a CBT-asserting
     /// initiator without them, [`Error::MissingBindings`] when bindings are
-    /// required and absent, and [`Error::DelegatedCredential`] for a delegated
-    /// credential that does not decrypt.
+    /// required and absent, [`Error::DelegatedCredential`] for a delegated
+    /// credential that no key opens or that is refused after one did (a `usec`
+    /// outside 0 to 999999, a malformed encrypted part, a ticket or session key
+    /// whose enctype the crypto policy forbids), and [`Error::DefectiveToken`]
+    /// for a delegated KRB-CRED that holds no credential.
     ///
     /// Without a delegated credential, an acceptor made by [`Self::new`] from
     /// a credential that can also initiate ([`CredentialUsage::Both`]) composes
@@ -786,7 +789,8 @@ impl EstablishedContext {
         export::import_context(blob, key, ledger)
     }
 
-    /// The credential the initiator delegated, on the acceptor.
+    /// The credential the initiator delegated, on the acceptor: the first
+    /// credential of the KRB-CRED and no other, as MIT keeps it.
     #[inline]
     #[must_use]
     pub fn delegated_credential(&self) -> Option<&Credential> {
