@@ -7,7 +7,7 @@ use rasn_kerberos::{
 use rskrb5_ng::{
     Config,
     crypto::{CryptoPolicy, Use},
-    error::{Crypto, Policy, RejectedFeature},
+    error::{Crypto, KrbCred as ImportError, Policy, RejectedFeature},
     keytab::EncryptionKey,
     krb_cred::import,
 };
@@ -218,7 +218,7 @@ fn credential_with_ticket(
 }
 
 /// Whether `failure` is the policy refusal of AES256 for an imported credential.
-fn refuses_aes256(failure: &rskrb5_ng::error::KrbCred) -> bool {
+fn refuses_aes256(failure: &ImportError) -> bool {
     matches!(
         failure
             .source()

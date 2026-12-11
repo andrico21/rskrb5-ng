@@ -386,12 +386,12 @@ fn credential_message(
 ) -> Result<Vec<u8>, TestError> {
     let plain = der::encode(part)?;
     let enc_part = match key {
-        Some(key) => rasn_kerberos::EncryptedData {
-            etype: key.etype(),
+        Some(sealing) => rasn_kerberos::EncryptedData {
+            etype: sealing.etype(),
             kvno: None,
-            cipher: KerberosEtype::from_etype_id(key.etype())
+            cipher: KerberosEtype::from_etype_id(sealing.etype())
                 .ok_or("the etype of the key")?
-                .encrypt_message_with_confounder(key.value(), &plain, 14, &[0; 16])?
+                .encrypt_message_with_confounder(sealing.value(), &plain, 14, &[0; 16])?
                 .into(),
         },
         None => rasn_kerberos::EncryptedData {
@@ -656,10 +656,10 @@ fn a_delegated_credential_is_imported_under_the_acceptors_policy() -> Result<(),
     let config = Config::parse("[libdefaults]\npermitted_enctypes = aes256-cts-hmac-sha1-96\n")?;
     let narrow = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
     for (policy, ticket_etype, refused) in [
-        (CryptoPolicy::default(), 23, true),
-        (CryptoPolicy::default(), 18, false),
-        (narrow.clone(), 17, true),
-        (narrow, 18, false),
+        (CryptoPolicy::default(), 23_i32, true),
+        (CryptoPolicy::default(), 18_i32, false),
+        (narrow.clone(), 17_i32, true),
+        (narrow, 18_i32, false),
     ] {
         let credential = credentials_message(
             vec![forwarded(USER, &["krbtgt", REALM], ticket_etype)?],
