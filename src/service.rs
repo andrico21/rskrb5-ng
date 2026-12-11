@@ -26,6 +26,7 @@ use crate::{
     error,
     iana::authorization_data_type::{AND_OR, AUTH_INDICATOR, CAMMAC, KDC_ISSUED},
     keytab::{self, EncryptionKey, Keytab},
+    messages::microseconds_value,
     pac::{self, VerificationPolicy, Verified},
     replay::{Admission, Evidence, Presentation, Store, Tag},
     routing::{RealmPath, transited},
@@ -246,8 +247,9 @@ impl ValidatedApReq {
     ///
     /// Returns [`Error::TimeOverflow`] when the authenticator time is not a
     /// representable Kerberos time, [`Error::IntegerOutOfRange`] when the
-    /// retained `cusec` is outside `0..=999999`, and an encoding, crypto or
-    /// key-type error when the AP-REP cannot be encrypted or encoded.
+    /// retained `cusec` is outside `0..=999999` (a recheck: acceptance refuses
+    /// such an authenticator, so no public path reaches it), and an encoding,
+    /// crypto or key-type error when the AP-REP cannot be encrypted or encoded.
     #[inline]
     pub fn build_ap_rep_with_confounder(
         &self,
@@ -1740,13 +1742,10 @@ fn unix_timestamp_parts(time: SystemTime) -> Result<(i64, u32), Error> {
 ///
 /// Returns [`Error::IntegerOutOfRange`], naming `field`, outside 0..=999999.
 fn microseconds_to_u32(field: &'static str, value: &Integer) -> Result<u32, Error> {
-    u32::try_from(value)
-        .ok()
-        .filter(|parsed| *parsed <= 999_999)
-        .ok_or_else(|| Error::IntegerOutOfRange {
-            field,
-            value: integer_text(value),
-        })
+    microseconds_value(value).ok_or_else(|| Error::IntegerOutOfRange {
+        field,
+        value: integer_text(value),
+    })
 }
 
 /// Whether the ticket's `invalid` flag is set.

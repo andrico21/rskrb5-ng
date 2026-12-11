@@ -605,11 +605,19 @@ pub(crate) fn microseconds(field: &'static str, value: &Integer) -> Result<u32, 
 /// The upper bound of an RFC 4120 Microseconds INTEGER.
 const MICROSECONDS_MAX: i32 = 999_999;
 
+/// Whether a `u32` is an RFC 4120 Microseconds value, in `0..=999999`.
+///
+/// The one predicate of the bound: [`microseconds_value`] and every writer of
+/// a `u32` microsecond field call it.
+pub(crate) const fn microseconds_fit(value: u32) -> bool {
+    value <= MICROSECONDS_MAX.unsigned_abs()
+}
+
 /// The value of an RFC 4120 Microseconds INTEGER, or `None` outside 0..=999999.
 pub(crate) fn microseconds_value(value: &Integer) -> Option<u32> {
     u32::try_from(value)
         .ok()
-        .filter(|micros| *micros <= MICROSECONDS_MAX.unsigned_abs())
+        .filter(|micros| microseconds_fit(*micros))
 }
 
 /// Check that a `cusec` or `usec` INTEGER is in `0..=999999`.

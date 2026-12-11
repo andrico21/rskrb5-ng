@@ -544,6 +544,25 @@ TEST.GOKRB5 = {{
                 task.await??;
                 // Then no invalid authenticated result is accepted.
                 assert!(result.is_err(), "invalid control mode {mode} was accepted");
+                // And a `usec` outside 0..=999999 is refused by the KRB-PRIV decoder, before any
+                // control is read, as an unknown outcome (FU-MSG-P11).
+                if mode == 5 {
+                    assert!(
+                        matches!(
+                            &result,
+                            Err(Error::KpasswdOutcomeUnknown(inner))
+                                if matches!(
+                                    **inner,
+                                    Error::Kadmin(KadminError::InvalidKerberosMessage {
+                                        field: "usec",
+                                        expected: 999_999_i32,
+                                        actual: _
+                                    })
+                                )
+                        ),
+                        "mode {mode} was refused for another reason"
+                    );
+                }
             }
             Ok(())
         })

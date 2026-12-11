@@ -23,7 +23,7 @@ use crate::{
     ap_req,
     ccache::CCache,
     error::Service,
-    krb_cred,
+    krb_cred::{self, import},
     service::{self, ValidatedApReq, Validator},
     spnego::Krb5MechToken,
 };
@@ -100,24 +100,26 @@ fn principal(value: &service::Principal) -> Principal {
     )
 }
 
-/// The delegated credential: the KRB-CRED decrypted in the session key, or the
-/// initiator subkey (MIT `rd_and_store_for_creds`, `accept_sec_context.c:161-237`).
+/// The delegated credential: the KRB-CRED decrypted in the initiator subkey, then the session key.
+///
+/// MIT reads it through `krb5_rd_cred` as one unit (`rd_and_store_for_creds`,
+/// `accept_sec_context.c:161-237`; the key trial `rd_cred.c:58-69`).
 ///
 /// # Errors
 ///
-/// Returns [`Error::DelegatedCredential`] when neither key opens it or it holds
-/// no credential.
+/// Returns [`Error::DelegatedCredential`] when no key opens it, or when it is refused after one
+/// did, and [`Error::DefectiveToken`] when it holds no credential.
 fn delegated(validated: &ValidatedApReq, bytes: &[u8]) -> Result<Credential, Error> {
     let policy = validated.crypto_policy();
-    let opened = krb_cred::import::decode_decrypt(policy, bytes, validated.session_key()).or_else(
-        |failure| {
-            validated.subkey().map_or_else(
-                || Err(failure),
-                |subkey| krb_cred::import::decode_decrypt(policy, bytes, subkey),
-            )
-        },
-    );
-    let credentials = opened.map_err(Error::DelegatedCredential)?;
+    let message = krb_cred::decode(bytes).map_err(Error::DelegatedCredential)?;
+    let session = validated.session_key();
+    let (lead, then) = validated
+        .subkey()
+        .map_or((session, None), |subkey| (subkey, Some(session)));
+    let part = import::decrypt_part_under(policy, &message, lead, then)
+        .map_err(Error::DelegatedCredential)?;
+    let credentials =
+        import::decrypted(policy, &message, &part).map_err(Error::DelegatedCredential)?;
     let first = credentials.first().ok_or(Error::DefectiveToken(
         "the delegated KRB-CRED holds no credential",
     ))?;

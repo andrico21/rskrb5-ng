@@ -422,11 +422,16 @@ mod tests {
         };
     }
 
+    /// One decoder (or builder) run on a part with a Microseconds field: its name, the name
+    /// of the field it must report, and what it did.
+    type Run = (&'static str, &'static str, Outcome);
+
     /// Every raw decoder of a part with a Microseconds field, and the KRB-PRIV builder, run on
     /// a part whose `cusec` or `usec` is `value` (RFC 4120 `Microseconds ::= INTEGER (0..999999)`).
-    fn microseconds_outcomes(
-        value: &Integer,
-    ) -> Result<Vec<(&'static str, Outcome)>, Box<dyn Error>> {
+    ///
+    /// Each run carries the field its own message calls the value: `cusec` in an authenticator
+    /// and an AP-REP part, `usec` in the KRB-PRIV, KRB-CRED and KRB-SAFE parts.
+    fn microseconds_outcomes(value: &Integer) -> Result<Vec<Run>, Box<dyn Error>> {
         let mut authenticator = ap_req::decode_authenticator(&hex::decode(concat!(
             "623E303CA003020105A10D1B0B4558414D504C452E434F4DA20E300C",
             "A003020101A10530031B0161A403020100A511180F31393934303631303036303331375A"
@@ -462,6 +467,7 @@ mod tests {
         Ok(vec![
             (
                 "authenticator cusec",
+                "cusec",
                 outcome!(
                     ap_req::decode_authenticator(&der::encode(&authenticator)?),
                     ApReqError::InvalidMessage
@@ -469,6 +475,7 @@ mod tests {
             ),
             (
                 "enc-ap-rep-part cusec",
+                "cusec",
                 outcome!(
                     ap_rep::decode_enc_ap_rep_part(&der::encode(&reply_part)?),
                     ApRepError::InvalidMessage
@@ -476,6 +483,7 @@ mod tests {
             ),
             (
                 "enc-krb-priv-part usec",
+                "usec",
                 outcome!(
                     krb_priv::decode_enc_krb_priv_part(&der::encode(&private_part)?),
                     PrivError::InvalidMessage
@@ -483,6 +491,7 @@ mod tests {
             ),
             (
                 "kadmin enc-krb-priv-part usec",
+                "usec",
                 outcome!(
                     kadmin::decode_enc_krb_priv_part(&der::encode(&private_part)?),
                     KadminError::InvalidKerberosMessage
@@ -490,6 +499,7 @@ mod tests {
             ),
             (
                 "enc-krb-cred-part usec",
+                "usec",
                 outcome!(
                     krb_cred::decode_enc_krb_cred_part(&der::encode(&credential_part)?),
                     CredError::InvalidMessage
@@ -497,6 +507,7 @@ mod tests {
             ),
             (
                 "krb-safe usec",
+                "usec",
                 outcome!(
                     krb_safe::decode(&der::encode(&safe)?),
                     SafeError::InvalidMessage
@@ -504,6 +515,7 @@ mod tests {
             ),
             (
                 "krb-priv builder usec",
+                "usec",
                 outcome!(
                     krb_priv::build_krb_priv_with_confounder(
                         b"x",
@@ -529,7 +541,7 @@ mod tests {
             (999_999_i32, true),
             (1_000_000_i32, false),
         ] {
-            for (name, outcome) in microseconds_outcomes(&Integer::from(value))? {
+            for (name, _field, outcome) in microseconds_outcomes(&Integer::from(value))? {
                 if outcome.is_ok() != accepted {
                     wrong.push((name, value, outcome));
                 }
@@ -543,20 +555,22 @@ mod tests {
     }
 
     /// A refused Microseconds INTEGER has one shape wherever it is refused, at decode and at
-    /// build: `field` names the message field, `expected` is the upper bound and `actual` the
-    /// value (FU-MSG-P06).
+    /// build (FU-MSG-P06, FU-MSG-P10).
+    ///
+    /// `field` is the name its own message gives the value (`cusec` or `usec`, not the other),
+    /// `expected` is the upper bound and `actual` the value.
     #[test]
     fn microseconds_refusals_have_one_shape() -> Result<(), Box<dyn Error>> {
         let mut shapes = Vec::new();
         for value in [-1_i32, 1_000_000_i32] {
-            for (name, outcome) in microseconds_outcomes(&Integer::from(value))? {
+            for (name, own_field, outcome) in microseconds_outcomes(&Integer::from(value))? {
                 let (field, expected, actual) = outcome
                     .err()
                     .flatten()
                     .ok_or_else(|| format!("{name}: no InvalidMessage for {value}"))?;
                 shapes.push((
                     name,
-                    ["cusec", "usec"].contains(&field),
+                    field == own_field,
                     expected,
                     actual == value.to_string(),
                 ));
@@ -579,7 +593,7 @@ mod tests {
         let mut too_long = Vec::new();
         let microseconds = microseconds_outcomes(&wide_integer()?)?
             .into_iter()
-            .map(|(name, outcome)| {
+            .map(|(name, _own_field, outcome)| {
                 (
                     name,
                     outcome
