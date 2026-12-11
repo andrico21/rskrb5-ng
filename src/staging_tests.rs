@@ -16,8 +16,11 @@ pub(crate) type Replaced = (Vec<u8>, bool);
 std::thread_local! {
     /// One event per block `room` replaced on this test thread.
     static EVENTS: RefCell<Vec<Replaced>> = const { RefCell::new(Vec::new()) };
+}
+
+#[cfg(feature = "spnego")]
+std::thread_local! {
     /// The length of every block `concat` joined on this test thread.
-    #[cfg(feature = "spnego")]
     static JOINS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
