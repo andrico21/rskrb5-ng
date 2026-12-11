@@ -285,7 +285,7 @@ pub(super) fn read_primary(pointer: &Path) -> Result<Option<String>, Error> {
 }
 
 /// Verify a cache directory, creating it owner-only when absent (MIT
-/// `verify_dir`, `cc_dir.c:204-224`). A directory that others may write is
+/// `verify_dir`, `cc_dir.c:219-240`). A directory that others may write is
 /// refused unless it is sticky.
 ///
 /// # Errors

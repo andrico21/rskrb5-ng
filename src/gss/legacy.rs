@@ -33,7 +33,7 @@ const TOK_WRAP: [u8; 2] = [0x02, 0x01];
 const SEAL_NONE: u16 = 0xffff;
 /// `KG_USAGE_SIGN`.
 const USAGE_SIGN: u32 = 23;
-/// The RC4 MIC checksum usage (`k5seal.c:166-170`).
+/// The RC4 MIC checksum usage (`k5seal.c:152-153`).
 const USAGE_RC4_MIC: u32 = 15;
 /// The confounder of both profiles.
 const CONFOUNDER_LEN: usize = 8;
@@ -307,12 +307,12 @@ fn unframe(token: &[u8]) -> Result<&[u8], Error> {
     Ok(body)
 }
 
-/// The direction byte this end sends: zero from the initiator (`k5seal.c:206`).
+/// The direction byte this end sends: zero from the initiator (`k5seal.c:225`).
 const fn direction(initiated: bool) -> u8 {
     if initiated { 0 } else { 0xff }
 }
 
-/// The send sequence number, as 32 bits (`k5seal.c:259-260`).
+/// The send sequence number, as 32 bits (`k5seal.c:280-281`).
 fn take_sequence(context: &mut EstablishedContext) -> u32 {
     let number = u32::try_from(context.send_sequence & 0xffff_ffff).unwrap_or_default();
     context.send_sequence = u64::from(number.wrapping_add(1));
