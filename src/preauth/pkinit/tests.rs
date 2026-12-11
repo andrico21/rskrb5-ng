@@ -1,6 +1,6 @@
 //! Known-answer and negative tests of the PKINIT operations.
 //!
-//! Vectors: RFC 8636 appendix A as MIT 1.22.2 `pkinit_kdf_test.c:41-71`
+//! Vectors: RFC 8636 section 8 as MIT 1.22.2 `pkinit_kdf_test.c:41-71`
 //! carries them; OpenSSL 3.5.5 key agreements and CMS from
 //! `tests/pkinit/fixtures/generate.sh` (independent of this crate).
 

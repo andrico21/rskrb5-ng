@@ -1,4 +1,4 @@
-//! AD-KDC-ISSUED and AD-AND-OR authorization data (RFC 4120 section 5.2.6.2),
+//! AD-KDC-ISSUED and AD-AND-OR authorization data (RFC 4120 sections 5.2.6.2 and 5.2.6.3),
 //! AD-CAMMAC (RFC 7751) and authentication indicators (RFC 8129).
 //!
 //! The acceptor ([`crate::service::Validator`]) uses these helpers; they are
@@ -231,7 +231,7 @@ pub fn verify_cammac(cammac: &Cammac, key: &EncryptionKey) -> Result<(), Error> 
 }
 
 /// Decode the DER of an AD-AUTHENTICATION-INDICATOR element, `SEQUENCE OF
-/// UTF8String` (RFC 8129 section 4; MIT `k5_authind_decode`,
+/// UTF8String` (RFC 8129 section 3; MIT `k5_authind_decode`,
 /// `src/lib/krb5/krb/authdata_dec.c:260-296`).
 ///
 /// # Errors

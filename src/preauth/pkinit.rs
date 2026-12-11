@@ -163,7 +163,7 @@ pub const PA_PKINIT_KX: i32 = 147;
 pub const PA_AS_FRESHNESS: i32 = 150;
 /// `KEY_USAGE_PA_PKINIT_KX` (RFC 6112 section 7).
 pub const KEY_USAGE_PA_PKINIT_KX: u32 = 44;
-/// `request-anonymous`, KDC option bit 16 (RFC 6112 section 4.1).
+/// `request-anonymous`, KDC option bit 16 (RFC 6112 section 3).
 pub const KDC_OPTION_REQUEST_ANONYMOUS: u32 = 0x0000_8000;
 /// The largest PA-PK-AS-REP this client decodes, in bytes.
 pub const MAX_MESSAGE_BYTES: usize = 0x0001_0000;

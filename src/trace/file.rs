@@ -16,7 +16,7 @@ use crate::error::Trace as Error;
 /// `src/lib/krb5/os/trace.c:411`.
 ///
 /// The file is opened for append and created with mode 0600 on Unix
-/// (`trace.c:454`, `O_WRONLY|O_CREAT|O_APPEND`, 0600); a line is one write.
+/// (`trace.c:458`, `O_WRONLY|O_CREAT|O_APPEND`, 0600); a line is one write.
 #[derive(Debug)]
 pub struct Append {
     /// The open file; one writer at a time keeps lines whole.

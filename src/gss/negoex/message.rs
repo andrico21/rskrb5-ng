@@ -1,4 +1,4 @@
-/// The type of a `NegoEx` message (MS-NEGOEX 2.2.6.2; MIT `gssapiP_negoex.h:79-88`).
+/// The type of a `NegoEx` message (MS-NEGOEX 2.2.6.2; MIT `gssapiP_negoex.h:70-79`).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub enum MessageType {
@@ -54,7 +54,7 @@ impl MessageType {
         }
     }
 
-    /// MIT's trace name (`negoex_util.c:101-120`).
+    /// MIT's trace name (`negoex_util.c:119-140`).
     #[inline]
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -279,7 +279,7 @@ impl VerifyMessage {
     }
 }
 
-/// `ALERT`: only the `ALERT_VERIFY_NO_KEY` pulse is told apart (MIT `negoex_util.c:327-340`).
+/// `ALERT`: only the `ALERT_VERIFY_NO_KEY` pulse is told apart (MIT `negoex_util.c:352-371`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct AlertMessage {

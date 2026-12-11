@@ -1,6 +1,6 @@
 //! Name parsing, display and the RFC 2743 exported-name token.
 //!
-//! Principal strings follow MIT 1.22.2 `krb5_parse_name` (`parse.c:30-210`)
+//! Principal strings follow MIT 1.22.2 `krb5_parse_name` (`parse.c:37-238`)
 //! and `krb5_unparse_name` (`unparse.c:60-135`); host-based names follow
 //! `parse_hostbased` (`import_name.c:84-121`) without the local-host and DNS
 //! lookups of `krb5_sname_to_principal`; exported names follow

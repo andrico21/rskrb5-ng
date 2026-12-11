@@ -623,7 +623,7 @@ const fn is_processed_type(ul_type: u32) -> bool {
 
 /// Reject non-empty buffers that overlap the header and table or each other.
 ///
-/// MIT rejects a buffer that starts inside the table (`pac.c:317-321`); overlap between buffers is
+/// MIT rejects a buffer that starts inside the table (`pac.c:313-317`); overlap between buffers is
 /// refused here as well, so a signature range can never alias other PAC data.
 ///
 /// # Errors

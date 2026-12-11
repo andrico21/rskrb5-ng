@@ -1,4 +1,4 @@
-/// An initiator step (MIT `negoex_init`, `negoex_ctx.c:633-715`).
+/// An initiator step (MIT `negoex_init`, `negoex_ctx.c:610-702`).
 ///
 /// # Errors
 ///
@@ -41,7 +41,7 @@ fn initiate(context: &mut Context, input: Option<&[u8]>) -> Result<Step, Negoex>
     Ok(finish(context, token))
 }
 
-/// An acceptor step (MIT `negoex_accept`, `negoex_ctx.c:717-788`).
+/// An acceptor step (MIT `negoex_accept`, `negoex_ctx.c:704-788`).
 ///
 /// # Errors
 ///
@@ -81,7 +81,7 @@ fn finish(context: &Context, token: Vec<u8>) -> Step {
 }
 
 /// One initiator step of the mechanism exchange; a failing mechanism falls
-/// back to the next (MIT `mech_init`, `negoex_ctx.c:238-306`).
+/// back to the next (MIT `mech_init`, `negoex_ctx.c:275-348`).
 ///
 /// # Errors
 ///
@@ -121,7 +121,7 @@ fn mech_init(
     Err(first_failure.map_or(Negoex::NoAvailableMechs, Negoex::Provider))
 }
 
-/// One acceptor step of the mechanism exchange (MIT `mech_accept`, `negoex_ctx.c:308-376`).
+/// One acceptor step of the mechanism exchange (MIT `mech_accept`, `negoex_ctx.c:351-418`).
 ///
 /// # Errors
 ///

@@ -1,5 +1,5 @@
 /// Run `operation` on every entry; an entry whose call fails leaves the list
-/// (MIT `query_meta_data`, `negoex_ctx.c:157-168`).
+/// (MIT `query_meta_data`, `negoex_ctx.c:191-205`).
 fn query_meta_data(context: &mut Context) {
     let (role, request) = (context.role, &context.request);
     context.entries.retain_mut(|entry| {
@@ -14,7 +14,7 @@ fn query_meta_data(context: &mut Context) {
 }
 
 /// Pass the peer's meta-data to the mechanisms; one whose call fails leaves the
-/// list (MIT `exchange_meta_data`, `negoex_ctx.c:170-196`).
+/// list (MIT `exchange_meta_data`, `negoex_ctx.c:207-236`).
 fn exchange_meta_data(context: &mut Context, messages: &[Message]) {
     let kind = match context.role {
         Role::Initiator => MessageType::AcceptorMetaData,
@@ -53,7 +53,7 @@ fn select_first(context: &mut Context) {
 }
 
 /// Reorder and prune the entries to the acceptor's list (MIT
-/// `negoex_common_auth_schemes`, `negoex_util.c:680-700`).
+/// `negoex_common_auth_schemes`, `negoex_util.c:770-791`).
 fn common_auth_schemes(context: &mut Context, schemes: &[AuthScheme]) {
     let mut remaining = mem::take(&mut context.entries);
     for scheme in schemes {
@@ -72,7 +72,7 @@ fn restrict_auth_schemes(context: &mut Context, schemes: &[AuthScheme]) {
 }
 
 /// After a `VERIFY_NO_KEY` alert the mechanism sends its `VERIFY` message again
-/// once it has keys (MIT `process_alerts`, `negoex_ctx.c:443-458`).
+/// once it has keys (MIT `process_alerts`, `negoex_ctx.c:517-535`).
 fn process_alerts(context: &mut Context, messages: &[Message]) {
     let Some(alert) = find_alert(messages).filter(|alert| alert.is_verify_no_key()) else {
         return;

@@ -1,5 +1,5 @@
 //! The key payloads: credentials and principals in the version 4 file
-//! encoding (`cc_keyring.c:1331-1371`, `k5_marshal_cred`), and credential
+//! encoding (`cc_keyring.c:1324-1326,1389-1391`, `k5_marshal_cred`), and credential
 //! expiry.
 
 use std::time::{SystemTime, UNIX_EPOCH};

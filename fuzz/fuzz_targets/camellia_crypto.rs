@@ -17,7 +17,7 @@ use rskrb5_ng::{
     error::Crypto,
 };
 
-/// The confounder of the sealed mode, one block as RFC 6803 section 3 sizes it.
+/// The confounder of the sealed mode, one block as RFC 6803 section 6 sizes it.
 const CONFOUNDER: [u8; 16] = [0x24; 16];
 /// One protocol key long enough for both enctypes; each uses its own prefix.
 const KEY: [u8; 32] = [0x42; 32];

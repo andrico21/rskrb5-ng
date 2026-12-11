@@ -47,7 +47,7 @@ pub(super) fn kdc_issued(
 }
 
 /// Interpret an AD-AND-OR element: only an acceptor that has an evaluator
-/// implements it (RFC 4120 section 5.2.6.2: servers that do not implement it
+/// implements it (RFC 4120 section 5.2.6.3: servers that do not implement it
 /// reject the ticket).
 ///
 /// # Errors

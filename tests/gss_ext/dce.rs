@@ -2,7 +2,7 @@
 //!
 //! `GSS_C_DCE_STYLE` (MS-KILE section 3.4.5.1, MIT 1.22.2
 //! `init_sec_context.c:420-430,757-835`, `accept_sec_context.c:283-360,
-//! 770-860,933-1080`, `mk_rep.c:69-160`, `rd_rep.c:148-200`): the initiator
+//! 770-860,933-1080`, `mk_rep.c:68-151`, `rd_rep.c:148-200`): the initiator
 //! sends a raw AP-REQ, the acceptor answers with a raw AP-REP that always
 //! carries an acceptor subkey and is not yet established, the initiator answers
 //! with its own AP-REP (no subkey, the acceptor's sequence number) and the

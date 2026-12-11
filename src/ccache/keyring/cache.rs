@@ -1,4 +1,4 @@
-//! One cache keyring as a [`CacheHandle`] (`cc_keyring.c:652-1530`).
+//! One cache keyring as a [`CacheHandle`] (`cc_keyring.c:704-1490`).
 
 use super::{
     Fault, KernelError,
@@ -174,7 +174,7 @@ impl CacheHandle for Handle {
         };
         if self.is_legacy() {
             // Old code looks for this cache in the session keyring
-            // (`cc_keyring.c:350-353`).
+            // (`cc_keyring.c:797-798`).
             Engine::call(
                 "keyctl_link",
                 backend.link(Ring::Key(cache), self.engine.session_anchor()),

@@ -38,9 +38,9 @@ const SIGNED_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.1135
 const CONTENT_TYPE: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.3");
 /// `id-messageDigest` (RFC 5652 section 11.2).
 const MESSAGE_DIGEST: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.9.4");
-/// `id-pkinit-authData` (RFC 4556 section 3.1).
+/// `id-pkinit-authData` (RFC 4556 section 3.2.1).
 pub(super) const AUTH_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.2.3.1");
-/// `id-pkinit-DHKeyData` (RFC 4556 section 3.1).
+/// `id-pkinit-DHKeyData` (RFC 4556 section 3.2.3).
 pub(super) const DH_KEY_DATA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.2.3.2");
 
 /// A malformed-CMS error.
@@ -66,7 +66,7 @@ fn attribute(oid: ObjectIdentifier, value: Any) -> Result<Attribute, Error> {
 }
 
 /// The DER `ContentInfo` of a `SignedData` over `content` of `content_type`,
-/// signed by `signer_identity`, or unsigned (RFC 6112 section 4.1) without one.
+/// signed by `signer_identity`, or unsigned (RFC 6112 section 4.1.1) without one.
 ///
 /// # Errors
 /// Returns the encoding errors and the signer's failure.

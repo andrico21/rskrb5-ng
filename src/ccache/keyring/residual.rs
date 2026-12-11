@@ -74,7 +74,7 @@ impl Anchor {
 
 impl Residual {
     /// Parse a residual: `anchor:collection:subsidiary`,
-    /// `anchor:collection` or `collection` (`cc_keyring.c:285-322`). The
+    /// `anchor:collection` or `collection` (`cc_keyring.c:357-410`). The
     /// subsidiary is everything after the second colon.
     ///
     /// # Errors
@@ -106,14 +106,14 @@ impl Residual {
         })
     }
 
-    /// The full residual of a cache of this collection (`cc_keyring.c:408-417`).
+    /// The full residual of a cache of this collection (`cc_keyring.c:458-469`).
     pub(super) fn cache_name(&self, subsidiary: &str) -> String {
         format!("{}:{}:{subsidiary}", self.anchor.name(), self.collection)
     }
 
     /// Whether `subsidiary` is the legacy cache that old code finds in the
     /// session keyring: the legacy anchor and a cache named like its
-    /// collection (`cc_keyring.c:325-350`).
+    /// collection (`cc_keyring.c:412-440`).
     pub(super) fn is_legacy_cache(&self, subsidiary: &str) -> bool {
         self.anchor == Anchor::Legacy && self.collection == subsidiary
     }

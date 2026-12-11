@@ -1,5 +1,5 @@
 /// Parse the message at the start of `rest`, which starts at `offset` in its
-/// token; return it with its length (MIT `parse_message`, `negoex_util.c:325-413`).
+/// token; return it with its length (MIT `parse_message`, `negoex_util.c:377-442`).
 ///
 /// `next` and `id` are advanced for the message only when it parses.
 ///

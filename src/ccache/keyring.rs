@@ -178,7 +178,7 @@ pub enum Fault {
 /// Without the `ccache-keyring` leaf, or on a target other than Linux, every
 /// method returns [`Error::UnsupportedCacheType`]. The format version of the
 /// store configuration does not apply: MIT writes version 4 into the kernel
-/// (`cc_keyring.c:1215`).
+/// (`cc_keyring.c:1326,1391`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct Keyring;

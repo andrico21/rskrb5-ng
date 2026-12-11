@@ -1,7 +1,7 @@
 /// A failure of a `NegoEx` mechanism, with the error token it wants sent.
 ///
 /// MIT's acceptor sends the failing mechanism's error token to the initiator
-/// (`negoex_ctx.c:600-606`), so the initiator reports the mechanism's own
+/// (`negoex_ctx.c:754-762`), so the initiator reports the mechanism's own
 /// error; a mechanism hands that token over with [`ProviderFailure::with_output_token`].
 /// The text must not hold secrets.
 #[derive(Clone, Eq, PartialEq)]
