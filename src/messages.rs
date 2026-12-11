@@ -607,8 +607,14 @@ const MICROSECONDS_MAX: i32 = 999_999;
 
 /// Whether a `u32` is an RFC 4120 Microseconds value, in `0..=999999`.
 ///
-/// The one predicate of the bound: [`microseconds_value`] and every writer of
-/// a `u32` microsecond field call it.
+/// The one predicate of the bound: [`microseconds_value`] calls it, and so do the
+/// writers of a caller-supplied `u32` that check it themselves
+/// (`client::time::authenticator`, the encrypted-challenge `padata`); the
+/// KRB-PRIV, kpasswd and AP-REP builders reach it through [`microseconds`] or
+/// [`microseconds_value`]. A writer fed by `subsec_micros()` (the GSS and FAST
+/// authenticators, the DCE AP-REP) is below the bound by construction and does
+/// not call it, and `preauth::pkinit::ops::request` writes the pair of its one
+/// caller, a clock reading, without it.
 pub(crate) const fn microseconds_fit(value: u32) -> bool {
     value <= MICROSECONDS_MAX.unsigned_abs()
 }
