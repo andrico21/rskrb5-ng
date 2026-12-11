@@ -1,5 +1,7 @@
 //! The observer and the tests of [`super::room`], the one growth path of the staging buffers.
 
+#[cfg(feature = "spnego")]
+use core::mem;
 use core::{cell::RefCell, error::Error};
 
 use zeroize::Zeroizing;
@@ -14,11 +16,27 @@ pub(crate) type Replaced = (Vec<u8>, bool);
 std::thread_local! {
     /// One event per block `room` replaced on this test thread.
     static EVENTS: RefCell<Vec<Replaced>> = const { RefCell::new(Vec::new()) };
+    /// The length of every block `concat` joined on this test thread.
+    #[cfg(feature = "spnego")]
+    static JOINS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Record a replaced block: its bytes before the wipe, and the block after it.
 pub(super) fn observe(before: Vec<u8>, wiped: &[u8]) {
     EVENTS.with_borrow_mut(|events| events.push((before, wiped.iter().all(|byte| *byte == 0))));
+}
+
+/// Record a join: the length of the one block `concat` built.
+#[cfg(feature = "spnego")]
+pub(super) fn observe_join(total: usize) {
+    JOINS.with_borrow_mut(|joins| joins.push(total));
+}
+
+/// The lengths of the blocks `concat` joined since the last call: one entry per
+/// call, so a call site that joins with a plain `[..].concat()` leaves none.
+#[cfg(feature = "spnego")]
+pub(crate) fn joins() -> Vec<usize> {
+    JOINS.with_borrow_mut(mem::take)
 }
 
 /// The replaced blocks that held bytes since the last call; the empty first
@@ -75,6 +93,7 @@ fn the_replacement_holds_the_room_and_doubles() -> Result<(), Box<dyn Error>> {
 fn the_join_is_one_exact_zeroizing_block() -> Result<(), Box<dyn Error>> {
     let owner: fn(&[&[u8]]) -> Zeroizing<Vec<u8>> = concat;
     drop(outgrown());
+    drop(joins());
     let cases: [&[&[u8]]; 4] = [&[], &[b""], &[b"ab", b"", b"cde"], &[&[0x7E; 40], &[1; 24]]];
     for parts in cases {
         let total = parts
@@ -85,6 +104,7 @@ fn the_join_is_one_exact_zeroizing_block() -> Result<(), Box<dyn Error>> {
         let joined = owner(parts);
         assert_eq!(joined.as_slice(), parts.concat());
         assert_eq!(joined.capacity(), total, "the block is sized once");
+        assert_eq!(joins(), [total], "one join of the summed length");
     }
     assert!(
         outgrown().is_empty(),

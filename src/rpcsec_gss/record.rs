@@ -12,7 +12,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use zeroize::Zeroizing;
 
 use super::{DecodedRecord, MAX_FRAGMENTS, MAX_RECORD_SIZE};
-use crate::error::Rpc as Error;
+use crate::{error::Rpc as Error, staging};
 
 /// The last-fragment bit of a fragment header.
 const LAST: u32 = 0x8000_0000;
@@ -85,6 +85,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Option<DecodedRecord>, Error> {
         let Some((body, after)) = tail.split_at_checked(length) else {
             return Ok(None);
         };
+        staging::room(&mut message, length);
         message.extend_from_slice(body);
         rest = after;
         if last {
@@ -141,6 +142,7 @@ where
         let _header_length = reader.read_exact(&mut header).await?;
         let (last, length) = fragment(header, message.len())?;
         let start = message.len();
+        staging::room(&mut message, length);
         message.resize(start.saturating_add(length), 0);
         let body = message
             .get_mut(start..)
@@ -152,3 +154,14 @@ where
     }
     Err(Error::TooManyFragments(MAX_FRAGMENTS))
 }
+
+/// The blocks a record reassembly outgrows.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "record_tests.rs"]
+mod tests;
