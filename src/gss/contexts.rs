@@ -404,10 +404,12 @@ impl<'keytab> Acceptor<'keytab> {
     /// [`Error::BadBindings`] for mismatched bindings or a CBT-asserting
     /// initiator without them, [`Error::MissingBindings`] when bindings are
     /// required and absent, [`Error::DelegatedCredential`] for a delegated
-    /// credential that no key opens or that is refused after one did (a `usec`
-    /// outside 0 to 999999, a malformed encrypted part, a ticket or session key
-    /// whose enctype the crypto policy forbids), and [`Error::DefectiveToken`]
-    /// for a delegated KRB-CRED that holds no credential.
+    /// KRB-CRED that does not decode, that no key opens, or that is refused
+    /// after one did (a `usec` outside 0 to 999999, a malformed encrypted part,
+    /// a key, ticket or session key whose enctype the crypto policy forbids,
+    /// tickets that do not match their ticket information), and
+    /// [`Error::DefectiveToken`] for a delegated KRB-CRED that holds no
+    /// credential.
     ///
     /// Without a delegated credential, an acceptor made by [`Self::new`] from
     /// a credential that can also initiate ([`CredentialUsage::Both`]) composes

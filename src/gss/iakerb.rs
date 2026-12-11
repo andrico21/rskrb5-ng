@@ -267,9 +267,9 @@ impl fmt::Debug for AcceptStep {
 /// transcript bytes, no round), so the application may present another token or
 /// the same one again. An AP-REQ the acceptor refuses before its replay check
 /// records nothing either; one it refuses after that check (a DCE-style
-/// mismatch, a delegated credential that no key opens or that is refused after
-/// one did, an AP-REP that cannot be built) is already in the replay store of
-/// the [`Acceptor`], and the same AP-REQ is then refused as a replay.
+/// mismatch, a delegated credential that cannot be read, an AP-REP that cannot
+/// be built) is already in the replay store of the [`Acceptor`], and the same
+/// AP-REQ is then refused as a replay.
 #[non_exhaustive]
 pub struct Context {
     /// This end.
