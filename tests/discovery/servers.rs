@@ -927,3 +927,39 @@ async fn a_target_whose_answer_holds_no_address_is_a_target_without_records()
     assert!(entry.contains("t.example"), "{entry:?}");
     Ok(())
 }
+
+/// The `message` of the lookup error that discovering the KDCs of `realm` ends in.
+async fn lookup_reason(realm: &str, uri_lookup: bool) -> Result<String, TestError> {
+    let dns = Dns::start([]).await?;
+    let found = via(&dns)?
+        .discover_kdcs(&config(uri_lookup, None)?, realm, KdcProtocol::Tcp)
+        .await;
+    match found {
+        Err(ClientError::DnsSrvLookup { message, .. }) => Ok(message),
+        other => Err(format!("{realm:?} {uri_lookup}: {other:?}").into()),
+    }
+}
+
+/// FU-TST-P29: a realm that forms no owner name fails for another reason than a realm whose
+/// records are absent, and each lookup step names its own reason.
+///
+/// The error variant is the same for both, so the reasons are what is compared and not their
+/// wording: an unformable name must never read as an absent set, and the URI step's reason is not
+/// the SRV step's.
+#[tokio::test]
+async fn an_unformable_realm_and_an_absent_set_fail_for_different_reasons() -> Result<(), TestError>
+{
+    for uri_lookup in [false, true] {
+        // Given a realm that forms no owner name and a formable realm with no records.
+        let unformable = lookup_reason("A..B", uri_lookup).await?;
+        let absent = lookup_reason("ABSENT.EXAMPLE", uri_lookup).await?;
+        // Then the two reasons differ.
+        assert_ne!(unformable, absent, "{uri_lookup}");
+    }
+    // And the URI step reports the unformable name itself, not the SRV step that follows it.
+    assert_ne!(
+        lookup_reason("A..B", true).await?,
+        lookup_reason("A..B", false).await?
+    );
+    Ok(())
+}
