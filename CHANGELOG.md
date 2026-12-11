@@ -91,9 +91,9 @@ Features, dependencies and companion crate:
   `x86_64-linux-android`; a compile check only, nothing runs on Android), and
   there the `%{uid}` and `%{euid}` tokens of credential file names and the
   default `dfl` replay-cache file name read the process identity from
-  `/proc/self/status` as on Linux; the `%{uid}` expansion of the config
-  template, the kernel keyring store and the owner check of locked credential
-  files stay Linux-only. (FU-DEP-P07).
+  `/proc/self/status` as on Linux; the `%{uid}`, `%{euid}` and `%{USERID}`
+  expansions of the config template, the kernel keyring store and the owner
+  check of locked credential files stay Linux-only. (FU-DEP-P07).
 - `url` is locked at 2.5.9 (RUSTSEC-2026-0592, FU-DEP-P01), and `cookie`, which
   the `http-client` leaf brings in through `cookie_store`, at 0.18.3
   (RUSTSEC-2026-0594 concerns its `private` feature, which is not enabled).
@@ -1302,6 +1302,9 @@ Passwords and secret ownership:
 - The RPCSEC_GSS record reader and decoder now grow their zeroizing buffer
   through the shared staging owner, so no replaced block is freed unerased.
   (FU-SEC-P10).
+- The PAC builder assembles and signs a PAC in one zeroizing block of its final
+  length, so signing no longer frees unerased prefixes of the PAC.
+  (FU-SEC-P12).
 - Both password request builders reject fractional KRB-PRIV timestamps and
   out-of-range microseconds before producing a mutation frame (FU-TRN-R02).
 - Kadmin reply-key generation and random message confounders own erasure before
@@ -1310,6 +1313,9 @@ Passwords and secret ownership:
   private-key PEM into zeroizing buffers, and a combined certificate-and-key
   file larger than 16 KiB is accepted when each PEM block is within its bound.
   (FU-PKI-P06).
+- A PKINIT identity or key file whose size the operating system does not report
+  (a pipe, a /dev/fd path, a /proc file) is staged through the shared zeroizing
+  owner, so no outgrown copy of the key text is freed unerased. (FU-SEC-P11).
 
 Crypto policy:
 
@@ -1739,40 +1745,44 @@ Service and replay cache:
   the `kadmin` one, which reports `InvalidKerberosMessage`),
   `krb_cred::decode_enc_krb_cred_part` and `krb_safe::decode` refuse a `cusec`
   or `usec` outside 0 to 999999 with `InvalidMessage`, as RFC 4120 requires,
-  instead of returning the value, and so do the `decrypt_*` functions that
-  decode through them. As a consequence `validate_ap_req` and the AP-REP
-  verification of the service and SPNEGO paths report `InvalidMessage` (field
-  `cusec`) for such a value, where the service paths reported
-  `IntegerOutOfRange` and the SPNEGO verification reported it only for a value
-  that does not fit `u32`; `verify_kpasswd_ap_rep` reports `InvalidMessage`
-  (field `cusec`) for such an AP-REP, where it reported `KpasswdReplyControl`
-  (the password change wraps it in `KpasswdOutcomeUnknown`, as it wrapped the
-  old error); the password change reports `KpasswdOutcomeUnknown` wrapping
-  `Kadmin(InvalidKerberosMessage)` (field `usec`) for a KRB-PRIV result with
-  such a `usec`, where it reported `KpasswdReplyControl`, and
-  `kadmin::Reply::decrypt_result` refuses it the same way, where it returned
-  the result; `AuthContext::rd_priv`, `rd_safe` and `rd_cred` report the codec
-  `InvalidMessage` (field `usec`), where they reported `TimeOutOfRange`; the
-  GSS initiator reports the AP-REP `InvalidMessage`, where it reported
-  `DefectiveToken`, while the DCE-style acceptor now refuses an initiator
-  AP-REP with such a `cusec`, which it accepted; and the GSS acceptor refuses a
-  delegated KRB-CRED with such a `usec` (`DelegatedCredential` wrapping
-  `KrbCred::InvalidMessage`), which it accepted. (FU-MSG-P04).
+  and so do the `decrypt_*` functions that decode through them; 0.2.2 had no
+  range check in any of them and returned the value. As a consequence
+  `validate_ap_req` and the AP-REP verification of the service and SPNEGO paths
+  report `InvalidMessage` (field `cusec`) for such a value. 0.2.2 refused only
+  a `cusec` that does not fit `u32`, as `Service::IntegerOutOfRange` and, in
+  the SPNEGO verification, `Spnego::IntegerOutOfRange`, so a `cusec` from
+  1,000,000 to 4,294,967,295 was accepted by both and 0.3 refuses it.
+  `verify_kpasswd_ap_rep` reports `InvalidMessage` (field `cusec`) for such an
+  AP-REP, where 0.2.2 reported `Client::InvalidUnsignedInteger` only above
+  `u32::MAX`; the password change refuses a KRB-PRIV result whose `usec` is
+  outside the range (it reports `KpasswdOutcomeUnknown` wrapping
+  `Kadmin(InvalidKerberosMessage)`, field `usec`) and
+  `kadmin::Reply::decrypt_result` refuses it the same way, where 0.2.2 returned
+  the result. The new `AuthContext::rd_priv`, `rd_safe` and `rd_cred` and the
+  new GSS initiator and acceptor apply the same rule: the GSS acceptor refuses
+  a delegated KRB-CRED with such a `usec` (`DelegatedCredential` wrapping
+  `KrbCred::InvalidMessage`). (FU-MSG-P04).
 - `krb_priv::build_krb_priv_with_confounder` names the field `usec` in the
   `InvalidMessage` it returns for a `usec` outside 0 to 999999 (it was the text
   `usec upper bound (minimum 0)`), the field the decoders name. (FU-MSG-P06).
 - `AuthContext::rd_cred` reports the refusal of a KRB-CRED that authenticated
   under the receive sub-key (`InvalidMessage` for a `usec` outside 0 to 999999,
   `Decode` for a malformed plaintext) instead of the integrity failure of the
-  session key it tries next; a message that opens under no key still reports
-  the integrity failure. (FU-MSG-P08).
-- `gss::Acceptor::accept_sec_context` reports the refusal of a delegated
-  KRB-CRED that authenticated (`Gss::DelegatedCredential` wrapping
-  `KrbCred::InvalidMessage` for a `usec` outside 0 to 999999, or `Decode` for a
-  malformed plaintext) instead of the integrity failure of the other key it
-  tries next, and tries the initiator sub-key before the session key, as MIT
-  krb5 does; a message that opens under no key still reports the integrity
-  failure. (FU-MSG-P09).
+  session key it tries next; a message that opens under no key reports the
+  failure of the key tried last, the integrity failure or `KeyEtypeMismatch`
+  when its enctype is none of the keys'. (FU-MSG-P08).
+- `gss::Acceptor::accept_sec_context` tries the initiator sub-key before the
+  session key, as MIT krb5 does, and reports the refusal of a delegated
+  KRB-CRED that authenticated under either key (`Gss::DelegatedCredential`
+  wrapping `KrbCred::InvalidMessage` for a `usec` outside 0 to 999999, or
+  `Decode` for a malformed plaintext); a message that opens under no key
+  reports the failure of the key tried last, the integrity failure or
+  `KeyEtypeMismatch` when its enctype is none of the keys'. (FU-MSG-P09).
+- The delegated credential of `gss::Acceptor` holds the first credential of the
+  delegated KRB-CRED only, as MIT krb5 does, where it held every credential of
+  the KRB-CRED: a KRB-CRED that carries more than one credential no longer
+  hands the others to the application, which narrows what an initiator can make
+  an acceptor keep (a security hardening). (FU-GSS-P13).
 - `EncryptedChallenge::padata` reports a `Malformed` reason that names the
   microseconds, not a fractional second, for a whole-second time whose `usec`
   is outside 0 to 999999, and its `# Errors` documentation names `Malformed`,
@@ -2222,11 +2232,15 @@ Further behaviour changes of this release:
 - Only NXDOMAIN and an empty NOERROR answer skip an SRV target: any other
   lookup error (SERVFAIL, refusal, timeout) fails the discovery with one
   `DnsSrvLookup` whose message is `target <name>: <error>` (FU-DSC-P03).
-- With an explicit DNS server, a URI or SRV record whose target cannot form a
-  DNS name (an empty or over-long label, a control character) is now skipped
-  and the next record is used, and a name with an underscore label is looked up
-  instead of failing the discovery of the whole role; a failing resolver
-  (SERVFAIL, refusal, timeout) still aborts it. (FU-DSC-P34).
+- With an explicit DNS server, a URI record whose target cannot form a DNS name
+  (an empty or over-long label, a control character) is now skipped and the
+  next record is used, and a name with an underscore label is looked up instead
+  of failing the discovery of the whole role; a failing resolver (SERVFAIL,
+  refusal, timeout) still aborts it. An SRV target is not read that way: it is
+  looked up under the name its record carries (FU-DSC-P37), so a target with a
+  control character in a label is asked and skipped only when the server has no
+  address data for it, and a failing resolver aborts the discovery for it as
+  for any other target. (FU-DSC-P34).
 - A realm, a site or a host name with an underscore label (such as
   `MY_REALM.EXAMPLE`) is now looked up in DNS for SRV, URI, TXT realm and
   canonical-name discovery, as an SRV or URI target already was; before, no DNS
@@ -2237,6 +2251,12 @@ Further behaviour changes of this release:
 - An SRV target whose label holds raw non-ASCII bytes is now looked up under
   the name the record carries (with an explicit DNS server) instead of under
   another name. (FU-DSC-P37).
+- An SRV target named by an internationalized (xn--) label is kept under that
+  name when the system resolver looks it up, instead of its decoded Unicode
+  text, which the system resolver refuses. (FU-DSC-P42).
+- The canonical host name taken from a CNAME or PTR answer is used only when it
+  is a host name, and any other answer leaves the host as it was instead of
+  becoming the host of the service principal. (FU-DSC-P44).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).
