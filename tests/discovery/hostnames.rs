@@ -156,3 +156,38 @@ async fn fallback_candidates_are_distinct_and_ordered() -> Result<(), TestError>
     assert_eq!(never.candidates(&transport, "short").await?, ["short"]);
     Ok(())
 }
+
+/// FU-DSC-P35: a host with an underscore label is looked up and follows its CNAME: the name
+/// is formed by the relaxed rule, so the question is sent.
+#[tokio::test]
+async fn a_host_with_an_underscore_label_follows_its_cname() -> Result<(), TestError> {
+    // Given a zone where `my_host.example.com` is a CNAME of `real.example.com`.
+    let dns = Dns::start([(
+        "my_host.example.com.",
+        RecordType::A,
+        Reply::Owned(vec![
+            ("my_host.example.com.", cname("real.example.com.")?),
+            ("real.example.com.", documentation()),
+        ]),
+    )])
+    .await?;
+    // When the host is expanded with DNS.
+    let canonical = policy("rdns = false")?
+        .expand(&via(&dns)?, "my_host.example.com", true)
+        .await?;
+    // Then the CNAME target is the canonical name.
+    assert_eq!(canonical, "real.example.com");
+    Ok(())
+}
+
+/// FU-DSC-P35: a host whose name not even the relaxed rule forms keeps its name and asks nothing.
+#[tokio::test]
+async fn a_host_that_forms_no_name_keeps_its_name_without_a_question() -> Result<(), TestError> {
+    let dns = Dns::start([]).await?;
+    let canonical = policy("rdns = false")?
+        .expand(&via(&dns)?, "a..b.example.com", true)
+        .await?;
+    assert_eq!(canonical, "a..b.example.com");
+    assert_eq!(dns.questions()?, Vec::<String>::new());
+    Ok(())
+}

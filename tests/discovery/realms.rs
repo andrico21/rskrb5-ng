@@ -337,3 +337,59 @@ async fn disabled_builtin_hostrealm_is_not_consulted() -> Result<(), TestError> 
     assert_eq!(dns.questions()?, Vec::<String>::new());
     Ok(())
 }
+
+/// FU-DSC-P35: a host with an underscore label gets its TXT realm: the owner name is formed
+/// by the relaxed rule, so the question is sent.
+#[tokio::test]
+async fn a_host_with_an_underscore_label_gets_its_txt_realm() -> Result<(), TestError> {
+    // Given a TXT record at the name of a host with an underscore label.
+    let dns = Dns::start([(
+        "_kerberos.my_host.example.com.",
+        RecordType::TXT,
+        Reply::Records(vec![txt("TXT.REALM")]),
+    )])
+    .await?;
+    let on = profile("dns_lookup_realm = true", "")?;
+    // When the realm of the host is asked.
+    let realm = via(&dns)?
+        .host_realms(&on)
+        .fallback_realm(None, "my_host.example.com")
+        .await?;
+    // Then the record's realm is the answer.
+    assert_eq!(realm.as_deref(), Some("TXT.REALM"));
+    Ok(())
+}
+
+/// FU-DSC-P35: a host whose owner name not even the relaxed rule forms is a lookup error that
+/// asks nothing and does not go on to a parent (FU-DSC-P11).
+#[tokio::test]
+async fn a_host_that_forms_no_owner_name_is_a_lookup_error_without_a_question()
+-> Result<(), TestError> {
+    // Given a peer with a record at the parent.
+    let dns = Dns::start([(
+        "_kerberos.example.com.",
+        RecordType::TXT,
+        Reply::Records(vec![txt("PARENT.REALM")]),
+    )])
+    .await?;
+    let on = profile("dns_lookup_realm = true", "")?;
+    // When the realm of a host with an empty label is asked.
+    let found = via(&dns)?
+        .host_realms(&on)
+        .fallback_realm(None, "a..b.example.com")
+        .await;
+    // Then it is a lookup error and nothing was asked.
+    assert!(
+        matches!(
+            &found,
+            Err(ClientError::DnsSrvLookup {
+                realm: _,
+                protocol: _,
+                message: _
+            })
+        ),
+        "{found:?}"
+    );
+    assert_eq!(dns.questions()?, Vec::<String>::new());
+    Ok(())
+}

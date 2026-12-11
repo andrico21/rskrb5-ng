@@ -417,7 +417,15 @@ async fn resolve_uri_targets(
             resolver,
             realm,
             wire,
-            vec![(0, 0, host, port)],
+            vec![(
+                0,
+                0,
+                srv_targets::Target {
+                    text: host,
+                    name: None,
+                },
+                port,
+            )],
             resolve_names,
         )
         .await?;
