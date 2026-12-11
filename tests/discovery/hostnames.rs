@@ -1,13 +1,16 @@
 //! Hostname canonicalization (MIT-config-14, -34, -35, MIT-dns-4).
 
-use hickory_resolver::proto::rr::RecordType;
+use hickory_resolver::proto::rr::{
+    Name, RData, RecordType,
+    rdata::{CNAME, PTR},
+};
 use rskrb5_ng::{
     client::transport::Tokio, config::Config, discovery::hostname::CanonicalizationPolicy,
 };
 
 use crate::{
     TestError,
-    fixture::{Dns, Reply, cname, documentation, ptr},
+    fixture::{Dns, Reply, cname, documentation, name, ptr},
 };
 
 /// A transport that asks `dns`.
@@ -189,5 +192,95 @@ async fn a_host_that_forms_no_name_keeps_its_name_without_a_question() -> Result
         .await?;
     assert_eq!(canonical, "a..b.example.com");
     assert_eq!(dns.questions()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// The question name a double matches for `name`: the lower-case escaped text.
+fn rule_name(name: &Name) -> &'static str {
+    Box::leak(name.to_ascii().to_ascii_lowercase().into_boxed_str())
+}
+
+/// A zone where `short` is a CNAME of `canonical`, which has an address whose PTR name is
+/// `reverse`.
+async fn zone_named(canonical: &Name, reverse: &Name) -> Result<Dns, TestError> {
+    Dns::start([
+        (
+            "short.",
+            RecordType::A,
+            Reply::Records(vec![RData::CNAME(CNAME(canonical.clone()))]),
+        ),
+        (
+            rule_name(canonical),
+            RecordType::A,
+            Reply::Records(vec![documentation()]),
+        ),
+        (
+            "7.2.0.192.in-addr.arpa.",
+            RecordType::PTR,
+            Reply::Records(vec![RData::PTR(PTR(reverse.clone()))]),
+        ),
+    ])
+    .await
+}
+
+/// FU-DSC-P44: the name of a CNAME or PTR answer that is no host name does not name the host.
+///
+/// MIT keeps the name it was given when `getaddrinfo` gives no canonical name or `getnameinfo`
+/// fails (`src/lib/krb5/os/sn2princ.c:104-116`, which `glibc` does for a name with a byte other
+/// than a letter, a digit, a hyphen or an underscore, or with a leading hyphen). The answer is
+/// DNS data: its escaped text must not become the host of a service principal.
+#[tokio::test]
+async fn a_cname_or_ptr_name_that_is_no_host_name_keeps_the_host() -> Result<(), TestError> {
+    for label in [
+        b"a$b".as_slice(),
+        b"a b",
+        b"a:b",
+        b"-lead",
+        b"ex*mple",
+        b"a\\b",
+        "h\u{e9}st".as_bytes(),
+    ] {
+        let bad = Name::from_labels([label, b"example"])?;
+        for rdns in ["false", "true"] {
+            // Given a CNAME target and a PTR name that are both no host name.
+            let dns = zone_named(&bad, &bad).await?;
+            // When the host is expanded with DNS.
+            let host = policy(&format!("rdns = {rdns}"))?
+                .expand(&via(&dns)?, "short", true)
+                .await?;
+            // Then the host keeps its name.
+            assert_eq!(host, "short", "{bad} rdns = {rdns}");
+        }
+        // And a PTR name that is no host name leaves the forward name.
+        let dns = zone_named(&name("real.example.com.")?, &bad).await?;
+        let host = policy("rdns = true")?
+            .expand(&via(&dns)?, "short", true)
+            .await?;
+        assert_eq!(host, "real.example.com", "{bad} reverse");
+    }
+    Ok(())
+}
+
+/// FU-DSC-P44 neighbours: a name that is a host name by the rule is still taken, in the forward and
+/// in the reverse step: an underscore label, a punycode label, a trailing hyphen and upper case.
+#[tokio::test]
+async fn a_host_name_answer_is_still_the_canonical_name() -> Result<(), TestError> {
+    for (answer, expected) in [
+        ("my_host.example.", "my_host.example"),
+        ("xn--hst-bma.example.", "xn--hst-bma.example"),
+        ("Real-1.EXAMPLE.", "real-1.example"),
+        ("a-.example.", "a-.example"),
+    ] {
+        let good = name(answer)?;
+        let dns = zone_named(&good, &good).await?;
+        let forward = policy("rdns = false")?
+            .expand(&via(&dns)?, "short", true)
+            .await?;
+        assert_eq!(forward, expected, "{answer:?} forward");
+        let reverse = policy("rdns = true")?
+            .expand(&via(&dns)?, "short", true)
+            .await?;
+        assert_eq!(reverse, expected, "{answer:?} reverse");
+    }
     Ok(())
 }

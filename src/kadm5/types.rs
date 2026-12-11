@@ -934,9 +934,10 @@ impl AdminServer {
 /// Returns [`Error::NoAdminServer`] without a value and
 /// [`Error::BadAdminServer`] for a value that is read as every other server entry is
 /// (`config::endpoint_text`) and names no server: an empty host or one with a blank or a
-/// control character, an unclosed bracket, a bare IPv6 address (it needs its brackets), a
-/// colon that is not the port separator, or a port that is not ASCII digits of 1 to 65535
-/// (MIT's `atoi` would take a sign and 0).
+/// control character, a bracketed host that starts with Unicode white space, an unclosed
+/// bracket, a bare IPv6 address (it needs its brackets), a colon that is not the port
+/// separator, or a port that is not ASCII digits of 1 to 65535 (MIT's `atoi` would take a
+/// sign and 0).
 #[inline]
 pub fn admin_server(config: &Config, realm: &str) -> Result<AdminServer, Error> {
     connect::admin_server(config, realm)

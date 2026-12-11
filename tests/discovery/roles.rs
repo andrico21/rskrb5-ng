@@ -490,3 +490,63 @@ async fn the_password_role_asks_the_registry_it_is_given() -> Result<(), TestErr
     assert_eq!(asked(&given_asked).len(), 2, "A is not asked again");
     Ok(())
 }
+
+/// FU-TST-P29: a realm that forms no owner name is a lookup error at the password role as well
+/// (FU-DSC-P11: a broken query must not choose another source).
+///
+/// The `_kpasswd` lookup of each protocol, and the two lookups of `Auto` that a password request
+/// runs, fail as a lookup and send no question instead of reporting an absent set, which would
+/// let the realm's `admin_server` host be used.
+#[tokio::test]
+async fn a_kpasswd_realm_that_forms_no_owner_name_is_a_lookup_error_not_the_admin_fallback()
+-> Result<(), TestError> {
+    for uri_lookup in [false, true] {
+        let profile = Config::parse(&format!(
+            "[libdefaults]\ndns_lookup_kdc = true\ndns_uri_lookup = {uri_lookup}\n[realms]\nA..B = {{\nadmin_server = adm.example\n}}\n"
+        ))?;
+        for protocol in [KdcProtocol::Tcp, KdcProtocol::Udp, KdcProtocol::Auto] {
+            // Given a peer that would answer anything.
+            let dns = Dns::start([]).await?;
+            // When the password servers of a realm with an empty label are located.
+            let found = via(&dns)?
+                .locator(&profile)
+                .locate(None, "A..B", EndpointRole::Kpasswd, protocol)
+                .await;
+            // Then the lookup failed, and nothing was asked.
+            assert!(
+                matches!(
+                    &found,
+                    Err(ClientError::DnsSrvLookup {
+                        realm: _,
+                        protocol: _,
+                        message: _
+                    })
+                ),
+                "{uri_lookup} {protocol:?}: {found:?}"
+            );
+            assert_eq!(
+                dns.questions()?,
+                Vec::<String>::new(),
+                "{uri_lookup} {protocol:?}"
+            );
+        }
+        // And the `Auto` discovery of a password request, which has a call site of its own.
+        let dns = Dns::start([]).await?;
+        let sent = via(&dns)?
+            .send_to_kpasswd_realm(&profile, KdcProtocol::Auto, "A..B", b"request")
+            .await;
+        assert!(
+            matches!(
+                &sent,
+                Err(ClientError::DnsSrvLookup {
+                    realm: _,
+                    protocol: _,
+                    message: _
+                })
+            ),
+            "{uri_lookup} send: {sent:?}"
+        );
+        assert_eq!(dns.questions()?, Vec::<String>::new(), "{uri_lookup} send");
+    }
+    Ok(())
+}

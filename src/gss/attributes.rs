@@ -15,7 +15,7 @@ use super::{Error, EstablishedContext, NameAttribute};
 const PREFIX: &str = "urn:mspac:";
 
 /// The attribute of the authentication indicators, matched exactly (MIT
-/// `authind_attr`, `ai_authdata.c:113-117,167-168`).
+/// `authind_attr`, `ai_authdata.c:113-117,164`).
 const AUTH_INDICATORS: &str = "auth-indicators";
 
 /// The PAC buffers MIT names (`pac.c:885-909`).

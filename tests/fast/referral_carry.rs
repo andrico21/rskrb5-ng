@@ -81,7 +81,7 @@ fn stamped_realms(kdc: &Kdc) -> Result<Vec<String>, TestError> {
 ///
 /// MIT sets `encts_disabled` for the realm it asks and never sets it back
 /// (`get_in_tkt.c:758-772,815-818`); the optimistic timestamp is part of the first request
-/// (`get_in_tkt.c:1283-1285`).
+/// (`get_in_tkt.c:1298-1303`).
 #[test]
 fn an_optimistic_timestamp_is_not_sent_to_a_disabling_referred_realm() -> Result<(), TestError> {
     for (disabling, expected) in [

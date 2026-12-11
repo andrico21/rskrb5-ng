@@ -152,7 +152,7 @@ fn capaths_path_backs_off_to_the_configured_hop() -> Result<(), TestError> {
 }
 
 /// Without a configured path the client asks for the service realm's TGT
-/// directly, and a KDC error ends the exchange (`walk_rtree.c:106-110`).
+/// directly, and a KDC error ends the exchange (`walk_rtree.c:123-160`, `get_creds.c:923-931`).
 #[test]
 fn direct_path_stops_on_a_kdc_error() -> Result<(), TestError> {
     // Given a TEST.RSKRB5 TGT and a FAR.EXAMPLE service without a configured path.

@@ -14,9 +14,12 @@
 //!   is unusable afterwards (only
 //!   [`Conversation::parse`](crate::gss::negoex::Conversation::parse) leaves its
 //!   own record as it was).
-//! - A header shorter than its message type needs is refused (MIT 1.22.2 reads
-//!   past the token there, `negoex_util.c:413-414`), and so is an extension vector
-//!   that leaves its message (MIT dereferences NULL, `negoex_util.c:255-257`).
+//! - A header shorter than the 40 bytes every message starts with is refused (MIT
+//!   1.22.2 wraps the length and reads past the token there,
+//!   `negoex_util.c:413-414`), and so is a header of 40 bytes or more that is
+//!   shorter than its message type needs (MIT refuses that one too, through the
+//!   input status, `negoex_util.c:483-486`), and an extension vector that leaves
+//!   its message (MIT dereferences NULL, `negoex_util.c:255-257`).
 //! - No mechanism is built in and none is added by default: the application
 //!   names the mechanisms, each must be a registered
 //!   [`GssMechanism`](crate::extensions::GssMechanism), and NTLM is refused by name.

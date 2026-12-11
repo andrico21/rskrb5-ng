@@ -44,7 +44,7 @@
 //! # Platforms
 //!
 //! The `.k5login` module needs Unix file ownership and modes. On other
-//! platforms it never allows or denies (MIT 1.22.2 `localauth_k5login.c:164`
+//! platforms it never allows or denies (MIT 1.22.2 `localauth_k5login.c:163-170`
 //! does the same on Windows) and only the `an2ln` rule can authorize.
 
 use alloc::{collections::BTreeMap, sync::Arc};

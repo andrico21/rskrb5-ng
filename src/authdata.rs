@@ -54,7 +54,7 @@ pub const CAMMAC_USAGE: u32 = 64;
 /// ```
 ///
 /// `rasn_kerberos::AdCammac` makes `other-verifiers` mandatory, so it cannot
-/// read the CAMMACs MIT issues, which leave it out (`src/kdc/cammac.c:105-109`).
+/// read the CAMMACs MIT issues, which leave it out (`src/kdc/cammac.c:103`).
 #[derive(AsnType, Clone, Debug, Decode, Encode, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct Cammac {

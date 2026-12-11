@@ -390,7 +390,7 @@ Coverage proof: `task-28f-http-coverage.tsv` in the execution evidence.
 
 `gss_name` fuzzes GSS-API name import for every name type MIT krb5 1.22.2
 imports (`import_name.c:126-345`): principal strings with MIT's escapes and
-the enterprise rule (`parse.c:30-210`), host-based names, user ids through a
+the enterprise rule (`parse.c:37-238`), host-based names, user ids through a
 fixed resolver, and RFC 2743 exported and RFC 6680 composite exported tokens
 (names of at most 4 KiB, certificates and attribute blocks of at most
 64 KiB). `gss_context` fuzzes the acceptor: raw context tokens, SPNEGO tokens,
@@ -890,6 +890,7 @@ does.
 | `rskrb5_ng::preauth::pkinit::chain::parse` | `src/preauth/pkinit/chain.rs` | `pkinit_reply` |  |
 | `rskrb5_ng::preauth::pkinit::chain::parse_crls` | `src/preauth/pkinit/chain.rs` | `pkinit_reply` |  |
 | `rskrb5_ng::preauth::pkinit::config::read` | `src/preauth/pkinit/config.rs` | - | reads a bounded local file named by the profile (`pkinit_identities`, `pkinit_anchors`, `pkinit_pool`, `pkinit_revoke`); its PEM content is decoded by `keys::pem_certificates`, whose certificates are re-parsed by `chain::parse` in `pkinit_reply` |
+| `<rskrb5_ng::preauth::pkinit::config_tests::Steps as Read>::read` | `src/preauth/pkinit/config_tests.rs` | - | unit-test double: a source that answers every read with at most a fixed number of bytes, as a pipe does; it parses nothing |
 | `rskrb5_ng::preauth::pkinit::matching::CertificateRules::parse` | `src/preauth/pkinit/matching.rs` | `pkinit_cert_match` |  |
 | `rskrb5_ng::preauth::pkinit::matching::parse_rule` | `src/preauth/pkinit/matching.rs` | `pkinit_cert_match` |  |
 | `rskrb5_ng::preauth::pkinit::matching_facts::Facts::from_der` | `src/preauth/pkinit/matching_facts.rs` | `pkinit_cert_match` |  |
