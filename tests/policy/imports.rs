@@ -180,3 +180,106 @@ fn imported_session_key_is_checked_before_conversion() -> Result<(), Box<dyn Err
     ));
     Ok(())
 }
+
+/// The checked policy of the import tests below: AES128 only.
+fn aes128_only() -> Result<CryptoPolicy, Box<dyn Error>> {
+    let config = Config::parse("[libdefaults]\npermitted_enctypes = aes128-cts")?;
+    Ok(CryptoPolicy::from_libdefaults(&config.libdefaults)?)
+}
+
+/// A KRB-CRED holding one ticket whose encrypted part has `ticket_etype`, wrapped in `wrapper_etype`.
+fn credential_with_ticket(
+    wrapper_etype: i32,
+    ticket_etype: i32,
+) -> Result<KrbCred, Box<dyn Error>> {
+    use rasn::types::GeneralString;
+    Ok(KrbCred {
+        pvno: Integer::from(5_i32),
+        msg_type: Integer::from(22_i32),
+        tickets: vec![rasn_kerberos::Ticket {
+            tkt_vno: Integer::from(5_i32),
+            realm: GeneralString::try_from("EXAMPLE.COM")?,
+            sname: rasn_kerberos::PrincipalName {
+                r#type: 1,
+                string: vec![GeneralString::try_from("alice")?],
+            },
+            enc_part: EncryptedData {
+                etype: ticket_etype,
+                kvno: None,
+                cipher: vec![0_u8; 16].into(),
+            },
+        }],
+        enc_part: EncryptedData {
+            etype: wrapper_etype,
+            kvno: None,
+            cipher: vec![0_u8; 16].into(),
+        },
+    })
+}
+
+/// Whether `failure` is the policy refusal of AES256 for an imported credential.
+fn refuses_aes256(failure: &rskrb5_ng::error::KrbCred) -> bool {
+    matches!(
+        failure
+            .source()
+            .and_then(|source| source.downcast_ref::<Crypto>())
+            .and_then(Error::source)
+            .and_then(|source| source.downcast_ref::<Policy>()),
+        Some(Policy::EnctypeNotPermitted {
+            etype: 18_i32,
+            usage: Use::ImportedCredential
+        })
+    )
+}
+
+/// A ticket of an excluded enctype is refused before the ciphertext is processed.
+#[test]
+fn decrypt_refuses_a_forbidden_ticket_etype_before_decryption() -> Result<(), Box<dyn Error>> {
+    // Given an AES256 ticket, a permitted AES128 wrapper and a wrong AES128 key.
+    let cred = credential_with_ticket(17, 18)?;
+    let key = EncryptionKey::new(17, vec![0_u8; 16]);
+    // When importing rather than decrypting raw.
+    let failure = import::decrypt(&aes128_only()?, &cred, &key)
+        .err()
+        .ok_or("excluded ticket accepted")?;
+    // Then the policy refusal precedes the integrity failure of the wrong key.
+    assert!(refuses_aes256(&failure), "{failure}");
+    Ok(())
+}
+
+/// A wrapper of an excluded enctype is refused before the ciphertext is processed.
+#[test]
+fn decrypt_refuses_a_forbidden_wrapper_etype_before_decryption() -> Result<(), Box<dyn Error>> {
+    // Given an AES256 wrapper opened by a permitted AES128 key.
+    let cred = credential_with_ticket(18, 17)?;
+    let key = EncryptionKey::new(17, vec![0_u8; 16]);
+    // When importing.
+    let failure = import::decrypt(&aes128_only()?, &cred, &key)
+        .err()
+        .ok_or("excluded wrapper accepted")?;
+    // Then the policy refusal precedes the key/wrapper etype mismatch.
+    assert!(refuses_aes256(&failure), "{failure}");
+    Ok(())
+}
+
+/// The ticket enctypes of a decrypted KRB-CRED are checked, with no ticket information to read.
+#[test]
+fn decrypted_refuses_a_forbidden_ticket_etype() -> Result<(), Box<dyn Error>> {
+    // Given an AES256 ticket and no ticket information.
+    let cred = credential_with_ticket(17, 18)?;
+    let part = EncKrbCredPart {
+        ticket_info: Vec::new(),
+        nonce: None,
+        timestamp: None,
+        usec: None,
+        sender_address: None,
+        recipient_address: None,
+    };
+    // When checking the decrypted import.
+    let failure = import::decrypted(&aes128_only()?, &cred, &part)
+        .err()
+        .ok_or("excluded ticket accepted")?;
+    // Then the policy refusal precedes the ticket-count mismatch.
+    assert!(refuses_aes256(&failure), "{failure}");
+    Ok(())
+}
