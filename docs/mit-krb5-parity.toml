@@ -3255,7 +3255,7 @@ test_names = [
   "tests/interop_gss/mit_initiator.rs::mit_gss_initiator_is_accepted_by_the_rust_acceptor",
 ]
 feature_flags = []
-security_divergence = "Per-message tokens: a duplicate, old, out-of-sequence or gap token is refused and leaves the window unchanged, where MIT returns the message with a supplementary status (generic/util_seqstate.c:59-114). The acceptor requires the RFC 4121 0x8003 checksum and a sequence number, where MIT accepts a missing checksum and Samba's plain checksum (accept_sec_context.c:486-516). User-id names resolve through a caller-supplied resolver, never getpwuid (import_name.c:249-262); names take no ambient default realm or local hostname. DCE-style establishment and wrap tokens are MIT-client-14 and MIT-gss-12."
+security_divergence = "Per-message tokens: a duplicate, old, out-of-sequence or gap token is refused and leaves the window unchanged, where MIT returns the message with a supplementary status (generic/util_seqstate.c:59-114). The acceptor requires the RFC 4121 0x8003 checksum and a sequence number, where MIT accepts a missing checksum and Samba's plain checksum (accept_sec_context.c:486-516). User-id names resolve through a caller-supplied resolver, never getpwuid (import_name.c:220-229); names take no ambient default realm or local hostname. DCE-style establishment and wrap tokens are MIT-client-14 and MIT-gss-12."
 disposition = "WP-12"
 closing_plan = 2
 closing_todo = 18

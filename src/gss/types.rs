@@ -88,7 +88,7 @@ impl Name {
     /// Import a [`NameType::MachineUid`] or [`NameType::StringUid`] name, with
     /// `resolve` mapping the user id to the account's principal string.
     ///
-    /// MIT reads the password database (`import_name.c:249-262`); this module
+    /// MIT reads the password database (`import_name.c:220-229`); this module
     /// asks the caller instead, so it reads no ambient account data.
     ///
     /// # Errors

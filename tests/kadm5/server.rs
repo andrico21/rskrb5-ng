@@ -4,7 +4,7 @@
 //! RFC 5531 records from one end of an in-memory duplex stream, accepts the
 //! `RPCSEC_GSS` context with the crate's own GSS acceptor and the
 //! `kadmin/admin` keytab, signs the window twice as MIT's
-//! `svc_auth_gss.c:262-275,503-506` does (so the client sees a gap in the
+//! `svc_auth_gss.c:271-277,496` does (so the client sees a gap in the
 //! acceptor's GSS sequence), checks every call's header MIC and body sequence
 //! number, and answers each data call with the bytes the scenario's handler
 //! returns, protected as RFC 2203 section 5.3.3 says. A scenario can script

@@ -157,7 +157,7 @@ pub fn get_cred_list(name: &Residual) -> Call<Credentials> {
 }
 
 /// `GET_CRED_UUID_LIST`: the credential UUIDs of the cache `name`, for
-/// daemons without [`get_cred_list`] (`cc_kcm.c:977-989`).
+/// daemons without [`get_cred_list`] (`cc_kcm.c:977-984`).
 #[must_use]
 #[inline]
 pub fn get_cred_uuid_list(name: &Residual) -> Call<Uuids> {
