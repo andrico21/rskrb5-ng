@@ -796,3 +796,36 @@ async fn an_unformable_target_and_a_name_without_records_fail_for_different_reas
     assert_ne!(reasons.first(), reasons.get(1), "{reasons:?}");
     Ok(())
 }
+
+/// FU-DSC-P42: the name an SRV target is kept under is the wire text of its record's name.
+///
+/// A punycode label stays as the record has it (the decoded Unicode text is a name that no
+/// zone holds, and the system resolver looks the kept text up when the endpoint is contacted);
+/// the entry that names a target without addresses carries that same text.
+#[tokio::test]
+async fn an_srv_target_is_named_by_the_wire_text_of_its_record() -> Result<(), TestError> {
+    // Given a set whose one target is a punycode name that has no address.
+    let dns = Dns::start([(
+        "_kerberos._tcp.test.gokrb5.",
+        RecordType::SRV,
+        Reply::Records(vec![srv(0, 88, "xn--hst-sna.example.")?]),
+    )])
+    .await?;
+    // When the KDCs are discovered, then the set is one endpoint failure that names the A-label.
+    let found = via(&dns)?
+        .discover_kdcs(&config(false, None)?, REALM, KdcProtocol::Tcp)
+        .await;
+    let Err(ClientError::KdcEndpointFailures {
+        failures,
+        realm: _,
+        protocol: _,
+    }) = &found
+    else {
+        return Err(format!("{found:?}").into());
+    };
+    let [entry] = failures.as_slice() else {
+        return Err(format!("{failures:?}").into());
+    };
+    assert!(entry.contains("xn--hst-sna.example"), "{entry:?}");
+    Ok(())
+}

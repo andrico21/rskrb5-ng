@@ -17,6 +17,23 @@ pub(crate) struct Target {
     pub name: Option<rr::Name>,
 }
 
+impl Target {
+    /// The target of an SRV record named `name`.
+    ///
+    /// The text is the wire text of the name without the dot that roots it: a punycode label
+    /// stays as it is and a byte that is not a host-name byte is escaped, as MIT reads the
+    /// name (`ns_name_uncompress`, `src/lib/krb5/os/dnsglue.c:230-243`) before it hands the
+    /// text to `getaddrinfo`, which refuses such a host. The resolver's `Display` decodes a
+    /// punycode label to Unicode, which no zone holds.
+    pub(crate) fn of_srv(name: &rr::Name) -> Self {
+        let wire = name.to_ascii();
+        Self {
+            text: wire.strip_suffix('.').unwrap_or(&wire).to_owned(),
+            name: Some(name.clone()),
+        }
+    }
+}
+
 /// What the lookup of one target's addresses gave.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum HostLookup {
@@ -136,6 +153,10 @@ pub(crate) async fn resolve(
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
+    use core::error::Error as StdError;
+
+    use hickory_resolver::proto::rr::Name;
+
     use super::{Error, HostLookup, KdcProtocol, Target, resolve};
     use crate::client::transport::{dns_resolver, resolve_dns_endpoint_host};
 
@@ -175,6 +196,54 @@ mod tests {
                     .await?;
             assert_eq!(found, expected, "{text:?}");
         }
+        Ok(())
+    }
+
+    /// FU-DSC-P42: the text kept for an SRV target is the wire text of its name, the text MIT
+    /// hands to `getaddrinfo`: a punycode label stays as it is (the resolver's `Display` decodes
+    /// it to Unicode, a name no zone holds), a byte that is not a host-name byte is escaped, and
+    /// only the one dot that roots the name is cut, so the root is the empty text.
+    #[test]
+    fn an_srv_target_text_is_the_wire_form_of_its_name() -> Result<(), Box<dyn StdError>> {
+        let dotted_last = Name::from_labels([b"x".as_slice(), b"a."])?;
+        for (name, expected) in [
+            (
+                Name::from_ascii("xn--hst-sna.example.")?,
+                "xn--hst-sna.example",
+            ),
+            (
+                Name::from_ascii("xn--bcher-kva.example.")?,
+                "xn--bcher-kva.example",
+            ),
+            (Name::from_ascii("kdc.example.")?, "kdc.example"),
+            (
+                Name::from_labels([b"h\xc3\xa9st".as_slice(), b"example"])?,
+                "h\\303\\251st.example",
+            ),
+            (dotted_last, "x.a\\."),
+            (Name::root(), ""),
+            (Name::from_labels([b".".as_slice()])?, "\\."),
+        ] {
+            assert_eq!(Target::of_srv(&name).text, expected);
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P42: with the system resolver (targets are not resolved) the endpoint host is the
+    /// text of the target, which the contact then looks up like any host name.
+    #[tokio::test]
+    async fn the_system_resolver_arm_keeps_the_target_text() -> Result<(), Box<dyn StdError>> {
+        let resolver = dns_resolver(None)?;
+        let name = Name::from_ascii("xn--hst-sna.example.")?;
+        let records = vec![(0, 0, Target::of_srv(&name), 88)];
+        let resolved = resolve(&resolver, "TEST.GOKRB5", KdcProtocol::Tcp, records, false).await?;
+        let hosts: Vec<&str> = resolved
+            .endpoints
+            .iter()
+            .map(|endpoint| endpoint.host.as_str())
+            .collect();
+        assert_eq!(hosts, ["xn--hst-sna.example"]);
+        assert!(resolved.failures.is_empty());
         Ok(())
     }
 }

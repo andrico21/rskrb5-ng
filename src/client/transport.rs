@@ -2694,10 +2694,7 @@ impl Tokio {
                 (
                     srv.priority,
                     srv.weight,
-                    srv_targets::Target {
-                        text: srv.target.to_utf8().trim_end_matches('.').to_owned(),
-                        name: Some(srv.target.clone()),
-                    },
+                    srv_targets::Target::of_srv(&srv.target),
                     srv.port,
                 )
             })
