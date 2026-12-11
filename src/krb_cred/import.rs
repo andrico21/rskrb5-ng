@@ -53,9 +53,10 @@ pub fn decrypt(
 ///
 /// Each key is checked against `ImportedCredential` before it is tried, and a policy refusal
 /// ends the trial. Only what a key that does not open the message produces
-/// ([`Error::KeyEtypeMismatch`], [`Error::UnsupportedEtype`], [`Error::Crypto`]) goes on to the
-/// next key: any other error is a refusal of a message that authenticated (a `usec` outside
-/// `0..=999999`, malformed DER) and ends the trial at once. When no key opens the message the
+/// ([`Error::KeyEtypeMismatch`], [`Error::Crypto`]) goes on to the next key: any other error is a
+/// refusal of a message that authenticated (a `usec` outside `0..=999999`, malformed DER) and
+/// ends the trial at once. An enctype with no profile ([`Error::UnsupportedEtype`]) cannot reach
+/// this point: the policy admits only enctypes that have one. When no key opens the message the
 /// failure of the last key is returned.
 ///
 /// # Errors
@@ -99,7 +100,6 @@ where
                 key_etype: _,
                 encrypted_data_etype: _,
             }
-            | Error::UnsupportedEtype(_)
             | Error::Crypto(_)),
         ) => Ok(Err(error)),
         Err(error) => Err(E::from(error)),
