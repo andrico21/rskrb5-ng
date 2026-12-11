@@ -27,6 +27,9 @@ pub(crate) enum Reply {
     Records(Vec<RData>),
     /// These records with their own owner names, NOERROR (a CNAME chain).
     Owned(Vec<(&'static str, RData)>),
+    /// These answer records and, in the additional section, these records at the queried name,
+    /// NOERROR.
+    WithAdditional(Vec<RData>, Vec<RData>),
     /// NOERROR with an empty answer (NODATA).
     NoData,
     /// An answer-less response with this code (for example NXDOMAIN or SERVFAIL).
@@ -143,6 +146,22 @@ async fn serve(bound: UdpSocket, table: Vec<Rule>, log: Arc<Mutex<Vec<String>>>,
                     response
                         .answers
                         .push(Record::from_rdata(owner_name, 60, data.clone()));
+                }
+            }
+            Some(Reply::WithAdditional(answers, additionals)) => {
+                for data in answers {
+                    response.answers.push(Record::from_rdata(
+                        query.name().clone(),
+                        60,
+                        data.clone(),
+                    ));
+                }
+                for data in additionals {
+                    response.additionals.push(Record::from_rdata(
+                        query.name().clone(),
+                        60,
+                        data.clone(),
+                    ));
                 }
             }
             Some(Reply::NoData) => {}

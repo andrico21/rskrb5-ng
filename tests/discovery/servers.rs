@@ -13,7 +13,7 @@ use rskrb5_ng::{
 
 use crate::{
     TestError,
-    fixture::{Dns, Reply, documentation, srv, uri},
+    fixture::{Dns, Reply, documentation, srv, txt, uri},
 };
 
 /// The realm every test discovers.
@@ -794,5 +794,176 @@ async fn an_unformable_target_and_a_name_without_records_fail_for_different_reas
     // Then the two reasons differ.
     assert_eq!(reasons.len(), 2);
     assert_ne!(reasons.first(), reasons.get(1), "{reasons:?}");
+    Ok(())
+}
+
+/// FU-DSC-P42: the name an SRV target is kept under is the wire text of its record's name.
+///
+/// A punycode label stays as the record has it (the decoded Unicode text is a name that no
+/// zone holds, and the system resolver looks the kept text up when the endpoint is contacted);
+/// the entry that names a target without addresses carries that same text.
+#[tokio::test]
+async fn an_srv_target_is_named_by_the_wire_text_of_its_record() -> Result<(), TestError> {
+    // Given a set whose one target is a punycode name that has no address.
+    let dns = Dns::start([(
+        "_kerberos._tcp.test.gokrb5.",
+        RecordType::SRV,
+        Reply::Records(vec![srv(0, 88, "xn--hst-sna.example.")?]),
+    )])
+    .await?;
+    // When the KDCs are discovered, then the set is one endpoint failure that names the A-label.
+    let found = via(&dns)?
+        .discover_kdcs(&config(false, None)?, REALM, KdcProtocol::Tcp)
+        .await;
+    let Err(ClientError::KdcEndpointFailures {
+        failures,
+        realm: _,
+        protocol: _,
+    }) = &found
+    else {
+        return Err(format!("{found:?}").into());
+    };
+    let [entry] = failures.as_slice() else {
+        return Err(format!("{failures:?}").into());
+    };
+    assert!(entry.contains("xn--hst-sna.example"), "{entry:?}");
+    Ok(())
+}
+
+/// FU-TST-P28: a URI target with an underscore label is looked up and found.
+///
+/// The relaxed rule forms the name (an Active Directory host has such a label); the strict
+/// parser would refuse it and skip the target, as it does for `a_b.example` above, which has no
+/// record to tell the two rules apart.
+#[tokio::test]
+async fn a_uri_target_with_an_underscore_label_is_looked_up() -> Result<(), TestError> {
+    // Given a URI record for a host with an underscore label, and an address at that name.
+    let dns = Dns::start([
+        (
+            KDC_URI,
+            RecordType::Unknown(256),
+            Reply::Records(vec![uri(0, "krb5srv::tcp:dc_1.test.gokrb5:88")]),
+        ),
+        (
+            "dc_1.test.gokrb5.",
+            RecordType::A,
+            Reply::Records(vec![documentation()]),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered, then the host's address is the server.
+    let found = discover_uri(&dns).await?;
+    assert_eq!(authorities(&found?), ["192.0.2.7:88"]);
+    Ok(())
+}
+
+/// FU-TST-P28: a URI target written as a rooted name is looked up like the bare one.
+///
+/// The text that ends in a dot is already fully qualified; adding a second dot would form no
+/// name and the target would be skipped.
+#[tokio::test]
+async fn a_rooted_uri_target_is_looked_up_like_the_bare_one() -> Result<(), TestError> {
+    for target in ["kdc.example", "kdc.example.", "KDC.Example."] {
+        // Given a URI record for the target and an address at its name.
+        let dns = Dns::start([
+            (
+                KDC_URI,
+                RecordType::Unknown(256),
+                Reply::Records(vec![uri(0, &format!("krb5srv::tcp:{target}:88"))]),
+            ),
+            (
+                "kdc.example.",
+                RecordType::A,
+                Reply::Records(vec![documentation()]),
+            ),
+        ])
+        .await?;
+        // When the KDCs are discovered, then the address is the server.
+        let found = discover_uri(&dns)
+            .await?
+            .map_err(|error| format!("{target:?}: {error}"))?;
+        assert_eq!(authorities(&found), ["192.0.2.7:88"], "{target:?}");
+    }
+    Ok(())
+}
+
+/// FU-DSC-P43: an address answer that holds no address record is a target without records.
+///
+/// The resolver returns a successful lookup whose answer section holds no address when the
+/// address is only in the additional section; the target gives no endpoint, and a set none of
+/// whose targets does is the endpoint failure of a set of unknown targets.
+#[tokio::test]
+async fn a_target_whose_answer_holds_no_address_is_a_target_without_records()
+-> Result<(), TestError> {
+    // Given a target whose address answer is a text record with the address in the additional section.
+    let dns = Dns::start([
+        (
+            "_kerberos._tcp.test.gokrb5.",
+            RecordType::SRV,
+            Reply::Records(vec![srv(0, 88, "t.example.")?]),
+        ),
+        (
+            "t.example.",
+            RecordType::A,
+            Reply::WithAdditional(vec![txt("not an address")], vec![documentation()]),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered, then the set is one endpoint failure that names the target.
+    let found = via(&dns)?
+        .discover_kdcs(&config(false, None)?, REALM, KdcProtocol::Tcp)
+        .await;
+    let Err(ClientError::KdcEndpointFailures {
+        failures,
+        realm: _,
+        protocol: _,
+    }) = &found
+    else {
+        return Err(format!("{found:?}").into());
+    };
+    let [entry] = failures.as_slice() else {
+        return Err(format!("{failures:?}").into());
+    };
+    assert!(entry.contains("t.example"), "{entry:?}");
+    Ok(())
+}
+
+/// The `message` of the lookup error that discovering the KDCs of `realm` ends in.
+async fn lookup_reason(realm: &str, uri_lookup: bool) -> Result<String, TestError> {
+    let dns = Dns::start([]).await?;
+    let found = via(&dns)?
+        .discover_kdcs(&config(uri_lookup, None)?, realm, KdcProtocol::Tcp)
+        .await;
+    match found {
+        Err(ClientError::DnsSrvLookup {
+            message,
+            realm: _,
+            protocol: _,
+        }) => Ok(message),
+        other => Err(format!("{realm:?} {uri_lookup}: {other:?}").into()),
+    }
+}
+
+/// FU-TST-P29: a realm that forms no owner name fails for another reason than a realm whose
+/// records are absent, and each lookup step names its own reason.
+///
+/// The error variant is the same for both, so the reasons are what is compared and not their
+/// wording: an unformable name must never read as an absent set, and the URI step's reason is not
+/// the SRV step's.
+#[tokio::test]
+async fn an_unformable_realm_and_an_absent_set_fail_for_different_reasons() -> Result<(), TestError>
+{
+    for uri_lookup in [false, true] {
+        // Given a realm that forms no owner name and a formable realm with no records.
+        let unformable = lookup_reason("A..B", uri_lookup).await?;
+        let absent = lookup_reason("ABSENT.EXAMPLE", uri_lookup).await?;
+        // Then the two reasons differ.
+        assert_ne!(unformable, absent, "{uri_lookup}");
+    }
+    // And the URI step reports the unformable name itself, not the SRV step that follows it.
+    assert_ne!(
+        lookup_reason("A..B", true).await?,
+        lookup_reason("A..B", false).await?
+    );
     Ok(())
 }

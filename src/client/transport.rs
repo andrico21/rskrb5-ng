@@ -2694,14 +2694,11 @@ impl Tokio {
                 (
                     srv.priority,
                     srv.weight,
-                    srv_targets::Target {
-                        text: srv.target.to_utf8().trim_end_matches('.').to_owned(),
-                        name: Some(srv.target.clone()),
-                    },
+                    srv_targets::Target::of_srv(&srv.target),
                     srv.port,
                 )
             })
-            .filter(|(_, _, target, _)| !target.text.is_empty() && target.text != ".")
+            .filter(|(_, _, target, _)| !target.text.is_empty())
             .collect::<Vec<_>>();
         order_srv_records(&mut records, srv_draw)?;
         Ok(Some(srv_targets::SrvAnswer {
