@@ -829,3 +829,60 @@ async fn an_srv_target_is_named_by_the_wire_text_of_its_record() -> Result<(), T
     assert!(entry.contains("xn--hst-sna.example"), "{entry:?}");
     Ok(())
 }
+
+/// FU-TST-P28: a URI target with an underscore label is looked up and found.
+///
+/// The relaxed rule forms the name (an Active Directory host has such a label); the strict
+/// parser would refuse it and skip the target, as it does for `a_b.example` above, which has no
+/// record to tell the two rules apart.
+#[tokio::test]
+async fn a_uri_target_with_an_underscore_label_is_looked_up() -> Result<(), TestError> {
+    // Given a URI record for a host with an underscore label, and an address at that name.
+    let dns = Dns::start([
+        (
+            KDC_URI,
+            RecordType::Unknown(256),
+            Reply::Records(vec![uri(0, "krb5srv::tcp:dc_1.test.gokrb5:88")]),
+        ),
+        (
+            "dc_1.test.gokrb5.",
+            RecordType::A,
+            Reply::Records(vec![documentation()]),
+        ),
+    ])
+    .await?;
+    // When the KDCs are discovered, then the host's address is the server.
+    let found = discover_uri(&dns).await?;
+    assert_eq!(authorities(&found?), ["192.0.2.7:88"]);
+    Ok(())
+}
+
+/// FU-TST-P28: a URI target written as a rooted name is looked up like the bare one.
+///
+/// The text that ends in a dot is already fully qualified; adding a second dot would form no
+/// name and the target would be skipped.
+#[tokio::test]
+async fn a_rooted_uri_target_is_looked_up_like_the_bare_one() -> Result<(), TestError> {
+    for target in ["kdc.example", "kdc.example.", "KDC.Example."] {
+        // Given a URI record for the target and an address at its name.
+        let dns = Dns::start([
+            (
+                KDC_URI,
+                RecordType::Unknown(256),
+                Reply::Records(vec![uri(0, &format!("krb5srv::tcp:{target}:88"))]),
+            ),
+            (
+                "kdc.example.",
+                RecordType::A,
+                Reply::Records(vec![documentation()]),
+            ),
+        ])
+        .await?;
+        // When the KDCs are discovered, then the address is the server.
+        let found = discover_uri(&dns)
+            .await?
+            .map_err(|error| format!("{target:?}: {error}"))?;
+        assert_eq!(authorities(&found), ["192.0.2.7:88"], "{target:?}");
+    }
+    Ok(())
+}
