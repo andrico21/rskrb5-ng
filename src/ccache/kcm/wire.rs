@@ -404,3 +404,14 @@ pub fn reply_length(header: [u8; 4], limit: usize) -> Result<usize, Error> {
             limit,
         })
 }
+
+/// The marshalling of the requests that carry principals and session keys.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "wire/reserve_tests.rs"]
+mod reserve_tests;
