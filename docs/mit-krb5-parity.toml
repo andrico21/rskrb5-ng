@@ -3453,7 +3453,7 @@ test_names = [
   "tests/interop_gss/mit_initiator.rs::a_delegated_mit_tgt_serves_the_rust_acceptor",
 ]
 feature_flags = []
-security_divergence = "The initiator forwards its cached forwardable TGT in a KRB-CRED under the session key instead of asking the KDC for a FORWARDED copy (krb5_fwd_tgt_creds, init_sec_context.c:256-295); a TGT that is not forwardable is not delegated, as in MIT. The acceptor refuses an unencrypted KRB-CRED, which MIT retries without a key (accept_sec_context.c:177-204). The delegated credential holds the first credential of the KRB-CRED only, as MIT does (accept_sec_context.c:213-217)."
+security_divergence = "The initiator forwards its cached forwardable TGT in a KRB-CRED under the session key instead of asking the KDC for a FORWARDED copy (krb5_fwd_tgt_creds, init_sec_context.c:256-295); a TGT that is not forwardable is not delegated, as in MIT. The acceptor refuses an unencrypted KRB-CRED, which MIT retries without a key (accept_sec_context.c:177-204), because RFC 6448 section 5 allows an unencrypted KRB-CRED only over a transport that gives confidentiality, integrity and mutual authentication, and a substituted one can make the recipient use the credentials of a client that was not intended. The delegated credential holds the first credential of the KRB-CRED only, as MIT does (accept_sec_context.c:213-217)."
 disposition = "WP-12"
 closing_plan = 2
 closing_todo = 18

@@ -593,3 +593,34 @@ fn the_delegated_credential_holds_the_first_credential_only() -> Result<(), Test
     }
     Ok(())
 }
+
+/// A delegated KRB-CRED in the clear (etype 0) is refused, with or without a sub-key.
+///
+/// MIT retries `krb5_rd_cred` with a fresh authentication context that holds no keys when the
+/// keyed read fails (`accept_sec_context.c:199-206`) and so accepts an unencrypted KRB-CRED. This
+/// acceptor does not (MIT-gss-6, FU-TST-P25): the same credential sealed under the session key
+/// is accepted, and the refusal reports the key tried last, the session key, against etype 0.
+#[test]
+fn a_cleartext_delegated_credential_is_refused() -> Result<(), TestError> {
+    let alice = || forwarded(USER, &["krbtgt", REALM], 18);
+    let sealed = credentials_message(vec![alice()?], Some(&session_key()))?;
+    assert!(delegating(sealed, None).is_none());
+    for subkey in [
+        None,
+        Some(initiator_subkey()),
+        Some(EncryptionKey::new(17, vec![0x22; 16])),
+    ] {
+        let refusal = delegating(credentials_message(vec![alice()?], None)?, subkey.clone());
+        assert!(
+            matches!(
+                &refusal,
+                Some(Gss::DelegatedCredential(KrbCred::KeyEtypeMismatch {
+                    key_etype: 18_i32,
+                    encrypted_data_etype: 0_i32
+                }))
+            ),
+            "sub-key {subkey:?}: {refusal:?}"
+        );
+    }
+    Ok(())
+}
