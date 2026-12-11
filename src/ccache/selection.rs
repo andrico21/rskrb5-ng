@@ -123,7 +123,7 @@ fn fallback_server(
 /// MIT reads the same file (`get_homedir`,
 /// `src/lib/krb5/ccache/ccselect_k5identity.c:128-150`). Without a home
 /// directory, and on Windows, where MIT has no `k5identity` module
-/// (`ccselect.c:61-66`), there is no selector.
+/// (`ccselect.c:62-67`), there is no selector.
 ///
 /// # Ambient input
 /// Reads `HOME`; use [`K5Identity::new`] with an explicit path to avoid

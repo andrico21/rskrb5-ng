@@ -171,11 +171,13 @@ value are value data.
   MIT refuses the bare address, because a leading colon is an error and the host
   ends at the first colon. An
   empty or repeated zone is refused. A host with a blank or control character
-  inside it, a signed or blank-padded port, text after `]`, an unclosed `[`,
-  bracket text that is not a host name or an IPv6 address and a port that is not
-  ASCII digits of a `u16` are refused where MIT accepts or misreads them
-  (`kdc.example.com :88` is that host on the default port in MIT, `strtoul` takes
-  `+88` and ` 88`). An unbracketed IPv6 address followed by a port
+  inside it, a bracketed host that starts with Unicode white space, a signed or
+  blank-padded port, text after `]`, an unclosed `[`, bracket text that is not a
+  host name or an IPv6 address and a port that is not ASCII digits of a `u16` are
+  refused where MIT accepts or misreads them (`kdc.example.com :88` is that host
+  on the default port in MIT, `strtoul` takes `+88` and ` 88`, and `[<U+00A0>host]`
+  is the host `<U+00A0>host` in MIT, where here a host that starts with white
+  space is padding that the edge trimming of an entry would remove). An unbracketed IPv6 address followed by a port
   (`fe80::1%eth0:88`) is refused, as MIT refuses it.
 - The unquoted value-suffix `value*` final form is a gokrb5 extension. It
   applies to every relation except the rule-language `auth_to_local` and

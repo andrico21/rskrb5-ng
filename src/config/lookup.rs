@@ -149,10 +149,11 @@ pub(super) fn admin_kpasswd_servers(realm: &Realm) -> Vec<String> {
 /// ([`endpoint_text::classify`]).
 ///
 /// An entry that names no server (an empty host, a host that holds a blank or a colon that
-/// is not part of an IPv6 address, a port text that is not ASCII digits of a `u16`, a `[`
-/// that never closes) is returned as written, never rewritten into a server nobody
-/// configured, so that the endpoint parser (`KdcEndpoint::configured_with_default_port`)
-/// refuses it by name where the servers are used.
+/// is not part of an IPv6 address, a bracketed host that starts with Unicode white space, a
+/// port text that is not ASCII digits of a `u16`, a `[` that never closes) is returned as
+/// written, never rewritten into a server nobody configured, so that the endpoint parser
+/// (`KdcEndpoint::configured_with_default_port`) refuses it by name where the servers are
+/// used.
 ///
 /// An `https://` entry (MIT `parse_uri_if_https`, `locate_kdc.c:217-230`) is
 /// malformed for [`endpoint_text::classify`] (a `:` that is neither a port

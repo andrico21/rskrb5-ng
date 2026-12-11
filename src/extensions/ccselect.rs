@@ -18,7 +18,7 @@ use crate::{ccache::Principal, config::Config};
 const NT_SRV_HST: i32 = 3;
 
 /// A registry holding the built-in selectors in MIT's registration order
-/// (`ccselect.c:69-84`).
+/// (`ccselect.c:62-77`).
 pub(super) fn builtins(k5identity: Option<K5Identity>) -> Registry {
     let mut selectors: Vec<Arc<dyn CacheSelector>> = Vec::new();
     if let Some(selector) = k5identity {

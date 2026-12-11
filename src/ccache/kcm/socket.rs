@@ -111,7 +111,7 @@ pub(super) fn judge(trust: &Trust, uid: u32, untrusted: KcmRefusal) -> Result<()
 }
 
 /// The error of a failed connect: a missing socket is no server (MIT maps
-/// `ENOENT` to `KRB5_KCM_NO_SERVER`, `cc_kcm.c:332`).
+/// `ENOENT` to `KRB5_KCM_NO_SERVER`, `cc_kcm.c:328`).
 pub(super) fn connect_error(source: io::Error) -> Error {
     if source.kind() == io::ErrorKind::NotFound {
         Error::NoServer

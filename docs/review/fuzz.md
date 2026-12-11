@@ -390,7 +390,7 @@ Coverage proof: `task-28f-http-coverage.tsv` in the execution evidence.
 
 `gss_name` fuzzes GSS-API name import for every name type MIT krb5 1.22.2
 imports (`import_name.c:126-345`): principal strings with MIT's escapes and
-the enterprise rule (`parse.c:30-210`), host-based names, user ids through a
+the enterprise rule (`parse.c:37-238`), host-based names, user ids through a
 fixed resolver, and RFC 2743 exported and RFC 6680 composite exported tokens
 (names of at most 4 KiB, certificates and attribute blocks of at most
 64 KiB). `gss_context` fuzzes the acceptor: raw context tokens, SPNEGO tokens,

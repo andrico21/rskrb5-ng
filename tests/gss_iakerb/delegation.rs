@@ -3,7 +3,7 @@
 //! MIT 1.22.2 runs the AP exchange of an IAKERB context through the krb5
 //! mechanism's (`iakerb.c:1028-1045`), so a delegation request carries the
 //! client's forwardable TGT in a KRB-CRED as for krb5
-//! (`init_sec_context.c:296-312`). The initiator delegates only when the
+//! (`init_sec_context.c:256-295`). The initiator delegates only when the
 //! caller asks for it, and `enforce_ok_as_delegate` refuses it for a service
 //! the KDC did not mark `OK-AS-DELEGATE` (`init_sec_context.c:537-586`).
 
