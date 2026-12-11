@@ -56,7 +56,9 @@ pub enum Replay {
     },
     /// The replay cache holds as many live records as it admits: either all of its
     /// slots or, for one client, that client's share of them (memory store).
-    #[error("replay cache capacity {capacity} exhausted")]
+    #[error(
+        "replay cache refused a record: the limit of {capacity} live records is reached (the cache's capacity or one client's share of it)"
+    )]
     Capacity {
         /// The limit that refused the record: the cache's capacity or the client's share
         /// (0 when the share is zero).
