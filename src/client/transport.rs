@@ -135,7 +135,7 @@ use crate::{
     discovery::{
         locate::{EndpointRole, ServerLocator},
         realm::HostRealmResolver,
-        records::{dns_resolver, lookup_name},
+        records::{dns_resolver, lookup_name, owner_name},
     },
     error::Config as ConfigError,
     extensions::Registry,
@@ -271,12 +271,13 @@ impl KdcEndpoint {
     /// Create a configured endpoint from a `host[:port]` value and default port, or
     /// a KDC proxy endpoint from an `https://` URL.
     ///
-    /// A value that starts with `https://` is an MS-KKDCP proxy URL (MIT
-    /// `locate_kdc.c:216-231`), read by [`Url::parse`] with the default port
-    /// 443 whatever `default_port` says; the endpoint has `protocol`
-    /// [`KdcProtocol::Tcp`] whatever `protocol` says. Otherwise `value` is trimmed
-    /// with `str::trim` (Unicode white space included, as every reader of a server entry trims
-    /// it) and read in the first of these forms that fits:
+    /// `value` is trimmed with `str::trim` first (Unicode white space included, as every reader
+    /// of a server entry trims it), so a padded `https://` value is a proxy URL as well (MIT
+    /// compares the text from its first byte). A trimmed value that starts with `https://`
+    /// (lower case, as MIT compares it) is an MS-KKDCP proxy URL (MIT
+    /// `locate_kdc.c:216-231`), read by [`Url::parse`] with the default port 443 whatever
+    /// `default_port` says; the endpoint has `protocol` [`KdcProtocol::Tcp`] whatever
+    /// `protocol` says. Any other trimmed value is read in the first of these forms that fits:
     ///
     /// - a value that `core::net::Ipv6Addr` parses, with an optional `%zone`, is the host, with
     ///   `default_port` (so `fd00::1:88` is an IPv6 address); this form is checked first. A zone
@@ -294,9 +295,10 @@ impl KdcEndpoint {
     /// - a value without a `:` is the host, with `default_port`.
     ///
     /// The port is ASCII digits only, without a sign or blank. A host name is not empty, holds
-    /// no ASCII blank or control character and no `:`. A value of digits only is a port without
-    /// a host, as MIT reads it. In a value that does not start with `[`, a `[` or `]` is an
-    /// ordinary character.
+    /// no ASCII blank or control character and no `:`, and does not start with white space (a
+    /// bracketed host can: `[\u{a0}host]` is refused, as that white space is padding). A value
+    /// of digits only is a port without a host, as MIT reads it. In a value that does not start
+    /// with `[`, a `[` or `]` is an ordinary character.
     ///
     /// # Errors
     ///
@@ -304,13 +306,14 @@ impl KdcEndpoint {
     /// forms: an empty one (or one of white space only); one of digits only; one that starts
     /// with `[` and has no `]`, has no host or another `[` between the `[` and the first `]`, or
     /// has text after that `]` that is not `:` and a port; one with a port that is not ASCII
-    /// digits of a `u16`; one whose host is empty or holds a blank or a control character; one
-    /// with a `:` that is neither a port separator nor part of an IPv6 address (`host:`,
-    /// `a:b:80`, `http://adm.example:8080/kpx`); and one that looks like an IPv6 address but is
-    /// not one or has an empty or repeated zone (`:::`, `1::2::3`, `1:2:3:4:5:6:7:8:9`, `::1%`,
-    /// `::1%%`, and `fe80::1%eth0:749`, an address with a port and no brackets). Returns
-    /// [`Error::KdcProxy`] with [`crate::error::KdcProxy::InvalidUrl`] for an `https://` value
-    /// that [`Url::parse`] refuses.
+    /// digits of a `u16`; one whose host is empty, holds a blank or a control character, or
+    /// starts with white space; one with a `:` that is neither a port separator nor part of an
+    /// IPv6 address (`host:`, `a:b:80`, `http://adm.example:8080/kpx`); and one that looks like
+    /// an IPv6 address but is not one or has an empty or repeated zone (`:::`, `1::2::3`,
+    /// `1:2:3:4:5:6:7:8:9`, `::1%`, `::1%%`, and `fe80::1%eth0:749`, an address with a port and
+    /// no brackets). Returns [`Error::KdcProxy`] with
+    /// [`crate::error::KdcProxy::InvalidUrl`] for an `https://` value that [`Url::parse`]
+    /// refuses.
     #[inline]
     pub fn configured_with_default_port(
         protocol: KdcProtocol,
@@ -2608,7 +2611,9 @@ impl Tokio {
     /// # Errors
     ///
     /// Returns [`Error::DnsSrvLookup`] when the SRV lookup fails for a reason
-    /// other than absence, and the error of the weighted draw.
+    /// other than absence or when the name forms no DNS name even by the relaxed
+    /// rule of [`owner_name`] (no question is sent), and the error of the
+    /// weighted draw.
     ///
     /// # Cancel safety
     ///
@@ -2654,7 +2659,12 @@ impl Tokio {
         realm: &str,
         protocol: KdcProtocol,
     ) -> Result<Option<srv_targets::SrvAnswer>, Error> {
-        let lookup = match resolver.srv_lookup(query).await {
+        let owner = owner_name(query).map_err(|source| Error::DnsSrvLookup {
+            realm: realm.to_owned(),
+            protocol,
+            message: source.to_string(),
+        })?;
+        let lookup = match resolver.srv_lookup(owner).await {
             Ok(lookup) => lookup,
             Err(source) if source.is_no_records_found() => return Ok(None),
             Err(source) => {
@@ -2684,11 +2694,14 @@ impl Tokio {
                 (
                     srv.priority,
                     srv.weight,
-                    srv.target.to_utf8().trim_end_matches('.').to_owned(),
+                    srv_targets::Target {
+                        text: srv.target.to_utf8().trim_end_matches('.').to_owned(),
+                        name: Some(srv.target.clone()),
+                    },
                     srv.port,
                 )
             })
-            .filter(|(_, _, target, _)| !target.is_empty() && target != ".")
+            .filter(|(_, _, target, _)| !target.text.is_empty() && target.text != ".")
             .collect::<Vec<_>>();
         order_srv_records(&mut records, srv_draw)?;
         Ok(Some(srv_targets::SrvAnswer {
@@ -2945,7 +2958,7 @@ fn refuse_disabled_timestamp(config: &Config, request: &BuiltAsReq) -> Result<()
 ///
 /// # Errors
 /// Returns the draw error or a transport error for an invalid draw.
-fn order_srv_records<F>(records: &mut [(u16, u16, String, u16)], mut draw: F) -> Result<(), Error>
+fn order_srv_records<T, F>(records: &mut [(u16, u16, T, u16)], mut draw: F) -> Result<(), Error>
 where
     F: FnMut(u64) -> Result<u64, Error>,
 {
@@ -3047,13 +3060,18 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 
 /// Resolve every address of an SRV or URI record target; IP literals pass through.
 ///
-/// A name that does not exist, has no address data or cannot be formed as a DNS
-/// name (an empty or longer than 63 bytes label, a control character) gives an
-/// empty list: the target is skipped, as MIT skips an entry whose lookup gives
-/// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
-/// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`). The name is formed by
-/// the relaxed rule, so an underscore label (an Active Directory host name) is
+/// The name of an SRV target is the one its record carries and is looked up as
+/// it is. The name of a URI target is formed from its text by the relaxed rule
+/// ([`owner_name`]), so an underscore label (an Active Directory host name) is
 /// looked up.
+///
+/// A name that does not exist or has no address data gives
+/// [`srv_targets::HostLookup::NoRecords`]; the text of a URI target that cannot be
+/// formed as a DNS name (an empty or longer than 63 bytes label, a control
+/// character) gives [`srv_targets::HostLookup::NoName`] and no question is sent.
+/// Either way the target is skipped, as MIT skips an entry whose lookup gives
+/// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
+/// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`).
 ///
 /// # Errors
 ///
@@ -3070,27 +3088,39 @@ async fn resolve_dns_endpoint_host(
     resolver: &TokioResolver,
     realm: &str,
     protocol: KdcProtocol,
-    target: &str,
-) -> Result<Vec<String>, Error> {
-    if target.parse::<IpAddr>().is_ok() {
-        return Ok(vec![target.to_owned()]);
+    target: &srv_targets::Target,
+) -> Result<srv_targets::HostLookup, Error> {
+    let text = target.text.as_str();
+    if text.parse::<IpAddr>().is_ok() {
+        return Ok(srv_targets::HostLookup::Addresses(vec![text.to_owned()]));
     }
 
-    let lookup_name = if target.ends_with('.') {
-        target.to_owned()
+    let name = if let Some(name) = &target.name {
+        name.clone()
     } else {
-        format!("{target}.")
-    };
-    let Ok(name) = rr::Name::from_str_relaxed(&lookup_name) else {
-        return Ok(Vec::new());
+        let mut fully_qualified = text.to_owned();
+        if !fully_qualified.ends_with('.') {
+            fully_qualified.push('.');
+        }
+        let Ok(name) = owner_name(&fully_qualified) else {
+            return Ok(srv_targets::HostLookup::NoName);
+        };
+        name
     };
     match resolver.lookup_ip(name).await {
-        Ok(lookup) => Ok(lookup.iter().map(|ip| ip.to_string()).collect()),
-        Err(source) if source.is_no_records_found() => Ok(Vec::new()),
+        Ok(lookup) => {
+            let hosts: Vec<String> = lookup.iter().map(|ip| ip.to_string()).collect();
+            Ok(if hosts.is_empty() {
+                srv_targets::HostLookup::NoRecords
+            } else {
+                srv_targets::HostLookup::Addresses(hosts)
+            })
+        }
+        Err(source) if source.is_no_records_found() => Ok(srv_targets::HostLookup::NoRecords),
         Err(source) => Err(Error::DnsSrvLookup {
             realm: realm.to_owned(),
             protocol,
-            message: format!("target {target}: {source}"),
+            message: format!("target {text}: {source}"),
         }),
     }
 }

@@ -650,7 +650,8 @@ pub enum Client {
         /// One `authority: error` entry per endpoint of that pass, in the order
         /// tried; for a discovery failure, one entry per published record set
         /// none of whose targets resolved (`target <name>: <reason>` joined by
-        /// `; `), the UDP set first.
+        /// `; `, the reason being that the name has no address data or that it
+        /// forms no DNS name), the UDP set first.
         failures: Vec<String>,
     },
     /// Tokio transport exchange timed out.
@@ -2548,7 +2549,9 @@ pub enum Service {
     ReplayCacheClockRollback,
     /// The replay cache holds as many live records as it admits: either every slot of the
     /// cache or, for one client, that client's share of the slots.
-    #[error("replay cache capacity {capacity} exhausted")]
+    #[error(
+        "replay cache refused a record: the limit of {capacity} live records is reached (the cache's capacity or one client's share of it)"
+    )]
     ReplayCacheCapacityExceeded {
         /// The limit that refused the record: the cache's maximum number of live records, or
         /// the per-client share when that was reached first.

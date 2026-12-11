@@ -9,18 +9,20 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use md5::{Digest as _, Md5};
-use rasn::der;
+use rasn::{der, types::Integer};
 use rskrb5_ng::{
     ap_req,
-    error::{Gss, Service},
+    crypto::KerberosEtype,
+    error::{Gss, KrbCred, Service},
     gss::{Accepted, Acceptor, AcceptorOptions, ChannelBindings, ContextFlags},
+    keytab::EncryptionKey,
     service::Validator,
     spnego::Krb5MechToken,
 };
 
 use super::{
     context::TestError,
-    support::{HOST, REALM, USER, keytab, name, text, ticket_for, time},
+    support::{HOST, REALM, USER, keytab, name, session_key, text, ticket_for, time},
 };
 
 /// The GSS checksum type.
@@ -56,6 +58,8 @@ struct Request {
     authorization: Option<rasn_kerberos::AuthorizationData>,
     /// The delegation option's KRB-CRED bytes.
     delegation: Option<Vec<u8>>,
+    /// The authenticator's sub-key.
+    subkey: Option<EncryptionKey>,
     /// Whether the AP-REQ goes raw (DCE style) instead of framed.
     raw: bool,
 }
@@ -70,6 +74,7 @@ impl Request {
             mutual: false,
             authorization: None,
             delegation: None,
+            subkey: None,
             raw: false,
         }
     }
@@ -106,7 +111,13 @@ impl Request {
             }),
             cusec: CUSEC.fetch_add(1, Ordering::Relaxed).into(),
             ctime: time(SystemTime::now())?,
-            subkey: None,
+            subkey: self
+                .subkey
+                .as_ref()
+                .map(|key| rasn_kerberos::EncryptionKey {
+                    r#type: key.etype(),
+                    value: key.value().to_vec().into(),
+                }),
             seq_number: Some(7),
             authorization_data: self.authorization.clone(),
         };
@@ -329,5 +340,111 @@ fn a_refused_framed_dce_ap_req_is_then_a_replay() -> Result<(), TestError> {
         acceptor.accept_sec_context(&token),
         Err(Gss::Service(Service::Replay))
     ));
+    Ok(())
+}
+
+/// The initiator's sub-key of the delegation tests.
+fn initiator_subkey() -> EncryptionKey {
+    EncryptionKey::new(18, vec![0x3c; 32])
+}
+
+/// A KRB-CRED without tickets whose encrypted part holds the Microseconds INTEGER `usec`,
+/// sealed under `key` (key usage 14, zero confounder).
+fn sealed_credential(usec: i32, key: &EncryptionKey) -> Result<Vec<u8>, TestError> {
+    let part = rasn_kerberos::EncKrbCredPart {
+        ticket_info: Vec::new(),
+        nonce: None,
+        timestamp: None,
+        usec: Some(Integer::from(usec)),
+        sender_address: None,
+        recipient_address: None,
+    };
+    let cipher = KerberosEtype::from_etype_id(key.etype())
+        .ok_or("the etype of the key")?
+        .encrypt_message_with_confounder(key.value(), &der::encode(&part)?, 14, &[0; 16])?;
+    let message = rasn_kerberos::KrbCred {
+        pvno: Integer::from(5_i32),
+        msg_type: Integer::from(22_i32),
+        tickets: Vec::new(),
+        enc_part: rasn_kerberos::EncryptedData {
+            etype: key.etype(),
+            kvno: None,
+            cipher: cipher.into(),
+        },
+    };
+    Ok(der::encode(&message)?)
+}
+
+/// The refusal of a request that delegates `credential`, the authenticator carrying `subkey`.
+fn delegating(credential: Vec<u8>, subkey: Option<EncryptionKey>) -> Option<Gss> {
+    let mut request = Request::plain();
+    request.flags = ContextFlags::CONF
+        .union(ContextFlags::INTEG)
+        .union(ContextFlags::DELEG)
+        .bits();
+    request.delegation = Some(credential);
+    request.subkey = subkey;
+    accept(&request, AcceptorOptions::new()).err()
+}
+
+/// A delegated KRB-CRED that opened under a key and is then refused reports that refusal
+/// (FU-MSG-P09).
+///
+/// It does so whichever of the two keys opened it and whether or not the authenticator carried
+/// a sub-key (MIT `krb5_rd_cred` returns the decode error of the key that opened it,
+/// `rd_cred.c:58-69`): the failure of the key tried after it must not replace it.
+#[test]
+fn a_delegated_credential_refused_after_it_authenticated_reports_its_own_error()
+-> Result<(), TestError> {
+    for (opener, subkey) in [
+        (session_key(), None),
+        (session_key(), Some(initiator_subkey())),
+        (initiator_subkey(), Some(initiator_subkey())),
+    ] {
+        let refusal = delegating(sealed_credential(1_000_000, &opener)?, subkey.clone());
+        assert!(
+            matches!(
+                &refusal,
+                Some(Gss::DelegatedCredential(KrbCred::InvalidMessage {
+                    field: "usec",
+                    expected: 999_999_i32,
+                    actual: _
+                }))
+            ),
+            "opened by {opener:?}, sub-key {subkey:?}: {refusal:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The neighbours of the refusal above (FU-MSG-P09).
+///
+/// Both ends of the Microseconds range open under either key and reach the credential check. A
+/// message that opens under no key is an integrity failure, reported for the key tried last:
+/// the session key (MIT's order tries the sub-key first), whatever the sub-key's enctype.
+#[test]
+fn the_delegated_key_trial_opens_under_either_key_and_ends_in_an_integrity_failure()
+-> Result<(), TestError> {
+    for opener in [session_key(), initiator_subkey()] {
+        for usec in [0_i32, 999_999_i32] {
+            let refusal = delegating(sealed_credential(usec, &opener)?, Some(initiator_subkey()));
+            assert!(
+                matches!(&refusal, Some(Gss::DefectiveToken(_))),
+                "opened by {opener:?}, usec {usec}: {refusal:?}"
+            );
+        }
+    }
+    let stranger = EncryptionKey::new(18, vec![0x77; 32]);
+    for subkey in [
+        None,
+        Some(initiator_subkey()),
+        Some(EncryptionKey::new(17, vec![0x22; 16])),
+    ] {
+        let refusal = delegating(sealed_credential(5, &stranger)?, subkey.clone());
+        assert!(
+            matches!(&refusal, Some(Gss::DelegatedCredential(KrbCred::Crypto(_)))),
+            "sub-key {subkey:?}: {refusal:?}"
+        );
+    }
     Ok(())
 }

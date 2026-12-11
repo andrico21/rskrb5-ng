@@ -92,7 +92,8 @@ Features, dependencies and companion crate:
   there the `%{uid}` and `%{euid}` tokens of credential file names and the
   default `dfl` replay-cache file name read the process identity from
   `/proc/self/status` as on Linux; the `%{uid}` expansion of the config
-  template and the kernel keyring store stay Linux-only. (FU-DEP-P07).
+  template, the kernel keyring store and the owner check of locked credential
+  files stay Linux-only. (FU-DEP-P07).
 - `url` is locked at 2.5.9 (RUSTSEC-2026-0592, FU-DEP-P01), and `cookie`, which
   the `http-client` leaf brings in through `cookie_store`, at 0.18.3
   (RUSTSEC-2026-0594 concerns its `private` feature, which is not enabled).
@@ -590,11 +591,11 @@ Service acceptor and HTTP layer:
   ticket session key with key usage 19; in an authenticator, where the client
   could have written it, it is `UnsupportedAuthorizationData`. An AD-AND-OR
   element is refused as `UnsupportedAuthorizationData` unless the application
-  attaches a `ConditionEvaluator` with `Validator::with_authorization_conditions`;
-  with one, the element passes when at least its condition count of its
-  conditions are satisfied, a condition the evaluator does not understand never
-  counts, and a count below one or above the number of conditions is refused
-  (RFC 4120 §5.2.6.2; FU-RPL-P04).
+  attaches a `ConditionEvaluator` with
+  `Validator::with_authorization_conditions`; with one, the element passes when
+  at least its condition count of its conditions are satisfied, a condition the
+  evaluator does not understand never counts, and a count below one or above
+  the number of conditions is refused (RFC 4120 §5.2.6.3; FU-RPL-P04).
 - A cross-realm ticket without TRANSITED-POLICY-CHECKED is rejected unless a
   caller-supplied `TransitValidator` accepts its path (RFC 4120 §§2.7,
   3.3.3.2) (RSK-3E3C2278, run-2 lead `unchecked-cross-realm-transit`).
@@ -1298,6 +1299,9 @@ Passwords and secret ownership:
 - Secret staging preallocates MIC/Wrap checksum inputs, AES/DES3 padding and
   partial AES-CTS decryption and keytab/ccache serialization before copying secrets. Unknown-length ccache
   serde sequences erase each replaced allocation (FU-SPN-R15).
+- The RPCSEC_GSS record reader and decoder now grow their zeroizing buffer
+  through the shared staging owner, so no replaced block is freed unerased.
+  (FU-SEC-P10).
 - Both password request builders reject fractional KRB-PRIV timestamps and
   out-of-range microseconds before producing a mutation frame (FU-TRN-R02).
 - Kadmin reply-key generation and random message confounders own erasure before
@@ -1704,6 +1708,11 @@ Service and replay cache:
   `MemoryReplayStore` no longer prints the replay records (client principals,
   times, digests); `ReplayCache`'s `Debug` shows the limits and the record
   count only. (FU-SVC-P04).
+- The Display text of `error::Replay::Capacity` and
+  `error::Service::ReplayCacheCapacityExceeded` now says that the limit of N
+  live records (the cache's capacity or one client's share of it) is reached,
+  where it said `replay cache capacity N exhausted` also for a client's share;
+  the variants and their fields are unchanged. (FU-SVC-P08).
 - `AuthContext::rd_cred` checks the sequence number of a plain KRB-CRED
   received over a protected channel, as MIT krb5 does, so a following KRB-PRIV
   or KRB-SAFE is accepted in order. (FU-MSG-P01).
@@ -1733,15 +1742,22 @@ Service and replay cache:
   instead of returning the value, and so do the `decrypt_*` functions that
   decode through them. As a consequence `validate_ap_req` and the AP-REP
   verification of the service and SPNEGO paths report `InvalidMessage` (field
-  `cusec`) for such a value, where they reported `IntegerOutOfRange`;
-  `verify_kpasswd_ap_rep` reports `InvalidMessage` (field `cusec`) for such an
-  AP-REP, where it reported `KpasswdReplyControl` (the password change wraps it
-  in `KpasswdOutcomeUnknown`, as it wrapped the old error);
-  `AuthContext::rd_priv`, `rd_safe` and `rd_cred` report the codec
-  `InvalidMessage` (field `usec`), where they reported `TimeOutOfRange`; and
-  the GSS initiator reports the AP-REP `InvalidMessage`, where it reported
-  `DefectiveToken`, while the DCE-style acceptor now refuses the initiator
-  AP-REP, which it did not check. (FU-MSG-P04).
+  `cusec`) for such a value, where the service paths reported
+  `IntegerOutOfRange` and the SPNEGO verification reported it only for a value
+  that does not fit `u32`; `verify_kpasswd_ap_rep` reports `InvalidMessage`
+  (field `cusec`) for such an AP-REP, where it reported `KpasswdReplyControl`
+  (the password change wraps it in `KpasswdOutcomeUnknown`, as it wrapped the
+  old error); the password change reports `KpasswdOutcomeUnknown` wrapping
+  `Kadmin(InvalidKerberosMessage)` (field `usec`) for a KRB-PRIV result with
+  such a `usec`, where it reported `KpasswdReplyControl`, and
+  `kadmin::Reply::decrypt_result` refuses it the same way, where it returned
+  the result; `AuthContext::rd_priv`, `rd_safe` and `rd_cred` report the codec
+  `InvalidMessage` (field `usec`), where they reported `TimeOutOfRange`; the
+  GSS initiator reports the AP-REP `InvalidMessage`, where it reported
+  `DefectiveToken`, while the DCE-style acceptor now refuses an initiator
+  AP-REP with such a `cusec`, which it accepted; and the GSS acceptor refuses a
+  delegated KRB-CRED with such a `usec` (`DelegatedCredential` wrapping
+  `KrbCred::InvalidMessage`), which it accepted. (FU-MSG-P04).
 - `krb_priv::build_krb_priv_with_confounder` names the field `usec` in the
   `InvalidMessage` it returns for a `usec` outside 0 to 999999 (it was the text
   `usec upper bound (minimum 0)`), the field the decoders name. (FU-MSG-P06).
@@ -1750,6 +1766,17 @@ Service and replay cache:
   `Decode` for a malformed plaintext) instead of the integrity failure of the
   session key it tries next; a message that opens under no key still reports
   the integrity failure. (FU-MSG-P08).
+- `gss::Acceptor::accept_sec_context` reports the refusal of a delegated
+  KRB-CRED that authenticated (`Gss::DelegatedCredential` wrapping
+  `KrbCred::InvalidMessage` for a `usec` outside 0 to 999999, or `Decode` for a
+  malformed plaintext) instead of the integrity failure of the other key it
+  tries next, and tries the initiator sub-key before the session key, as MIT
+  krb5 does; a message that opens under no key still reports the integrity
+  failure. (FU-MSG-P09).
+- `EncryptedChallenge::padata` reports a `Malformed` reason that names the
+  microseconds, not a fractional second, for a whole-second time whose `usec`
+  is outside 0 to 999999, and its `# Errors` documentation names `Malformed`,
+  which it returns, instead of `Codec`. (FU-MSG-P13).
 - The IAKERB acceptor (`gss::iakerb::Context::accept_sec_context`) leaves a
   proxy token it refuses out of the `IAKERB-FINISHED` transcript, so an
   application can present the same token again after a failed relay or a
@@ -2034,6 +2061,13 @@ Transport:
   after a host) is removed by every reader of the entry, so `kdc = host`
   followed by a no-break space names the host, and the administration client
   accepts the same padded `admin_server` as the password change. (FU-DSC-P31).
+- A server entry whose bracketed host starts with Unicode white space (a
+  no-break space after the opening bracket) is now refused by every reader of a
+  server entry, instead of naming one host for the administration client and
+  another for the password change. (FU-DSC-P39).
+- The `BadAdminServer` error for a malformed `admin_server` entry now names the
+  entry without the white space at its edges, as the KDC endpoint error does.
+  (FU-DSC-P40).
 
 Gates, tests and CI:
 
@@ -2193,6 +2227,16 @@ Further behaviour changes of this release:
   and the next record is used, and a name with an underscore label is looked up
   instead of failing the discovery of the whole role; a failing resolver
   (SERVFAIL, refusal, timeout) still aborts it. (FU-DSC-P34).
+- A realm, a site or a host name with an underscore label (such as
+  `MY_REALM.EXAMPLE`) is now looked up in DNS for SRV, URI, TXT realm and
+  canonical-name discovery, as an SRV or URI target already was; before, no DNS
+  question was sent. (FU-DSC-P35).
+- The endpoint failure of a URI target that forms no DNS name now says that it
+  forms no DNS name, instead of reporting that no address records were found.
+  (FU-DSC-P36).
+- An SRV target whose label holds raw non-ASCII bytes is now looked up under
+  the name the record carries (with an explicit DNS server) instead of under
+  another name. (FU-DSC-P37).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).

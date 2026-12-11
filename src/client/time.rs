@@ -5,6 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use rasn_kerberos::KerberosTime;
 
+use crate::messages::microseconds_fit;
+
 /// Validate explicit authenticator seconds and microseconds before encryption.
 /// # Errors
 /// Returns a local encoding error for fractions or microseconds outside RFC 4120.
@@ -14,7 +16,7 @@ pub(super) fn authenticator(
     target: &'static str,
 ) -> Result<KerberosTime, super::Error> {
     let (_, nanos) = super::unix_timestamp_parts(value)?;
-    (nanos == 0 && usec < 1_000_000).ok_or_else(|| super::Error::Encode {
+    (nanos == 0 && microseconds_fit(usec)).ok_or_else(|| super::Error::Encode {
         target,
         message: "expected whole seconds and microseconds in 0..=999999".to_owned(),
     })?;

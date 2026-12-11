@@ -17,6 +17,7 @@ use rasn::der;
 use rasn_kerberos::{EncryptedData, PaData, PaEncTsEnc};
 use rskrb5_ng::{
     crypto::{KerberosEtype, prf},
+    error::Fast,
     keytab::EncryptionKey,
     preauth::{
         encrypted_challenge::{
@@ -108,14 +109,26 @@ fn challenge_keys(row: &Derivation, armor: &[u8], long_term: &[u8]) -> Result<()
         .ok_or("time")?;
     let padata = challenge.padata((at, 123))?;
     let fractional = at.checked_add(Duration::from_micros(1)).ok_or("time")?;
-    assert!(
-        challenge.padata((fractional, 0)).is_err(),
-        "a fractional second"
+    let before_epoch = UNIX_EPOCH
+        .checked_sub(Duration::from_secs(1))
+        .ok_or("time")?;
+    let refused = |input| match challenge.padata(input) {
+        Err(Fast::Malformed {
+            structure: "PA-ENC-TS-ENC",
+            reason,
+        }) => Ok(reason),
+        _ => Err("a refusal other than Malformed PA-ENC-TS-ENC"),
+    };
+    // Each refusal names its own broken rule: a whole second with microseconds outside
+    // 0..=999999 is not reported as a fractional second (FU-MSG-P13).
+    let (fraction, microseconds, early) = (
+        refused((fractional, 0))?,
+        refused((at, 1_000_000))?,
+        refused((before_epoch, 0))?,
     );
-    assert!(
-        challenge.padata((at, 1_000_000)).is_err(),
-        "a million microseconds"
-    );
+    assert_ne!(fraction, microseconds, "a million microseconds");
+    assert_ne!(fraction, early, "a time before the epoch");
+    assert_ne!(microseconds, early, "a time before the epoch");
     assert!(
         challenge.padata((at, 999_999)).is_ok(),
         "the last microsecond"

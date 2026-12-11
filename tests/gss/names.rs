@@ -4,7 +4,7 @@
 //! type MIT krb5 1.22.2 imports (`import_name.c:126-345`, `disp_name.c:28-78`,
 //! `export_name.c:28-88`, `compare_name.c`, `canon_name.c`).
 //!
-//! The principal-name vectors follow MIT's `krb5_parse_name` (`parse.c:30-250`)
+//! The principal-name vectors follow MIT's `krb5_parse_name` (`parse.c:37-238`)
 //! and `krb5_unparse_name` (`unparse.c:60-135`); the exported-name vector is the
 //! RFC 2743 section 3.2 layout MIT writes, assembled byte by byte here.
 

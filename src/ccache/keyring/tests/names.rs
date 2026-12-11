@@ -15,7 +15,7 @@ fn residual_of(text: &str) -> Result<Residual, Error> {
     Residual::parse(text)
 }
 
-/// A bare collection name uses the legacy anchor (`cc_keyring.c:285-292`).
+/// A bare collection name uses the legacy anchor (`cc_keyring.c:371-375`).
 #[test]
 fn bare_collection_is_legacy() -> Result<(), TestError> {
     let residual = residual_of("login")?;
@@ -26,7 +26,7 @@ fn bare_collection_is_legacy() -> Result<(), TestError> {
 }
 
 /// Every anchor name is recognised and an anchor with a collection has no
-/// subsidiary (`cc_keyring.c:494-522`).
+/// subsidiary (`cc_keyring.c:384-398,484-522`).
 #[test]
 fn anchors_are_recognised() -> Result<(), TestError> {
     for (text, anchor) in [
@@ -45,7 +45,7 @@ fn anchors_are_recognised() -> Result<(), TestError> {
 }
 
 /// The subsidiary is everything after the second colon, colons included
-/// (`cc_keyring.c:299-306`); an empty collection is allowed.
+/// (`cc_keyring.c:391-398`); an empty collection is allowed.
 #[test]
 fn subsidiary_keeps_later_colons() -> Result<(), TestError> {
     let residual = residual_of("thread:krb:a:b")?;
@@ -100,7 +100,7 @@ fn primary_payload_matches_mit() -> Result<(), TestError> {
 }
 
 /// The malformed primary payloads of `parse_index` and the version check
-/// (`cc_keyring.c:556-571,622-625`): a short header, a length past the
+/// (`cc_keyring.c:555-570,628-630`): a short header, a length past the
 /// payload, an empty name, a NUL, and a name that is not UTF-8.
 #[test]
 fn malformed_primary_payloads_are_rejected() {

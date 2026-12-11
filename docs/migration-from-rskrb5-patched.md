@@ -499,25 +499,41 @@ first-use race is not prevented by replay detection. No API signatures change.
 Service acceptance rejects fractional ticket `authtime`, `starttime`, `endtime`
 and `renew-till`, plus fractional authenticator `ctime`, with the new
 `Service::FractionalKerberosTime` variant. Service AP-REP verification and
-construction enforce the same rule, including mutable public construction
-inputs. Fractions are neither truncated nor added to `cusec`; the separate
-microseconds field remains valid. Generic DER codecs are unchanged.
+construction enforce the same rule. Fractions are neither truncated nor added
+to `cusec`; the separate microseconds field remains valid. Generic DER codecs
+are unchanged.
 
 ### Strict Microseconds domain (RSK-985742B6)
 
-The decoders refuse a `cusec` or `usec` outside 0..=999999 (the raw
-`ap_req::decode_authenticator`, `ap_rep::decode_enc_ap_rep_part`,
-`krb_priv::decode_enc_krb_priv_part`, `krb_cred::decode_enc_krb_cred_part` and
-`krb_safe::decode`), so Service AP-REQ acceptance, `ValidatedApReq::verify_ap_rep`
-and the SPNEGO verification report `Service::InvalidMessage` with field `cusec`
-(expected 999999) for such a value. v0.2.2 reported
-`Service::IntegerOutOfRange` for the same input, so a caller that matched that
-variant for a hostile authenticator must match `InvalidMessage` as well.
-`Service::IntegerOutOfRange` (v0.2.2 `service::Error::IntegerOutOfRange`, raised
-only for integers that do not fit `u32`) remains for building a reply from a
-mutated public `authenticator_cusec` field. Values at or above one million are
-not normalized into additional seconds. Zero and 999999 remain valid. Public
-signatures are unchanged.
+The decoders refuse a `cusec` or `usec` outside 0..=999999 with `InvalidMessage`,
+naming the field their own message uses (`cusec` in the authenticator and the
+AP-REP part, `usec` in the KRB-PRIV, KRB-CRED and KRB-SAFE parts) and quoting
+the value: the raw `ap_req::decode_authenticator`,
+`ap_rep::decode_enc_ap_rep_part`, `krb_priv::decode_enc_krb_priv_part` (the
+`kadmin` one reports `Kadmin::InvalidKerberosMessage`),
+`krb_cred::decode_enc_krb_cred_part` and `krb_safe::decode`, and so the
+`decrypt_*` functions that decode through them; the builder
+`krb_priv::build_krb_priv_with_confounder` refuses it the same way. Service
+AP-REQ acceptance and `ValidatedApReq::verify_ap_rep` therefore report
+`Service::InvalidMessage`, and the SPNEGO verification
+`Spnego::InvalidMessage`, with field `cusec` (expected 999999) for such a
+value.
+
+v0.2.2 had no range check in a decoder: its service and SPNEGO code converted
+the value to `u32` and reported `Service::IntegerOutOfRange` (in SPNEGO
+verification `Spnego::IntegerOutOfRange`) only for a value that does not fit
+`u32`. A `cusec` from 1,000,000 to 4,294,967,295 was not refused as a range
+error: it counted as extra microseconds on the authenticator's time and was
+accepted when the sum stayed inside the clock skew. A caller that matched
+`IntegerOutOfRange` for a hostile authenticator or reply must match
+`InvalidMessage` as well, and 0.3 refuses a value that 0.2.2 did not.
+
+No public function returns `Service::IntegerOutOfRange` for microseconds any
+more: a `ValidatedApReq` keeps its authenticator fields private (they were
+public in v0.2.2) and has no public setter (FU-GSS-P01), so building a reply
+cannot meet an out-of-range `cusec`; the variant stays in the enum. Values at
+or above one million are not normalized into additional seconds. Zero and
+999999 remain valid. The range check itself changes no public signature.
 
 ### Bounded replay-cache lifecycle (RSK-7D80FA41)
 
@@ -804,7 +820,11 @@ the request metadata (300 seconds by default, and for
 sender; absent that option, the sender must have valid IPv4/IPv6 encoding but
 is not bound to the transport endpoint. A supplied response recipient must
 match `RequestOptions::sender_address`. Raw `Reply::decrypt_result` remains a
-decryption-only API with no contextual freshness/address claim.
+decryption-only API with no contextual freshness/address claim; like every
+KRB-PRIV decoder it refuses a `usec` outside 0..=999999 with
+`Kadmin::InvalidKerberosMessage` (field `usec`). A password change that meets
+such a `usec` reports that refusal inside `KpasswdOutcomeUnknown`, not
+`KpasswdReplyControl`: the decoder refuses it before the controls are read.
 
 ## Follow-up review changes
 

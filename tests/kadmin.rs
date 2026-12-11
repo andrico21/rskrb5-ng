@@ -1096,6 +1096,57 @@ mod tests {
         Ok(())
     }
 
+    /// Pins that `decrypt_result` refuses an authenticated KRB-PRIV whose `usec` is outside
+    /// 0..=999999 as every KRB-PRIV decoder does, and returns the result at the end of the range
+    /// (FU-MSG-P11).
+    #[test]
+    fn decrypt_result_refuses_a_usec_outside_the_range() -> Result<(), TestError> {
+        let key = EncryptionKey::new(18, vec![0x42; 32]);
+        for (usec, accepted) in [(999_999_i32, true), (1_000_000_i32, false)] {
+            let part = rasn_kerberos::EncKrbPrivPart {
+                user_data: [&KPASSWD_SUCCESS.to_be_bytes()[..], b"changed"]
+                    .concat()
+                    .into(),
+                timestamp: None,
+                usec: Some(Integer::from(usec)),
+                seq_number: None,
+                sender_address: ipv4_host_address([127, 0, 0, 1]),
+                recipient_address: None,
+            };
+            // Key usage 13 is the KRB-PRIV encrypted part.
+            let cipher = KerberosEtype::from_etype_id(18)
+                .context("AES256")?
+                .encrypt_message_with_confounder(key.value(), &der::encode(&part)?, 13, &[0; 16])?;
+            let mut reply = Reply::parse(&decode_hex(MARSHALLED_KPASSWD_REP)?)?;
+            reply.set_krb_priv(Some(rasn_kerberos::KrbPriv {
+                pvno: Integer::from(KRB_PRIV_PVNO),
+                msg_type: Integer::from(KRB_PRIV_MSG_TYPE),
+                enc_part: rasn_kerberos::EncryptedData {
+                    etype: 18,
+                    kvno: None,
+                    cipher: cipher.into(),
+                },
+            }));
+            let result = reply.decrypt_result(&key);
+            if accepted {
+                assert_eq!(result?.code, KPASSWD_SUCCESS);
+            } else {
+                assert!(
+                    matches!(
+                        result,
+                        Err(KadminError::InvalidKerberosMessage {
+                            field: "usec",
+                            expected: 999_999_i32,
+                            actual: _
+                        })
+                    ),
+                    "usec {usec}"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Pins the errors for short, truncated, misversioned and inconsistent reply frames.
     #[test]
     fn kpasswd_reply_rejects_malformed_frames() {

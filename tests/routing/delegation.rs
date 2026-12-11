@@ -626,7 +626,7 @@ async fn s4u2self_options_add_canonicalize_and_forwardable() -> Result<(), TestE
 
 /// After the first hop the user is fixed: a later KDC that names another
 /// user in its `PA-S4U-X509-USER` answer is refused (MIT
-/// `s4u_creds.c:529-533`).
+/// `s4u_creds.c:574-577`).
 #[tokio::test]
 async fn s4u2self_refuses_a_user_renamed_after_the_first_hop() -> Result<(), TestError> {
     // Given a service KDC that names mallory whoever the request names.
@@ -659,7 +659,7 @@ async fn s4u2self_refuses_a_user_renamed_after_the_first_hop() -> Result<(), Tes
 }
 
 /// A KDC that refers the `S4U2Self` request to its own realm is a referral
-/// loop (MIT `s4u_creds.c:620-628`).
+/// loop (MIT `s4u_creds.c:603-620`).
 #[tokio::test]
 async fn s4u2self_referral_to_the_same_realm_is_a_loop() -> Result<(), TestError> {
     // Given a user KDC that refers the enterprise request to itself.

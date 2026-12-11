@@ -5,17 +5,17 @@ use super::checks;
 use crate::ccache::Principal;
 
 /// MIT reads lines with `fgets` into a 256-byte buffer
-/// (`ccselect_k5identity.c:162`); a longer line never matches here.
+/// (`ccselect_k5identity.c:158,177`); a longer line never matches here.
 const MAX_LINE_BYTES: usize = 255;
 /// MIT `KRB5_NT_PRINCIPAL`, the name type `krb5_parse_name` assigns.
 const NT_PRINCIPAL: i32 = 1;
 /// MIT `KRB5_NT_SRV_HST`.
 const NT_SRV_HST: i32 = 3;
-/// The separators MIT's line parser skips (`ccselect_k5identity.c:94`).
+/// The separators MIT's line parser skips (`ccselect_k5identity.c:96`).
 const BLANKS: [u8; 4] = *b" \t\r\n";
 
 /// The client principal of the first line whose constraints `server`
-/// satisfies (MIT `k5identity_choose`, `ccselect_k5identity.c:183-187`).
+/// satisfies (MIT `k5identity_choose`, `ccselect_k5identity.c:176-183`).
 pub(super) fn choose(
     bytes: &[u8],
     server: &Principal,

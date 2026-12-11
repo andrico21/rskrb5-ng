@@ -51,13 +51,13 @@ pub const REGISTRY: Registry = Registry::new(
         Entry::new(
             INTENDED_FOR_SERVER,
             "INTENDED_FOR_SERVER",
-            "RFC 4120 section 5.2.6.2",
+            "RFC 4120 section 7.5.4",
             false,
         ),
         Entry::new(
             INTENDED_FOR_APPLICATION_CLASS,
             "INTENDED_FOR_APPLICATION_CLASS",
-            "RFC 4120 section 5.2.6.2",
+            "RFC 4120 section 7.5.4",
             false,
         ),
         Entry::new(KDC_ISSUED, "KDC_ISSUED", "MIT krb5.hin 1.22.2", false),
@@ -65,13 +65,13 @@ pub const REGISTRY: Registry = Registry::new(
         Entry::new(
             MANDATORY_TICKET_EXTENSIONS,
             "MANDATORY_TICKET_EXTENSIONS",
-            "RFC 4120 section 5.2.6.2",
+            "RFC 4120 section 7.5.4",
             false,
         ),
         Entry::new(
             IN_TICKET_EXTENSIONS,
             "IN_TICKET_EXTENSIONS",
-            "RFC 4120 section 5.2.6.2",
+            "RFC 4120 section 7.5.4",
             false,
         ),
         Entry::new(

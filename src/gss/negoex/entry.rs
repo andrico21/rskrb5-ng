@@ -9,7 +9,7 @@ enum Phase {
     Established,
 }
 
-/// One mechanism of a negotiation (MIT `struct negoex_auth_mech`, `gssapiP_negoex.h:122-134`).
+/// One mechanism of a negotiation (MIT `struct negoex_auth_mech`, `gssapiP_negoex.h:115-126`).
 struct Entry {
     /// The mechanism.
     mechanism: Arc<dyn Mechanism>,
@@ -84,7 +84,7 @@ impl Entry {
     }
 
     /// Forget the optimistic context (MIT `check_optimistic_result`,
-    /// `negoex_ctx.c:228-232`).
+    /// `negoex_ctx.c:243-272`).
     fn restart(&mut self) {
         self.session = None;
         self.phase = Phase::Fresh;

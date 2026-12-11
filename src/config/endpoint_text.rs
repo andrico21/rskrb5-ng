@@ -7,10 +7,11 @@
 //! alike by every consumer, white space at the edges included. This is the lowest layer that all
 //! of them reach: the module has no feature gate.
 //!
-//! MIT `k5_parse_host_string` (`src/lib/krb5/krb/parse_host_string.c:68-120`) takes the port
+//! MIT `k5_parse_host_string` (`src/lib/krb5/krb/parse_host_string.c:69-124`) takes the port
 //! with `strtoul`, which also accepts a sign and leading white space, and ends a host at the
 //! first blank or colon. This crate takes ASCII digits only and refuses a host that holds a
-//! blank, a control character or a colon that is not part of an IPv6 address.
+//! blank, a control character or a colon that is not part of an IPv6 address, or that starts with
+//! white space.
 
 use core::net::Ipv6Addr;
 
@@ -19,8 +20,8 @@ use core::net::Ipv6Addr;
 pub(crate) enum Entry<'text> {
     /// A host name or address, bracketed or not, and the port the entry names, if any.
     ///
-    /// The host is never empty and holds no blank or control character; it holds a `:` only
-    /// as a bracketed IPv6 address does.
+    /// The host is never empty, holds no blank or control character and does not start with
+    /// white space; it holds a `:` only as a bracketed IPv6 address does.
     Host {
         /// The host, without brackets.
         host: &'text str,
@@ -117,9 +118,17 @@ fn bracketed(rest: &str) -> Entry<'_> {
     }
 }
 
-/// Whether `host` is a host name: not empty, no ASCII blank or control character, no colon.
+/// Whether `host` is a host name: not empty, no ASCII blank or control character, no colon, and
+/// not starting with white space.
+///
+/// A bracketed host can start with Unicode white space (`[\u{a0}host]`), which is padding: a
+/// reader that writes the host back as `host:port` and reads that text again would read a
+/// different host, as [`trimmed`] removes the padding at the edge of the text.
 fn is_name(host: &str) -> bool {
-    !host.is_empty() && !host.contains(':') && !host.bytes().any(is_blank_or_control)
+    !host.is_empty()
+        && !host.contains(':')
+        && !host.bytes().any(is_blank_or_control)
+        && !host.starts_with(char::is_whitespace)
 }
 
 /// Whether `text` is an IPv6 address, with an optional `%zone`.

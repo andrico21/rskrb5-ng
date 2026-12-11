@@ -2,7 +2,7 @@
 //!
 //! The service verifier is the RFC 3961 checksum of the DER of the elements
 //! under the key that encrypts the ticket, key usage 64 (RFC 7751 section 4;
-//! MIT 1.22.2 `src/kdc/cammac.c:94-103`, `KRB5_KEYUSAGE_CAMMAC` in
+//! MIT 1.22.2 `src/kdc/cammac.c:87-98`, `KRB5_KEYUSAGE_CAMMAC` in
 //! `krb5.hin:1001`). The KDC puts the container inside AD-IF-RELEVANT
 //! (`cammac.c:111-121`) and the indicators in an AD-AUTH-INDICATOR element, a
 //! `SEQUENCE OF UTF8String` (`kdc_authdata.c:301-336`).

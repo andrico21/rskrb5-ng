@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     ccache::Credential,
-    crypto::{Use, selection},
+    crypto::selection,
     error::{AuthMessage as Error, KrbCred},
     krb_cred::{self, KRB_CRED_ENCPART_USAGE, import},
     replay::Tag,
@@ -144,32 +144,9 @@ pub(super) fn read_cred(
             CredentialTransport::Encrypted => return Err(Error::UnauthenticatedTransport),
         }
     } else {
-        let mut failure = Error::NoKey;
-        let mut decrypted = None;
-        for key in super::private_safe::receiving_keys(context) {
-            context
-                .policy
-                .crypto
-                .check_use(key.etype(), Use::ImportedCredential)?;
-            match krb_cred::decrypt_krb_cred_enc_part(&message, key) {
-                Ok(found) => {
-                    decrypted = Some(found);
-                    break;
-                }
-                // Only what a key that does not open the message produces goes on to the
-                // next key; a refusal found in a message that authenticated ends the trial.
-                Err(
-                    error @ (KrbCred::KeyEtypeMismatch {
-                        key_etype: _,
-                        encrypted_data_etype: _,
-                    }
-                    | KrbCred::UnsupportedEtype(_)
-                    | KrbCred::Crypto(_)),
-                ) => failure = Error::from(error),
-                Err(error) => return Err(error.into()),
-            }
-        }
-        decrypted.ok_or(failure)?
+        let mut keys = super::private_safe::receiving_keys(context);
+        let first = keys.next().ok_or(Error::NoKey)?;
+        import::decrypt_part_under::<Error>(&context.policy.crypto, &message, first, keys)?
     };
     let timestamp = match &part.timestamp {
         Some(stamp) => Some(system_time(stamp, part.usec.as_ref())?),

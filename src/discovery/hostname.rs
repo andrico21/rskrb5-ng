@@ -12,7 +12,7 @@ use hickory_resolver::proto::rr;
 use crate::{
     client::transport::Tokio,
     config::{Config, hostname::Canonicalization},
-    discovery::records::dns_resolver,
+    discovery::records::{dns_resolver, owner_name},
     error::Client as Error,
     iana::error_code::KDC_ERR_S_PRINCIPAL_UNKNOWN,
 };
@@ -112,8 +112,8 @@ impl CanonicalizationPolicy {
     /// With DNS the forward lookup's canonical name replaces `host`, and with
     /// `rdns` the name of a reverse lookup of the first address replaces that. A
     /// lookup that fails leaves the name as it was (MIT ignores every lookup
-    /// failure here, `sn2princ.c:107-128`). A name longer than a DNS name is
-    /// never looked up.
+    /// failure here, `sn2princ.c:107-128`). A name longer than a DNS name, or one
+    /// that forms no DNS name even by the relaxed rule, is never looked up.
     ///
     /// # Security
     ///
@@ -143,7 +143,8 @@ impl CanonicalizationPolicy {
         let mut canonical = host.to_owned();
         let mut address = host.parse::<IpAddr>().ok();
         if address.is_none()
-            && let Ok(lookup) = resolver.lookup_ip(host).await
+            && let Ok(owner) = owner_name(host)
+            && let Ok(lookup) = resolver.lookup_ip(owner).await
         {
             address = lookup.iter().next();
             if let Some(name) = lookup

@@ -1,8 +1,47 @@
-//! The integrity tag of IOV tokens ([`super::keyed`]).
+//! The integrity tag of IOV tokens ([`super::keyed`]) and the staging of an opened token.
+
+use core::{error::Error as StdError, time::Duration};
+use std::time::UNIX_EPOCH;
 
 use zeroize::Zeroizing;
 
 use super::{Error, Hmac, IovBuffer, IovKind, Pieces, Sha1, checksum_input, keyed};
+use crate::{
+    client::principal::Principal,
+    crypto::CryptoPolicy,
+    gss::{ContextFlags, EstablishedContext, Name, context::Mechanism, seq},
+    keytab::EncryptionKey,
+    staging::tests::joins,
+};
+
+/// An established context that holds `key` as its session key, started by this end
+/// when `initiated`; its window expects the peer's sequence numbers from zero.
+pub(in crate::gss) fn established(
+    initiated: bool,
+    key: EncryptionKey,
+) -> Result<EstablishedContext, &'static str> {
+    let name = Name::from_principal(&Principal::user("EXAMPLE.TEST", "joiner"));
+    Ok(EstablishedContext {
+        initiated,
+        source: name.clone(),
+        target: name,
+        flags: ContextFlags::default(),
+        session_key: key,
+        initiator_subkey: None,
+        acceptor_subkey: None,
+        send_sequence: 0,
+        window: seq::Window::new(0, false, false),
+        expires: UNIX_EPOCH
+            .checked_add(Duration::from_secs(u64::from(u32::MAX)))
+            .ok_or("an end instant beyond the system time range")?,
+        crypto_policy: CryptoPolicy::default(),
+        delegated: None,
+        pac: None,
+        auth_indicators: Vec::new(),
+        open: true,
+        mechanism: Mechanism::Krb5,
+    })
+}
 
 /// A tag verifies only whole: the right tag does, and so does no shorter prefix of it.
 #[test]
@@ -77,5 +116,39 @@ fn iov_stream_staging_is_sized_before_the_first_plaintext_byte() -> Result<(), E
         .get(216..)
         .ok_or(Error::DefectiveToken("a stream shorter than its pieces"))?;
     assert_eq!(tail, [0x44; 28]);
+    Ok(())
+}
+
+/// Opening a sealed token joins the confounder and the decrypted message in one
+/// zeroizing block of exactly their length.
+///
+/// A plain `[..].concat()` there builds a `Vec` that is freed unerased with the
+/// whole plaintext in it, and no other observer can see that.
+#[test]
+fn iov_unwrap_joins_its_plaintext_in_one_zeroizing_block() -> Result<(), Box<dyn StdError>> {
+    // AES-128 SHA-1: a 16-byte confounder, and a sealed trailer of the 16-byte header copy.
+    let (confounder, header_copy) = (16, 16);
+    for length in [0_usize, 1, 37] {
+        let key = EncryptionKey::new(17, vec![0x42; 16]);
+        let mut sender = established(true, key.clone())?;
+        let mut receiver = established(false, key)?;
+        let mut buffers = [
+            IovBuffer::empty(IovKind::Header),
+            IovBuffer::new(IovKind::Data, vec![0x5A; length]),
+        ];
+        assert!(sender.wrap_iov(&mut buffers, true)?);
+        drop(joins());
+
+        assert!(receiver.unwrap_iov(&mut buffers)?);
+        assert_eq!(
+            joins(),
+            [confounder + length + header_copy],
+            "length {length}: one join of the confounder and the message"
+        );
+        assert_eq!(
+            buffers.get(1).map(IovBuffer::value),
+            Some(vec![0x5A_u8; length].as_slice())
+        );
+    }
     Ok(())
 }

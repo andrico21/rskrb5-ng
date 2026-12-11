@@ -32,7 +32,7 @@ pub(super) fn builtins(k5identity: Option<K5Identity>) -> Registry {
     }
 }
 
-/// MIT `krb5_cc_select` (`ccselect.c:162-185`): authoritative selectors, then
+/// MIT `krb5_cc_select` (`ccselect.c:165-188`): authoritative selectors, then
 /// heuristic ones, each in enabled order; the first answer other than
 /// `NoHandle` ends the selection.
 /// # Errors

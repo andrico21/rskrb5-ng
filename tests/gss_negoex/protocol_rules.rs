@@ -218,7 +218,7 @@ fn message_types(token: &[u8]) -> Result<Vec<u32>, TestError> {
 const CHALLENGE: u32 = 4;
 
 /// An optimistic `AP_REQUEST` the acceptor's mechanism refuses is forgotten
-/// (MIT `negoex_ctx.c:654-660`): the first answer carries no CHALLENGE,
+/// (MIT `negoex_ctx.c:409-414`): the first answer carries no CHALLENGE,
 /// not even the failure token the mechanism offered.
 #[test]
 fn refused_optimistic_tokens_are_forgotten() -> Result<(), TestError> {

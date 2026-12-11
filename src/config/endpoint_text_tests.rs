@@ -30,6 +30,9 @@ fn a_well_formed_entry_keeps_its_parts() {
         (" host\t", "host"),
         ("\u{a0}host\u{3000}", "host"),
         ("\u{2003}[host]\u{85}", "host"),
+        // White space inside the brackets, after the name, is a character of the host: a text
+        // written back as `host:port` keeps it where it is (FU-DSC-P39).
+        ("[host\u{a0}]", "host\u{a0}"),
     ] {
         assert_eq!(
             classify(row.0),
@@ -128,6 +131,13 @@ fn a_text_that_names_no_server_is_malformed() {
         "[::1%]",
         "[::1%]:749",
         "[::1%%]:749",
+        // ... and no ASCII blank or control character (FU-TST-P20).
+        "::1%a b",
+        "::1%a\tb",
+        "::1%a\u{1}b",
+        "::1%a\x7fb",
+        "[::1%a b]:749",
+        "[::1%a\tb]",
         "[fe80::1%eth0%1]",
         ":::",
         "1:2:3:4:5:6:7:8:9",
@@ -151,6 +161,13 @@ fn a_text_that_names_no_server_is_malformed() {
         "[[::1]]",
         "[http:\x2f/adm.example:8080/kpx]:749",
         "[::1]:70000",
+        // A bracketed host that starts with Unicode white space is padding, not a name: a reader
+        // that writes the host back as text (the password-change fallback) would lose it
+        // (FU-DSC-P39).
+        "[\u{a0}host]",
+        "[\u{a0}]",
+        "[\u{3000}host]:749",
+        "\u{2003}[\u{85}host]\u{a0}",
     ] {
         assert_eq!(classify(text), Entry::Malformed, "{text:?}");
     }

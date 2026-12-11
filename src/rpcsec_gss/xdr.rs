@@ -114,9 +114,7 @@ impl Encoder {
         if text.contains(&0) {
             return Err(Error::Malformed("a string holds a NUL"));
         }
-        let mut terminated = Zeroizing::new(Vec::with_capacity(text.len().saturating_add(1)));
-        terminated.extend_from_slice(text);
-        terminated.push(0);
+        let terminated = staging::concat(&[text, &[0]]);
         self.opaque(field, &terminated, maximum.saturating_add(1))
     }
 

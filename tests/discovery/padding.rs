@@ -12,6 +12,7 @@ use rskrb5_ng::{
     client::transport::{KdcEndpoint, KdcProtocol, Tokio},
     config::Config,
     discovery::{locate::EndpointRole, uri},
+    transport::proxy::Url,
 };
 
 use crate::TestError;
@@ -123,7 +124,18 @@ const NAMED: [(&str, &str, u16); 7] = [
 ];
 
 /// Texts that name no server whatever is around them: a blank or a colon inside, an empty part.
-const UNNAMED: [&str; 7] = ["", "host:", "a:b", "host :749", "ho st", "[]", "[host"];
+const UNNAMED: [&str; 9] = [
+    "",
+    "host:",
+    "a:b",
+    "host :749",
+    "ho st",
+    "[]",
+    "[host",
+    // A bracketed host that starts with Unicode white space is padding, not a name (FU-DSC-P39).
+    "[\u{a0}host]",
+    "[\u{3000}host]:749",
+];
 
 /// A padded entry is read as the entry without padding, by every reader.
 #[tokio::test]
@@ -183,6 +195,34 @@ async fn unicode_white_space_inside_a_host_is_read_alike_by_every_reader() -> Re
             .collect();
         for (name, host) in &named {
             assert_eq!(host, &text, "{name}: {text:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A padded `https://` entry is the proxy URL without padding, for the proxy URL parser and for
+/// the endpoint reader that calls it first (FU-TST-P19).
+#[test]
+fn a_padded_proxy_url_is_read_as_the_bare_one() -> Result<(), TestError> {
+    let white = unicode_white_space();
+    assert_eq!(white.len(), 19, "{white:?}");
+    for form in [
+        "https://host:749/path",
+        "https://host/",
+        "https://[::1]:749/path",
+    ] {
+        let bare = Url::parse(form)?.ok_or("the bare form is a proxy URL")?;
+        let endpoint = KdcEndpoint::configured(KdcProtocol::Udp, form)?;
+        assert_eq!(endpoint.proxy.as_ref(), Some(&bare), "{form:?}");
+        let mut padded_forms = padded(form, ' ');
+        for ch in &white {
+            padded_forms.extend(padded(form, *ch));
+        }
+        for text in padded_forms {
+            let parsed = Url::parse(&text)?;
+            assert_eq!(parsed.as_ref(), Some(&bare), "{text:?}");
+            let read = KdcEndpoint::configured(KdcProtocol::Udp, &text)?;
+            assert_eq!(read, endpoint, "{text:?}");
         }
     }
     Ok(())

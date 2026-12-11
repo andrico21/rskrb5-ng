@@ -22,7 +22,7 @@ fn refusal<T>(result: Result<T, Error>) -> Result<(&'static str, KernelError), T
     }
 }
 
-/// A kernel without key management is `ENOSYS`, typed (`cc_keyring.c:229-250`).
+/// A kernel without key management is `ENOSYS`, typed (`cc_keyring.c:333-355`).
 #[test]
 fn enosys_is_unavailable() -> Result<(), TestError> {
     let (fake, engine) = kernel();
@@ -47,7 +47,7 @@ fn permission_errors_are_typed() -> Result<(), TestError> {
 }
 
 /// `EDQUOT` on a credential is an error, not a silent retry as a `user`
-/// key (`cc_keyring.c:395-408` retries only on `EINVAL` and `ENODEV`).
+/// key (`cc_keyring.c:712-720` retries only on `EINVAL` and `ENODEV`).
 #[test]
 fn quota_is_not_retried() -> Result<(), TestError> {
     let (fake, engine) = kernel();
@@ -61,7 +61,7 @@ fn quota_is_not_retried() -> Result<(), TestError> {
 }
 
 /// A `user` key refused with `EINVAL` or `ENODEV` is an error: only a `big_key` falls back to
-/// a `user` key, and the legacy cache holds `user` keys from the start (`cc_keyring.c:395-408`).
+/// a `user` key, and the legacy cache holds `user` keys from the start (`cc_keyring.c:711-726`).
 #[test]
 fn a_refused_user_key_is_not_retried() -> Result<(), TestError> {
     for error in [KernelError::InvalidArgument, KernelError::NoDevice] {
@@ -89,7 +89,7 @@ fn einval_falls_back_to_a_user_key() -> Result<(), TestError> {
 }
 
 /// A credential key that vanished (`ENOKEY`) or cannot be read (`EACCES`) is
-/// skipped; any other error stops the read (`cc_keyring.c:1031-1044`).
+/// skipped; any other error stops the read (`cc_keyring.c:1047-1064`).
 #[test]
 fn unreadable_credentials_are_skipped() -> Result<(), TestError> {
     for skipped in [KernelError::KeyNotFound, KernelError::AccessDenied] {
@@ -143,7 +143,7 @@ fn revoked_cache_is_absent() -> Result<(), TestError> {
 }
 
 /// A primary-name key with a version other than 1 or a short payload stops
-/// resolution (`cc_keyring.c:622-625`).
+/// resolution (`cc_keyring.c:623-630`).
 #[test]
 fn malformed_primary_key_stops_resolution() -> Result<(), TestError> {
     let cases: [(&[u8], Fault); 2] = [

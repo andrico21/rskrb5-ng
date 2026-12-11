@@ -1349,7 +1349,7 @@ impl<'line> IncludeDirective<'line> {
     ///
     /// Recognized as the first token of the line - which is where MIT's
     /// `krb5.conf` documentation places them ("at the beginning of a line") and
-    /// where `prof_parse.c:282-291` tests for them. MIT requires the keyword at
+    /// where `prof_parse.c:296-305` tests for them. MIT requires the keyword at
     /// column 0; leading whitespace is accepted here too, because a line this
     /// parser does not recognize at the top level is an `InvalidLine`, and an
     /// indented directive inside a section would otherwise be a relation

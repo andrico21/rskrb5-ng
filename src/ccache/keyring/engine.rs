@@ -130,7 +130,7 @@ impl Engine {
     /// The keyring `name` of `parent`, created when absent. When `possess` is
     /// given it is also linked from there, so that the caller keeps
     /// possession rights on a keyring of the user or persistent keyring
-    /// (`cc_keyring.c:229-250`).
+    /// (`cc_keyring.c:332-355`).
     ///
     /// # Errors
     ///
@@ -162,7 +162,7 @@ impl Engine {
 
     /// The keyring written for the session anchor: the user session keyring
     /// when it is the session keyring, because writing to the special session
-    /// keyring may create an empty private one (`cc_keyring.c:197-207`).
+    /// keyring may create an empty private one (`cc_keyring.c:306-324`).
     pub(super) fn session_anchor(&self) -> Ring {
         if self.backend.lookup(Ring::Session).ok() == self.backend.lookup(Ring::UserSession).ok() {
             Ring::UserSession
@@ -197,7 +197,7 @@ impl Engine {
 
     /// The persistent keyring of the user a `persistent` collection names:
     /// the caller for the empty name, falling back to the user keyring when
-    /// the kernel has none (`cc_keyring.c:182-195,456-473`).
+    /// the kernel has none (`cc_keyring.c:285-289,491-504`).
     ///
     /// # Errors
     ///

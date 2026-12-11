@@ -11,7 +11,7 @@ const fn key_usage(role: Role, making: bool) -> u32 {
 
 /// Verify the peer's `VERIFY` message over the transcript and the token bytes
 /// before it; return whether to send a `VERIFY_NO_KEY` alert (MIT
-/// `verify_checksum`, `negoex_ctx.c:341-390`).
+/// `verify_checksum`, `negoex_ctx.c:428-480`).
 ///
 /// # Errors
 ///
@@ -64,7 +64,7 @@ fn checksum_type(key: &EncryptionKey) -> Option<i32> {
 }
 
 /// Append this side's `VERIFY` message over the transcript, when the
-/// mechanism has a key (MIT `make_checksum`, `negoex_ctx.c:392-423`).
+/// mechanism has a key (MIT `make_checksum`, `negoex_ctx.c:482-515`).
 ///
 /// # Errors
 ///
@@ -91,7 +91,7 @@ fn make_checksum(context: &mut Context) -> Result<(), Negoex> {
     Ok(())
 }
 
-/// The new bytes of the transcript for the peer (MIT `make_output_token`, `negoex_ctx.c:460-536`).
+/// The new bytes of the transcript for the peer (MIT `make_output_token`, `negoex_ctx.c:537-608`).
 ///
 /// They are, on the first step, the nego message and the meta-data, then the
 /// mechanism token, an alert and the `VERIFY` message.

@@ -41,7 +41,7 @@ pub(super) fn effective_uid() -> Result<u32, Error> {
 }
 
 /// The `dfl` cache file: `<dir>/krb5_<euid>.rcache2` with `dir` from
-/// `KRB5RCACHEDIR`, else `TMPDIR`, else `/var/tmp` (`rc_dfl.c:80-91`; the
+/// `KRB5RCACHEDIR`, else `TMPDIR`, else `/var/tmp` (`rc_dfl.c:94-100`; the
 /// variables are ignored in a set-uid process like MIT's `secure_getenv`).
 ///
 /// # Errors
@@ -56,7 +56,7 @@ pub(super) fn default_path() -> Result<PathBuf, Error> {
 }
 
 /// The `dfl` cache file: `<KRB5RCACHEDIR>\krb5.rcache2`, else
-/// `%LOCALAPPDATA%\krb5.rcache2` (`rc_dfl.c:35-60`).
+/// `%LOCALAPPDATA%\krb5.rcache2` (`rc_dfl.c:48-78`).
 ///
 /// # Errors
 ///
