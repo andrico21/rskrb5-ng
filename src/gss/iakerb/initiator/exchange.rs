@@ -194,7 +194,6 @@ pub(super) fn proxied(
     sources: &mut Sources<'_>,
     token: &[u8],
 ) -> Result<InitStep, Error> {
-    state.conversation.check_size(token.len())?;
     let parsed = Token::decode(token)?;
     state.conversation.append(token)?;
     let phase = mem::replace(&mut state.phase, Phase::Done);
