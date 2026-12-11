@@ -110,6 +110,13 @@ fn a_file_is_read_up_to_the_limit() -> Result<(), Box<dyn Error>> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pkinit/fixtures/client.key");
     let size = usize::try_from(fs::metadata(&path)?.len())?;
     let below = size.checked_sub(1).ok_or("an empty fixture")?;
+    let bytes = read(&path, size.saturating_mul(10))?;
+    assert_eq!(bytes.len(), size);
+    assert_eq!(
+        bytes.capacity(),
+        Vec::<u8>::with_capacity(size).capacity(),
+        "the buffer is sized from the file, not from the limit"
+    );
     assert_eq!(read(&path, size)?.len(), size);
     assert!(matches!(
         read(&path, below),
