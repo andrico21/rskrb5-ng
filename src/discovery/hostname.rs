@@ -42,6 +42,23 @@ where
 /// The longest host name canonicalized: a DNS name.
 const MAX_HOST_BYTES: usize = 253;
 
+/// The text of `name` when it is a host name: no label is empty, starts with a hyphen or holds a
+/// byte other than a letter, a digit, a hyphen or an underscore, and it is not the root.
+///
+/// MIT keeps the name it was given when `getaddrinfo` gives no canonical name or `getnameinfo`
+/// fails (`src/lib/krb5/os/sn2princ.c:103-118`), which `glibc` does for a name that is no host
+/// name. The escaped text of such a name (`a\$b.example`) must not become the host of a service
+/// principal.
+fn host_text(name: &rr::Name) -> Option<String> {
+    let host_label = |label: &[u8]| {
+        label.first().is_some_and(|first| *first != b'-')
+            && label
+                .iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    };
+    (!name.is_root() && name.iter().all(host_label)).then(|| name.to_ascii())
+}
+
 /// The suffix source for a one-label host name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Qualify {
@@ -112,8 +129,9 @@ impl CanonicalizationPolicy {
     /// With DNS the forward lookup's canonical name replaces `host`, and with
     /// `rdns` the name of a reverse lookup of the first address replaces that. A
     /// lookup that fails leaves the name as it was (MIT ignores every lookup
-    /// failure here, `sn2princ.c:107-128`). A name longer than a DNS name, or one
-    /// that forms no DNS name even by the relaxed rule, is never looked up.
+    /// failure here, `sn2princ.c:107-128`), and so does an answer whose name is no host
+    /// name. A name longer than a DNS name, or one that forms no DNS name even by the
+    /// relaxed rule, is never looked up.
     ///
     /// # Security
     ///
@@ -152,7 +170,7 @@ impl CanonicalizationPolicy {
                 .answers()
                 .iter()
                 .find(|record| matches!(record.data, rr::RData::A(_) | rr::RData::AAAA(_)))
-                .map(|record| record.name.to_ascii())
+                .and_then(|record| host_text(&record.name))
             {
                 canonical = name;
             }
@@ -160,13 +178,17 @@ impl CanonicalizationPolicy {
         if self.reverse
             && let Some(ip) = address
             && let Ok(reverse) = resolver.reverse_lookup(ip).await
-            && let Some(name) = reverse.answers().iter().find_map(|record| {
-                if let rr::RData::PTR(ptr) = &record.data {
-                    Some(ptr.0.to_ascii())
-                } else {
-                    None
-                }
-            })
+            && let Some(name) = reverse
+                .answers()
+                .iter()
+                .find_map(|record| {
+                    if let rr::RData::PTR(ptr) = &record.data {
+                        Some(host_text(&ptr.0))
+                    } else {
+                        None
+                    }
+                })
+                .flatten()
         {
             canonical = name;
         }
@@ -266,5 +288,57 @@ impl CanonicalizationPolicy {
             name.truncate(name.len().saturating_sub(1));
         }
         name
+    }
+}
+
+/// The rule that names a host name.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+mod tests {
+    use core::error::Error;
+
+    use hickory_resolver::proto::rr::Name;
+
+    use super::host_text;
+
+    /// FU-DSC-P44: a name is a host name only when every label is a letter, digit, hyphen or
+    /// underscore string that does not start with a hyphen, and the root is none.
+    #[test]
+    fn only_a_name_of_host_name_labels_gives_text() -> Result<(), Box<dyn Error>> {
+        for (label, text) in [
+            (b"my_host".as_slice(), Some("my_host.example.")),
+            (b"xn--hst-bma", Some("xn--hst-bma.example.")),
+            (b"Real-1", Some("Real-1.example.")),
+            (b"a-", Some("a-.example.")),
+            (b"_a", Some("_a.example.")),
+            (b"09AZaz", Some("09AZaz.example.")),
+            (b"-lead", None),
+            (b"a$b", None),
+            (b"a b", None),
+            (b"a:b", None),
+            (b"a\\b", None),
+            (b"a.b", None),
+            (b"a/b", None),
+            (b"a@b", None),
+            (b"a[b", None),
+            (b"a`b", None),
+            (b"a{b", None),
+            (b"a\x00b", None),
+            (b"a\x7fb", None),
+            (b"h\xc3\xa9st", None),
+        ] {
+            let name = Name::from_labels([label, b"example"])?;
+            assert_eq!(host_text(&name).as_deref(), text, "{label:?}");
+            // The same label ending the name is judged alike.
+            let last = Name::from_labels([b"host".as_slice(), label])?;
+            assert_eq!(host_text(&last).is_some(), text.is_some(), "last {label:?}");
+        }
+        assert_eq!(host_text(&Name::root()), None);
+        Ok(())
     }
 }
