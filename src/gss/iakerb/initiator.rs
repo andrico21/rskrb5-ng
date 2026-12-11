@@ -86,6 +86,12 @@ pub(super) const fn new(
 }
 
 impl State {
+    /// The record this initiator's steps append to, for the tests of its bounds.
+    #[cfg(test)]
+    pub(super) const fn record(&mut self) -> &mut Conversation {
+        &mut self.conversation
+    }
+
     /// Whether the context is established.
     pub(super) const fn is_established(&self) -> bool {
         matches!(self.phase, Phase::Established(_))

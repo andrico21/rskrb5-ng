@@ -53,6 +53,10 @@ mod malformed;
 #[path = "ended.rs"]
 mod ended;
 
+/// The initiator's transcript bound, driven through its steps.
+#[path = "initiator_bounds.rs"]
+mod initiator_bounds;
+
 /// The AP exchange shared with the krb5 mechanism.
 #[path = "shared.rs"]
 mod shared;

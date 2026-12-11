@@ -1,14 +1,25 @@
 //! A failed initiator step ends the context, whatever the error.
 //!
-//! One table row per failure arm of the initiator: each drives a context into
+//! One table row per failure arm a caller can drive: each drives a context into
 //! the arm, fails it, and then presents every input the phase could still take
 //! (a first step, and the acceptor's real answer). An ended context answers
 //! each with `UnexpectedStep`; a context that kept its phase would not. The
 //! documented exceptions (a token that is too large or that no proxy token
 //! decodes from) keep the context, and their rows say so.
+//!
+//! Four failure arms have no row. Three cannot be driven: a credential that
+//! names no client is refused at the first step, but every constructor of a
+//! credential that may initiate gives it a name; `TicketCreds::new` fails only
+//! for a ticket-granting ticket that is not `krbtgt/<realm>`, which the cache
+//! lookup and the AS exchange both guarantee, so neither TGS start can fail;
+//! and the TGS exchange never asks for a prompt (only the AS exchange builds
+//! one), so its prompt arm is never taken. The fourth, `acquired::holding`,
+//! fails only for a cache whose primary principal has no components:
+//! `Credential::from_ccache` refuses such a cache and the other ways to load
+//! one need a file, which a hermetic test does not make.
 
 use rskrb5_ng::{
-    ccache::{CCache, Principal},
+    ccache::{CCache, Credential as Entry, CredentialTimes, EncryptionKey, Principal},
     client::stepwise::{Answer, Prompt, Responder},
     error::{Client, Gss, Iakerb},
     extensions::ProviderError,
@@ -18,6 +29,7 @@ use rskrb5_ng::{
         iakerb::{AcceptStep, Context, RelayPolicy, token::Token},
     },
 };
+use zeroize::Zeroizing;
 
 use super::{
     context::{Context as _, TestError},
@@ -195,6 +207,27 @@ fn name_only() -> Result<Credential, TestError> {
     )))?)
 }
 
+/// A credential whose cache holds a live service ticket for the target with
+/// an RC4 session key, which the default policy refuses.
+fn refused_ticket() -> Result<Credential, TestError> {
+    let client = Principal::new(REALM, 1, vec![USER.to_owned()]);
+    let server = target()?.principal().clone();
+    let mut times = CredentialTimes::default();
+    times.auth_time = 1_700_000_000;
+    times.start_time = 1_700_000_000;
+    times.end_time = u32::MAX;
+    let mut cache = CCache::new(client.clone());
+    drop(cache.upsert_credential(Entry::new(
+        client,
+        Principal::new(server.realm, server.name_type, server.components),
+        EncryptionKey::new(23, vec![0x11; 16]),
+        times,
+        [0; 4],
+        Zeroizing::new(vec![0x61, 0x00]),
+    )));
+    Ok(Credential::from_ccache(cache)?)
+}
+
 /// The initiator that awaits the answer to the first request carrying `tag`,
 /// failing on `failing`.
 fn awaiting(kdc: &Kdc, tag: u8, failing: Vec<u8>) -> Result<Case, TestError> {
@@ -292,6 +325,20 @@ fn opening_rows() -> Vec<Row> {
             after: After::Ended,
         },
         Row {
+            arm: "advance: a password prompt of a step without a responder",
+            reason: |error| matches!(error, Iakerb::UnsupportedPrompt),
+            build: |kdc| {
+                let mut case = fresh(name_only()?, true)?;
+                let InitStep::Continue(request) = case.step(None)? else {
+                    return Err("the first step sends a probe".into());
+                };
+                case.responder = false;
+                case.failing = Some(answer_to(kdc, &request)?);
+                Ok(case)
+            },
+            after: After::Ended,
+        },
+        Row {
             arm: "proxied: a discovery answer without a realm",
             reason: |error| matches!(error, Iakerb::BadToken(_)),
             build: |kdc| {
@@ -368,6 +415,12 @@ fn exchange_rows() -> Vec<Row> {
 /// The arms of the AP exchange and the two documented exceptions.
 fn closing_rows() -> Vec<Row> {
     vec![
+        Row {
+            arm: "ap_request: a cached service ticket the policy refuses",
+            reason: |error| matches!(error, Iakerb::Gss(Gss::Policy(_))),
+            build: |_| fresh(refused_ticket()?, false),
+            after: After::Ended,
+        },
         Row {
             arm: "ap_request: a DCE-style request",
             reason: |error| matches!(error, Iakerb::Gss(Gss::NotNegotiated(_))),
