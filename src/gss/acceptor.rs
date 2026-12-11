@@ -103,7 +103,10 @@ fn principal(value: &service::Principal) -> Principal {
 /// The delegated credential: the KRB-CRED decrypted in the initiator subkey, then the session key.
 ///
 /// MIT reads it through `krb5_rd_cred` as one unit (`rd_and_store_for_creds`,
-/// `accept_sec_context.c:161-237`; the key trial `rd_cred.c:58-69`).
+/// `accept_sec_context.c:161-237`; the key trial `rd_cred.c:58-69`) and keeps the first credential
+/// only: it initializes the cache for `creds[0]->client`, stores `creds[0]` and frees the rest
+/// (`accept_sec_context.c:213-217`, `:264-265`). The other credentials are dropped here too,
+/// because ticket selection never looks at the client.
 ///
 /// # Errors
 ///
@@ -120,13 +123,11 @@ fn delegated(validated: &ValidatedApReq, bytes: &[u8]) -> Result<Credential, Err
         .map_err(Error::DelegatedCredential)?;
     let credentials =
         import::decrypted(policy, &message, &part).map_err(Error::DelegatedCredential)?;
-    let first = credentials.first().ok_or(Error::DefectiveToken(
+    let first = credentials.into_iter().next().ok_or(Error::DefectiveToken(
         "the delegated KRB-CRED holds no credential",
     ))?;
     let mut cache = CCache::new(first.client().clone());
-    for entry in credentials {
-        drop(cache.upsert_credential(entry));
-    }
+    drop(cache.upsert_credential(first));
     cred::from_ccache(cache)
 }
 

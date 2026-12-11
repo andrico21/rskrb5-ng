@@ -12,7 +12,7 @@ use md5::{Digest as _, Md5};
 use rasn::{der, types::Integer};
 use rskrb5_ng::{
     ap_req,
-    crypto::KerberosEtype,
+    crypto::{CryptoPolicy, KerberosEtype},
     error::{Gss, KrbCred, Service},
     gss::{Accepted, Acceptor, AcceptorOptions, ChannelBindings, ContextFlags},
     keytab::EncryptionKey,
@@ -144,13 +144,26 @@ impl Request {
     }
 }
 
-/// Accept `request` with `options`.
-fn accept(request: &Request, options: AcceptorOptions) -> Result<Accepted, Gss> {
+/// Accept `request` with `options` at an acceptor whose validator holds `policy`.
+fn accept_under(
+    request: &Request,
+    options: AcceptorOptions,
+    policy: &CryptoPolicy,
+) -> Result<Accepted, Gss> {
     let keys = keytab(&[HOST]);
     let token = request
         .token()
         .map_err(|_fixture| Gss::DefectiveToken("the fixture"))?;
-    Acceptor::from_validator(Validator::new(&keys), options).accept_sec_context(&token)
+    Acceptor::from_validator(
+        Validator::new(&keys).with_crypto_policy(policy.clone()),
+        options,
+    )
+    .accept_sec_context(&token)
+}
+
+/// Accept `request` with `options` under the default policy.
+fn accept(request: &Request, options: AcceptorOptions) -> Result<Accepted, Gss> {
+    accept_under(request, options, &CryptoPolicy::default())
 }
 
 /// The RFC 4121 digest of bindings with only application data.
@@ -348,35 +361,110 @@ fn initiator_subkey() -> EncryptionKey {
     EncryptionKey::new(18, vec![0x3c; 32])
 }
 
-/// A KRB-CRED without tickets whose encrypted part holds the Microseconds INTEGER `usec`,
-/// sealed under `key` (key usage 14, zero confounder).
-fn sealed_credential(usec: i32, key: &EncryptionKey) -> Result<Vec<u8>, TestError> {
-    let part = rasn_kerberos::EncKrbCredPart {
-        ticket_info: Vec::new(),
+/// The encrypted part of a KRB-CRED that carries `ticket_info` and the Microseconds INTEGER `usec`.
+fn credential_part(
+    ticket_info: Vec<rasn_kerberos::KrbCredInfo>,
+    usec: Option<i32>,
+) -> rasn_kerberos::EncKrbCredPart {
+    rasn_kerberos::EncKrbCredPart {
+        ticket_info,
         nonce: None,
         timestamp: None,
-        usec: Some(Integer::from(usec)),
+        usec: usec.map(Integer::from),
         sender_address: None,
         recipient_address: None,
+    }
+}
+
+/// A KRB-CRED of `tickets` whose encrypted part is `part`, sealed under `key` (key usage 14, zero
+/// confounder), or carrying the cleartext `part` under the null etype when `key` is `None`.
+fn credential_message(
+    part: &rasn_kerberos::EncKrbCredPart,
+    tickets: Vec<rasn_kerberos::Ticket>,
+    key: Option<&EncryptionKey>,
+) -> Result<Vec<u8>, TestError> {
+    let plain = der::encode(part)?;
+    let enc_part = match key {
+        Some(key) => rasn_kerberos::EncryptedData {
+            etype: key.etype(),
+            kvno: None,
+            cipher: KerberosEtype::from_etype_id(key.etype())
+                .ok_or("the etype of the key")?
+                .encrypt_message_with_confounder(key.value(), &plain, 14, &[0; 16])?
+                .into(),
+        },
+        None => rasn_kerberos::EncryptedData {
+            etype: 0,
+            kvno: None,
+            cipher: plain.into(),
+        },
     };
-    let cipher = KerberosEtype::from_etype_id(key.etype())
-        .ok_or("the etype of the key")?
-        .encrypt_message_with_confounder(key.value(), &der::encode(&part)?, 14, &[0; 16])?;
     let message = rasn_kerberos::KrbCred {
         pvno: Integer::from(5_i32),
         msg_type: Integer::from(22_i32),
-        tickets: Vec::new(),
-        enc_part: rasn_kerberos::EncryptedData {
-            etype: key.etype(),
-            kvno: None,
-            cipher: cipher.into(),
-        },
+        tickets,
+        enc_part,
     };
     Ok(der::encode(&message)?)
 }
 
-/// The refusal of a request that delegates `credential`, the authenticator carrying `subkey`.
-fn delegating(credential: Vec<u8>, subkey: Option<EncryptionKey>) -> Option<Gss> {
+/// A KRB-CRED without tickets whose encrypted part holds the Microseconds INTEGER `usec`,
+/// sealed under `key` (key usage 14, zero confounder).
+fn sealed_credential(usec: i32, key: &EncryptionKey) -> Result<Vec<u8>, TestError> {
+    credential_message(
+        &credential_part(Vec::new(), Some(usec)),
+        Vec::new(),
+        Some(key),
+    )
+}
+
+/// One forwarded credential: the ticket (its encrypted part of `ticket_etype`, 16 zero bytes) and
+/// the ticket information of `client` for the server `server`, whose session key is AES256.
+fn forwarded(
+    client: &str,
+    server: &[&str],
+    ticket_etype: i32,
+) -> Result<(rasn_kerberos::KrbCredInfo, rasn_kerberos::Ticket), TestError> {
+    let info = rasn_kerberos::KrbCredInfo {
+        key: rasn_kerberos::EncryptionKey {
+            r#type: 18,
+            value: vec![0x31; 32].into(),
+        },
+        prealm: Some(text(REALM)?),
+        pname: Some(name(1, &[client])?),
+        flags: None,
+        auth_time: None,
+        start_time: None,
+        end_time: None,
+        renew_till: None,
+        srealm: Some(text(REALM)?),
+        sname: Some(name(2, server)?),
+        caddr: None,
+    };
+    let ticket = rasn_kerberos::Ticket {
+        tkt_vno: Integer::from(5_i32),
+        realm: text(REALM)?,
+        sname: name(2, server)?,
+        enc_part: rasn_kerberos::EncryptedData {
+            etype: ticket_etype,
+            kvno: None,
+            cipher: vec![0_u8; 16].into(),
+        },
+    };
+    Ok((info, ticket))
+}
+
+/// A KRB-CRED of the `credentials`, sealed under `key` or, with `None`, in the clear.
+fn credentials_message(
+    credentials: Vec<(rasn_kerberos::KrbCredInfo, rasn_kerberos::Ticket)>,
+    key: Option<&EncryptionKey>,
+) -> Result<Vec<u8>, TestError> {
+    let (infos, tickets) = credentials.into_iter().unzip();
+    credential_message(&credential_part(infos, None), tickets, key)
+}
+
+/// A request that delegates `credential`, the authenticator carrying `subkey`.
+fn delegation(credential: Vec<u8>, subkey: Option<EncryptionKey>) -> Request {
     let mut request = Request::plain();
     request.flags = ContextFlags::CONF
         .union(ContextFlags::INTEG)
@@ -384,7 +472,12 @@ fn delegating(credential: Vec<u8>, subkey: Option<EncryptionKey>) -> Option<Gss>
         .bits();
     request.delegation = Some(credential);
     request.subkey = subkey;
-    accept(&request, AcceptorOptions::new()).err()
+    request
+}
+
+/// The refusal of a request that delegates `credential`, the authenticator carrying `subkey`.
+fn delegating(credential: Vec<u8>, subkey: Option<EncryptionKey>) -> Option<Gss> {
+    accept(&delegation(credential, subkey), AcceptorOptions::new()).err()
 }
 
 /// A delegated KRB-CRED that opened under a key and is then refused reports that refusal
@@ -444,6 +537,58 @@ fn the_delegated_key_trial_opens_under_either_key_and_ends_in_an_integrity_failu
         assert!(
             matches!(&refusal, Some(Gss::DelegatedCredential(KrbCred::Crypto(_)))),
             "sub-key {subkey:?}: {refusal:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The delegated credential holds the first credential of the KRB-CRED and no other (FU-GSS-P13).
+///
+/// MIT's `rd_and_store_for_creds` initializes the cache for `creds[0]->client`, stores
+/// `creds[0]` and frees the rest (`accept_sec_context.c:213-217`, `:264-265`). Ticket selection
+/// never looks at the client, so a second credential held under the first one's name would let a
+/// context initiated with the delegated credential authenticate as its client.
+#[test]
+fn the_delegated_credential_holds_the_first_credential_only() -> Result<(), TestError> {
+    for (first, second) in [
+        ((USER, &["krbtgt", REALM][..]), ("bob", &["HTTP", HOST][..])),
+        (("bob", &["HTTP", HOST][..]), (USER, &["krbtgt", REALM][..])),
+    ] {
+        let credential = credentials_message(
+            vec![
+                forwarded(first.0, first.1, 18)?,
+                forwarded(second.0, second.1, 18)?,
+            ],
+            Some(&session_key()),
+        )?;
+        let accepted = accept(&delegation(credential, None), AcceptorOptions::new())?;
+        let delegated = accepted
+            .context()
+            .delegated_credential()
+            .ok_or("a delegated credential")?;
+        let cache = delegated.ccache().ok_or("the delegated cache")?;
+        assert_eq!(cache.default_principal().components, [first.0]);
+        let held: Vec<_> = cache
+            .credentials()
+            .iter()
+            .map(|entry| {
+                (
+                    entry.client().components.clone(),
+                    entry.server().components.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            held,
+            [(
+                vec![first.0.to_owned()],
+                first
+                    .1
+                    .iter()
+                    .map(|part| (*part).to_owned())
+                    .collect::<Vec<_>>()
+            )],
+            "the first credential, in the order of the KRB-CRED"
         );
     }
     Ok(())
