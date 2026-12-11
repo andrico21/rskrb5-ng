@@ -1,7 +1,8 @@
-//! The requests that carry principals and session keys are marshalled in one block
-//! of exactly their length: a reservation that is missing, short or long, or an
-//! encoded length that is wrong, lets a write outgrow the block, and the growth
-//! copies the key bytes written so far into an allocation that is freed unerased.
+//! Requests that carry session keys are marshalled in one block of their length.
+//!
+//! A reservation that is missing, short or long, or an encoded length that is wrong,
+//! lets a write outgrow the block, and the growth copies the key bytes written so
+//! far into an allocation that is freed unerased.
 
 use core::error::Error;
 
@@ -47,8 +48,8 @@ fn assert_exact(request: &Request, what: &str) {
 #[test]
 fn initialize_reserves_the_encoded_principal() -> Result<(), Box<dyn Error>> {
     let long = "x".repeat(300);
-    for name in ["0", long.as_str()] {
-        let name = Residual::new(name).ok_or("a bad residual")?;
+    for text in ["0", long.as_str()] {
+        let name = Residual::new(text).ok_or("a bad residual")?;
         for components in [&["alice"][..], &["host", "kdc", "example"][..]] {
             let call = calls::initialize(&name, &principal("TEST.RSKRB5", components))?;
             assert_exact(call.request(), "initialize");
