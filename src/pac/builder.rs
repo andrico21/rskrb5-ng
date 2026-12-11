@@ -317,7 +317,16 @@ impl Builder {
                     .ok_or(Error::LengthOverflow)?,
             )
             .ok_or(Error::LengthOverflow)?;
-        let mut out = Zeroizing::new(Vec::new());
+        let total = self
+            .buffers
+            .iter()
+            .try_fold(header_len, |sum, (_, data)| {
+                sum.checked_add(data.len().next_multiple_of(8))
+            })
+            .ok_or(Error::LengthOverflow)?;
+        // Sized once, before the first byte: the PAC carries session keys and credentials, and a
+        // block that a write outgrows would be freed with a prefix of them, unerased.
+        let mut out = Zeroizing::new(Vec::with_capacity(total));
         out.extend_from_slice(&count.to_le_bytes());
         out.extend_from_slice(&0_u32.to_le_bytes());
         let mut offset = header_len;
@@ -333,9 +342,7 @@ impl Builder {
                     .map_err(|_out_of_range| Error::LengthOverflow)?
                     .to_le_bytes(),
             );
-            offset = offset
-                .checked_add(data.len().next_multiple_of(8))
-                .ok_or(Error::LengthOverflow)?;
+            offset = offset.saturating_add(data.len().next_multiple_of(8));
         }
         for (_, data) in &self.buffers {
             out.extend_from_slice(data);

@@ -11,7 +11,7 @@
 
 use std::{
     env, fs,
-    io::Read as _,
+    io::{self, Read as _},
     path::{Path, PathBuf},
 };
 
@@ -27,7 +27,7 @@ use crate::{
         section_values::{Location, Value},
     },
     error::Pkinit as Error,
-    secure_env,
+    secure_env, staging,
 };
 
 /// The most files one `DIR:` location of identities contributes.
@@ -44,7 +44,10 @@ fn relation<'config>(config: &'config Config, realm: &str, name: &str) -> Option
 
 /// Read at most `limit` bytes of `path` into a zeroizing owner: the files hold private keys.
 ///
-/// The buffer is sized from the file, so no smaller copy is left behind by a regrow.
+/// The buffer is sized from the file, and a source that reports no size (a pipe, a `/dev/fd`
+/// path, a `/proc` file, a file that grows while it is read) grows it through
+/// [`crate::staging::room`], which wipes the block it replaces, so no copy of the key text is
+/// freed unerased.
 ///
 /// # Errors
 /// Returns [`Error::Io`] for an unreadable file and [`Error::TooLarge`] past `limit`.
@@ -56,15 +59,39 @@ pub(super) fn read(path: &Path, limit: usize) -> Result<Zeroizing<Vec<u8>>, Erro
     let file = fs::File::open(path).map_err(io)?;
     let bound = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
     let size = file.metadata().map_err(io)?.len().min(bound);
-    let mut bytes = Zeroizing::new(Vec::with_capacity(usize::try_from(size).unwrap_or(limit)));
-    let count = file.take(bound).read_to_end(&mut bytes).map_err(io)?;
-    if count > limit {
+    let bytes = stage(file.take(bound), usize::try_from(size).unwrap_or(limit)).map_err(io)?;
+    if bytes.len() > limit {
         return Err(Error::TooLarge {
             structure: "file",
             limit,
         });
     }
     Ok(bytes)
+}
+
+/// The size of one read: the zeroizing block the bytes of a source pass through.
+const CHUNK: usize = 4096;
+
+/// Everything `source` yields, in a zeroizing owner sized for `expected` bytes.
+///
+/// A source longer than `expected` grows the owner through [`staging::room`] before each read
+/// is copied, so the key text is in no block that a later read outgrows.
+///
+/// # Errors
+/// Returns the error of a read that fails, other than an interrupted one.
+fn stage(mut source: impl io::Read, expected: usize) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut bytes = Zeroizing::new(Vec::with_capacity(expected));
+    let mut chunk = Zeroizing::new([0_u8; CHUNK]);
+    loop {
+        let count = match source.read(&mut *chunk) {
+            Ok(0) => return Ok(bytes),
+            Ok(count) => count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        staging::room(&mut bytes, count);
+        bytes.extend(chunk.iter().take(count));
+    }
 }
 
 /// The location an `ENV:` variable names (MIT `pkinit_identity.c`), read
@@ -319,3 +346,14 @@ pub(super) fn dh_group(value: &str) -> Result<DhGroup, Error> {
         }),
     }
 }
+
+/// The blocks a key file read outgrows.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "config_tests.rs"]
+mod tests;

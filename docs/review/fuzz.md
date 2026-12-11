@@ -890,6 +890,7 @@ does.
 | `rskrb5_ng::preauth::pkinit::chain::parse` | `src/preauth/pkinit/chain.rs` | `pkinit_reply` |  |
 | `rskrb5_ng::preauth::pkinit::chain::parse_crls` | `src/preauth/pkinit/chain.rs` | `pkinit_reply` |  |
 | `rskrb5_ng::preauth::pkinit::config::read` | `src/preauth/pkinit/config.rs` | - | reads a bounded local file named by the profile (`pkinit_identities`, `pkinit_anchors`, `pkinit_pool`, `pkinit_revoke`); its PEM content is decoded by `keys::pem_certificates`, whose certificates are re-parsed by `chain::parse` in `pkinit_reply` |
+| `<rskrb5_ng::preauth::pkinit::config_tests::Steps as Read>::read` | `src/preauth/pkinit/config_tests.rs` | - | unit-test double: a source that answers every read with at most a fixed number of bytes, as a pipe does; it parses nothing |
 | `rskrb5_ng::preauth::pkinit::matching::CertificateRules::parse` | `src/preauth/pkinit/matching.rs` | `pkinit_cert_match` |  |
 | `rskrb5_ng::preauth::pkinit::matching::parse_rule` | `src/preauth/pkinit/matching.rs` | `pkinit_cert_match` |  |
 | `rskrb5_ng::preauth::pkinit::matching_facts::Facts::from_der` | `src/preauth/pkinit/matching_facts.rs` | `pkinit_cert_match` |  |
