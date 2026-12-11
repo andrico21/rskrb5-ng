@@ -141,7 +141,7 @@ mod secure_env;
 pub mod service;
 #[cfg(feature = "spnego")]
 pub mod spnego;
-#[cfg(any(feature = "serde", feature = "spnego"))]
+#[cfg(any(feature = "serde", feature = "messages"))]
 /// Zeroizing staging buffers that grow without leaving an unerased copy.
 mod staging;
 #[cfg(feature = "messages")]
