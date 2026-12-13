@@ -15,8 +15,8 @@
 //! and the TGS exchange never asks for a prompt (only the AS exchange builds
 //! one), so its prompt arm is never taken. The fourth, `acquired::holding`,
 //! fails only for a cache whose primary principal has no components:
-//! `Credential::from_ccache` refuses such a cache and the other ways to load
-//! one need a file, which a hermetic test does not make.
+//! `Credential::from_ccache` refuses such a cache, and so does every acquisition
+//! that loads one from a file.
 
 use rskrb5_ng::{
     ccache::{CCache, Credential as Entry, CredentialTimes, EncryptionKey, Principal},

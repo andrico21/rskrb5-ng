@@ -235,9 +235,10 @@ impl Credential {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::NoCredential`] when the store names nothing usable or
-    /// the desired name does not match, [`Error::UnsupportedReplayCache`] for
-    /// another `rcache`, and the errors of loading the named cache or keytab.
+    /// Returns [`Error::NoCredential`] when the store names nothing usable, the
+    /// desired name does not match or the cache names no client,
+    /// [`Error::UnsupportedReplayCache`] for another `rcache`, and the errors of
+    /// loading the named cache or keytab.
     #[inline]
     pub fn acquire_cred_from(
         desired_name: Option<&Name>,
