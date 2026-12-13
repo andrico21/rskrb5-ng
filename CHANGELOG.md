@@ -1304,11 +1304,11 @@ Crypto policy:
 - New `crypto::CryptoPolicy` snapshot (`from_libdefaults`, `check_use` with
   `crypto::Use`) applied at every consumer; enctype relations are
   `config::EnctypeExpr` expressions. Unknown, disabled and refused positive
-  terms fail by token (`UnknownEnctype`, `DisabledEnctype`,
-  `RejectedEnctype`), Camellia is a diagnostic in compatible mode and an error
-  in strict mode, `allow_weak_crypto = true` is rejected, and an empty result
-  is `EmptyEnctypeExpression`. `NoUsableEnctypes` and `NoPermittedEnctypes`
-  are removed. New `Config::parse_with_mode` and `ParseMode` (FU-CFG-04).
+  terms fail by token (`UnknownEnctype`, `DisabledEnctype`, `RejectedEnctype`),
+  Camellia is a diagnostic in compatible mode and an error in strict mode,
+  `allow_weak_crypto = true` is rejected, and an empty result is
+  `EmptyEnctypeExpression`. New `Config::parse_with_mode` and `ParseMode`
+  (FU-CFG-04).
 - `-name` removes an entry, `DEFAULT` is the SHA2-first AES list
   `[20, 19, 18, 17]` and `aes` follows MIT's order (FU-CFG-05).
 - KDC-supplied string-to-key counts below 4096 (AES-SHA1) or 32768 (AES-SHA2)
@@ -1345,9 +1345,9 @@ Crypto policy:
 - Random AP-REP headers and configured HTTP keytab constructors return typed
   permanent policy refusals (FU-SPN-R16).
 - Checked kpasswd replies enforce runtime encryption permission on AP-REP and
-  KRB-PRIV keys, including server-selected subkeys. Policy refusal after delivery
-  is an unknown outcome; prohibited outgoing keys fail before delivery. Kpasswd
-  request options and built requests now retain policy (FU-TRN-R01).
+  KRB-PRIV keys, including server-selected subkeys. Policy refusal after
+  delivery is an unknown outcome; prohibited outgoing keys fail before delivery.
+  Kpasswd request options and built requests retain policy (FU-TRN-R01).
 - Kpasswd request construction preserves explicit RC4/DES3 permission through
   AP construction; high-level password changes propagate their configuration
   snapshot (FU-TRN-R04).
@@ -1476,8 +1476,7 @@ Configuration:
   request bits, `default_realm` is the host fallback, a bare
   `kdc_default_options` number is decimal, a malformed `extra_addresses` entry
   is `InvalidAddress`, and `noaddresses = false` binds requests to
-  `extra_addresses` (it was `NotYetEffective` before the exchange engine,
-  FU-CLI-P02) (FU-CFG-03).
+  `extra_addresses` (FU-CLI-P02) (FU-CFG-03).
 - Section, subsection and relation finals (`*`) stop later contributions;
   `auth_to_local` and `pkinit_cert_match` values keep a trailing `*`, and
   application, realm and local-name scopes keep their case (FU-CFG-06).
@@ -1487,31 +1486,27 @@ Configuration:
   not a cycle (as in v0.2.2); the limits are 256 files (v0.2.2: 64) and 4 MiB
   (v0.2.2: 1 MiB over included files only). Unknown sections and relations are
   diagnostics in compatible mode and errors in strict mode, settings whose
-  consumer is not compiled in are `FeatureUnavailable` and permanently
-  excluded ones `OutOfScope` (both were `NotYetEffective` before the parity
-  work), `module` is
-  `UnsupportedDynamicModule`, and default-name templates are expanded once when
-  a name is resolved, failing on unavailable facts. New `Config::from_reader`,
-  `from_string` and `from_path` (FU-CFG-09).
+  consumer is not compiled in are `FeatureUnavailable` and permanently excluded
+  ones `OutOfScope`, `module` is `UnsupportedDynamicModule`, and default-name
+  templates are expanded once when a name is resolved, failing on unavailable
+  facts. New `Config::from_reader`, `from_string` and `from_path` (FU-CFG-09).
 - `[appdefaults]`, `[capaths]` and `[plugins]` were skipped by v0.2.2 and are
   now parsed into `Config::applications`, `Config::capaths` and
   `Config::plugins`. A file that loaded before can fail: a `[capaths]` value
   list that mixes `.` with realm names or holds a whitespace token, and an
-  `[appdefaults]` relation nested deeper than application, realm and key,
-  are `InvalidLine`; a `[plugins]` control that disables the
-  encrypted-timestamp mechanism is effective (it was `NotYetEffective` in
-  every mode before the parity work, FU-EXT-P08) (FU-DOC-R93).
+  `[appdefaults]` relation nested deeper than application, realm and key, are
+  `InvalidLine`; a `[plugins]` control that disables the encrypted-timestamp
+  mechanism is effective (FU-EXT-P08) (FU-DOC-R93).
 - `[plugins]` interface names and the control names `disable`, `enable_only` and
   `module` are matched case-sensitively, as MIT does (`strcmp` in the profile
   library); v0.2.2 read nothing inside `[plugins]`. A wrongly cased name is not
   folded: `CLPREAUTH = { disable = encrypted_timestamp }` is an interface
   without a consumer, not the client preauthentication interface, so compatible
   mode loads it, as v0.2.2 did, and records an `UnknownRelation` diagnostic for
-  its `disable` relation, while strict mode fails with `UnknownRelation` (both
-  were `NotYetEffective` before the parity work, FU-EXT-P01);
-  `DISABLE = pkinit` or `MODULE = x:/y` under an interface is an unknown
-  relation (a diagnostic in compatible mode, `UnknownRelation` in strict mode;
-  v0.2.2 loaded both), so `MODULE` is not `UnsupportedDynamicModule`. The
+  its `disable` relation, while strict mode fails with `UnknownRelation`
+  (FU-EXT-P01); `DISABLE = pkinit` or `MODULE = x:/y` under an interface is an
+  unknown relation (a diagnostic in compatible mode, `UnknownRelation` in strict
+  mode; v0.2.2 loaded both), so `MODULE` is not `UnsupportedDynamicModule`. The
   spelling `module` is refused in `[plugins]` (v0.2.2 loaded it), and in every
   other section `module` is refused in any case. The section header is
   case-sensitive too (next bullet), so `[Plugins]` is an unknown section
@@ -1603,26 +1598,24 @@ Configuration:
   every section except realms, appdefaults, plugins and capaths an empty
   assignment with no brace after it is an empty value, and the relation's own
   value rules apply to it, see `docs/config-profile.md` (FU-CFG-R04).
-- Unsupported restrictive settings now fail closed through serde and runtime
+- Unsupported restrictive settings fail closed through serde and runtime
   configuration admission, not only text parsing: address inclusion, total
   deadlines, mandatory AP verification, channel-binding signaling, persistent
   replay stores and encrypted-timestamp prohibitions (FU-CFG-R05; every one of
-  them has an effective consumer since the parity work,
-  `docs/config-relations.md`).
+  them has an effective consumer, `docs/config-relations.md`).
 - Escaped permanently rejected protocol selectors are rejected before finalized
   or unknown profile scopes can discard them (FU-CFG-R06).
-- Runtime/serde timestamp-restriction errors now identify the preauthentication
-  timestamp relations, matching text parsing (FU-CFG-R07; the restriction is
-  effective since the parity work and no such error remains).
+- Runtime/serde timestamp-restriction errors identify the preauthentication
+  timestamp relations, matching text parsing (FU-CFG-R07).
 - Next-line profile subsection braces give the same result as the inline form
   in every section, in Compatible and Strict mode (FU-CFG-R08). In realms,
   appdefaults, plugins and capaths an empty assignment expects an opening brace
   on the next structural line (FU-CFG-R04).
 - Programmatic and serde realm timestamp restrictions reject every non-Boolean
   value with a named invalid-policy error (FU-CFG-R09).
-- Programmatic and typed-serde realm protocol selectors now receive the same
-  permanent feature rejection as profile text; malformed selector variants
-  fail instead of bypassing admission (FU-CFG-R10).
+- Programmatic and typed-serde realm protocol selectors receive the same
+  permanent feature rejection as profile text; malformed selector variants fail
+  (FU-CFG-R10).
 - Empty profile scalars follow first-value precedence across include and
   includedir directives; next-line subsections allow intervening includes
   (FU-CFG-R11).
@@ -1647,8 +1640,8 @@ Configuration:
   FU-DOC-R75).
 - A `pkinit_anchors` or `pkinit_pool` bundle of up to 1,024 certificates (a
   system CA bundle) loads, while the received set stays at 64; a count over a
-  bound is the new `error::Pkinit::TooMany { structure, limit }`, and
-  `TooLarge` now means bytes only. (FU-PKI-P09).
+  bound is `error::Pkinit::TooMany { structure, limit }`, and `TooLarge` means
+  bytes only. (FU-PKI-P09).
 
 Service and replay cache:
 
