@@ -13,6 +13,7 @@
 //! them on Linux, so MIT and this crate serialize only through the atomic
 //! rename.
 
+use core::mem;
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 #[cfg(windows)]
@@ -24,6 +25,7 @@ use std::{
 };
 
 use super::{SecretBytes, write_private};
+use crate::staging;
 
 /// Creation serialization regressions.
 #[cfg(test)]
@@ -291,10 +293,9 @@ const fn same_file(_left: &Metadata, _right: &Metadata) -> bool {
 ///
 /// # Errors
 /// Returns the read error.
-fn read_all(mut file: &File) -> io::Result<SecretBytes> {
-    let mut bytes = SecretBytes::new(Vec::new());
-    let _: u64 = io::copy(&mut file, &mut *bytes)?;
-    Ok(bytes)
+fn read_all(file: &File) -> io::Result<SecretBytes> {
+    let mut staged = staging::read_file(file)?;
+    Ok(SecretBytes::new(mem::take(&mut *staged)))
 }
 
 /// Overwrite a locked file with zeros before it is removed (MIT `fcc_destroy`).
