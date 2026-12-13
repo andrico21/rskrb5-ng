@@ -137,7 +137,7 @@ impl LocalNameMapper {
         for rule in rules {
             // A configured rule whose type module `[plugins] localauth` removed
             // is a configuration error, as MIT's `find_typed_module` failure
-            // (`localauth.c:328-340`); the implicit `DEFAULT` needs no module.
+            // (`localauth.c:328-343`); the implicit `DEFAULT` needs no module.
             if !self.rules.is_empty() && !self.consults(rule.module()) {
                 return Err(Error::UnsupportedRuleType {
                     kind: rule.module().to_ascii_uppercase(),
