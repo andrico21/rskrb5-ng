@@ -3064,8 +3064,11 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 ///
 /// A name that does not exist or has no address data gives
 /// [`srv_targets::HostLookup::NoRecords`]; the text of a URI target that cannot be
-/// formed as a DNS name (an empty or longer than 63 bytes label, a control
-/// character) gives [`srv_targets::HostLookup::NoName`] and no question is sent.
+/// formed as a DNS name (the refusals of [`owner_name`]: an empty label, a label longer
+/// than 63 bytes or a name longer than 255 wire bytes, a control character or white
+/// space, a label that starts with a hyphen, ASCII punctuation other than `-` and `_`,
+/// a colon, a lone backslash escape, non-ASCII text that IDNA refuses) gives
+/// [`srv_targets::HostLookup::NoName`] and no question is sent.
 /// Either way the target is skipped, as MIT skips an entry whose lookup gives
 /// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
 /// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`).
