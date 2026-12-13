@@ -1924,18 +1924,17 @@ Client:
   no longer refused: `Tokio::renew_tgt` and the refresh path send the renewal
   while the clock is before `renew_till`, as MIT krb5 does. (FU-CLI-P28).
 - A followed client referral to a realm that sets `disable_encrypted_timestamp`
-  no longer sends an optimistic `PA-ENC-TIMESTAMP` in the first request to that
-  realm: the strip of the optimistic timestamp is decided again for the
-  referred realm, as MIT krb5 does. (FU-CLI-P31).
-- A PKINIT exchange no longer follows a client referral (RFC 6806 section 7):
-  the KDC error ends the exchange and the caller builds the exchange of the
-  realm that `KdcError::client` names, so the trust anchors and the certificate
-  policy of the first realm never validate a KDC of the referred realm.
-  (FU-CLI-P32).
+  sends no optimistic `PA-ENC-TIMESTAMP` in the first request to that realm: the
+  strip of the optimistic timestamp is decided again for the referred realm, as
+  MIT krb5 does. (FU-CLI-P31).
+- A PKINIT exchange follows no client referral (RFC 6806 section 7): the KDC
+  error ends the exchange and the caller builds the exchange of the realm that
+  `KdcError::client` names, so the trust anchors and the certificate policy of
+  the first realm never validate a KDC of the referred realm. (FU-CLI-P32).
 - An AS or TGS reply and a cached ticket whose `auth_time` is later than its
-  `start_time`, which a TGS KDC with a clock behind the AS KDC issues, are no
-  longer refused with `ReplyTimeConstraint` or treated as not renewable; a
-  `start_time` after the `end_time` is still refused. (FU-CLI-P34).
+  `start_time`, which a TGS KDC with a clock behind the AS KDC issues, are not
+  refused with `ReplyTimeConstraint` or treated as not renewable; a `start_time`
+  after the `end_time` is refused. (FU-CLI-P34).
 
 Transport:
 
@@ -1981,9 +1980,8 @@ Transport:
   lookup is asked for the TCP servers, and a locator that declined UDP is not
   asked for TCP, as in MIT krb5. (FU-DSC-P21).
 - The built-in HTTP exchange of the `kkdcp-rustls` leaf bounds each phase
-  (connect and TLS, request and response) by a timeout, 5 seconds by default
-  and set with `RustlsTransport::with_timeout`; before, a silent server hung
-  the client for ever. (FU-HTC-P13).
+  (connect and TLS, request and response) by a timeout, 5 seconds by default and
+  set with `RustlsTransport::with_timeout`. (FU-HTC-P13).
 - `Realm::kpasswd_server` holds only the configured relation, and the
   `admin_server` fallback of the password-server order is derived when it is
   read, so the order holds for a configuration restored through serde and for
@@ -2021,11 +2019,10 @@ Transport:
   sign (`host:+749`), whose host holds a blank or control character, or that is
   a bare number, with `BadAdminServer`, as every other parser of the relation
   does; the port is ASCII digits everywhere. (FU-KAD-P09).
-- The connect error of the kadm5 client names an IPv6 administration server
-  with brackets (`[::1]:749`) instead of `::1:749`. (FU-KAD-P10).
-- `ServerLocator::locate` for `EndpointRole::Kadmin` is TCP only at every
-  stage, as in MIT krb5: a UDP or `Auto` request returns TCP endpoints, where
-  the profile `admin_server` used to come back as a UDP endpoint. (FU-DSC-P27).
+- The connect error of the kadm5 client names an IPv6 administration server with
+  brackets (`[::1]:749`). (FU-KAD-P10).
+- `ServerLocator::locate` for `EndpointRole::Kadmin` is TCP only at every stage,
+  as in MIT krb5: a UDP or `Auto` request returns TCP endpoints. (FU-DSC-P27).
 - A server entry whose IPv6 address ends in an empty or repeated zone (`::1%`
   or `::1%%`) is no longer read as a server: the zone must be one non-empty
   name, and the entry is refused like any other malformed host. (FU-DSC-P29).
@@ -2038,10 +2035,9 @@ Transport:
   followed by a no-break space names the host, and the administration client
   accepts the same padded `admin_server` as the password change. (FU-DSC-P31).
 - A server entry whose bracketed host starts with Unicode white space (a
-  no-break space after the opening bracket) is now refused by every reader of a
-  server entry, instead of naming one host for the administration client and
-  another for the password change. (FU-DSC-P39).
-- The `BadAdminServer` error for a malformed `admin_server` entry now names the
+  no-break space after the opening bracket) is refused by every reader of a
+  server entry. (FU-DSC-P39).
+- The `BadAdminServer` error for a malformed `admin_server` entry names the
   entry without the white space at its edges, as the KDC endpoint error does.
   (FU-DSC-P40).
 
@@ -2059,8 +2055,7 @@ Gates, tests and CI:
 - The gates scan every Rust source Cargo compiles, including build scripts and
   custom target paths, and fail closed on a source outside the checkout or an
   empty set (FU-GATE-01).
-- Dead gate flags are removed (`--report`, `completeness_check.py --enforce`);
-  `--paths` with an empty selection selects nothing (FU-GATE-02).
+- `--paths` with an empty selection selects nothing (FU-GATE-02).
 - Lint paths are canonicalized before the exception allowlist (FU-GATE-03).
 - `feature_closures.py check-ci` also rejects lint-capping or
   failure-swallowing settings and checks `.cargo/config.toml` (FU-GATE-04).
@@ -2211,9 +2206,8 @@ Further behaviour changes of this release:
   `MY_REALM.EXAMPLE`) is now looked up in DNS for SRV, URI, TXT realm and
   canonical-name discovery, as an SRV or URI target already was; before, no DNS
   question was sent. (FU-DSC-P35).
-- The endpoint failure of a URI target that forms no DNS name now says that it
-  forms no DNS name, instead of reporting that no address records were found.
-  (FU-DSC-P36).
+- The endpoint failure of a URI target that forms no DNS name says that it forms
+  no DNS name. (FU-DSC-P36).
 - An SRV target whose label holds raw non-ASCII bytes is now looked up under
   the name the record carries (with an explicit DNS server) instead of under
   another name. (FU-DSC-P37).
