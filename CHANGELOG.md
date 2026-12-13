@@ -1678,22 +1678,19 @@ Service and replay cache:
 - Service validation rejects duplicate ticket PACs, including nested siblings,
   with `UnsupportedAuthorizationData { kind: 128 }` before replay admission
   instead of interpreting only the first PAC (FU-SVC-R05).
-- `NegotiateLayer::from_default_keytab_name` and `from_default_keytab` (and
-  the `NegotiateService` wrappers) honour the profile `[capaths]` like
-  `Validator::from_default_keytab_name`, instead of refusing every unchecked
-  cross-realm ticket. (FU-HTC-P12).
+- `NegotiateLayer::from_default_keytab_name` and `from_default_keytab` (and the
+  `NegotiateService` wrappers) honour the profile `[capaths]` like
+  `Validator::from_default_keytab_name`. (FU-HTC-P12).
 - `Validator::with_max_clock_skew` checks an attached replay store and returns
-  `ReplayCacheSkewExceeded` at configuration instead of failing every AP-REQ
-  later. (FU-SVC-P03).
+  `ReplayCacheSkewExceeded` at configuration. (FU-SVC-P03).
 - Formatting a `Validator`, `NegotiateLayer`, `SharedReplayCache` or
   `MemoryReplayStore` no longer prints the replay records (client principals,
   times, digests); `ReplayCache`'s `Debug` shows the limits and the record
   count only. (FU-SVC-P04).
 - The Display text of `error::Replay::Capacity` and
-  `error::Service::ReplayCacheCapacityExceeded` now says that the limit of N
-  live records (the cache's capacity or one client's share of it) is reached,
-  where it said `replay cache capacity N exhausted` also for a client's share;
-  the variants and their fields are unchanged. (FU-SVC-P08).
+  `error::Service::ReplayCacheCapacityExceeded` says that the limit of N live
+  records (the cache's capacity or one client's share of it) is reached.
+  (FU-SVC-P08).
 - `AuthContext::rd_cred` checks the sequence number of a plain KRB-CRED
   received over a protected channel, as MIT krb5 does, so a following KRB-PRIV
   or KRB-SAFE is accepted in order. (FU-MSG-P01).
@@ -1759,35 +1756,33 @@ Service and replay cache:
   hands the others to the application, which narrows what an initiator can make
   an acceptor keep (a security hardening). (FU-GSS-P13).
 - `EncryptedChallenge::padata` reports a `Malformed` reason that names the
-  microseconds, not a fractional second, for a whole-second time whose `usec`
-  is outside 0 to 999999, and its `# Errors` documentation names `Malformed`,
-  which it returns, instead of `Codec`. (FU-MSG-P13).
+  microseconds, not a fractional second, for a whole-second time whose `usec` is
+  outside 0 to 999999, and its `# Errors` documentation names `Malformed`, which
+  it returns. (FU-MSG-P13).
 - The IAKERB acceptor (`gss::iakerb::Context::accept_sec_context`) leaves a
   proxy token it refuses out of the `IAKERB-FINISHED` transcript, so an
-  application can present the same token again after a failed relay or a
-  refused request and the exchange completes; before, it failed with
-  `BadFinished` at the AP-REQ. (FU-IAK-P08).
+  application can present the same token again after a failed relay or a refused
+  request and the exchange completes. (FU-IAK-P08).
 - The IAKERB acceptor refuses a request that is over the token or transcript
   bound before it calls the application's `KdcRelay`, so an over-bound request
-  no longer costs a KDC round trip. (FU-IAK-P09).
-- The IAKERB initiator now ends the context when it cannot send its own next
-  request (the echoed proxy cookie makes it exceed the token bound, or the
-  round or transcript bound is reached): every later call returns
-  `UnexpectedStep`, as documented, where it was left half-advanced before.
-  (FU-IAK-P11).
-- The `dfl` replay cache refuses a symlink at its file name before it opens
-  the file and never creates its file through a symlink: it opens an existing
-  name without `O_CREAT` and creates an absent one with `O_CREAT | O_EXCL`, so
-  a dangling symlink, or one that appears while the file is opened, no longer
-  makes the acceptor create the symlink target. (FU-RPL-P10, FU-RPL-P11).
+  costs no KDC round trip. (FU-IAK-P09).
+- The IAKERB initiator ends the context when it cannot send its own next request
+  (the echoed proxy cookie makes it exceed the token bound, or the round or
+  transcript bound is reached): every later call returns `UnexpectedStep`, as
+  documented. (FU-IAK-P11).
+- The `dfl` replay cache refuses a symlink at its file name before it opens the
+  file and never creates its file through a symlink: it opens an existing name
+  without `O_CREAT` and creates an absent one with `O_CREAT | O_EXCL`, so a
+  dangling symlink, or one that appears while the file is opened, makes the
+  acceptor create no symlink target. (FU-RPL-P10, FU-RPL-P11).
 - `http::is_internal_fault` also reports a failing replay store
-  (`ServiceError::ReplayStore`: a full, corrupt, unsafe or failing replay
-  file) as a fault of the server, so `NegotiateService` and a handler built on
-  `accept_request` answer 500 instead of 401. (FU-HTC-P14).
-- An expired cookie of a rotated-away session generation no longer revokes
-  the live rotated session: `http::sessions::SessionManager::resume` refuses
-  it as expired and removes the session only when the cookie's generation is
-  the current one. (FU-HTC-P15).
+  (`ServiceError::ReplayStore`: a full, corrupt, unsafe or failing replay file)
+  as a fault of the server, so `NegotiateService` and a handler built on
+  `accept_request` answer 500. (FU-HTC-P14).
+- An expired cookie of a rotated-away session generation revokes no live rotated
+  session: `http::sessions::SessionManager::resume` refuses it as expired and
+  removes the session only when the cookie's generation is the current one.
+  (FU-HTC-P15).
 
 Client:
 
