@@ -385,7 +385,7 @@ pub(crate) mod pipe {
     /// pipe buffers at most 64 KiB (16 KiB on macOS until it grows). A load of a longer payload
     /// is therefore never presized to the whole payload, whatever the OS reports: it outgrows
     /// its block, and the feeder blocks until the load drains the pipe.
-    pub(crate) const BEYOND_ANY_PIPE: usize = 4 * 65_536;
+    pub(crate) const BEYOND_ANY_PIPE: usize = 4 * 0x1_0000;
 
     /// A pipe and the thread that writes into it.
     pub(crate) struct Fed {
