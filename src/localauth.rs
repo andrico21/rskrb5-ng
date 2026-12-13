@@ -264,7 +264,7 @@ pub fn authorize_local(
 /// skipped), then `DEFAULT` when no rule is configured. The `[plugins]
 /// localauth` controls of the mapper's profile choose and order the `names` and
 /// `auth_to_local` modules, and a configured rule whose type module (`default`
-/// or `rule`) they remove is an error, as in MIT (`localauth.c:328-340`).
+/// or `rule`) they remove is an error, as in MIT (`localauth.c:328-343`).
 ///
 /// # Errors
 ///
