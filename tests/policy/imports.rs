@@ -262,6 +262,35 @@ fn decrypt_refuses_a_forbidden_wrapper_etype_before_decryption() -> Result<(), B
     Ok(())
 }
 
+/// A key of an excluded enctype is refused before the wrapper and tickets, which are permitted, are read.
+#[test]
+fn decrypt_refuses_a_forbidden_key_etype_on_its_own() -> Result<(), Box<dyn Error>> {
+    // Given a permitted AES128 wrapper and ticket, opened by an AES256 key.
+    let cred = credential_with_ticket(17, 17)?;
+    let key = EncryptionKey::new(18, vec![0_u8; 32]);
+    // When importing.
+    let failure = import::decrypt(&aes128_only()?, &cred, &key)
+        .err()
+        .ok_or("excluded key accepted")?;
+    // Then the policy refusal precedes the key/wrapper etype mismatch.
+    assert!(refuses_aes256(&failure), "{failure}");
+    Ok(())
+}
+
+/// A key of an excluded enctype is refused before the bytes are decoded.
+#[test]
+fn decode_decrypt_refuses_a_forbidden_key_etype_before_decoding() -> Result<(), Box<dyn Error>> {
+    // Given bytes that are no KRB-CRED and an AES256 key.
+    let key = EncryptionKey::new(18, vec![0_u8; 32]);
+    // When decoding and importing.
+    let failure = import::decode_decrypt(&aes128_only()?, &[0_u8], &key)
+        .err()
+        .ok_or("excluded key accepted")?;
+    // Then the policy refusal precedes the decode failure.
+    assert!(refuses_aes256(&failure), "{failure}");
+    Ok(())
+}
+
 /// The ticket enctypes of a decrypted KRB-CRED are checked, with no ticket information to read.
 #[test]
 fn decrypted_refuses_a_forbidden_ticket_etype() -> Result<(), Box<dyn Error>> {
