@@ -287,6 +287,54 @@ async fn a_refused_answer_or_a_literal_is_not_qualified() -> Result<(), TestErro
     Ok(())
 }
 
+/// FU-TST-P36: the first PTR record of the reverse answer decides the reverse name, as `getnameinfo`
+/// of `glibc` does: a first record that is no host name leaves the forward name (a later valid
+/// record is not taken), and of several host names the first is taken, not the last.
+#[tokio::test]
+async fn the_first_ptr_record_decides_the_reverse_name() -> Result<(), TestError> {
+    let bad = Name::from_labels([b"a$b".as_slice(), b"example"])?;
+    for (answers, expected) in [
+        (vec![bad.clone(), name("ptr.example.")?], "real.example.com"),
+        (vec![name("ptr.example.")?, bad.clone()], "ptr.example"),
+        (
+            vec![name("first.example.")?, name("second.example.")?],
+            "first.example",
+        ),
+    ] {
+        // Given a forward name and a reverse answer of several PTR records.
+        let dns = Dns::start([
+            (
+                "short.",
+                RecordType::A,
+                Reply::Records(vec![RData::CNAME(CNAME(name("real.example.com.")?))]),
+            ),
+            (
+                "real.example.com.",
+                RecordType::A,
+                Reply::Records(vec![documentation()]),
+            ),
+            (
+                "7.2.0.192.in-addr.arpa.",
+                RecordType::PTR,
+                Reply::Records(
+                    answers
+                        .iter()
+                        .map(|answer| RData::PTR(PTR(answer.clone())))
+                        .collect(),
+                ),
+            ),
+        ])
+        .await?;
+        // When the host is expanded with DNS and `rdns`.
+        let host = policy("rdns = true")?
+            .expand(&via(&dns)?, "short", true)
+            .await?;
+        // Then the first record decides.
+        assert_eq!(host, expected, "{answers:?}");
+    }
+    Ok(())
+}
+
 /// FU-DSC-P44 neighbours: a name that is a host name by the rule is still taken, in the forward and
 /// in the reverse step: an underscore label, a punycode label, a trailing hyphen and upper case.
 #[tokio::test]
