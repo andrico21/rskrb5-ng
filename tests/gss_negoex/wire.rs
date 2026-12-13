@@ -268,8 +268,8 @@ fn unknown_type_version_and_critical_extension_are_refused() -> Result<(), TestE
 /// Sizes that disagree with the token are refused.
 ///
 /// The cases are a message longer than the token, a header longer than its
-/// message, a header shorter than the message type needs (MIT 1.22.2 reads past
-/// the token there) and a truncated header.
+/// message, a header shorter than the 40 bytes every message starts with (MIT
+/// 1.22.2 reads past the token there) and a truncated header.
 #[test]
 fn inconsistent_sizes_are_refused() -> Result<(), TestError> {
     let valid = exchange(5, 0, SCHEME_A, b"abc");

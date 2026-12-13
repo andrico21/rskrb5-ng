@@ -1,8 +1,25 @@
 //! The wire form a PAC builder assembles.
 
-use core::error::Error as StdError;
+use core::{cell::RefCell, error::Error as StdError, mem};
+
+use zeroize::Zeroizing;
 
 use super::Builder;
+
+std::thread_local! {
+    /// The capacity of the block `Builder::encode` writes into, after each of its writes.
+    static CAPACITIES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Record the capacity of the block after a write.
+pub(super) fn observe(out: &Zeroizing<Vec<u8>>) {
+    CAPACITIES.with_borrow_mut(|capacities| capacities.push(out.capacity()));
+}
+
+/// The capacities recorded since the last call.
+fn capacities() -> Vec<usize> {
+    CAPACITIES.with_borrow_mut(mem::take)
+}
 
 /// The buffers of each case: a type and the length of its data.
 const CASES: [&[(u32, usize)]; 5] = [
@@ -36,6 +53,29 @@ fn the_pac_is_assembled_in_a_block_of_exactly_its_length() -> Result<(), Box<dyn
             Vec::<u8>::with_capacity(expected).capacity(),
             "the block of {case:?} was grown"
         );
+    }
+    Ok(())
+}
+
+/// No write of the encoder outgrows its block.
+///
+/// The capacity after every write is the one the block was created with, so no earlier block
+/// holding a prefix of the PAC is freed. The final capacity alone cannot show this: a block of
+/// half the size that grows once ends at the same capacity.
+#[test]
+fn the_pac_is_assembled_without_a_reallocation() -> Result<(), Box<dyn StdError>> {
+    for case in CASES {
+        let padded: usize = case.iter().map(|(_, len)| len.next_multiple_of(8)).sum();
+        let expected = Vec::<u8>::with_capacity(8 + 16 * case.len() + padded).capacity();
+        drop(capacities());
+        let bytes = builder(case)?.encode()?;
+        let seen = capacities();
+        assert!(!seen.is_empty(), "no write of {case:?} was observed");
+        assert!(
+            seen.iter().all(|capacity| *capacity == expected),
+            "the block of {case:?} was reallocated: capacities {seen:?}"
+        );
+        assert_eq!(bytes.capacity(), expected);
     }
     Ok(())
 }

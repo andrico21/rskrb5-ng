@@ -32,7 +32,7 @@ mod reservation_tests;
 pub mod stores;
 #[cfg(feature = "messages")]
 use crate::config::{LibDefaults, credential_names, parameters::DefaultName};
-use crate::{crypto::selection, file_name, secure_env};
+use crate::{crypto::selection, file_name, secure_env, staging};
 
 /// First byte of every keytab file.
 const KEYTAB_FIRST_BYTE: u8 = 5;
@@ -138,7 +138,8 @@ impl Keytab {
     where
         P: AsRef<Path>,
     {
-        let bytes = file_name::SecretBytes::new(fs::read(path.as_ref())?);
+        let mut staged = staging::read_file(&fs::File::open(path.as_ref())?)?;
+        let bytes = file_name::SecretBytes::new(mem::take(&mut *staged));
         Self::parse(&bytes)
     }
 

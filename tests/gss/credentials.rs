@@ -525,3 +525,60 @@ fn default_acquire_selects_desired_principal() -> Result<(), TestError> {
     fs::remove_dir_all(&directory)?;
     Ok(())
 }
+
+/// A FILE cache whose primary principal names no client, with one ticket.
+fn cache_without_client(directory: &Path) -> Result<PathBuf, TestError> {
+    let mut nameless = ccache::CCache::new(ccache::Principal::new(REALM.to_owned(), 1, Vec::new()));
+    drop(nameless.upsert_credential(cached(&ticket_for(HOST, &[])?)?));
+    let path = directory.join("nameless.ccache");
+    nameless.save(&path)?;
+    Ok(path)
+}
+
+/// A cache that names no client is refused where it is acquired from, as
+/// `Credential::from_ccache` refuses it, not when a ticket is later wanted.
+#[test]
+fn acquire_from_refuses_a_cache_that_names_no_client() -> Result<(), TestError> {
+    let directory = scratch("nameless")?;
+    let path = cache_without_client(&directory)?;
+    let store = CredStore::new().with("ccache", &format!("FILE:{}", path.display()))?;
+    let acquired = Credential::acquire_cred_from(None, CredentialUsage::Initiate, &store);
+    assert!(
+        matches!(acquired, Err(Gss::NoCredential(_))),
+        "{acquired:?}"
+    );
+    fs::remove_dir_all(&directory)?;
+    Ok(())
+}
+
+/// The default cache that names no client is refused the same way.
+#[cfg(feature = "tokio")]
+#[test]
+fn default_acquire_refuses_a_cache_that_names_no_client() -> Result<(), TestError> {
+    use rskrb5_ng::config::Config;
+
+    use crate::env::{in_child, run_in_child};
+
+    const TEST_PATH: &str =
+        "tests::credentials::default_acquire_refuses_a_cache_that_names_no_client";
+    if !in_child(TEST_PATH) {
+        run_in_child(
+            TEST_PATH,
+            &[("KRB5CCNAME", None), ("KRB5_CLIENT_KTNAME", None)],
+        );
+        return Ok(());
+    }
+    let directory = scratch("default-nameless")?;
+    let path = cache_without_client(&directory)?;
+    let config = Config::parse(&format!(
+        "[libdefaults]\n default_realm = {REALM}\n default_ccache_name = FILE:{}\n",
+        path.display()
+    ))?;
+    let acquired = Credential::acquire_cred(None, CredentialUsage::Initiate, &config);
+    assert!(
+        matches!(acquired, Err(Gss::NoCredential(_))),
+        "{acquired:?}"
+    );
+    fs::remove_dir_all(&directory)?;
+    Ok(())
+}

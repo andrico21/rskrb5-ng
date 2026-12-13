@@ -45,10 +45,11 @@ const MAX_HOST_BYTES: usize = 253;
 /// The text of `name` when it is a host name: no label is empty, starts with a hyphen or holds a
 /// byte other than a letter, a digit, a hyphen or an underscore, and it is not the root.
 ///
-/// MIT keeps the name it was given when `getaddrinfo` gives no canonical name or `getnameinfo`
-/// fails (`src/lib/krb5/os/sn2princ.c:103-118`), which `glibc` does for a name that is no host
-/// name. The escaped text of such a name (`a\$b.example`) must not become the host of a service
-/// principal.
+/// MIT takes the canonical name that `getaddrinfo` and `getnameinfo` give
+/// (`src/lib/krb5/os/sn2princ.c:103-118`), and `glibc` does not give a name that is no host name.
+/// The escaped text of such a name (`a\$b.example`) must not become the host of a service
+/// principal. The lookup still counts as answered, so no `qualify_shortname` suffix is added to
+/// the host (`sn2princ.c:123`).
 fn host_text(name: &rr::Name) -> Option<String> {
     let host_label = |label: &[u8]| {
         label.first().is_some_and(|first| *first != b'-')
@@ -121,7 +122,7 @@ impl CanonicalizationPolicy {
     #[must_use]
     #[inline]
     pub fn expand_without_dns(&self, host: &str) -> String {
-        self.finish(host, host)
+        self.finish(host, host, false)
     }
 
     /// The canonical host name of `host`, with DNS when `use_dns`.
@@ -132,6 +133,11 @@ impl CanonicalizationPolicy {
     /// failure here, `sn2princ.c:107-128`), and so does an answer whose name is no host
     /// name. A name longer than a DNS name, or one that forms no DNS name even by the
     /// relaxed rule, is never looked up.
+    ///
+    /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
+    /// answered: a lookup that failed, or one never made (a name that is too long or forms
+    /// no DNS name). A lookup that returned, whatever the name it gave, and an IP literal
+    /// are answers and are not qualified (`sn2princ.c:104-108,123`).
     ///
     /// # Security
     ///
@@ -160,10 +166,15 @@ impl CanonicalizationPolicy {
         let resolver = dns_resolver(transport.dns_server())?;
         let mut canonical = host.to_owned();
         let mut address = host.parse::<IpAddr>().ok();
+        // MIT qualifies a one-label name only when `getaddrinfo` gave no answer
+        // (`sn2princ.c:104-108,123`): an address literal and an answer whose name
+        // is refused are answers.
+        let mut answered = address.is_some();
         if address.is_none()
             && let Ok(owner) = owner_name(host)
             && let Ok(lookup) = resolver.lookup_ip(owner).await
         {
+            answered = true;
             address = lookup.iter().next();
             if let Some(name) = lookup
                 .as_lookup()
@@ -192,7 +203,7 @@ impl CanonicalizationPolicy {
         {
             canonical = name;
         }
-        Ok(self.finish(host, &canonical))
+        Ok(self.finish(host, &canonical, answered))
     }
 
     /// The distinct canonical names of `host` in the order to try them.
@@ -275,10 +286,14 @@ impl CanonicalizationPolicy {
         Err(unknown.unwrap_or(Error::HostNameNotApproved { host: requested }))
     }
 
-    /// Qualify, fold and strip `canonical` (MIT `expand_hostname`, `sn2princ.c:130-144`).
-    fn finish(&self, host: &str, canonical: &str) -> String {
+    /// Qualify, fold and strip `canonical` (MIT `expand_hostname`, `sn2princ.c:121-144`).
+    ///
+    /// `answered` is whether DNS answered for `host` (a lookup that returned, or an address
+    /// literal): MIT adds the suffix of `qualify_shortname` only to a one-label name that
+    /// no lookup answered, however the answer's name is judged.
+    fn finish(&self, host: &str, canonical: &str, answered: bool) -> String {
         let mut name = match &self.qualify {
-            Qualify::Suffix(suffix) if canonical == host && !host.contains('.') => {
+            Qualify::Suffix(suffix) if !answered && !host.contains('.') => {
                 format!("{host}.{suffix}")
             }
             Qualify::Suffix(_) | Qualify::Unset | Qualify::Disabled => canonical.to_owned(),

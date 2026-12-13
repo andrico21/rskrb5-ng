@@ -1674,7 +1674,7 @@ test_names = [
   "tests/config/expansion.rs::unknown_tokens_fail_when_not_exactly_named",
 ]
 feature_flags = ["tokio"]
-security_divergence = "Unknown tokens and missing facts are errors at resolution, never a credential fallback; %{uid}/%{euid} are Linux-only. A template ignores TMPDIR in a process the secure-environment decision restricts (set-id), as MIT does through `secure_getenv` (expand_path.c:283)."
+security_divergence = "Unknown tokens and missing facts are errors at resolution, never a credential fallback; %{uid}/%{euid}/%{USERID} are Linux-only. A template ignores TMPDIR in a process the secure-environment decision restricts (set-id), as MIT does through `secure_getenv` (expand_path.c:283)."
 disposition = "WP-01"
 closing_plan = 1
 closing_todo = 15
@@ -1697,7 +1697,7 @@ test_names = [
   "tests/config/expansion.rs::profile_names_expand_when_selected_with_context",
 ]
 feature_flags = ["tokio"]
-security_divergence = "Unknown tokens and missing facts are errors at resolution, never a credential fallback; %{uid}/%{euid} are Linux-only. A template ignores TMPDIR in a process the secure-environment decision restricts (set-id), as MIT does through `secure_getenv` (expand_path.c:283)."
+security_divergence = "Unknown tokens and missing facts are errors at resolution, never a credential fallback; %{uid}/%{euid}/%{USERID} are Linux-only. A template ignores TMPDIR in a process the secure-environment decision restricts (set-id), as MIT does through `secure_getenv` (expand_path.c:283)."
 disposition = "WP-01"
 closing_plan = 1
 closing_todo = 15
@@ -1720,7 +1720,7 @@ test_names = [
   "tests/config/expansion.rs::identity_tokens_expand_when_linux",
 ]
 feature_flags = ["messages"]
-security_divergence = "Unknown tokens and missing facts are errors at resolution, never a credential fallback; %{uid}/%{euid} are Linux-only. A template ignores TMPDIR in a process the secure-environment decision restricts (set-id), as MIT does through `secure_getenv` (expand_path.c:283)."
+security_divergence = "Unknown tokens and missing facts are errors at resolution, never a credential fallback; %{uid}/%{euid}/%{USERID} are Linux-only. A template ignores TMPDIR in a process the secure-environment decision restricts (set-id), as MIT does through `secure_getenv` (expand_path.c:283)."
 disposition = "WP-01"
 closing_plan = 1
 closing_todo = 15
@@ -3450,6 +3450,8 @@ test_names = [
   "tests/gss/delegation.rs::a_tgt_that_is_not_forwardable_is_not_delegated",
   "tests/gss/delegation.rs::delegation_policy_follows_ok_as_delegate",
   "tests/gss/delegation.rs::a_delegated_credential_stores_into_a_cache",
+  "tests/gss/forged_requests.rs::the_delegated_credential_holds_the_first_credential_only",
+  "tests/gss/forged_requests.rs::a_cleartext_delegated_credential_is_refused",
   "tests/interop_gss/mit_initiator.rs::a_delegated_mit_tgt_serves_the_rust_acceptor",
 ]
 feature_flags = []

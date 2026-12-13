@@ -11,7 +11,6 @@
 
 use std::{
     env, fs,
-    io::{self, Read as _},
     path::{Path, PathBuf},
 };
 
@@ -47,7 +46,8 @@ fn relation<'config>(config: &'config Config, realm: &str, name: &str) -> Option
 /// The buffer is sized from the file, and a source that reports no size (a pipe, a `/dev/fd`
 /// path, a `/proc` file, a file that grows while it is read) grows it through
 /// [`crate::staging::room`], which wipes the block it replaces, so no copy of the key text is
-/// freed unerased.
+/// freed unerased. One byte past `limit` is read, so a longer file is told from one of exactly
+/// `limit` bytes, and no more.
 ///
 /// # Errors
 /// Returns [`Error::Io`] for an unreadable file and [`Error::TooLarge`] past `limit`.
@@ -58,8 +58,8 @@ pub(super) fn read(path: &Path, limit: usize) -> Result<Zeroizing<Vec<u8>>, Erro
     };
     let file = fs::File::open(path).map_err(io)?;
     let bound = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
-    let size = file.metadata().map_err(io)?.len().min(bound);
-    let bytes = stage(file.take(bound), usize::try_from(size).unwrap_or(limit)).map_err(io)?;
+    let size = file.metadata().map_err(io)?.len();
+    let bytes = staging::read(file, (size, bound)).map_err(io)?;
     if bytes.len() > limit {
         return Err(Error::TooLarge {
             structure: "file",
@@ -67,31 +67,6 @@ pub(super) fn read(path: &Path, limit: usize) -> Result<Zeroizing<Vec<u8>>, Erro
         });
     }
     Ok(bytes)
-}
-
-/// The size of one read: the zeroizing block the bytes of a source pass through.
-const CHUNK: usize = 4096;
-
-/// Everything `source` yields, in a zeroizing owner sized for `expected` bytes.
-///
-/// A source longer than `expected` grows the owner through [`staging::room`] before each read
-/// is copied, so the key text is in no block that a later read outgrows.
-///
-/// # Errors
-/// Returns the error of a read that fails, other than an interrupted one.
-fn stage(mut source: impl io::Read, expected: usize) -> io::Result<Zeroizing<Vec<u8>>> {
-    let mut bytes = Zeroizing::new(Vec::with_capacity(expected));
-    let mut chunk = Zeroizing::new([0_u8; CHUNK]);
-    loop {
-        let count = match source.read(&mut *chunk) {
-            Ok(0) => return Ok(bytes),
-            Ok(count) => count,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        staging::room(&mut bytes, count);
-        bytes.extend(chunk.iter().take(count));
-    }
 }
 
 /// The location an `ENV:` variable names (MIT `pkinit_identity.c`), read

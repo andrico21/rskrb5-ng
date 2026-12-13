@@ -261,6 +261,84 @@ async fn a_cname_or_ptr_name_that_is_no_host_name_keeps_the_host() -> Result<(),
     Ok(())
 }
 
+/// FU-DSC-P45: an answered lookup is not qualified by `qualify_shortname`.
+///
+/// MIT qualifies a one-label name only when `getaddrinfo` gave no name
+/// (`src/lib/krb5/os/sn2princ.c:104-108,123`): not an answer whose name is no host name, and not an
+/// address literal.
+#[tokio::test]
+async fn a_refused_answer_or_a_literal_is_not_qualified() -> Result<(), TestError> {
+    let bad = Name::from_labels([b"a$b".as_slice(), b"example"])?;
+    for rdns in ["false", "true"] {
+        // Given a CNAME answer whose name is no host name, and a suffix to qualify with.
+        let dns = zone_named(&bad, &bad).await?;
+        // When the short host is expanded with DNS.
+        let host = policy(&format!("rdns = {rdns}\nqualify_shortname = corp.example"))?
+            .expand(&via(&dns)?, "short", true)
+            .await?;
+        // Then the host is not qualified.
+        assert_eq!(host, "short", "refused answer, rdns = {rdns}");
+    }
+    let dns = Dns::start([]).await?;
+    for literal in ["::1", "fe80::1"] {
+        let host = policy("rdns = false\nqualify_shortname = corp.example")?
+            .expand(&via(&dns)?, literal, true)
+            .await?;
+        assert_eq!(host, literal, "literal");
+    }
+    Ok(())
+}
+
+/// FU-TST-P36: the first PTR record of the reverse answer decides the reverse name.
+///
+/// `getnameinfo` of `glibc` does the same: a first record that is no host name leaves the forward
+/// name (a later valid record is not taken), and of several host names the first is taken, not the
+/// last.
+#[tokio::test]
+async fn the_first_ptr_record_decides_the_reverse_name() -> Result<(), TestError> {
+    let bad = Name::from_labels([b"a$b".as_slice(), b"example"])?;
+    for (answers, expected) in [
+        (vec![bad.clone(), name("ptr.example.")?], "real.example.com"),
+        (vec![name("ptr.example.")?, bad.clone()], "ptr.example"),
+        (
+            vec![name("first.example.")?, name("second.example.")?],
+            "first.example",
+        ),
+    ] {
+        // Given a forward name and a reverse answer of several PTR records.
+        let dns = Dns::start([
+            (
+                "short.",
+                RecordType::A,
+                Reply::Records(vec![RData::CNAME(CNAME(name("real.example.com.")?))]),
+            ),
+            (
+                "real.example.com.",
+                RecordType::A,
+                Reply::Records(vec![documentation()]),
+            ),
+            (
+                "7.2.0.192.in-addr.arpa.",
+                RecordType::PTR,
+                Reply::Records(
+                    answers
+                        .iter()
+                        .map(|answer| RData::PTR(PTR(answer.clone())))
+                        .collect(),
+                ),
+            ),
+        ])
+        .await?;
+        // When the host is expanded with DNS and `rdns`.
+        let host = policy("rdns = true")?
+            .expand(&via(&dns)?, "short", true)
+            .await?;
+        // Then the first record decides.
+        assert_eq!(host, expected, "{answers:?}");
+    }
+    Ok(())
+}
+
 /// FU-DSC-P44 neighbours: a name that is a host name by the rule is still taken, in the forward and
 /// in the reverse step: an underscore label, a punycode label, a trailing hyphen and upper case.
 #[tokio::test]

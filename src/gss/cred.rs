@@ -139,19 +139,27 @@ pub(super) fn duplicate(credential: &Credential) -> Credential {
     }
 }
 
+/// The client a cache names.
+///
+/// # Errors
+///
+/// Returns [`Error::NoCredential`] for a cache without a client.
+fn client_of(cache: &CCache) -> Result<Principal, Error> {
+    let client = principal_of(cache.default_principal());
+    if client.components.is_empty() {
+        return Err(Error::NoCredential("the cache names no client"));
+    }
+    Ok(client)
+}
+
 /// An initiator credential of a cache.
 ///
 /// # Errors
 ///
 /// Returns [`Error::NoCredential`] for a cache without a client.
 pub(super) fn from_ccache(cache: CCache) -> Result<Credential, Error> {
-    let client = principal_of(cache.default_principal());
-    if client.components.is_empty() {
-        return Err(Error::NoCredential("the cache names no client"));
-    }
     let mut credential = empty(CredentialUsage::Initiate);
-    credential.name = Some(Name::from_principal(&client));
-    credential.cache = Some(cache);
+    take_cache(&mut credential, cache)?;
     Ok(credential)
 }
 
@@ -234,11 +242,14 @@ pub(super) fn with_name(mut credential: Credential, name: Name) -> Result<Creden
 }
 
 /// Make `cache` the credential's tickets, named by its default principal.
-fn take_cache(credential: &mut Credential, cache: CCache) {
-    credential.name = Some(Name::from_principal(&principal_of(
-        cache.default_principal(),
-    )));
+///
+/// # Errors
+///
+/// Returns [`Error::NoCredential`] for a cache without a client.
+fn take_cache(credential: &mut Credential, cache: CCache) -> Result<(), Error> {
+    credential.name = Some(Name::from_principal(&client_of(&cache)?));
     credential.cache = Some(cache);
+    Ok(())
 }
 
 /// The cache of the collection `name` whose default principal is `desired`:
@@ -279,7 +290,7 @@ fn initiator_from(
             )?,
             None => CCache::load_name(cache_name).map_err(Error::Ccache)?,
         };
-        take_cache(credential, cache);
+        take_cache(credential, cache)?;
         return Ok(());
     }
     let need = Error::NoCredential("a client keytab or password needs the desired name");
@@ -403,13 +414,13 @@ fn default_initiator(
     let default_name = client::default_ccache_name(config);
     let Some(name) = desired else {
         let loaded = CCache::load_resolved_name(&default_name?).map_err(ClientError::from)?;
-        take_cache(credential, loaded);
+        take_cache(credential, loaded)?;
         return Ok(());
     };
     if let Ok(cache_name) = default_name
         && let Some(loaded) = matching_cache(&cache_name, name, CacheVersion::default())?
     {
-        take_cache(credential, loaded);
+        take_cache(credential, loaded)?;
         return Ok(());
     }
     let keytab = client::default_client_keytab_name(config)?;
