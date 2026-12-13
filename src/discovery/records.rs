@@ -82,8 +82,11 @@ pub(crate) fn lookup_name(
 ///
 /// # Errors
 ///
-/// Returns the parse error of a name that even the relaxed rule refuses (an empty label, a
-/// label longer than 63 bytes, a control character): the caller keeps that name unasked.
+/// Returns the parse error of a name that even the relaxed rule refuses: an empty label, a
+/// label longer than 63 bytes or a name longer than 255 wire bytes, a control character or
+/// white space, a label that starts with a hyphen, ASCII punctuation other than `-` and `_`
+/// (`*` is formed as the first character of a label only), a colon, a lone backslash escape
+/// (`\9`), or non-ASCII text that IDNA refuses. The caller keeps that name unasked.
 pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
     Name::from_str_relaxed(text)
 }
