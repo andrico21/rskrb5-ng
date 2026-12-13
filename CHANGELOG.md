@@ -2223,9 +2223,8 @@ Further behaviour changes of this release:
 - `DnsSrvLookup::protocol` is the SRV label queried (always `Tcp` for the
   `_kerberos-adm` fallback), and an unresolvable target of that fallback
   reports the requested protocol in its endpoint failure (FU-DSC-P05).
-- `Tokio::with_dns_server` refuses a value with a zone id
-  (`[fe80::1%2]:5353`) with `DnsResolverConfig` instead of dropping the zone
-  (FU-DSC-P06).
+- `Tokio::with_dns_server` refuses a value with a zone id (`[fe80::1%2]:5353`)
+  with `DnsResolverConfig` (FU-DSC-P06).
 - A bracketed host holds no `[` and a port is ASCII digits of a `u16`, for
   `KdcEndpoint::configured` and `Tokio::with_dns_server` alike: `[a]:+88` and
   `[[a:b]` are `InvalidKdcEndpoint`, where v0.2.2 parsed the port with
