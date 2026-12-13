@@ -1856,8 +1856,8 @@ Client:
 - Every follow-up request of a stepwise AS exchange carries a fresh nonce;
   only the first keeps the caller-supplied one. (FU-CLI-P06).
 - The stepwise AS exchange dates every request by the monotonic time elapsed
-  since it was created, so a slow password prompt no longer shortens the
-  ticket or fails the reply start-time check. (FU-CLI-P07).
+  since it was created, so a slow password prompt shortens no ticket and fails
+  no reply start-time check. (FU-CLI-P07).
 - A TGS-REP naming a canonicalized server is accepted when the request asked
   for `canonicalize`, as in MIT krb5; without the option the mismatch is still
   an error. (FU-CLI-P08).
@@ -1885,45 +1885,41 @@ Client:
   `error::Kadm5::server_code`, and the error text carries the MIT message next
   to the number. (FU-KAD-P07).
 - An armored exchange that asks for canonicalization binds registered
-  preauthentication mechanisms, PKINIT checksums and the SPAKE key derivation
-  to the request body the KDC receives, with the `canonicalize` option the
-  armor sets, so those mechanisms no longer fail under FAST with
-  `canonicalize`. (FU-CLI-P18).
+  preauthentication mechanisms, PKINIT checksums and the SPAKE key derivation to
+  the request body the KDC receives, with the `canonicalize` option the armor
+  sets. (FU-CLI-P18).
 - A failed login inside the Tokio auto-renewal task is reported to the client
-  trace guard once instead of twice; `refresh_tgt_if_needed` reports the
-  failures no exchange traced (a policy refusal, a renewal error without a
-  credential to log in with, a missing credential). (FU-CLI-P19).
+  trace guard once; `refresh_tgt_if_needed` reports the failures no exchange
+  traced (a policy refusal, a renewal error without a credential to log in with,
+  a missing credential). (FU-CLI-P19).
 - A password-change KRB-ERROR whose e-data is present but empty is read as one
   without e-data, as in MIT krb5, so `error::Kadmin::KrbErrorWithoutResult`
   keeps the KRB-ERROR code instead of the call failing with
   `ResponseTooShort`. (FU-KPW-P08).
 - A registered preauthentication mechanism is started afresh, with its round
   count reset, when the stepwise AS exchange starts over after
-  `KDC_ERR_PREAUTH_EXPIRED`, as MIT krb5 does for its preauthentication
-  modules; before, it kept the state of the failed try. The FAST armor, built-in
-  or custom, keeps its state across that restart, where MIT frees and chooses
-  it again. (FU-CLI-P20).
-- A followed client referral now lets the stepwise AS exchange restart once
-  again after `KDC_ERR_PREAUTH_EXPIRED` in the referred realm, as MIT krb5
-  does, instead of ending it with the KDC error. (FU-CLI-P29).
+  `KDC_ERR_PREAUTH_EXPIRED`, as MIT krb5 does for its preauthentication modules.
+  The FAST armor, built-in or custom, keeps its state across that restart, where
+  MIT frees and chooses it again. (FU-CLI-P20).
+- A followed client referral lets the stepwise AS exchange restart once again
+  after `KDC_ERR_PREAUTH_EXPIRED` in the referred realm, as MIT krb5 does.
+  (FU-CLI-P29).
 - An armored exchange that does not expose its armor key binds the registered
-  preauthentication mechanisms to the request body the armor actually sent:
-  the engine reads the `canonicalize` option from the request the armor
-  returns instead of predicting it. (FU-CLI-P21).
-- An AS or TGS reply whose `renew_till` is earlier than its `end_time` is no
-  longer refused with `ReplyTimeConstraint`: a login against a KDC that grants
-  such a ticket (`kinit -l 10h -r 2h`, a `ticket_lifetime` longer than
+  preauthentication mechanisms to the request body the armor actually sent: the
+  engine reads the `canonicalize` option from the request the armor returns.
+  (FU-CLI-P21).
+- An AS or TGS reply whose `renew_till` is earlier than its `end_time` is not
+  refused with `ReplyTimeConstraint`: a login against a KDC that grants such a
+  ticket (`kinit -l 10h -r 2h`, a `ticket_lifetime` longer than
   `renew_lifetime`) succeeds, as MIT krb5 accepts it; a reply that extends
-  `end_time` or `renew_till` beyond the request is still refused. (FU-CLI-P30).
+  `end_time` or `renew_till` beyond the request is refused. (FU-CLI-P30).
 - A registered preauthentication mechanism that `preferred_preauth_types` names
-  ahead of `PA-OTP-CHALLENGE` is now answered ahead of the OTP prompt when the
-  KDC offers it, as the built-in mechanisms already are. (FU-OTP-P04).
-- A followed client referral now moves an explicit AS service set with
-  `InitCredsOptions::with_service` to the referred realm instead of failing the
-  reply of the new realm with `ServicePrincipalMismatch`. (FU-CLI-P26).
-- A followed client referral now keeps `disable_encrypted_timestamp` of the
-  first realm in force in the referred realm instead of sending the encrypted
-  timestamp there, as MIT krb5 does. (FU-CLI-P27).
+  ahead of `PA-OTP-CHALLENGE` is answered ahead of the OTP prompt when the KDC
+  offers it, as the built-in mechanisms already are. (FU-OTP-P04).
+- A followed client referral moves an explicit AS service set with
+  `InitCredsOptions::with_service` to the referred realm. (FU-CLI-P26).
+- A followed client referral keeps `disable_encrypted_timestamp` of the first
+  realm in force in the referred realm, as MIT krb5 does. (FU-CLI-P27).
 - Renewal of a cached TGT whose `renew_till` is earlier than its `end_time` is
   no longer refused: `Tokio::renew_tgt` and the refresh path send the renewal
   while the clock is before `renew_till`, as MIT krb5 does. (FU-CLI-P28).
