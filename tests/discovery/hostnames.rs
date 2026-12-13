@@ -261,9 +261,11 @@ async fn a_cname_or_ptr_name_that_is_no_host_name_keeps_the_host() -> Result<(),
     Ok(())
 }
 
-/// FU-DSC-P45: a lookup that was answered is not a lookup that failed, so `qualify_shortname` does
-/// not apply to it (MIT `src/lib/krb5/os/sn2princ.c:104-108,123` qualifies only when `getaddrinfo`
-/// gave no name): not to an answer whose name is no host name, and not to an address literal.
+/// FU-DSC-P45: an answered lookup is not qualified by `qualify_shortname`.
+///
+/// MIT qualifies a one-label name only when `getaddrinfo` gave no name
+/// (`src/lib/krb5/os/sn2princ.c:104-108,123`): not an answer whose name is no host name, and not an
+/// address literal.
 #[tokio::test]
 async fn a_refused_answer_or_a_literal_is_not_qualified() -> Result<(), TestError> {
     let bad = Name::from_labels([b"a$b".as_slice(), b"example"])?;
@@ -287,9 +289,11 @@ async fn a_refused_answer_or_a_literal_is_not_qualified() -> Result<(), TestErro
     Ok(())
 }
 
-/// FU-TST-P36: the first PTR record of the reverse answer decides the reverse name, as `getnameinfo`
-/// of `glibc` does: a first record that is no host name leaves the forward name (a later valid
-/// record is not taken), and of several host names the first is taken, not the last.
+/// FU-TST-P36: the first PTR record of the reverse answer decides the reverse name.
+///
+/// `getnameinfo` of `glibc` does the same: a first record that is no host name leaves the forward
+/// name (a later valid record is not taken), and of several host names the first is taken, not the
+/// last.
 #[tokio::test]
 async fn the_first_ptr_record_decides_the_reverse_name() -> Result<(), TestError> {
     let bad = Name::from_labels([b"a$b".as_slice(), b"example"])?;
