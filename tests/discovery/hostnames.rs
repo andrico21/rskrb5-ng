@@ -261,6 +261,32 @@ async fn a_cname_or_ptr_name_that_is_no_host_name_keeps_the_host() -> Result<(),
     Ok(())
 }
 
+/// FU-DSC-P45: a lookup that was answered is not a lookup that failed, so `qualify_shortname` does
+/// not apply to it (MIT `src/lib/krb5/os/sn2princ.c:104-108,123` qualifies only when `getaddrinfo`
+/// gave no name): not to an answer whose name is no host name, and not to an address literal.
+#[tokio::test]
+async fn a_refused_answer_or_a_literal_is_not_qualified() -> Result<(), TestError> {
+    let bad = Name::from_labels([b"a$b".as_slice(), b"example"])?;
+    for rdns in ["false", "true"] {
+        // Given a CNAME answer whose name is no host name, and a suffix to qualify with.
+        let dns = zone_named(&bad, &bad).await?;
+        // When the short host is expanded with DNS.
+        let host = policy(&format!("rdns = {rdns}\nqualify_shortname = corp.example"))?
+            .expand(&via(&dns)?, "short", true)
+            .await?;
+        // Then the host is not qualified.
+        assert_eq!(host, "short", "refused answer, rdns = {rdns}");
+    }
+    let dns = Dns::start([]).await?;
+    for literal in ["::1", "fe80::1"] {
+        let host = policy("rdns = false\nqualify_shortname = corp.example")?
+            .expand(&via(&dns)?, literal, true)
+            .await?;
+        assert_eq!(host, literal, "literal");
+    }
+    Ok(())
+}
+
 /// FU-DSC-P44 neighbours: a name that is a host name by the rule is still taken, in the forward and
 /// in the reverse step: an underscore label, a punycode label, a trailing hyphen and upper case.
 #[tokio::test]
