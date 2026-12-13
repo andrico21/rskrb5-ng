@@ -1298,6 +1298,11 @@ Passwords and secret ownership:
 - A PKINIT identity or key file whose size the operating system does not report
   (a pipe, a /dev/fd path, a /proc file) is staged through the shared zeroizing
   owner, so no outgrown copy of the key text is freed unerased. (FU-SEC-P11).
+- The keytab and credential cache loaders, the locked read of a credential file
+  and the PKINIT key file read stage a file whose size the operating system
+  does not report (a pipe, a /dev/fd path, a /proc file) through the one
+  zeroizing owner, so no outgrown copy of a key is freed unerased.
+  (FU-SEC-P13).
 
 Crypto policy:
 
@@ -1737,24 +1742,29 @@ Service and replay cache:
 - `krb_priv::build_krb_priv_with_confounder` names the field `usec` in the
   `InvalidMessage` it returns for a `usec` outside 0 to 999999 (it was the text
   `usec upper bound (minimum 0)`), the field the decoders name. (FU-MSG-P06).
-- `AuthContext::rd_cred` reports the refusal of a KRB-CRED that authenticated
-  under the receive sub-key (`InvalidMessage` for a `usec` outside 0 to 999999,
-  `Decode` for a malformed plaintext) instead of the integrity failure of the
-  session key it tries next; a message that opens under no key reports the
-  failure of the key tried last, the integrity failure or `KeyEtypeMismatch`
-  when its enctype is none of the keys'. (FU-MSG-P08).
+- `AuthContext::rd_cred` stops at the key under which a KRB-CRED authenticated
+  and reports its refusal (`InvalidMessage` for a `usec` outside 0 to 999999,
+  `Decode` for a malformed plaintext); a message that opens under no key
+  reports the failure of the key tried last: the integrity failure, or
+  `KeyEtypeMismatch` when the last key's enctype is not the message's.
+  (FU-MSG-P08).
 - `gss::Acceptor::accept_sec_context` tries the initiator sub-key before the
   session key, as MIT krb5 does, and reports the refusal of a delegated
   KRB-CRED that authenticated under either key (`Gss::DelegatedCredential`
   wrapping `KrbCred::InvalidMessage` for a `usec` outside 0 to 999999, or
   `Decode` for a malformed plaintext); a message that opens under no key
-  reports the failure of the key tried last, the integrity failure or
-  `KeyEtypeMismatch` when its enctype is none of the keys'. (FU-MSG-P09).
+  reports the failure of the key tried last: the integrity failure, or
+  `KeyEtypeMismatch` when the last key's enctype is not the message's.
+  (FU-MSG-P09).
 - The delegated credential of `gss::Acceptor` holds the first credential of the
-  delegated KRB-CRED only, as MIT krb5 does, where it held every credential of
-  the KRB-CRED: a KRB-CRED that carries more than one credential no longer
-  hands the others to the application, which narrows what an initiator can make
-  an acceptor keep (a security hardening). (FU-GSS-P13).
+  delegated KRB-CRED only, as MIT krb5 does: the other credentials of the
+  KRB-CRED are not handed to the application, which limits what an initiator
+  can make an acceptor keep (a security hardening). (FU-GSS-P13).
+- `gss::Credential::acquire_cred_from` (the `ccache` store key) and
+  `gss::Credential::acquire_cred` (the default cache, with or without a desired
+  name) refuse a credential cache whose primary principal names no client with
+  `NoCredential`, as `Credential::from_ccache` does, so the failure comes at
+  acquisition. (FU-GSS-P14).
 - `EncryptedChallenge::padata` reports a `Malformed` reason that names the
   microseconds, not a fractional second, for a whole-second time whose `usec` is
   outside 0 to 999999, and its `# Errors` documentation names `Malformed`, which
@@ -2193,19 +2203,23 @@ Further behaviour changes of this release:
 - Only NXDOMAIN and an empty NOERROR answer skip an SRV target: any other
   lookup error (SERVFAIL, refusal, timeout) fails the discovery with one
   `DnsSrvLookup` whose message is `target <name>: <error>` (FU-DSC-P03).
-- With an explicit DNS server, a URI record whose target cannot form a DNS name
-  (an empty or over-long label, a control character) is now skipped and the
-  next record is used, and a name with an underscore label is looked up instead
-  of failing the discovery of the whole role; a failing resolver (SERVFAIL,
-  refusal, timeout) still aborts it. An SRV target is not read that way: it is
-  looked up under the name its record carries (FU-DSC-P37), so a target with a
-  control character in a label is asked and skipped only when the server has no
-  address data for it, and a failing resolver aborts the discovery for it as
-  for any other target. (FU-DSC-P34).
+- With an explicit DNS server, a URI record whose target forms no DNS name is
+  skipped and the next record is used, and a name with an underscore label (an
+  Active Directory host name) is looked up; the DNS name of a URI target is
+  formed by a relaxed rule that refuses an empty label, a label longer than 63
+  bytes or a name longer than 255 wire bytes, a control character or white
+  space, a label that starts with a hyphen, ASCII punctuation other than `-`
+  and `_` (a `*` is formed only as the first character of a label), a colon, a
+  lone backslash escape and non-ASCII text that IDNA refuses. A failing
+  resolver (SERVFAIL, refusal, timeout) aborts the discovery of the role. An
+  SRV target is not read that way: it is looked up under the name its record
+  carries (FU-DSC-P37), so a target with a control character in a label is
+  asked and skipped only when the server has no address data for it, and a
+  failing resolver aborts the discovery for it as for any other target.
+  (FU-DSC-P34).
 - A realm, a site or a host name with an underscore label (such as
   `MY_REALM.EXAMPLE`) is now looked up in DNS for SRV, URI, TXT realm and
-  canonical-name discovery, as an SRV or URI target already was; before, no DNS
-  question was sent. (FU-DSC-P35).
+  canonical-name discovery, as an SRV or URI target already was. (FU-DSC-P35).
 - The endpoint failure of a URI target that forms no DNS name says that it forms
   no DNS name. (FU-DSC-P36).
 - An SRV target whose label holds raw non-ASCII bytes is now looked up under
@@ -2214,9 +2228,15 @@ Further behaviour changes of this release:
 - An SRV target named by an internationalized (xn--) label is kept under that
   name when the system resolver looks it up, instead of its decoded Unicode
   text, which the system resolver refuses. (FU-DSC-P42).
-- The canonical host name taken from a CNAME or PTR answer is used only when it
-  is a host name, and any other answer leaves the host as it was instead of
-  becoming the host of the service principal. (FU-DSC-P44).
+- The canonical host name of a host-based service principal is taken from DNS
+  (the name that the address records of the host carry and, with `rdns`, the
+  PTR name of its first address) only when it is a host name: every label holds
+  letters, digits, hyphens and underscores and none starts with a hyphen. A
+  CNAME or PTR answer that is no host name leaves the host as it is, and the
+  first PTR record decides the reverse name. A one-label host gets the
+  `qualify_shortname` suffix only when DNS gave no answer for it: an answer
+  whose name is refused and an IP literal are answers and are not qualified, as
+  in MIT. (FU-DSC-P44; FU-DSC-P45).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).
