@@ -32,13 +32,13 @@ the lineage is in [`PROVENANCE.md`](PROVENANCE.md).
   vertical tab like MIT; guard the profile grammar against unreviewed
   Unicode-aware whitespace calls (FU-CFG-R29, FU-CFG-R30, FU-CFG-R31).
 - Split `spake_preauth_groups` on exactly MIT's `" \t\r\n,"`: a form feed
-  between group names is now an invalid line (behaviour change); a vertical tab
-  was already one (an unknown group name), and the key is new in 0.3.0; the
-  guard also reports the ASCII whitespace variants (`is_ascii_whitespace`,
-  `trim_ascii*`, `split_ascii_whitespace`). Document in the migration guide that
-  text after a closing quote is an invalid line where v0.2.2 kept it verbatim
-  and that `extra_addresses` is split on commas and C-locale ASCII whitespace
-  where v0.2.2 split on commas only (FU-CFG-R32, FU-DOC-R25).
+  between group names is an invalid line; a vertical tab is one (an unknown
+  group name), and the key is new in 0.3.0; the guard also reports the ASCII
+  whitespace variants (`is_ascii_whitespace`, `trim_ascii*`,
+  `split_ascii_whitespace`). Document in the migration guide that text after a
+  closing quote is an invalid line where v0.2.2 kept it verbatim and that
+  `extra_addresses` is split on commas and C-locale ASCII whitespace where
+  v0.2.2 split on commas only (FU-CFG-R32, FU-DOC-R25).
 - Collect package links with a hash-pinned CommonMark parser, preserving
   destination backticks, Unicode filenames and raw HTML attributes; reject
   unclassifiable destinations (FU-CI-R12, FU-CI-R13, FU-CI-R14).
@@ -121,14 +121,11 @@ Extension points and exchanges:
   the primary retry, kpasswd and the service realm; MIT-plugin-6,
   MIT-authz-6, MIT-plugin-3). API change: `client::transport::Tokio` is no
   longer `Copy` (it stays `Clone` and `Eq`).
-- `[plugins]` `disable` and `enable_only` are effective over the registered
-  and the built-in `clpreauth`, `ccselect`, `hostrealm` and `localauth`
-  modules; an exchange built for an excluded PKINIT or OTP mechanism fails with
-  `error::Client::PreauthMechanismDisabled`. Behaviour change against the
-  earlier 0.3.0 text: Strict mode no longer refuses these controls for the four
-  known interfaces, another interface name is an `UnknownRelation`, and a
-  serialized `Config.plugins` that excludes `encrypted_timestamp` is no longer
-  refused by the serde deserializer (FU-EXT-P01, FU-EXT-P07, FU-EXT-P08).
+- `[plugins]` `disable` and `enable_only` are effective over the registered and
+  the built-in `clpreauth`, `ccselect`, `hostrealm` and `localauth` modules; an
+  exchange built for an excluded PKINIT or OTP mechanism fails with
+  `error::Client::PreauthMechanismDisabled`. Another interface name is an
+  `UnknownRelation` (FU-EXT-P01, FU-EXT-P07, FU-EXT-P08).
 
 Pre-authentication and tickets:
 
@@ -142,9 +139,7 @@ Pre-authentication and tickets:
   FU-PKI-P01). `pkinit_cert_match` is effective under the `pkinit` leaf with a
   bounded `regex` engine: a malformed rule is an error, more than one matching
   identity is `AmbiguousCertificates`, and without rules exactly one identity
-  must be configured. Behaviour change against the earlier 0.3.0 text: a
-  configured rule was a typed `UnsupportedLocation` error (FU-PKI-P04,
-  FU-PKI-P05).
+  must be configured (FU-PKI-P04, FU-PKI-P05).
 - `[realms] disable_encrypted_timestamp` is honoured by every exchange
   (FU-SPK-P01).
 - KDC discovery: DNS URI and SRV records, sites, TXT realm lookup and
@@ -211,16 +206,14 @@ GSS-API, service and messages:
   the PAC policy checks still run when extraction is off (FU-GSX-P05).
 - IAKERB (`gss::iakerb`): `inquire()` reports the IAKERB mechanism,
   `Context::store_acquired_into`, `init_sec_context_with_responder`, and
-  delegation only when it is requested. API change:
-  `error::Iakerb::DelegationUnsupported` is removed. Behaviour change matching
-  MIT: the krb5 acceptor refuses an `IAKERB-FINISHED` checksum extension and an
-  IAKERB AP-REQ with the DCE flag (FU-IAK-P01 to FU-IAK-P06).
+  delegation only when it is requested. Behaviour change matching MIT: the krb5
+  acceptor refuses an `IAKERB-FINISHED` checksum extension and an IAKERB AP-REQ
+  with the DCE flag (FU-IAK-P01 to FU-IAK-P06).
 - NegoEx (`gss::negoex`): the negotiation framework with caller-supplied
   mechanisms, proven against MIT's `negoextest`. No Kerberos scheme is
   bundled, as in MIT (FU-NEG-P01 to FU-NEG-P05).
 - The context-transfer payload carries the mechanism and the verified
-  indicators; its format version stays 1 because it was never released
-  (FU-GSX-P05).
+  indicators; its format version is 1 (FU-GSX-P05).
 - PAC: `pac::VerificationPolicy` with client binding and signature
   requirements, container hardening, and a zero-length claims buffer read as no
   claims (FU-PAC-P01 to FU-PAC-P04, FU-IOP-P14, FU-SVC-P01).
@@ -247,9 +240,9 @@ Local authorization and HTTP:
 - HTTP channel bindings: `HttpExchange::connect` returns the
   `wire::PreparedConnection` that carries one request, with its `TlsChannel`;
   `ChannelBindingPolicy` defaults to `WhenAvailable`, and a retry connection
-  whose TLS peer changed is refused before a token is built. Behaviour change
-  against the earlier 0.3.0 text: HTTPS Negotiate tokens of the HTTP client
-  carry `tls-server-end-point` bindings by default (FU-HTC-P07, FU-HTC-P10).
+  whose TLS peer changed is refused before a token is built. HTTPS Negotiate
+  tokens of the HTTP client carry `tls-server-end-point` bindings by default
+  (FU-HTC-P07, FU-HTC-P10).
 
 Configuration diagnostics:
 
@@ -258,18 +251,16 @@ Configuration diagnostics:
   `error::Config::OutOfScope`) marks six relations as excluded for good:
   `plugin_base_dir`, `default_domain`, `pkinit_identity`, `pkinit_allow_upn`,
   `pkinit_indicator` and `pkinit_require_freshness`.
-  `ConfigDiagnostic::NotYetEffective` and `error::Config::NotYetEffective` are
-  removed; neither was ever published.
 - A serialized nonzero `request_timeout` reads back (FU-CFG-P02).
 
 ### API
 
-- `service::ValidatedApReq` and `service::VerifiedApRep` no longer have public
-  setters: `ValidatedApReq::{set_authenticator_ctime, set_authenticator_cusec,
+- `service::ValidatedApReq` and `service::VerifiedApRep` have no public setters:
+  `ValidatedApReq::{set_authenticator_ctime, set_authenticator_cusec,
   set_authenticator_time, set_crypto_policy, set_session_key, set_subkey}` and
-  `VerifiedApRep::set_subkey` are crate-internal (removed from the public API).
-  A validated context holds what the validator authenticated, as MIT's opaque
-  context does; build replies from it as it is (behaviour change, FU-GSS-P01).
+  `VerifiedApRep::set_subkey` are crate-internal. A validated context holds what
+  the validator authenticated, as MIT's opaque context does; build replies from
+  it as it is (behaviour change, FU-GSS-P01).
 
 - Add opt-in `service::TransitPolicy::{direct, domain_x500_paths}` presets for
   AD cross-domain tickets without TRANSITED-POLICY-CHECKED. Both pin endpoint
@@ -427,15 +418,13 @@ These are breaking; the migration guide maps each one.
 - Package-link checks preserve HTML-contained backticks and fence-looking
   lines, and literal reference-definition backticks, so rendered links cannot
   disappear behind Markdown code-span stripping (FU-CI-R09).
-- Real `include`/`includedir` paths containing `=` inside local-name maps now
-  load and enforce child policy. Keyword-named principal assignments are
-  supported (FU-CFG-R18).
+- Real `include`/`includedir` paths containing `=` inside local-name maps load
+  and enforce child policy. Keyword-named principal assignments are supported
+  (FU-CFG-R18).
 
 - Checked AS/TGS exchanges authorize encrypted request-body authorization data
   under the effective crypto policy before transport, preserving typed causes.
-  PA types the client does not build (legacy, vendor and KDC-side types; FAST,
-  encrypted challenge, SPAKE, the OTP request and PKINIT were in this list
-  until the parity work admitted them, each checked under the policy),
+  PA types the client does not build (legacy, vendor and KDC-side types),
   outgoing peer-only enctype hints and the embedding wrapper
   PA-GET-FROM-TYPED-DATA (type 22) are rejected; an unsupported type is refused
   as `outgoing PA type N is not supported` (FU-CLI-R21, FU-CLI-R32, FU-CLI-R36).
