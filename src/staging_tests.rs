@@ -379,6 +379,14 @@ pub(crate) mod pipe {
         thread::{self, JoinHandle},
     };
 
+    /// A payload longer than this is longer than any size a pipe reports.
+    ///
+    /// `fstat` of a pipe reports 0 on Linux and the number of buffered bytes on macOS, and a
+    /// pipe buffers at most 64 KiB (16 KiB on macOS until it grows). A load of a longer payload
+    /// is therefore never presized to the whole payload, whatever the OS reports: it outgrows
+    /// its block, and the feeder blocks until the load drains the pipe.
+    pub(crate) const BEYOND_ANY_PIPE: usize = 4 * 65_536;
+
     /// A pipe and the thread that writes into it.
     pub(crate) struct Fed {
         /// The read end the test keeps open, so that its `/dev/fd/N` name stays valid.
@@ -391,6 +399,9 @@ pub(crate) mod pipe {
 
     impl Fed {
         /// Make a pipe and start writing `payload` into it.
+        ///
+        /// A `Fed` that is dropped unread closes the read end, so the feeder fails with a broken
+        /// pipe and ends: no step waits on a feeder that nobody drains.
         pub(crate) fn new(payload: Vec<u8>) -> Result<Self, Box<dyn Error>> {
             let (reader, mut sink) = io::pipe()?;
             let path = PathBuf::from(format!("/dev/fd/{}", reader.as_raw_fd()));
@@ -421,19 +432,31 @@ pub(crate) mod pipe {
 
 /// A keytab or a cache that is fed through a pipe still loads: `Keytab::load` and
 /// `CCache::load` do not refuse a source that is not a regular file (like MIT 1.22.2).
+///
+/// Each payload is longer than any size a pipe reports ([`BEYOND_ANY_PIPE`]), so the load
+/// outgrows blocks on every OS, whatever `fstat` says of the pipe.
 #[cfg(unix)]
 mod fed {
     use core::error::Error;
 
     use zeroize::Zeroizing;
 
-    use super::{outgrown, pipe::Fed};
+    use super::{
+        outgrown,
+        pipe::{BEYOND_ANY_PIPE, Fed},
+    };
     use crate::{
         ccache::{CCache, Credential, CredentialTimes, EncryptionKey, Principal},
         keytab::{EncryptionKey as KeytabKey, Entry, Keytab, Principal as KeytabPrincipal},
     };
 
-    /// Every block the load outgrew was wiped.
+    /// Entries of the fed keytab: enough for a payload beyond [`BEYOND_ANY_PIPE`].
+    const KEYTAB_ENTRIES: u32 = 4_000;
+
+    /// Credentials of the fed cache: enough for a payload beyond [`BEYOND_ANY_PIPE`].
+    const CACHE_CREDENTIALS: u32 = 800;
+
+    /// The load outgrew at least one block, and every block it outgrew was wiped.
     fn assert_every_block_is_wiped(site: &str) {
         let replaced = outgrown();
         assert!(
@@ -449,7 +472,7 @@ mod fed {
     #[test]
     fn a_fed_keytab_still_loads() -> Result<(), Box<dyn Error>> {
         let mut keytab = Keytab::new();
-        for index in 0..200_u32 {
+        for index in 0..KEYTAB_ENTRIES {
             keytab.entries_mut().push(Entry::new(
                 KeytabPrincipal::new("TEST.RSKRB5", 1, [format!("svc{index}")]),
                 0,
@@ -459,7 +482,7 @@ mod fed {
             ));
         }
         let bytes = keytab.to_bytes()?;
-        assert!(bytes.len() > 2 * 4096);
+        assert!(bytes.len() > BEYOND_ANY_PIPE);
         let fed = Fed::new(bytes.clone())?;
         drop(outgrown());
         let loaded = Keytab::load(fed.path())?;
@@ -480,7 +503,7 @@ mod fed {
             )
         };
         let mut cache = CCache::new(principal(&["alice"]));
-        for index in 0..20_u32 {
+        for index in 0..CACHE_CREDENTIALS {
             drop(cache.upsert_credential(Credential::new(
                 principal(&["alice"]),
                 principal(&["svc", &format!("host{index}")]),
@@ -491,7 +514,7 @@ mod fed {
             )));
         }
         let bytes = cache.to_bytes()?;
-        assert!(bytes.len() > 2 * 4096);
+        assert!(bytes.len() > BEYOND_ANY_PIPE);
         let fed = Fed::new(bytes.clone())?;
         drop(outgrown());
         let loaded = CCache::load(fed.path())?;
