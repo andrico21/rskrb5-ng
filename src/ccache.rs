@@ -18,7 +18,9 @@ use std::{
 use serde::de::Error as _;
 use zeroize::Zeroizing;
 
-use crate::{config::LibDefaults, file_name, keytab::key_bytes::Bytes as KeyBytes, secure_env};
+use crate::{
+    config::LibDefaults, file_name, keytab::key_bytes::Bytes as KeyBytes, secure_env, staging,
+};
 
 /// First byte of every MIT credential cache file.
 const CCACHE_FIRST_BYTE: u8 = 5;
@@ -188,7 +190,8 @@ impl CCache {
     where
         P: AsRef<Path>,
     {
-        let bytes = file_name::SecretBytes::new(fs::read(path.as_ref())?);
+        let mut staged = staging::read_file(&fs::File::open(path.as_ref())?)?;
+        let bytes = file_name::SecretBytes::new(mem::take(&mut *staged));
         Self::parse(&bytes)
     }
 
