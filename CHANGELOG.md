@@ -529,11 +529,11 @@ SPNEGO, GSS tokens, DER and OIDs:
 - A Negotiate header longer than 65,536 bytes is rejected with
   `NegotiateHeaderTooLong` before base64 decoding (upstream issue #9).
 - The NegoEx-under-SPNEGO acceptor fails the context with
-  `MechListMicUnsupported` when a `NegTokenInit` carries a `mechListMIC` and
-  the selected mechanism offers integrity (it completed before), as it already
-  did for a `NegTokenResp`. (FU-NEG-P06).
+  `MechListMicUnsupported` when a `NegTokenInit` carries a `mechListMIC` and the
+  selected mechanism offers integrity, as it already did for a `NegTokenResp`.
+  (FU-NEG-P06).
 - `Negoex::NoAvailableMechs` reports the GSS major status `GSS_S_FAILURE`, as
-  MIT krb5 does, instead of `GSS_S_BAD_MECH`. (FU-NEG-P07).
+  MIT krb5 does. (FU-NEG-P07).
 - Legacy DES3 and RC4 unwrap checks the checksum before the padding, as MIT
   krb5 does, so a damaged token is always `BadSignature` and the padding is no
   oracle. (FU-GSS-P07).
@@ -541,12 +541,10 @@ SPNEGO, GSS tokens, DER and OIDs:
   `Credential::from_keytab`, or from `acquire_cred_from` with a keytab and no
   `rcache`) owns an in-memory replay store that every `gss::Acceptor` and
   `spnego::Acceptor` built over it shares, so the second acceptor refuses a
-  replay of an authenticator the first accepted; each acceptor used to keep its
-  own empty cache and accepted it. Two credentials share nothing,
-  `rcache = none:` still switches replay detection off,
-  `Credential::from_keytab` stays a `const fn`, and `Credential::export` does
-  not carry the store: an imported credential starts with an empty one
-  (FU-GSS-P10).
+  replay of an authenticator the first accepted. Two credentials share nothing,
+  `rcache = none:` switches replay detection off, `Credential::from_keytab` is a
+  `const fn`, and `Credential::export` does not carry the store: an imported
+  credential starts with an empty one (FU-GSS-P10).
 
 Service acceptor and HTTP layer:
 
@@ -852,9 +850,8 @@ Release workflow, CI docs and fixture scripts:
   (FU-TST-R20).
 
 - Explicit `auth_to_local_names` maps, empty ones included, select the
-  local-authorization consumer: effective with the `localauth` leaf, and
-  without it `FeatureUnavailable`, which fails Strict parsing; they reported
-  a deferred diagnostic before the parity work (FU-CFG-R14).
+  local-authorization consumer: effective with the `localauth` leaf, and without
+  it `FeatureUnavailable`, which fails Strict parsing (FU-CFG-R14).
 
 - Local principal mapping keys under `[realms]/<realm>/auth_to_local_names`
   may spell prohibited protocol selectors without selecting those protocols;
@@ -927,23 +924,22 @@ Security fail-closed parsing and verification:
   inventories to populated compact/pretty formatting cases and named live-wipe
   tests; new secret owners, derived Debug and unreviewed mutation paths fail it
   (FU-CLI-R13, FU-TRN-R09, FU-PAC-R09).
-- The PKINIT certificate path search passes over an issuer that is not valid
-  and tries the next candidate: an expired old root listed before its renewal
-  (same subject and key) no longer fails the login. (FU-PKI-P07).
-- PKINIT revocation checking no longer takes a delta CRL, a CRL limited in
-  scope, a CRL with an unprocessed critical extension or a CRL signed by an
-  issuer without `cRLSign` for the issuer's current CRL (RFC 5280 sections 5.2
-  and 6.3.3). (FU-PKI-P08).
+- The PKINIT certificate path search passes over an issuer that is not valid (an
+  expired old root listed before its renewal, same subject and key) and tries
+  the next candidate. (FU-PKI-P07).
+- PKINIT revocation checking takes no delta CRL, no CRL limited in scope, no CRL
+  with an unprocessed critical extension or no CRL signed by an issuer without
+  `cRLSign` for the issuer's current CRL (RFC 5280 sections 5.2 and 6.3.3).
+  (FU-PKI-P08).
 - PAC signature parsing takes the signature length from the crypto layer, so a
   PAC signed with a DES3 or Camellia key parses and `Builder::sign` works for
   those keys. (FU-PAC-P07).
 - `Pac::parse` refuses a PAC header that declares no buffer, as MIT krb5 does.
   (FU-PAC-P08).
-- Error messages no longer print unauthenticated peer text raw:
-  `Service::WrongPrincipal` and `Iakerb::RealmNotPermitted` escape the peer
-  name or realm, and `Kadmin::PasswordChangeFailed` shows only the result
-  code; its `text` and `text_raw` fields still hold the server text.
-  (FU-ERR-P01).
+- Error messages print no unauthenticated peer text raw:
+  `Service::WrongPrincipal` and `Iakerb::RealmNotPermitted` escape the peer name
+  or realm, and `Kadmin::PasswordChangeFailed` shows only the result code; its
+  `text` and `text_raw` fields still hold the server text. (FU-ERR-P01).
 - The `Display` text of `error::Keytab::NoMatchingKey`, of
   `error::Service::{ClientPrincipalMismatch, TicketExpired, TicketNotYetValid,
   BadClientAddress, RequiredClientAddressMissing}`, of
@@ -1009,10 +1005,8 @@ Security fail-closed parsing and verification:
   in 0.2.2) and the nine forwarding methods of each type; all are reviewed
   exceptions. It also fails a covered owner or a reviewed exception that no
   longer names a registered owner or a replacing method (FU-TST-R65).
-- `ccache::Credential::set_auth_data` is removed: it did what `with_auth_data`
-  does (its `clear()` changed nothing, because the replaced entries erase their
-  bytes when dropped), and no release has shipped it. A test observes
-  `with_auth_data` erase the replaced entries' payloads (FU-FIL-R11).
+- A test observes `with_auth_data` erase the replaced entries' payloads
+  (FU-FIL-R11).
 - Service-ticket acquisition judges a cached realm TGT from one clock reading
   and no longer tries a TGS renewal of one it has just found invalid (v0.2.2
   renewed any cached TGT whose `renew_till` had not passed); it now falls through to primary-TGT acquisition
@@ -1288,12 +1282,11 @@ Passwords and secret ownership:
 - Secret staging preallocates MIC/Wrap checksum inputs, AES/DES3 padding and
   partial AES-CTS decryption and keytab/ccache serialization before copying secrets. Unknown-length ccache
   serde sequences erase each replaced allocation (FU-SPN-R15).
-- The RPCSEC_GSS record reader and decoder now grow their zeroizing buffer
-  through the shared staging owner, so no replaced block is freed unerased.
+- The RPCSEC_GSS record reader and decoder grow their zeroizing buffer through
+  the shared staging owner, so no replaced block is freed unerased.
   (FU-SEC-P10).
 - The PAC builder assembles and signs a PAC in one zeroizing block of its final
-  length, so signing no longer frees unerased prefixes of the PAC.
-  (FU-SEC-P12).
+  length, so signing frees no unerased prefixes of the PAC. (FU-SEC-P12).
 - Both password request builders reject fractional KRB-PRIV timestamps and
   out-of-range microseconds before producing a mutation frame (FU-TRN-R02).
 - Kadmin reply-key generation and random message confounders own erasure before
