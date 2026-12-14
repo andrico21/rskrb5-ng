@@ -589,8 +589,10 @@ fn default_acquire_refuses_a_cache_that_names_no_client() -> Result<(), TestErro
 #[test]
 fn from_ccache_refuses_a_cache_that_names_no_client() -> Result<(), TestError> {
     let nameless = ccache::CCache::new(ccache::Principal::new(REALM.to_owned(), 1, Vec::new()));
-    let built = Credential::from_ccache(nameless);
-    assert!(matches!(built, Err(Gss::NoCredential(_))), "{built:?}");
+    let refused = Credential::from_ccache(nameless)
+        .err()
+        .context("a cache that names no client was accepted")?;
+    assert!(matches!(refused, Gss::NoCredential(_)), "{refused:?}");
     Ok(())
 }
 
