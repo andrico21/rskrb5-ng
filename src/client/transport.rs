@@ -3063,12 +3063,17 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 /// looked up.
 ///
 /// A name that does not exist or has no address data gives
-/// [`srv_targets::HostLookup::NoRecords`]; the text of a URI target that cannot be
-/// formed as a DNS name (the refusals of [`fully_qualified_name`]: an empty label, a label longer
-/// than 63 bytes or a name longer than 255 wire bytes, a control character or white
-/// space, a label that starts with a hyphen, ASCII punctuation other than `-` and `_`,
-/// a colon, a lone backslash escape, non-ASCII text that IDNA refuses) gives
-/// [`srv_targets::HostLookup::NoName`] and no question is sent.
+/// [`srv_targets::HostLookup::NoRecords`]; the text of a URI target that cannot be formed as a
+/// DNS name gives [`srv_targets::HostLookup::NoName`] and no question is sent. The relaxed rule
+/// of the name ([`fully_qualified_name`]) refuses an empty label, a label longer than 63 bytes,
+/// a name longer than 255 wire bytes, a control character or white space, a label that starts
+/// with a hyphen, ASCII punctuation other than `-` and `_` (a `*` is formed only as the first
+/// character of a label, and an escaped dot is formed as a dot inside the label), a colon, a
+/// numeric backslash escape (`\DDD`, read as three octal digits) that has another digit or that
+/// another character cuts short, and non-ASCII text that IDNA refuses. A lone backslash, or a
+/// numeric escape of fewer than three digits, that ends the text is dropped, and a target host
+/// that ends in a backslash forms no name: the root dot that this function appends would be its
+/// escaped character.
 /// Either way the target is skipped, as MIT skips an entry whose lookup gives
 /// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
 /// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`).
