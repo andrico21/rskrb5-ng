@@ -97,6 +97,10 @@ fn ptr_names(records: &[rr::Record]) -> impl Iterator<Item = &rr::Name> {
 /// by the resolver, with the first record of the server's answer. The name chosen decides: a
 /// name that is no host name gives none, and no other name is taken, as `getnameinfo` of
 /// `glibc` does.
+///
+/// # Cancel safety
+///
+/// cancel-safe: a DNS lookup changes no state.
 async fn reverse_name(resolver: &TokioResolver, hosts: &Hosts, ip: IpAddr) -> Option<String> {
     let query = Query::query(rr::Name::from(ip), rr::RecordType::PTR);
     if let Some(listed) = hosts.lookup_static_host(&query) {
