@@ -245,10 +245,10 @@ fn a_source_longer_than_the_bound_is_not_drained() -> Result<(), Box<dyn Error>>
 /// The reservation follows the size the source reports and never exceeds the bound.
 #[test]
 fn a_huge_size_is_capped_to_the_bound() {
-    assert_eq!(presize(1 << 40, 4097, 4096), 4097);
-    assert_eq!(presize(5, 4097, 4096), 5);
-    assert_eq!(presize(4097, 4097, 4096), 4097);
-    assert_eq!(presize(4098, 4097, 4096), 4097);
+    assert_eq!(presize(1 << 40, 4097), 4097);
+    assert_eq!(presize(5, 4097), 5);
+    assert_eq!(presize(4097, 4097), 4097);
+    assert_eq!(presize(4098, 4097), 4097);
 }
 
 /// The reader reserves what `presize` says: a source of 50 bytes that reports 10,000 under a

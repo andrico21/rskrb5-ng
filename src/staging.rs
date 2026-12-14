@@ -69,9 +69,10 @@ pub(crate) fn room(bytes: &mut Zeroizing<Vec<u8>>, extra: usize) {
 const CHUNK: usize = 4096;
 
 /// The capacity to reserve before a read: the size the source reports, never more than `bound`
-/// (a lying size must not choose the allocation), and `fallback` when it does not fit `usize`.
-fn presize(size: u64, bound: u64, fallback: usize) -> usize {
-    usize::try_from(size.min(bound)).unwrap_or(fallback)
+/// (a lying size must not choose the allocation), and 0 when it does not fit `usize` (a 32-bit
+/// target: the reservation is then an optimisation lost, never a failure).
+fn presize(size: u64, bound: u64) -> usize {
+    usize::try_from(size.min(bound)).unwrap_or(0)
 }
 
 /// Every byte of `source` up to `bound`, in a zeroizing owner reserved for the `size` it reports.
@@ -94,7 +95,7 @@ pub(crate) fn read(
     let mut limited = source.take(bound);
     let mut bytes = Zeroizing::new(Vec::new());
     bytes
-        .try_reserve_exact(presize(size, bound, 0))
+        .try_reserve_exact(presize(size, bound))
         .map_err(io::Error::from)?;
     let mut chunk = Zeroizing::new([0_u8; CHUNK]);
     loop {
