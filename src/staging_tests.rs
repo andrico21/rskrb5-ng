@@ -510,7 +510,8 @@ pub(crate) mod pipe {
 }
 
 /// A keytab or a cache that is fed through a pipe still loads: `Keytab::load` and
-/// `CCache::load` do not refuse a source that is not a regular file (like MIT 1.22.2).
+/// `CCache::load` do not refuse a source that is not a regular file. MIT 1.22.2 does not load
+/// such a source (`kt_file.c:490-492`, `cc_file.c:129-141, 211`), so this is a leniency.
 ///
 /// Each payload is longer than any size a pipe reports ([`BEYOND_ANY_PIPE`]), so the load
 /// outgrows blocks on every OS, whatever `fstat` says of the pipe.
