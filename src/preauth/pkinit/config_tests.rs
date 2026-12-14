@@ -1,5 +1,6 @@
-//! The bound of a key file read, and the call site of the zeroizing reader (the size it passes
-//! and the erasure of the blocks it outgrows); the reader itself is tested in `staging_tests.rs`.
+//! The tests: the bound, the size the call passes, the erasure of the blocks it outgrows.
+//!
+//! The reader itself is tested in `staging_tests.rs`.
 
 use core::error::Error;
 use std::{
