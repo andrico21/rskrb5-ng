@@ -7,6 +7,9 @@
 // KDC signatures zero, the KDC checksum over the server signature. KDC issuance policy (which
 // groups a PAC lists, which tickets get one) stays outside this library (D1).
 
+#[cfg(test)]
+use crate::capacity_observer_tests;
+
 /// Signature buffer types a builder recreates at signing time.
 const SIGNATURE_TYPES: [u32; 4] = [
     INFO_TYPE_PAC_SERVER_SIGNATURE_DATA,
@@ -329,39 +332,39 @@ impl Builder {
         let mut out = Zeroizing::new(Vec::with_capacity(total));
         out.extend_from_slice(&count.to_le_bytes());
         #[cfg(test)]
-        crate::capacity_observer_tests::observe("pac builder", &out);
+        capacity_observer_tests::observe("pac builder", &out);
         out.extend_from_slice(&0_u32.to_le_bytes());
         #[cfg(test)]
-        crate::capacity_observer_tests::observe("pac builder", &out);
+        capacity_observer_tests::observe("pac builder", &out);
         let mut offset = header_len;
         for (ul_type, data) in &self.buffers {
             out.extend_from_slice(&ul_type.to_le_bytes());
             #[cfg(test)]
-            crate::capacity_observer_tests::observe("pac builder", &out);
+            capacity_observer_tests::observe("pac builder", &out);
             out.extend_from_slice(
                 &u32::try_from(data.len())
                     .map_err(|_out_of_range| Error::LengthOverflow)?
                     .to_le_bytes(),
             );
             #[cfg(test)]
-            crate::capacity_observer_tests::observe("pac builder", &out);
+            capacity_observer_tests::observe("pac builder", &out);
             out.extend_from_slice(
                 &u64::try_from(offset)
                     .map_err(|_out_of_range| Error::LengthOverflow)?
                     .to_le_bytes(),
             );
             #[cfg(test)]
-            crate::capacity_observer_tests::observe("pac builder", &out);
+            capacity_observer_tests::observe("pac builder", &out);
             offset = offset.saturating_add(data.len().next_multiple_of(8));
         }
         for (_, data) in &self.buffers {
             out.extend_from_slice(data);
             #[cfg(test)]
-            crate::capacity_observer_tests::observe("pac builder", &out);
+            capacity_observer_tests::observe("pac builder", &out);
             let padded = out.len().next_multiple_of(8);
             out.resize(padded, 0);
             #[cfg(test)]
-            crate::capacity_observer_tests::observe("pac builder", &out);
+            capacity_observer_tests::observe("pac builder", &out);
         }
         Ok(out)
     }
