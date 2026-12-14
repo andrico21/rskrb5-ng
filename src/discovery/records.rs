@@ -49,9 +49,10 @@ pub(crate) fn dns_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolve
 
 /// The label `<service>.[<protocol>.][<site>._sites.]<realm>.`, as MIT's
 /// `make_lookup_name` builds it (`src/lib/krb5/os/dnssrv.c:42-75`), always fully
-/// qualified so that the resolver adds no search domain: a realm that ends in a
-/// backslash makes the appended root dot an escaped character, and the lookup
-/// then forms no name ([`fully_qualified_name`]).
+/// qualified so that the resolver adds no search domain.
+///
+/// A realm that ends in a backslash makes the appended root dot an escaped
+/// character, and the lookup then forms no name ([`fully_qualified_name`]).
 pub(crate) fn lookup_name(
     service: &str,
     label: Option<&str>,

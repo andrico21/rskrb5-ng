@@ -984,7 +984,14 @@ async fn a_realm_that_ends_in_a_backslash_sends_no_question() -> Result<(), Test
             .await;
         // Then the lookup is an error and nothing was asked.
         assert!(
-            matches!(&found, Err(ClientError::DnsSrvLookup { .. })),
+            matches!(
+                &found,
+                Err(ClientError::DnsSrvLookup {
+                    realm: _,
+                    protocol: _,
+                    message: _
+                })
+            ),
             "{uri_lookup}: {found:?}"
         );
         assert_eq!(dns.questions()?, Vec::<String>::new(), "{uri_lookup}");
