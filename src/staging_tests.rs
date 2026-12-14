@@ -54,6 +54,21 @@ pub(crate) fn outgrown() -> Vec<Replaced> {
     })
 }
 
+/// The blocks the read outgrew: there are some, and each was wiped before it was freed.
+///
+/// `site` names the reader under test, for the message of a failure.
+#[cfg(unix)]
+pub(crate) fn assert_every_block_is_wiped(site: &str) {
+    let replaced = outgrown();
+    assert!(
+        !replaced.is_empty(),
+        "{site}: the buffer grew without replacing a block through staging::room"
+    );
+    for (_, wiped) in &replaced {
+        assert!(wiped, "{site}: a replaced block was not wiped");
+    }
+}
+
 /// A block whose spare room is exactly the room asked for stays; one byte less
 /// replaces it, wipes it and keeps the live bytes.
 #[test]
@@ -153,7 +168,7 @@ impl io::Read for Steps<'_> {
 }
 
 /// Key text: no two blocks of it are alike.
-fn key(len: usize) -> Vec<u8> {
+pub(crate) fn key(len: usize) -> Vec<u8> {
     (0..len)
         .map(|index| u8::try_from(index & 0xFF).unwrap_or(0))
         .collect()
@@ -364,23 +379,11 @@ mod sizeless {
     use core::error::Error;
     use std::{fs, path::Path};
 
-    use super::outgrown;
+    use super::{assert_every_block_is_wiped, outgrown};
     use crate::{ccache::CCache, file_name::locked::read_shared, keytab::Keytab};
 
     /// A procfs file: a regular file of reported size 0 that holds several blocks of text.
     const SIZELESS: &str = "/proc/self/smaps";
-
-    /// The blocks the read outgrew: there are some, and each was wiped before it was freed.
-    fn assert_every_block_is_wiped(site: &str) {
-        let replaced = outgrown();
-        assert!(
-            !replaced.is_empty(),
-            "{site}: the buffer grew without replacing a block through staging::room"
-        );
-        for (_, wiped) in &replaced {
-            assert!(wiped, "{site}: a replaced block was not wiped");
-        }
-    }
 
     /// The fixture is what the tests need: a regular file that reports no size and holds more
     /// than one 4 KiB read.
@@ -522,7 +525,7 @@ mod fed {
     use zeroize::Zeroizing;
 
     use super::{
-        outgrown,
+        assert_every_block_is_wiped, outgrown,
         pipe::{BEYOND_ANY_PIPE, Fed},
     };
     use crate::{
@@ -535,18 +538,6 @@ mod fed {
 
     /// Credentials of the fed cache: enough for a payload beyond [`BEYOND_ANY_PIPE`].
     const CACHE_CREDENTIALS: u32 = 800;
-
-    /// The load outgrew at least one block, and every block it outgrew was wiped.
-    fn assert_every_block_is_wiped(site: &str) {
-        let replaced = outgrown();
-        assert!(
-            !replaced.is_empty(),
-            "{site}: the buffer grew without replacing a block through staging::room"
-        );
-        for (_, wiped) in &replaced {
-            assert!(wiped, "{site}: a replaced block was not wiped");
-        }
-    }
 
     /// A keytab fed through a pipe loads, and the load wipes every block it outgrows.
     #[test]
