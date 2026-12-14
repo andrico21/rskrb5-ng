@@ -72,9 +72,10 @@ pub(crate) fn room(bytes: &mut Zeroizing<Vec<u8>>, extra: usize) {
 /// The size of one read: the zeroizing block the bytes of a source pass through.
 const CHUNK: usize = 4096;
 
-/// The capacity to reserve before a read: the size the source reports, never more than `bound`
-/// (a lying size must not choose the allocation), and 0 when it does not fit `usize` (a 32-bit
-/// target: the reservation is then an optimisation lost, never a failure).
+/// The capacity to reserve before a read: the size the source reports, never more than `bound`.
+///
+/// A lying size must not choose the allocation. A size that does not fit `usize` (a 32-bit target)
+/// reserves 0: the reservation is then an optimisation lost, never a failure.
 fn presize(size: u64, bound: u64) -> usize {
     usize::try_from(size.min(bound)).unwrap_or(0)
 }
@@ -157,6 +158,11 @@ pub(crate) mod tests;
 
 /// The test that re-runs this test binary under an address-space limit (Linux only).
 #[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "staging_refusal_tests.rs"]
 mod refusal;

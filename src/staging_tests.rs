@@ -1,7 +1,8 @@
-//! The observer of the blocks [`super::room`] replaced and of the joins `concat` made, and the
-//! tests of `room`, `try_room`, `concat`, `read`, `read_file` and `presize`, and of the load
-//! sites that stage through them (`Keytab::load`, `CCache::load`, the locked read), with the
-//! `pipe::Fed` helper and the erasure assertion that the pkinit key-read tests share. The test
+//! The observer of the blocks [`super::room`] replaced and of the joins `concat` made.
+//!
+//! The tests of `room`, `try_room`, `concat`, `read`, `read_file` and `presize`, and of the load
+//! sites that stage through them (`Keytab::load`, `CCache::load`, the locked read), are here with
+//! the `pipe::Fed` helper and the erasure assertion that the pkinit key-read tests share. The test
 //! of an allocator refusal is in `staging_refusal_tests.rs`.
 
 #[cfg(feature = "spnego")]
@@ -302,7 +303,8 @@ fn a_size_too_large_to_reserve_is_an_error() -> Result<(), Box<dyn Error>> {
 /// The room asked for overflows the capacity of a `Vec`, so no allocation is attempted.
 #[test]
 fn a_growth_that_cannot_be_reserved_is_an_error() -> Result<(), Box<dyn Error>> {
-    let mut bytes = Zeroizing::new(vec![0x7E_u8; 8]);
+    let live = usize::try_from(8_u32)?;
+    let mut bytes = Zeroizing::new(vec![0x7E_u8; live]);
     assert!(try_room(&mut bytes, usize::MAX).is_err());
     assert_eq!(bytes.as_slice(), [0x7E; 8]);
     Ok(())
@@ -469,8 +471,10 @@ pub(crate) mod pipe {
 }
 
 /// A keytab or a cache that is fed through a pipe still loads: `Keytab::load` and
-/// `CCache::load` do not refuse a source that is not a regular file. MIT 1.22.2 does not load
-/// such a source (`kt_file.c:490-492`, `cc_file.c:129-141, 211`), so this is a leniency.
+/// `CCache::load` do not refuse a source that is not a regular file.
+///
+/// MIT 1.22.2 does not load such a source (`kt_file.c:490-492`, `cc_file.c:129-141, 211`), so
+/// this is a leniency.
 ///
 /// Each payload is longer than any size a pipe reports ([`BEYOND_ANY_PIPE`]), so the load
 /// outgrows blocks on every OS, whatever `fstat` says of the pipe.
