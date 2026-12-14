@@ -1946,8 +1946,14 @@ fn aes_cts_encrypt(key: &[u8], plaintext: &[u8]) -> Result<(Vec<u8>, Vec<u8>), E
     let mut padded = SecretScratch::new(Vec::with_capacity(
         plaintext.len().saturating_add(AES_BLOCK_SIZE - 1),
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("aes cts padded", &padded);
     padded.extend_from_slice(plaintext);
+    #[cfg(test)]
+    capacity_observer_tests::observe("aes cts padded", &padded);
     zero_pad(&mut padded, AES_BLOCK_SIZE);
+    #[cfg(test)]
+    capacity_observer_tests::observe("aes cts padded", &padded);
 
     // CTS is CBC over the zero-padded input with the last two output blocks
     // swapped and the result cut back to the input length.

@@ -9,7 +9,8 @@ use core::error::Error;
 #[cfg(feature = "camellia")]
 use super::camellia::CtsCmacEtype;
 use super::{
-    AesSha1Etype, Des3CbcSha1KdEtype, KerberosEtype, Rc4HmacEtype, des3_cbc_encrypt, nfold,
+    AesSha1Etype, Des3CbcSha1KdEtype, KerberosEtype, Rc4HmacEtype, aes_cts_encrypt,
+    des3_cbc_encrypt, nfold,
     prf::{Key, fast_prf_plus, gss_prf_plus},
 };
 use crate::capacity_observer_tests::{assert_never_reallocated, forget};
@@ -134,6 +135,26 @@ fn des3_cbc_padding_is_never_reallocated() -> Result<(), Box<dyn Error>> {
         let (_, sealed) = des3_cbc_encrypt(&key, &vec![0x5A; length])?;
         assert_eq!(sealed.len(), length.next_multiple_of(8));
         assert_never_reallocated("des3 cbc padded", &format!("length {length}"), length + 7);
+    }
+    Ok(())
+}
+
+/// The padded plaintext of an AES-CTS encryption is staged in one block of the plaintext length
+/// and the longest padding.
+#[test]
+fn aes_cts_padding_is_never_reallocated() -> Result<(), Box<dyn Error>> {
+    for (_etype, key_len) in AES_KEYS {
+        let key = vec![0x42; key_len];
+        for length in 1..=33_usize {
+            forget();
+            let (_, sealed) = aes_cts_encrypt(&key, &vec![0x5A; length])?;
+            assert_eq!(sealed.len(), length.max(16));
+            assert_never_reallocated(
+                "aes cts padded",
+                &format!("key {key_len} length {length}"),
+                length + 15,
+            );
+        }
     }
     Ok(())
 }
