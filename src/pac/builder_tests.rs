@@ -1,25 +1,9 @@
 //! The wire form a PAC builder assembles.
 
-use core::{cell::RefCell, error::Error as StdError, mem};
-
-use zeroize::Zeroizing;
+use core::error::Error as StdError;
 
 use super::Builder;
-
-std::thread_local! {
-    /// The capacity of the block `Builder::encode` writes into, after each of its writes.
-    static CAPACITIES: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Record the capacity of the block after a write.
-pub(super) fn observe(out: &Zeroizing<Vec<u8>>) {
-    CAPACITIES.with_borrow_mut(|capacities| capacities.push(out.capacity()));
-}
-
-/// The capacities recorded since the last call.
-fn capacities() -> Vec<usize> {
-    CAPACITIES.with_borrow_mut(mem::take)
-}
+use crate::capacity_observer_tests::{assert_never_reallocated, forget};
 
 /// The buffers of each case: a type and the length of its data.
 const CASES: [&[(u32, usize)]; 5] = [
@@ -39,8 +23,8 @@ fn builder(case: &[(u32, usize)]) -> Result<Builder, Box<dyn StdError>> {
     Ok(builder)
 }
 
-/// The PAC is assembled in one block of exactly its length: no write grows it, so
-/// no earlier block holding a prefix of the PAC is freed unerased.
+/// The PAC has the length of its table and padded buffers, in a block of exactly that capacity;
+/// that no write reallocated it is pinned by the next test.
 #[test]
 fn the_pac_is_assembled_in_a_block_of_exactly_its_length() -> Result<(), Box<dyn StdError>> {
     for case in CASES {
@@ -51,7 +35,7 @@ fn the_pac_is_assembled_in_a_block_of_exactly_its_length() -> Result<(), Box<dyn
         assert_eq!(
             bytes.capacity(),
             Vec::<u8>::with_capacity(expected).capacity(),
-            "the block of {case:?} was grown"
+            "the final block of {case:?} has the wrong capacity"
         );
     }
     Ok(())
@@ -66,16 +50,14 @@ fn the_pac_is_assembled_in_a_block_of_exactly_its_length() -> Result<(), Box<dyn
 fn the_pac_is_assembled_without_a_reallocation() -> Result<(), Box<dyn StdError>> {
     for case in CASES {
         let padded: usize = case.iter().map(|(_, len)| len.next_multiple_of(8)).sum();
-        let expected = Vec::<u8>::with_capacity(8 + 16 * case.len() + padded).capacity();
-        drop(capacities());
+        let length = 8 + 16 * case.len() + padded;
+        forget();
         let bytes = builder(case)?.encode()?;
-        let seen = capacities();
-        assert!(!seen.is_empty(), "no write of {case:?} was observed");
-        assert!(
-            seen.iter().all(|capacity| *capacity == expected),
-            "the block of {case:?} was reallocated: capacities {seen:?}"
+        assert_never_reallocated("pac builder", &format!("{case:?}"), length);
+        assert_eq!(
+            bytes.capacity(),
+            Vec::<u8>::with_capacity(length).capacity()
         );
-        assert_eq!(bytes.capacity(), expected);
     }
     Ok(())
 }

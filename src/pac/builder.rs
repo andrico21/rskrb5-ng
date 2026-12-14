@@ -329,39 +329,39 @@ impl Builder {
         let mut out = Zeroizing::new(Vec::with_capacity(total));
         out.extend_from_slice(&count.to_le_bytes());
         #[cfg(test)]
-        builder_tests::observe(&out);
+        crate::capacity_observer_tests::observe("pac builder", &out);
         out.extend_from_slice(&0_u32.to_le_bytes());
         #[cfg(test)]
-        builder_tests::observe(&out);
+        crate::capacity_observer_tests::observe("pac builder", &out);
         let mut offset = header_len;
         for (ul_type, data) in &self.buffers {
             out.extend_from_slice(&ul_type.to_le_bytes());
             #[cfg(test)]
-            builder_tests::observe(&out);
+            crate::capacity_observer_tests::observe("pac builder", &out);
             out.extend_from_slice(
                 &u32::try_from(data.len())
                     .map_err(|_out_of_range| Error::LengthOverflow)?
                     .to_le_bytes(),
             );
             #[cfg(test)]
-            builder_tests::observe(&out);
+            crate::capacity_observer_tests::observe("pac builder", &out);
             out.extend_from_slice(
                 &u64::try_from(offset)
                     .map_err(|_out_of_range| Error::LengthOverflow)?
                     .to_le_bytes(),
             );
             #[cfg(test)]
-            builder_tests::observe(&out);
+            crate::capacity_observer_tests::observe("pac builder", &out);
             offset = offset.saturating_add(data.len().next_multiple_of(8));
         }
         for (_, data) in &self.buffers {
             out.extend_from_slice(data);
             #[cfg(test)]
-            builder_tests::observe(&out);
+            crate::capacity_observer_tests::observe("pac builder", &out);
             let padded = out.len().next_multiple_of(8);
             out.resize(padded, 0);
             #[cfg(test)]
-            builder_tests::observe(&out);
+            crate::capacity_observer_tests::observe("pac builder", &out);
         }
         Ok(out)
     }
