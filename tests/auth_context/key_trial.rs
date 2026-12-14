@@ -3,8 +3,8 @@
 use rasn::{der, types::Integer};
 use rskrb5_ng::{
     config::Config,
-    crypto::{CryptoPolicy, KerberosEtype},
-    error::{AuthMessage as Error, KrbCred as CredError},
+    crypto::{CryptoPolicy, KerberosEtype, Use},
+    error::{AuthMessage as Error, KrbCred as CredError, Policy},
     keytab::EncryptionKey,
     krb_cred::{self, decode_enc_krb_cred_part},
     messages::{AuthContext, CredentialTransport, MessagePolicy},
@@ -166,7 +166,13 @@ fn a_key_the_policy_refuses_ends_the_trial() -> Result<(), TestError> {
         CredentialTransport::Encrypted,
     );
     assert!(
-        matches!(&refused, Err(Error::Policy(_))),
+        matches!(
+            &refused,
+            Err(Error::Policy(Policy::EnctypeNotPermitted {
+                etype: 17_i32,
+                usage: Use::ImportedCredential
+            }))
+        ),
         "{}",
         shown(&refused)
     );

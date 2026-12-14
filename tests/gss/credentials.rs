@@ -16,6 +16,7 @@ use std::{
 
 use rskrb5_ng::{
     ccache::{self, file_store::collection, stores::CacheVersion},
+    client::principal::Principal,
     error::{Gss, Service},
     gss::{
         Acceptor, AcceptorOptions, CredStore, Credential, CredentialUsage, InitStep, Initiator,
@@ -575,6 +576,53 @@ fn default_acquire_refuses_a_cache_that_names_no_client() -> Result<(), TestErro
         path.display()
     ))?;
     let acquired = Credential::acquire_cred(None, CredentialUsage::Initiate, &config);
+    assert!(
+        matches!(acquired, Err(Gss::NoCredential(_))),
+        "{acquired:?}"
+    );
+    fs::remove_dir_all(&directory)?;
+    Ok(())
+}
+
+/// `Credential::from_ccache`, which the acceptor's delegated credential and the
+/// IAKERB holder also call, refuses a cache that names no client.
+#[test]
+fn from_ccache_refuses_a_cache_that_names_no_client() -> Result<(), TestError> {
+    let nameless = ccache::CCache::new(ccache::Principal::new(REALM.to_owned(), 1, Vec::new()));
+    let refused = Credential::from_ccache(nameless)
+        .err()
+        .context("a cache that names no client was accepted")?;
+    assert!(matches!(refused, Gss::NoCredential(_)), "{refused:?}");
+    Ok(())
+}
+
+/// The default cache that names no client is refused when a desired name
+/// selects it: a name without components matches the nameless principal in the
+/// collection.
+#[cfg(feature = "tokio")]
+#[test]
+fn default_acquire_with_a_desired_name_refuses_a_cache_that_names_no_client()
+-> Result<(), TestError> {
+    use rskrb5_ng::config::Config;
+
+    use crate::env::{in_child, run_in_child};
+
+    const TEST_PATH: &str = "tests::credentials::default_acquire_with_a_desired_name_refuses_a_cache_that_names_no_client";
+    if !in_child(TEST_PATH) {
+        run_in_child(
+            TEST_PATH,
+            &[("KRB5CCNAME", None), ("KRB5_CLIENT_KTNAME", None)],
+        );
+        return Ok(());
+    }
+    let directory = scratch("default-nameless-desired")?;
+    let path = cache_without_client(&directory)?;
+    let config = Config::parse(&format!(
+        "[libdefaults]\n default_realm = {REALM}\n default_ccache_name = FILE:{}\n",
+        path.display()
+    ))?;
+    let desired = Name::from_principal(&Principal::new(REALM, 1, Vec::<String>::new()));
+    let acquired = Credential::acquire_cred(Some(&desired), CredentialUsage::Initiate, &config);
     assert!(
         matches!(acquired, Err(Gss::NoCredential(_))),
         "{acquired:?}"
