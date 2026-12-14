@@ -3,7 +3,7 @@
 //! `dns_canonicalize_hostname` selects DNS canonicalization (`true`), none
 //! (`false`) or none first and DNS second (`fallback`); `rdns` adds a reverse
 //! lookup of the address to the forward lookup; `qualify_shortname` gives the
-//! domain suffix of a one-label name that DNS did not canonicalize.
+//! domain suffix of a one-label name that no DNS lookup answered.
 
 use core::{cmp::Reverse, net::IpAddr};
 
