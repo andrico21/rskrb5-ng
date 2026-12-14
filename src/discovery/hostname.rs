@@ -7,7 +7,7 @@
 
 use core::net::IpAddr;
 
-use hickory_resolver::proto::rr;
+use hickory_resolver::{TokioResolver, proto::rr};
 
 use crate::{
     client::transport::Tokio,
@@ -58,6 +58,25 @@ fn host_text(name: &rr::Name) -> Option<String> {
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     };
     (!name.is_root() && name.iter().all(host_label)).then(|| name.to_ascii())
+}
+
+/// The host name of the reverse lookup of `ip` (MIT `getnameinfo`, `sn2princ.c:110-118`).
+///
+/// The first PTR record decides: a first record that is no host name gives none, and a later
+/// record is not taken, as `getnameinfo` of `glibc` does.
+async fn reverse_name(resolver: &TokioResolver, ip: IpAddr) -> Option<String> {
+    let reverse = resolver.reverse_lookup(ip).await.ok()?;
+    reverse
+        .answers()
+        .iter()
+        .find_map(|record| {
+            if let rr::RData::PTR(ptr) = &record.data {
+                Some(host_text(&ptr.0))
+            } else {
+                None
+            }
+        })
+        .flatten()
 }
 
 /// The suffix source for a one-label host name.
@@ -188,18 +207,7 @@ impl CanonicalizationPolicy {
         }
         if self.reverse
             && let Some(ip) = address
-            && let Ok(reverse) = resolver.reverse_lookup(ip).await
-            && let Some(name) = reverse
-                .answers()
-                .iter()
-                .find_map(|record| {
-                    if let rr::RData::PTR(ptr) = &record.data {
-                        Some(host_text(&ptr.0))
-                    } else {
-                        None
-                    }
-                })
-                .flatten()
+            && let Some(name) = reverse_name(&resolver, ip).await
         {
             canonical = name;
         }
