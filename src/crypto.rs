@@ -2086,12 +2086,16 @@ where
 
     let mut previous = Zeroizing::new(*iv);
     let mut out = Vec::with_capacity(ciphertext.len());
+    #[cfg(test)]
+    capacity_observer_tests::observe("aes cbc plaintext", &out);
     for chunk in ciphertext.as_chunks::<AES_BLOCK_SIZE>().0 {
         let mut block = Zeroizing::new(*chunk);
         cipher.decrypt_block((&mut *block).into());
         xor_in_place(&mut *block, &*previous);
         *previous = *chunk;
         out.extend_from_slice(&*block);
+        #[cfg(test)]
+        capacity_observer_tests::observe("aes cbc plaintext", &out);
     }
     out
 }
@@ -2175,12 +2179,16 @@ fn des3_cbc_decrypt(key: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
     let cipher = keyed_cipher::<TdesEde3>(key)?;
     let mut previous = Zeroizing::new([0; DES3_BLOCK_SIZE]);
     let mut out = Vec::with_capacity(ciphertext.len());
+    #[cfg(test)]
+    capacity_observer_tests::observe("des3 cbc plaintext", &out);
     for chunk in ciphertext.as_chunks::<DES3_BLOCK_SIZE>().0 {
         let mut block = Zeroizing::new(*chunk);
         cipher.decrypt_block((&mut *block).into());
         xor_in_place(&mut *block, &*previous);
         *previous = *chunk;
         out.extend_from_slice(&*block);
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 cbc plaintext", &out);
     }
 
     Ok(out)
@@ -2201,10 +2209,14 @@ fn des3_random_to_key(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     }
 
     let mut key = Vec::with_capacity(DES3_KEY_SIZE);
+    #[cfg(test)]
+    capacity_observer_tests::observe("des3 random_to_key", &key);
     for seed in bytes.as_chunks::<DES3_SEED_CHUNK_SIZE>().0 {
         let mut block = Zeroizing::new(des3_stretch_56_bits(*seed));
         des3_fix_weak_key(&mut block);
         key.extend_from_slice(&*block);
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 random_to_key", &key);
     }
     Ok(key)
 }

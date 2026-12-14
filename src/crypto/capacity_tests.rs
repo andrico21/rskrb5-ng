@@ -9,8 +9,8 @@ use core::error::Error;
 #[cfg(feature = "camellia")]
 use super::camellia::CtsCmacEtype;
 use super::{
-    AesSha1Etype, Des3CbcSha1KdEtype, KerberosEtype, Rc4HmacEtype, aes_cts_encrypt,
-    des3_cbc_encrypt, nfold,
+    AesSha1Etype, Des3CbcSha1KdEtype, KerberosEtype, Rc4HmacEtype, aes_cts_encrypt, cbc_decrypt,
+    des3_cbc_decrypt, des3_cbc_encrypt, des3_random_to_key, keyed_cipher, nfold,
     prf::{Key, fast_prf_plus, gss_prf_plus},
 };
 use crate::capacity_observer_tests::{assert_never_reallocated, forget};
@@ -156,6 +156,38 @@ fn aes_cts_padding_is_never_reallocated() -> Result<(), Box<dyn Error>> {
             );
         }
     }
+    Ok(())
+}
+
+/// The plaintext of a CBC decryption is staged in a block of the ciphertext length: it is handed
+/// to the caller as it is, and a block that a write outgrows would be freed with a prefix of it.
+#[test]
+fn cbc_decryption_output_is_never_reallocated() -> Result<(), Box<dyn Error>> {
+    let aes = keyed_cipher::<aes::Aes128>(&[0x42; 16])?;
+    for blocks in 1..=4_usize {
+        let case = format!("{blocks} blocks");
+        let ciphertext = vec![0x11; blocks * 16];
+        forget();
+        let plain = cbc_decrypt(&aes, &[0; 16], &ciphertext);
+        assert_eq!(plain.len(), ciphertext.len());
+        assert_never_reallocated("aes cbc plaintext", &case, ciphertext.len());
+
+        let ciphertext = vec![0x11; blocks * 8];
+        forget();
+        let plain = des3_cbc_decrypt(&[0x42; 24], &ciphertext)?;
+        assert_eq!(plain.len(), ciphertext.len());
+        assert_never_reallocated("des3 cbc plaintext", &case, ciphertext.len());
+    }
+    Ok(())
+}
+
+/// A DES3 key is staged in a block of its length, written one DES key at a time.
+#[test]
+fn des3_random_to_key_is_never_reallocated() -> Result<(), Box<dyn Error>> {
+    forget();
+    let key = des3_random_to_key(&[0x5A; 21])?;
+    assert_eq!(key.len(), 24);
+    assert_never_reallocated("des3 random_to_key", "21 bytes of seed", 24);
     Ok(())
 }
 
