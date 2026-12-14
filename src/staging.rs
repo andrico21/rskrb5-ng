@@ -6,7 +6,8 @@
 //! passwords or plaintext in several writes therefore asks [`room`] for each
 //! value before its first byte is copied.
 
-use core::mem;
+use alloc::{alloc::handle_alloc_error, collections::TryReserveError};
+use core::{alloc::Layout, mem};
 use std::{
     fs::File,
     io::{self, Read as _},
@@ -14,7 +15,8 @@ use std::{
 
 use zeroize::{Zeroize as _, Zeroizing};
 
-/// Make room for `extra` more bytes in `bytes` before any of them is written.
+/// Make room for `extra` more bytes in `bytes` before any of them is written, or report that the
+/// allocator cannot give it.
 ///
 /// A block with too little spare capacity is replaced by a larger zeroizing
 /// owner and the owner it replaces is wiped, so no earlier byte is freed
@@ -22,12 +24,20 @@ use zeroize::{Zeroize as _, Zeroizing};
 /// writes copies the staging a logarithmic number of times. A writer calls
 /// this once per value, before copying the value, so a secret is never copied
 /// into a block that a later write of the same value outgrows.
-pub(crate) fn room(bytes: &mut Zeroizing<Vec<u8>>, extra: usize) {
+///
+/// # Errors
+/// Returns the error of the reservation when the room overflows the capacity of a `Vec` or the
+/// allocator refuses it; `bytes` is then as it was.
+pub(crate) fn try_room(
+    bytes: &mut Zeroizing<Vec<u8>>,
+    extra: usize,
+) -> Result<(), TryReserveError> {
     let live = bytes.len();
     if bytes.capacity().saturating_sub(live) >= extra {
-        return;
+        return Ok(());
     }
-    let mut grown = Zeroizing::new(Vec::with_capacity(live.saturating_add(extra.max(live))));
+    let mut grown = Zeroizing::new(Vec::new());
+    grown.try_reserve_exact(grown_capacity(live, extra))?;
     grown.extend_from_slice(bytes);
     let mut outgrown = mem::replace(bytes, grown);
     #[cfg(test)]
@@ -35,6 +45,24 @@ pub(crate) fn room(bytes: &mut Zeroizing<Vec<u8>>, extra: usize) {
     outgrown.as_mut_slice().zeroize();
     #[cfg(test)]
     tests::observe(before, &outgrown);
+    Ok(())
+}
+
+/// The capacity of the block that replaces `live` bytes when `extra` more are needed.
+fn grown_capacity(live: usize, extra: usize) -> usize {
+    live.saturating_add(extra.max(live))
+}
+
+/// Make room for `extra` more bytes in `bytes` as [`try_room`] does, and abort the process when
+/// the allocator refuses it, as `Vec::with_capacity` does.
+///
+/// [`read`] grows through [`try_room`] instead, so that a source of unknown length fails with an
+/// error.
+pub(crate) fn room(bytes: &mut Zeroizing<Vec<u8>>, extra: usize) {
+    if try_room(bytes, extra).is_err() {
+        let wanted = grown_capacity(bytes.len(), extra);
+        handle_alloc_error(Layout::array::<u8>(wanted).unwrap_or(Layout::new::<u8>()));
+    }
 }
 
 /// The size of one read: the zeroizing block the bytes of a source pass through.
@@ -49,14 +77,16 @@ fn presize(size: u64, bound: u64, fallback: usize) -> usize {
 /// Every byte of `source` up to `bound`, in a zeroizing owner reserved for the `size` it reports.
 ///
 /// A source that reports no size or a stale one (a pipe, a `/dev/fd` path, a `/proc` file, a file
-/// that grows while it is read) grows the owner through [`room`] before each read is copied, so
+/// that grows while it is read) grows the owner through [`try_room`] before each read is copied, so
 /// the secret is in no block that a later read outgrows and frees unerased. The reads pass
-/// through a zeroizing chunk, and the source is never read past `bound` bytes. A size too large
-/// to reserve is an error, as with [`std::fs::read`], not an abort.
+/// through a zeroizing chunk, and the source is never read past `bound` bytes. A reservation or a
+/// growth that the allocator refuses is an error of kind [`io::ErrorKind::OutOfMemory`], as with
+/// [`std::fs::read`], not an abort.
 ///
 /// # Errors
-/// Returns the error of a read that fails, other than an interrupted one, and the failure of
-/// the reservation.
+/// Returns the error of a read that fails, other than an interrupted one, and an error of kind
+/// [`io::ErrorKind::OutOfMemory`] when the reservation for the reported size or the growth for
+/// a read is refused.
 pub(crate) fn read(
     source: impl io::Read,
     (size, bound): (u64, u64),
@@ -65,7 +95,7 @@ pub(crate) fn read(
     let mut bytes = Zeroizing::new(Vec::new());
     bytes
         .try_reserve_exact(presize(size, bound, 0))
-        .map_err(io::Error::other)?;
+        .map_err(io::Error::from)?;
     let mut chunk = Zeroizing::new([0_u8; CHUNK]);
     loop {
         let count = match limited.read(&mut *chunk) {
@@ -74,7 +104,7 @@ pub(crate) fn read(
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         };
-        room(&mut bytes, count);
+        try_room(&mut bytes, count).map_err(io::Error::from)?;
         bytes.extend(chunk.iter().take(count));
     }
 }

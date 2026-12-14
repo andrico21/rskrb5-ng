@@ -9,7 +9,7 @@ use zeroize::Zeroizing;
 
 #[cfg(feature = "spnego")]
 use super::concat;
-use super::{presize, read, read_file, room};
+use super::{presize, read, read_file, room, try_room};
 
 /// What a replaced block held, and whether every byte was zero after the wipe.
 pub(crate) type Replaced = (Vec<u8>, bool);
@@ -270,7 +270,70 @@ fn a_size_too_large_to_reserve_is_an_error() -> Result<(), Box<dyn Error>> {
     let error = read(source, (1_u64 << 62_u32, u64::MAX))
         .err()
         .ok_or("the reservation succeeded")?;
-    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert_eq!(error.kind(), io::ErrorKind::OutOfMemory);
+    Ok(())
+}
+
+/// A growth that cannot be reserved is an error, and the block and its bytes are left as they were.
+///
+/// The room asked for overflows the capacity of a `Vec`, so no allocation is attempted.
+#[test]
+fn a_growth_that_cannot_be_reserved_is_an_error() {
+    let mut bytes = Zeroizing::new(vec![0x7E_u8; 8]);
+    assert!(try_room(&mut bytes, usize::MAX).is_err());
+    assert_eq!(bytes.as_slice(), [0x7E; 8]);
+}
+
+/// A growth the allocator refuses is an error of kind `OutOfMemory`, as with `std::fs::read`, and
+/// never an abort of the process.
+///
+/// The child process runs under an address-space limit and loads a keytab from a pipe that yields
+/// 1 GiB, finite and never held in memory by the feeder: the reservation of the first block
+/// succeeds, a later growth cannot, and the peak of the child stays under the limit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_growth_the_allocator_refuses_is_an_error_not_an_abort() -> Result<(), Box<dyn Error>> {
+    use std::{env, process::Command};
+
+    use self::pipe::Fed;
+    use crate::{error::Keytab as KeytabError, keytab::Keytab};
+
+    /// Marks the child process.
+    const CHILD: &str = "RSKRB5_STAGING_REFUSED_CHILD";
+    /// The libtest name of this test.
+    const TEST: &str = "staging::tests::a_growth_the_allocator_refuses_is_an_error_not_an_abort";
+    /// The address-space limit of the child, in KiB: 600 MB.
+    const LIMIT_KIB: u32 = 600_000;
+    /// What the pipe yields: more than the limit.
+    const PAYLOAD: u64 = 1 << 30;
+
+    if env::var_os(CHILD).is_some() {
+        let fed = Fed::zeros(PAYLOAD)?;
+        let error = Keytab::load(fed.path())
+            .err()
+            .ok_or("the load of a pipe beyond the limit succeeded")?;
+        let KeytabError::Io(source) = error else {
+            return Err(format!("not an I/O error: {error:?}").into());
+        };
+        assert_eq!(source.kind(), io::ErrorKind::OutOfMemory);
+        return Ok(());
+    }
+    let output = Command::new("sh")
+        .args([
+            "-c",
+            &format!("ulimit -v {LIMIT_KIB} || exit 3; exec \"$0\" \"$@\""),
+        ])
+        .arg(env::current_exe()?)
+        .args([TEST, "--exact", "--nocapture", "--test-threads=1"])
+        .env(CHILD, "1")
+        .output()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("test result: ok. 1 passed;"),
+        "the child under the limit did not pass ({}):\n{stdout}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(())
 }
 
@@ -373,7 +436,7 @@ mod sizeless {
 pub(crate) mod pipe {
     use core::error::Error;
     use std::{
-        io::{self, PipeReader, Write as _},
+        io::{self, PipeReader, Read as _, Write as _},
         os::fd::AsRawFd as _,
         path::{Path, PathBuf},
         thread::{self, JoinHandle},
@@ -406,6 +469,22 @@ pub(crate) mod pipe {
             let (reader, mut sink) = io::pipe()?;
             let path = PathBuf::from(format!("/dev/fd/{}", reader.as_raw_fd()));
             let writer = thread::spawn(move || sink.write_all(&payload));
+            Ok(Self {
+                reader,
+                path,
+                writer,
+            })
+        }
+
+        /// Make a pipe and start writing `count` zero bytes into it, never more than `count`: a
+        /// source that is long and finite, without a payload held in memory.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn zeros(count: u64) -> Result<Self, Box<dyn Error>> {
+            let (reader, mut sink) = io::pipe()?;
+            let path = PathBuf::from(format!("/dev/fd/{}", reader.as_raw_fd()));
+            let writer = thread::spawn(move || {
+                io::copy(&mut io::repeat(0).take(count), &mut sink).map(drop)
+            });
             Ok(Self {
                 reader,
                 path,
