@@ -7,7 +7,7 @@ itself reaches the parsers mapped to it.
 
 ## Targets
 
-`cargo +nightly-2026-10-03 fuzz list` prints these sixteen targets. All take
+`cargo +nightly-2026-10-03 fuzz list` prints these forty-one targets. All take
 arbitrary bytes; most use the first byte as a selector and pass the rest to
 the chosen entry point, so one target covers a family of related decoders.
 
@@ -891,7 +891,7 @@ does.
 | `rskrb5_ng::preauth::pkinit::chain::parse_crls` | `src/preauth/pkinit/chain.rs` | `pkinit_reply` |  |
 | `rskrb5_ng::preauth::pkinit::config::read` | `src/preauth/pkinit/config.rs` | - | reads a bounded local file named by the profile (`pkinit_identities`, `pkinit_anchors`, `pkinit_pool`, `pkinit_revoke`); its PEM content is decoded by `keys::pem_certificates`, whose certificates are re-parsed by `chain::parse` in `pkinit_reply` |
 | `<rskrb5_ng::staging_tests::Steps as Read>::read` | `src/staging_tests.rs` | - | unit-test double: a source that answers every read with at most a fixed number of bytes, as a pipe does; it parses nothing |
-| `rskrb5_ng::staging::read` | `src/staging.rs` | - | reads a source (a key file, a keytab, a credential cache, a locked file) into a zeroizing owner and parses nothing; every caller parses the bytes (`Keytab::parse`, `CCache::parse`, `keys::pem_certificates`), each with its own target or row |
+| `rskrb5_ng::staging::read` | `src/staging.rs` | - | reads a source (a key file, a keytab, a credential cache, a locked file) into a zeroizing owner and parses nothing; every caller parses the bytes (`Keytab::parse` and `CCache::parse`, each with its own target, and `pkinit::config::read`, which has the row above) |
 | `rskrb5_ng::staging::read_file` | `src/staging.rs` | - | reads an open credential file whole through `staging::read` and parses nothing; its callers parse the bytes (`Keytab::parse`, `CCache::parse`, the stores) |
 | `rskrb5_ng::preauth::pkinit::matching::CertificateRules::parse` | `src/preauth/pkinit/matching.rs` | `pkinit_cert_match` |  |
 | `rskrb5_ng::preauth::pkinit::matching::parse_rule` | `src/preauth/pkinit/matching.rs` | `pkinit_cert_match` |  |

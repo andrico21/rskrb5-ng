@@ -3486,9 +3486,11 @@ test_names = [
   "tests/gss/credentials.rs::acquire_from_collection_selects_desired_principal",
   "tests/gss/credentials.rs::default_acquire_selects_desired_principal",
   "tests/gss/credentials.rs::missing_desired_principal_never_uses_primary",
+  "tests/gss/credentials.rs::acquire_from_refuses_a_cache_that_names_no_client",
+  "tests/gss/credentials.rs::default_acquire_refuses_a_cache_that_names_no_client",
 ]
 feature_flags = []
-security_divergence = "A desired name selects its cache inside the collection the `ccache` store key names too (realm and components equal, primary never switched or substituted); MIT 1.22.2 checks only the named cache there (acquire_cred.c:737-739, scan_ccache :380-384) and searches the collection only without a ccache key (get_cache_for_name, :446-500). gss_acquire_cred of a credential that names no rcache key gives it one in-memory replay store of its own (65,536 records, at most 8,192 per client, kept 900 s, so a full store refuses every client; lost at a restart, not shared across credentials or processes) and reads neither KRB5RCACHENAME nor default_rcache_name, where MIT opens the default dfl: replay cache (rd_req_dec.c:543-547, rc_base.c:28-67, acquire_cred.c:217-222; see MIT-client-16)."
+security_divergence = "A desired name selects its cache inside the collection the `ccache` store key names too (realm and components equal, primary never switched or substituted); MIT 1.22.2 checks only the named cache there (acquire_cred.c:737-739, scan_ccache :380-384) and searches the collection only without a ccache key (get_cache_for_name, :446-500). gss_acquire_cred of a credential that names no rcache key gives it one in-memory replay store of its own (65,536 records, at most 8,192 per client, kept 900 s, so a full store refuses every client; lost at a restart, not shared across credentials or processes) and reads neither KRB5RCACHENAME nor default_rcache_name, where MIT opens the default dfl: replay cache (rd_req_dec.c:543-547, rc_base.c:28-67, acquire_cred.c:217-222; see MIT-client-16). A cache whose primary principal has no components is refused with `NoCredential` by `acquire_cred_from`, `acquire_cred` and `Credential::from_ccache`; MIT 1.22.2 accepts it and names the credential `@REALM` (ccmarshal.c:179-184, acquire_cred.c:368-378)."
 disposition = "WP-12"
 closing_plan = 2
 closing_todo = 19
