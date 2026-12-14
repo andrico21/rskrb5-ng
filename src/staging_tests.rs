@@ -1,4 +1,8 @@
-//! The observer and the tests of [`super::room`], the one growth path of the staging buffers.
+//! The observer of the blocks [`super::room`] replaced and of the joins `concat` made, and the
+//! tests of `room`, `try_room`, `concat`, `read`, `read_file` and `presize`, of an allocator
+//! refusal, and of the load sites that stage through them (`Keytab::load`, `CCache::load`, the
+//! locked read), with the `pipe::Fed` helper and the erasure assertion that the pkinit key-read
+//! tests share.
 
 #[cfg(feature = "spnego")]
 use core::mem;
