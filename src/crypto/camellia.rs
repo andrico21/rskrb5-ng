@@ -22,6 +22,16 @@ use core::convert::Infallible;
 
 use super::KerberosEtype;
 
+/// The staging blocks of the enctypes are sized once.
+#[cfg(all(test, feature = "camellia"))]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "camellia/capacity_tests.rs"]
+mod capacity_tests;
 #[cfg(feature = "camellia")]
 #[path = "camellia/cts.rs"]
 mod cts;

@@ -6,8 +6,6 @@
 
 use core::error::Error;
 
-#[cfg(feature = "camellia")]
-use super::camellia::CtsCmacEtype;
 use super::{
     AesSha1Etype, Des3CbcSha1KdEtype, KerberosEtype, Rc4HmacEtype, aes_cts_encrypt, cbc_decrypt,
     des3_cbc_decrypt, des3_cbc_encrypt, des3_random_to_key, keyed_cipher, nfold,
@@ -17,9 +15,6 @@ use crate::capacity_observer_tests::{assert_never_reallocated, forget};
 
 /// The AES-SHA1 enctypes and their key lengths.
 const AES_KEYS: [(i32, usize); 2] = [(17, 16), (18, 32)];
-/// The Camellia enctypes and their key lengths.
-#[cfg(feature = "camellia")]
-const CAMELLIA_KEYS: [(i32, usize); 2] = [(25, 16), (26, 32)];
 /// The enctypes and the size of one block of their PRF.
 const PRF_BLOCKS: [(i32, usize); 6] = [(17, 16), (18, 16), (19, 32), (20, 48), (16, 16), (23, 20)];
 
@@ -209,44 +204,6 @@ fn prf_plus_output_is_never_reallocated() -> Result<(), Box<dyn Error>> {
             assert_eq!(gss.len(), length);
             assert_never_reallocated("prf plus output", &case, length.div_ceil(block) * block);
         }
-    }
-    Ok(())
-}
-
-/// The padded plaintext of a Camellia-CTS encryption is staged in one block of the plaintext
-/// length and the longest padding.
-#[cfg(feature = "camellia")]
-#[test]
-fn camellia_cts_padding_is_never_reallocated() -> Result<(), Box<dyn Error>> {
-    for (etype, key_len) in CAMELLIA_KEYS {
-        let family = CtsCmacEtype::from_etype_id(etype).ok_or("camellia")?;
-        let key = vec![0x42; key_len];
-        for length in 1..=33_usize {
-            forget();
-            let (_, sealed) = family.encrypt_data(&key, &vec![0x5A; length])?;
-            assert_eq!(sealed.len(), length.max(16));
-            assert_never_reallocated(
-                "camellia cts padded",
-                &format!("etype {etype} length {length}"),
-                length + 15,
-            );
-        }
-    }
-    Ok(())
-}
-
-/// A derived Camellia key is staged in a block of the key length: two CMAC blocks feed a
-/// Camellia-256 key.
-#[cfg(feature = "camellia")]
-#[test]
-fn camellia_key_derivation_is_never_reallocated() -> Result<(), Box<dyn Error>> {
-    for (etype, key_len) in CAMELLIA_KEYS {
-        let family = CtsCmacEtype::from_etype_id(etype).ok_or("camellia")?;
-        let key = vec![0x42; key_len];
-        forget();
-        let derived = family.derive_key(&key, b"usage")?;
-        assert_eq!(derived.len(), key_len);
-        assert_never_reallocated("camellia derive", &format!("etype {etype}"), key_len);
     }
     Ok(())
 }
