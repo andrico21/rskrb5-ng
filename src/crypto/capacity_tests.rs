@@ -161,17 +161,17 @@ fn cbc_decryption_output_is_never_reallocated() -> Result<(), Box<dyn Error>> {
     let aes = keyed_cipher::<aes::Aes128>(&[0x42; 16])?;
     for blocks in 1..=4_usize {
         let case = format!("{blocks} blocks");
-        let ciphertext = vec![0x11; blocks * 16];
+        let aes_blocks = vec![0x11; blocks * 16];
         forget();
-        let plain = cbc_decrypt(&aes, &[0; 16], &ciphertext);
-        assert_eq!(plain.len(), ciphertext.len());
-        assert_never_reallocated("aes cbc plaintext", &case, ciphertext.len());
+        let aes_plain = cbc_decrypt(&aes, &[0; 16], &aes_blocks);
+        assert_eq!(aes_plain.len(), aes_blocks.len());
+        assert_never_reallocated("aes cbc plaintext", &case, aes_blocks.len());
 
-        let ciphertext = vec![0x11; blocks * 8];
+        let des3_blocks = vec![0x11; blocks * 8];
         forget();
-        let plain = des3_cbc_decrypt(&[0x42; 24], &ciphertext)?;
-        assert_eq!(plain.len(), ciphertext.len());
-        assert_never_reallocated("des3 cbc plaintext", &case, ciphertext.len());
+        let des3_plain = des3_cbc_decrypt(&[0x42; 24], &des3_blocks)?;
+        assert_eq!(des3_plain.len(), des3_blocks.len());
+        assert_never_reallocated("des3 cbc plaintext", &case, des3_blocks.len());
     }
     Ok(())
 }

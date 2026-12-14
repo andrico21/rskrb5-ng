@@ -23,7 +23,8 @@ use core::convert::Infallible;
 use super::KerberosEtype;
 
 /// The staging blocks of the enctypes are sized once.
-#[cfg(all(test, feature = "camellia"))]
+#[cfg(feature = "camellia")]
+#[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,
     clippy::missing_panics_doc,
