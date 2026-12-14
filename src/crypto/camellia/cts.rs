@@ -3,6 +3,8 @@
 use camellia::{Camellia128, Camellia256};
 
 use super::CtsCmacEtype;
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::{
     crypto::{
         AES_BLOCK_SIZE, SecretScratch, cbc_encrypt, cts_decrypt, keyed_cipher,
@@ -29,8 +31,14 @@ pub(super) fn encrypt(
     let mut padded = SecretScratch::new(Vec::with_capacity(
         plaintext.len().saturating_add(AES_BLOCK_SIZE - 1),
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("camellia cts padded", &padded);
     padded.extend_from_slice(plaintext);
+    #[cfg(test)]
+    capacity_observer_tests::observe("camellia cts padded", &padded);
     zero_pad(&mut padded, AES_BLOCK_SIZE);
+    #[cfg(test)]
+    capacity_observer_tests::observe("camellia cts padded", &padded);
     let (mut ciphertext, last_block) = match etype {
         CtsCmacEtype::Camellia128 => cbc_encrypt(&keyed_cipher::<Camellia128>(key)?, &padded),
         CtsCmacEtype::Camellia256 => cbc_encrypt(&keyed_cipher::<Camellia256>(key)?, &padded),

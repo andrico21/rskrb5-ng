@@ -275,6 +275,8 @@ impl AesSha1Etype {
         }
         let folded_usage = nfold(usage, AES_BLOCK_SIZE * 8)?;
         let mut out = SecretScratch::new(Vec::with_capacity(self.key_len()));
+        #[cfg(test)]
+        capacity_observer_tests::observe("aes derive_random", &out);
         let (initial_iv, initial_block) = self.encrypt_data(protocol_key, &folded_usage)?;
         let _initial_iv = SecretScratch::new(initial_iv);
         let mut block = SecretScratch::new(initial_block);
@@ -282,6 +284,8 @@ impl AesSha1Etype {
         while out.len() < self.key_len() {
             let remaining = self.key_len().saturating_sub(out.len());
             out.extend(block.iter().take(remaining));
+            #[cfg(test)]
+            capacity_observer_tests::observe("aes derive_random", &out);
             if out.len() < self.key_len() {
                 let (next_iv, next) = self.encrypt_data(protocol_key, &block)?;
                 let _next_iv = SecretScratch::new(next_iv);
@@ -1010,6 +1014,8 @@ impl Des3CbcSha1KdEtype {
         }
         let folded_usage = nfold(usage, DES3_BLOCK_SIZE * 8)?;
         let mut out = SecretScratch::new(Vec::with_capacity(DES3_SEED_SIZE));
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 derive_random", &out);
         let (initial_iv, initial_block) = Self::encrypt_data(protocol_key, &folded_usage)?;
         let _initial_iv = SecretScratch::new(initial_iv);
         let mut block = SecretScratch::new(initial_block);
@@ -1017,6 +1023,8 @@ impl Des3CbcSha1KdEtype {
         while out.len() < DES3_SEED_SIZE {
             let remaining = DES3_SEED_SIZE.saturating_sub(out.len());
             out.extend(block.iter().take(remaining));
+            #[cfg(test)]
+            capacity_observer_tests::observe("des3 derive_random", &out);
             if out.len() < DES3_SEED_SIZE {
                 let (next_iv, next) = Self::encrypt_data(protocol_key, &block)?;
                 let _next_iv = SecretScratch::new(next_iv);
@@ -1294,8 +1302,12 @@ impl Rc4HmacEtype {
             return Err(Error::InvalidStringToKeySecret);
         };
         let mut utf16le = SecretScratch::new(Vec::with_capacity(password.len().saturating_mul(2)));
+        #[cfg(test)]
+        capacity_observer_tests::observe("rc4 utf16le password", &utf16le);
         for unit in password.encode_utf16() {
             utf16le.extend_from_slice(&unit.to_le_bytes());
+            #[cfg(test)]
+            capacity_observer_tests::observe("rc4 utf16le password", &utf16le);
         }
         let mut digest = Md4::digest(utf16le.as_slice());
         let out = digest.to_vec();
@@ -1837,10 +1849,14 @@ pub fn nfold(input: &[u8], output_bits: usize) -> Result<Vec<u8>, Error> {
     let mut sum_bytes = SecretScratch::new(Vec::with_capacity(
         input.len().checked_mul(replicate).ok_or(too_large)?,
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("nfold replication", &sum_bytes);
 
     for step in 0..replicate {
         let rotated = SecretScratch::new(rotate_right(input, step.saturating_mul(13)));
         sum_bytes.extend_from_slice(&rotated);
+        #[cfg(test)]
+        capacity_observer_tests::observe("nfold replication", &sum_bytes);
     }
 
     let mut folded = vec![0; output_len];
@@ -2107,8 +2123,14 @@ fn des3_cbc_encrypt(key: &[u8], plaintext: &[u8]) -> Result<(Vec<u8>, Vec<u8>), 
     let mut padded = SecretScratch::new(Vec::with_capacity(
         plaintext.len().saturating_add(DES3_BLOCK_SIZE - 1),
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("des3 cbc padded", &padded);
     padded.extend_from_slice(plaintext);
+    #[cfg(test)]
+    capacity_observer_tests::observe("des3 cbc padded", &padded);
     zero_pad(&mut padded, DES3_BLOCK_SIZE);
+    #[cfg(test)]
+    capacity_observer_tests::observe("des3 cbc padded", &padded);
 
     let mut previous = Zeroizing::new([0; DES3_BLOCK_SIZE]);
     let mut out = Vec::with_capacity(padded.len());
