@@ -49,7 +49,9 @@ pub(crate) fn dns_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolve
 
 /// The label `<service>.[<protocol>.][<site>._sites.]<realm>.`, as MIT's
 /// `make_lookup_name` builds it (`src/lib/krb5/os/dnssrv.c:42-75`), always fully
-/// qualified so that the resolver adds no search domain.
+/// qualified so that the resolver adds no search domain: a realm that ends in a
+/// backslash makes the appended root dot an escaped character, and the lookup
+/// then forms no name ([`fully_qualified_name`]).
 pub(crate) fn lookup_name(
     service: &str,
     label: Option<&str>,
@@ -91,6 +93,24 @@ pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
     Name::from_str_relaxed(text)
 }
 
+/// The fully qualified DNS name of `text`, which ends in the root dot ([`owner_name`]).
+///
+/// A text that ends in a backslash before the root dot that the caller appended forms a name that
+/// the dot only escapes: its last label carries a literal dot and the name is not fully
+/// qualified, which a resolver with a search list qualifies. Such a text forms no name here.
+///
+/// # Errors
+///
+/// The errors of [`owner_name`], and an error for a name that is not fully qualified.
+pub(crate) fn fully_qualified_name(text: &str) -> Result<Name, ProtoError> {
+    let name = owner_name(text)?;
+    if name.is_fqdn() {
+        Ok(name)
+    } else {
+        Err(ProtoError::from("the root dot is an escaped character"))
+    }
+}
+
 /// The URI records of one name as `(priority, target)`, ordered by priority.
 ///
 /// MIT collects `priority`, `weight` and the target text and orders by priority
@@ -101,8 +121,8 @@ pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
 /// # Errors
 ///
 /// Returns [`Error::DnsSrvLookup`] when the lookup fails for another reason than
-/// finding no record, or when `name` forms no DNS name ([`owner_name`]), in which
-/// case no question is sent.
+/// finding no record, or when `name` forms no fully qualified DNS name
+/// ([`fully_qualified_name`]), in which case no question is sent.
 ///
 /// # Cancel safety
 ///
@@ -113,7 +133,7 @@ async fn uri_at(
     realm: &str,
     protocol: KdcProtocol,
 ) -> Result<Option<Vec<(u16, Vec<u8>)>>, Error> {
-    let owner = owner_name(name).map_err(|source| Error::DnsSrvLookup {
+    let owner = fully_qualified_name(name).map_err(|source| Error::DnsSrvLookup {
         realm: realm.to_owned(),
         protocol,
         message: format!("URI {name}: {source}"),
