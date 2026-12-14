@@ -2205,21 +2205,30 @@ Further behaviour changes of this release:
   `DnsSrvLookup` whose message is `target <name>: <error>` (FU-DSC-P03).
 - With an explicit DNS server, a URI record whose target forms no DNS name is
   skipped and the next record is used, and a name with an underscore label (an
-  Active Directory host name) is looked up; the DNS name of a URI target is
+  Active Directory host name) is looked up. The DNS name of a URI target is
   formed by a relaxed rule that refuses an empty label, a label longer than 63
-  bytes or a name longer than 255 wire bytes, a control character or white
-  space, a label that starts with a hyphen, ASCII punctuation other than `-`
-  and `_` (a `*` is formed only as the first character of a label), a colon, a
-  lone backslash escape and non-ASCII text that IDNA refuses. A failing
+  bytes, a name longer than 255 wire bytes, a control character or white space,
+  a label that starts with a hyphen, ASCII punctuation other than `-` and `_`
+  (a `*` is formed only as the first character of a label, and an escaped dot
+  is formed as a dot inside the label), a colon, a numeric backslash escape
+  (`\DDD`, read as three octal digits) that has another digit or that another
+  character cuts short, and non-ASCII text that IDNA refuses. A lone backslash,
+  or a numeric escape of fewer than three digits, that ends the text is
+  dropped, and a target host that ends in a backslash forms no name. A failing
   resolver (SERVFAIL, refusal, timeout) aborts the discovery of the role. An
   SRV target is not read that way: it is looked up under the name its record
   carries (FU-DSC-P37), so a target with a control character in a label is
   asked and skipped only when the server has no address data for it, and a
   failing resolver aborts the discovery for it as for any other target.
   (FU-DSC-P34).
+- A URI target host, a realm and a host whose TXT realm is looked up that end
+  in a backslash form no DNS name: no question is sent for them, and such a
+  host has no TXT realm. (FU-DSC-P46, FU-DSC-P48).
 - A realm, a site or a host name with an underscore label (such as
-  `MY_REALM.EXAMPLE`) is now looked up in DNS for SRV, URI, TXT realm and
-  canonical-name discovery, as an SRV or URI target already was. (FU-DSC-P35).
+  `MY_REALM.EXAMPLE`) is looked up in DNS for SRV, URI, TXT realm and
+  canonical-name discovery. v0.2.2 sent no SRV question for such a realm and
+  failed the discovery with `DnsSrvLookup` for such an SRV target.
+  (FU-DSC-P35).
 - The endpoint failure of a URI target that forms no DNS name says that it forms
   no DNS name. (FU-DSC-P36).
 - An SRV target whose label holds raw non-ASCII bytes is now looked up under
@@ -2232,11 +2241,21 @@ Further behaviour changes of this release:
   (the name that the address records of the host carry and, with `rdns`, the
   PTR name of its first address) only when it is a host name: every label holds
   letters, digits, hyphens and underscores and none starts with a hyphen. A
-  CNAME or PTR answer that is no host name leaves the host as it is, and the
-  first PTR record decides the reverse name. A one-label host gets the
-  `qualify_shortname` suffix only when DNS gave no answer for it: an answer
-  whose name is refused and an IP literal are answers and are not qualified, as
-  in MIT. (FU-DSC-P44; FU-DSC-P45).
+  CNAME or PTR answer that is no host name leaves the host as it is, where MIT
+  takes the name that `getaddrinfo` and `getnameinfo` give (`glibc` gives the
+  passed-in name for such a CNAME target and fails `getnameinfo` for such a PTR
+  name). The first PTR record of a DNS answer decides the reverse name, and an
+  address that the system hosts file lists under several names is named by the
+  name with the most labels, of equal counts the first by text, so the name is
+  the same on every call. A one-label host gets the `qualify_shortname` suffix
+  only when DNS gave no answer for it: an answer whose name is refused and an
+  IP literal are answers and are not qualified, as in MIT. An IP literal is
+  what `std::net::IpAddr` parses: the numeric forms that `inet_aton` also
+  accepts (`2130706433`, `0x7f000001`, `127.1`) and an IPv6 literal with a zone
+  (`fe80::1%eth0`, which MIT answers as numeric when the interface exists) are
+  looked up as names, so a one-label one may be qualified and a numeric form
+  does not get the reverse name of its address, where MIT's `getaddrinfo`
+  answers them as numeric. (FU-DSC-P44, FU-DSC-P45).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).
