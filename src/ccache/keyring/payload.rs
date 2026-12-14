@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::Zeroizing;
 
 use super::Fault;
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::ccache::{Credential, Endian, Error, Principal};
 
 /// The version of the file encoding of every key payload.
@@ -19,7 +21,11 @@ const VERSION: u8 = 4;
 /// Serialization errors.
 pub(super) fn credential_bytes(credential: &Credential) -> Result<Zeroizing<Vec<u8>>, Error> {
     let mut payload = Zeroizing::new(Vec::with_capacity(credential.encoded_len(VERSION)));
+    #[cfg(test)]
+    capacity_observer_tests::observe("keyring credential payload", &payload);
     credential.write_to(&mut payload, VERSION, Endian::Big)?;
+    #[cfg(test)]
+    capacity_observer_tests::observe("keyring credential payload", &payload);
     Ok(payload)
 }
 

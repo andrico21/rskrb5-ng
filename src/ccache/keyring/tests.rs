@@ -29,6 +29,8 @@ mod legacy;
 mod names;
 /// Cache operations.
 mod operations;
+/// The staging of a credential payload.
+mod payload;
 
 /// The error of a test that propagates with `?`.
 type TestError = Box<dyn error::Error>;
