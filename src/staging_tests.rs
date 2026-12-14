@@ -293,10 +293,11 @@ fn a_size_too_large_to_reserve_is_an_error() -> Result<(), Box<dyn Error>> {
 ///
 /// The room asked for overflows the capacity of a `Vec`, so no allocation is attempted.
 #[test]
-fn a_growth_that_cannot_be_reserved_is_an_error() {
+fn a_growth_that_cannot_be_reserved_is_an_error() -> Result<(), Box<dyn Error>> {
     let mut bytes = Zeroizing::new(vec![0x7E_u8; 8]);
     assert!(try_room(&mut bytes, usize::MAX).is_err());
     assert_eq!(bytes.as_slice(), [0x7E; 8]);
+    Ok(())
 }
 
 /// A growth the allocator refuses is an error of kind `OutOfMemory`, as with `std::fs::read`, and
