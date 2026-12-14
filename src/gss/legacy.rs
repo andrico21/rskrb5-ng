@@ -19,6 +19,8 @@ use rc4::{Rc4, StreamCipher as _};
 use zeroize::Zeroizing;
 
 use super::{EncryptionKey, Error, EstablishedContext, Unwrapped};
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::{
     crypto::{Des3CbcSha1KdEtype, Use, kerb_checksum_hmac_md5},
     error::{Policy, RejectedFeature, RejectionReason},
@@ -388,10 +390,18 @@ fn staged(algorithm: Algorithm, message: &[u8]) -> Result<Zeroizing<Vec<u8>>, Er
             .saturating_add(message.len())
             .saturating_add(usize::from(pad)),
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("legacy staged", &plain);
     plain.resize(CONFOUNDER_LEN, 0);
+    #[cfg(test)]
+    capacity_observer_tests::observe("legacy staged", &plain);
     getrandom::fill(&mut plain).map_err(Error::Random)?;
     plain.extend_from_slice(message);
+    #[cfg(test)]
+    capacity_observer_tests::observe("legacy staged", &plain);
     plain.extend(iter::repeat_n(pad, usize::from(pad)));
+    #[cfg(test)]
+    capacity_observer_tests::observe("legacy staged", &plain);
     Ok(plain)
 }
 
