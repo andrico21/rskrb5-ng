@@ -91,6 +91,24 @@ pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
     Name::from_str_relaxed(text)
 }
 
+/// The fully qualified DNS name of `text`, which ends in the root dot ([`owner_name`]).
+///
+/// A text that ends in a backslash before the root dot that the caller appended forms a name that
+/// the dot only escapes: its last label carries a literal dot and the name is not fully
+/// qualified, which a resolver with a search list qualifies. Such a text forms no name here.
+///
+/// # Errors
+///
+/// The errors of [`owner_name`], and an error for a name that is not fully qualified.
+pub(crate) fn fully_qualified_name(text: &str) -> Result<Name, ProtoError> {
+    let name = owner_name(text)?;
+    if name.is_fqdn() {
+        Ok(name)
+    } else {
+        Err(ProtoError::from("the root dot is an escaped character"))
+    }
+}
+
 /// The URI records of one name as `(priority, target)`, ordered by priority.
 ///
 /// MIT collects `priority`, `weight` and the target text and orders by priority
