@@ -153,12 +153,17 @@ pub(crate) async fn resolve(
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
-    use core::error::Error as StdError;
+    use core::{
+        error::Error as StdError,
+        net::{IpAddr, Ipv4Addr},
+    };
 
     use hickory_resolver::proto::rr::Name;
 
     use super::{Error, HostLookup, KdcProtocol, Target, resolve};
-    use crate::client::transport::{dns_resolver, resolve_dns_endpoint_host};
+    use crate::client::transport::{
+        closed_port_tests::reserve_closed_tcp_port, dns_resolver, resolve_dns_endpoint_host,
+    };
 
     /// No SRV answers means no endpoints, not a target resolution failure.
     #[tokio::test]
@@ -176,12 +181,21 @@ mod tests {
 
     /// A URI target that forms no DNS name is `NoName`, not the `NoRecords` of a name that was
     /// asked, and an IP literal is its own address; none of these sends a question.
+    ///
+    /// FU-DSC-P46: a text that ends in a backslash forms no fully qualified name either: the root
+    /// dot that the lookup appends would be the escaped character of the last label. The resolver
+    /// is bound to a closed loopback port, so a question that is wrongly sent ends in a failure
+    /// and not in an answer from the network.
     #[tokio::test]
-    async fn a_target_that_forms_no_name_is_told_from_an_address() -> Result<(), Error> {
-        let resolver = dns_resolver(None)?;
+    async fn a_target_that_forms_no_name_is_told_from_an_address() -> Result<(), Box<dyn StdError>>
+    {
+        let port = reserve_closed_tcp_port()?;
+        let resolver = dns_resolver(Some((IpAddr::V4(Ipv4Addr::LOCALHOST), port)))?;
         for (text, expected) in [
             ("a..b", HostLookup::NoName),
             ("a\u{1}b.example", HostLookup::NoName),
+            ("a\\", HostLookup::NoName),
+            ("host.example\\", HostLookup::NoName),
             (
                 "127.0.0.1",
                 HostLookup::Addresses(vec!["127.0.0.1".to_owned()]),

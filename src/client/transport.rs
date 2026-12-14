@@ -135,7 +135,7 @@ use crate::{
     discovery::{
         locate::{EndpointRole, ServerLocator},
         realm::HostRealmResolver,
-        records::{dns_resolver, lookup_name, owner_name},
+        records::{dns_resolver, fully_qualified_name, lookup_name},
     },
     error::Config as ConfigError,
     extensions::Registry,
@@ -2612,7 +2612,7 @@ impl Tokio {
     ///
     /// Returns [`Error::DnsSrvLookup`] when the SRV lookup fails for a reason
     /// other than absence or when the name forms no DNS name even by the relaxed
-    /// rule of [`owner_name`] (no question is sent), and the error of the
+    /// rule of [`fully_qualified_name`] (no question is sent), and the error of the
     /// weighted draw.
     ///
     /// # Cancel safety
@@ -2659,7 +2659,7 @@ impl Tokio {
         realm: &str,
         protocol: KdcProtocol,
     ) -> Result<Option<srv_targets::SrvAnswer>, Error> {
-        let owner = owner_name(query).map_err(|source| Error::DnsSrvLookup {
+        let owner = fully_qualified_name(query).map_err(|source| Error::DnsSrvLookup {
             realm: realm.to_owned(),
             protocol,
             message: source.to_string(),
@@ -3059,16 +3059,21 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 ///
 /// The name of an SRV target is the one its record carries and is looked up as
 /// it is. The name of a URI target is formed from its text by the relaxed rule
-/// ([`owner_name`]), so an underscore label (an Active Directory host name) is
+/// ([`fully_qualified_name`]), so an underscore label (an Active Directory host name) is
 /// looked up.
 ///
 /// A name that does not exist or has no address data gives
-/// [`srv_targets::HostLookup::NoRecords`]; the text of a URI target that cannot be
-/// formed as a DNS name (the refusals of [`owner_name`]: an empty label, a label longer
-/// than 63 bytes or a name longer than 255 wire bytes, a control character or white
-/// space, a label that starts with a hyphen, ASCII punctuation other than `-` and `_`,
-/// a colon, a lone backslash escape, non-ASCII text that IDNA refuses) gives
-/// [`srv_targets::HostLookup::NoName`] and no question is sent.
+/// [`srv_targets::HostLookup::NoRecords`]; the text of a URI target that cannot be formed as a
+/// DNS name gives [`srv_targets::HostLookup::NoName`] and no question is sent. The relaxed rule
+/// of the name ([`fully_qualified_name`]) refuses an empty label, a label longer than 63 bytes,
+/// a name longer than 255 wire bytes, a control character or white space, a label that starts
+/// with a hyphen, ASCII punctuation other than `-` and `_` (a `*` is formed only as the first
+/// character of a label, and an escaped dot is formed as a dot inside the label), a colon, a
+/// numeric backslash escape (`\DDD`, read as three octal digits) that has another digit or that
+/// another character cuts short, and non-ASCII text that IDNA refuses. A lone backslash, or a
+/// numeric escape of fewer than three digits, that ends the text is dropped, and a target host
+/// that ends in a backslash forms no name: the root dot that this function appends would be its
+/// escaped character.
 /// Either way the target is skipped, as MIT skips an entry whose lookup gives
 /// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
 /// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`).
@@ -3102,7 +3107,7 @@ async fn resolve_dns_endpoint_host(
         if !fully_qualified.ends_with('.') {
             fully_qualified.push('.');
         }
-        let Ok(name) = owner_name(&fully_qualified) else {
+        let Ok(name) = fully_qualified_name(&fully_qualified) else {
             return Ok(srv_targets::HostLookup::NoName);
         };
         name

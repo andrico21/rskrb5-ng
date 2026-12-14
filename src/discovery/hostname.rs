@@ -3,11 +3,14 @@
 //! `dns_canonicalize_hostname` selects DNS canonicalization (`true`), none
 //! (`false`) or none first and DNS second (`fallback`); `rdns` adds a reverse
 //! lookup of the address to the forward lookup; `qualify_shortname` gives the
-//! domain suffix of a one-label name that DNS did not canonicalize.
+//! domain suffix of a one-label name that no DNS lookup answered.
 
-use core::net::IpAddr;
+use core::{cmp::Reverse, net::IpAddr};
 
-use hickory_resolver::proto::rr;
+use hickory_resolver::{
+    Hosts, TokioResolver,
+    proto::{op::Query, rr},
+};
 
 use crate::{
     client::transport::Tokio,
@@ -58,6 +61,53 @@ fn host_text(name: &rr::Name) -> Option<String> {
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     };
     (!name.is_root() && name.iter().all(host_label)).then(|| name.to_ascii())
+}
+
+/// The name that names the host among the names that the hosts table lists for one address:
+/// the name with the most labels, then the first by text.
+///
+/// The table keeps its names in a `HashMap` whose hasher is random per table, so it has no line
+/// order to give: a name taken by position would change from call to call. `getnameinfo` of
+/// `glibc` takes the first name of the line, which is this name when the first name has more
+/// labels than every other name of the address, as in the usual line that starts with the host's
+/// full name (`127.0.1.1 host.domain host`); it is another name when a line starts with a name of
+/// fewer labels (`127.0.0.1 localhost localhost.localdomain`).
+fn hosts_choice<'names>(
+    names: impl IntoIterator<Item = &'names rr::Name>,
+) -> Option<&'names rr::Name> {
+    names
+        .into_iter()
+        .min_by_key(|name| (Reverse(name.num_labels()), name.to_ascii()))
+}
+
+/// The PTR names of `records`, in the order of the records.
+fn ptr_names(records: &[rr::Record]) -> impl Iterator<Item = &rr::Name> {
+    records.iter().filter_map(|record| {
+        if let rr::RData::PTR(ptr) = &record.data {
+            Some(&ptr.0)
+        } else {
+            None
+        }
+    })
+}
+
+/// The host name of the reverse lookup of `ip` (MIT `getnameinfo`, `sn2princ.c:110-118`).
+///
+/// An address that `hosts` lists is named by the table, by [`hosts_choice`]; any other address
+/// by the resolver, with the first record of the server's answer. The name chosen decides: a
+/// name that is no host name gives none, and no other name is taken, as `getnameinfo` of
+/// `glibc` does.
+///
+/// # Cancel safety
+///
+/// cancel-safe: a DNS lookup changes no state.
+async fn reverse_name(resolver: &TokioResolver, hosts: &Hosts, ip: IpAddr) -> Option<String> {
+    let query = Query::query(rr::Name::from(ip), rr::RecordType::PTR);
+    if let Some(listed) = hosts.lookup_static_host(&query) {
+        return hosts_choice(ptr_names(listed.answers())).and_then(host_text);
+    }
+    let reverse = resolver.reverse_lookup(ip).await.ok()?;
+    ptr_names(reverse.answers()).next().and_then(host_text)
 }
 
 /// The suffix source for a one-label host name.
@@ -134,10 +184,20 @@ impl CanonicalizationPolicy {
     /// name. A name longer than a DNS name, or one that forms no DNS name even by the
     /// relaxed rule, is never looked up.
     ///
+    /// An address that the system hosts file lists under several names is named by the one
+    /// with the most labels, of equal label counts the first by text, which is the same from
+    /// call to call; `getnameinfo` of `glibc` takes the first name of the line, which is that
+    /// name for a line that starts with the host's full name (`127.0.1.1 host.domain host`).
+    /// Any other address is named by the first PTR record of the DNS answer.
+    ///
     /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
     /// answered: a lookup that failed, or one never made (a name that is too long or forms
     /// no DNS name). A lookup that returned, whatever the name it gave, and an IP literal
-    /// are answers and are not qualified (`sn2princ.c:104-108,123`).
+    /// are answers and are not qualified (`sn2princ.c:104-108,123`). An IP literal is what
+    /// [`IpAddr`] parses: the numeric forms that `inet_aton` also accepts (`2130706433`,
+    /// `0x7f000001`, `127.1`) and an IPv6 literal with a zone (`fe80::1%eth0`) are looked up as
+    /// names, so a one-label one may be qualified and a numeric form does not get the reverse
+    /// name of its address, where MIT's `getaddrinfo` answers them as numeric.
     ///
     /// # Security
     ///
@@ -188,18 +248,8 @@ impl CanonicalizationPolicy {
         }
         if self.reverse
             && let Some(ip) = address
-            && let Ok(reverse) = resolver.reverse_lookup(ip).await
-            && let Some(name) = reverse
-                .answers()
-                .iter()
-                .find_map(|record| {
-                    if let rr::RData::PTR(ptr) = &record.data {
-                        Some(host_text(&ptr.0))
-                    } else {
-                        None
-                    }
-                })
-                .flatten()
+            && let Some(name) =
+                reverse_name(&resolver, &Hosts::from_system().unwrap_or_default(), ip).await
         {
             canonical = name;
         }
@@ -315,11 +365,16 @@ impl CanonicalizationPolicy {
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
-    use core::error::Error;
+    use alloc::{collections::BTreeSet, sync::Arc};
+    use core::{
+        error::Error,
+        net::{IpAddr, Ipv4Addr},
+    };
 
     use hickory_resolver::proto::rr::Name;
 
-    use super::host_text;
+    use super::{Hosts, host_text, hosts_choice, reverse_name};
+    use crate::discovery::records::dns_resolver;
 
     /// FU-DSC-P44: a name is a host name only when every label is a letter, digit, hyphen or
     /// underscore string that does not start with a hyphen, and the root is none.
@@ -354,6 +409,103 @@ mod tests {
             assert_eq!(host_text(&last).is_some(), text.is_some(), "last {label:?}");
         }
         assert_eq!(host_text(&Name::root()), None);
+        Ok(())
+    }
+
+    /// Every ordering of `items`.
+    fn permutations<T>(items: &[T]) -> Vec<Vec<T>>
+    where
+        T: Clone,
+    {
+        let Some((first, rest)) = items.split_first() else {
+            return vec![Vec::new()];
+        };
+        let mut all = Vec::new();
+        for shorter in permutations(rest) {
+            for at in 0..=shorter.len() {
+                let mut one = shorter.clone();
+                one.insert(at, first.clone());
+                all.push(one);
+            }
+        }
+        all
+    }
+
+    /// FU-DSC-P47: the name chosen among the names of one hosts address is the same for every
+    /// ordering of them.
+    ///
+    /// It is the name with the most labels, and of equal label counts the first by text. The
+    /// shapes are lines of real hosts files; `glibc` takes the first name of each line, which is
+    /// this name in each of them.
+    #[test]
+    fn the_name_chosen_for_a_hosts_address_does_not_depend_on_the_order()
+    -> Result<(), Box<dyn Error>> {
+        for (line, chosen) in [
+            (
+                ["host.domain.example.", "host."].as_slice(),
+                "host.domain.example.",
+            ),
+            (
+                ["pod.svc.ns.svc.cluster.local.", "pod."].as_slice(),
+                "pod.svc.ns.svc.cluster.local.",
+            ),
+            (
+                ["kdc.example.com.", "kdc.", "krb."].as_slice(),
+                "kdc.example.com.",
+            ),
+            (
+                ["ip6-localhost.", "ip6-loopback."].as_slice(),
+                "ip6-localhost.",
+            ),
+            (["3b2f4c8d5e6a."].as_slice(), "3b2f4c8d5e6a."),
+        ] {
+            let names = line
+                .iter()
+                .map(Name::from_ascii)
+                .collect::<Result<Vec<_>, _>>()?;
+            for ordering in permutations(&names) {
+                let found = hosts_choice(&ordering).map(Name::to_ascii);
+                assert_eq!(found.as_deref(), Some(chosen), "{ordering:?}");
+            }
+        }
+        assert_eq!(hosts_choice([]), None);
+        Ok(())
+    }
+
+    /// FU-DSC-P47: the reverse name of an address that a hosts table lists under several names is
+    /// the same for every table, and a chosen name that is no host name gives none.
+    ///
+    /// `expand` reads the system hosts file twice, into the table that it passes and into the table
+    /// of the resolver, and a table keeps its names in a `HashMap` whose hasher is random per
+    /// table: each pair of tables below is built anew from the same lines, so the order in which
+    /// the resolver's table would give the names differs between pairs (and answers if the passed
+    /// table were not consulted first, without a question to a server). The second address lists a
+    /// wildcard name with more labels than its plain name: the wildcard is chosen, is no host name,
+    /// and the plain name is not taken instead.
+    #[tokio::test]
+    async fn the_reverse_name_of_a_hosts_address_is_the_same_for_every_table()
+    -> Result<(), Box<dyn Error>> {
+        const LINES: &str = "10.9.9.9 host.domain.example host\n10.9.9.8 *.wild.example plain\n";
+        let listed = IpAddr::V4(Ipv4Addr::new(10, 9, 9, 9));
+        let wildcard = IpAddr::V4(Ipv4Addr::new(10, 9, 9, 8));
+        // The server is never asked: a hosts table answers.
+        let mut resolver = dns_resolver(Some((IpAddr::V4(Ipv4Addr::LOCALHOST), 9)))?;
+        let mut seen = BTreeSet::new();
+        for _ in 0_u8..64_u8 {
+            let mut hosts = Hosts::default();
+            hosts.read_hosts_conf(LINES.as_bytes())?;
+            let mut own = Hosts::default();
+            own.read_hosts_conf(LINES.as_bytes())?;
+            resolver.set_hosts(Arc::new(own));
+            let _was_new = seen.insert((
+                reverse_name(&resolver, &hosts, listed).await,
+                reverse_name(&resolver, &hosts, wildcard).await,
+            ));
+        }
+        assert_eq!(
+            seen,
+            BTreeSet::from([(Some("host.domain.example.".to_owned()), None)])
+        );
         Ok(())
     }
 }

@@ -225,10 +225,11 @@ async fn zone_named(canonical: &Name, reverse: &Name) -> Result<Dns, TestError> 
 
 /// FU-DSC-P44: the name of a CNAME or PTR answer that is no host name does not name the host.
 ///
-/// MIT keeps the name it was given when `getaddrinfo` gives no canonical name or `getnameinfo`
-/// fails (`src/lib/krb5/os/sn2princ.c:104-116`, which `glibc` does for a name with a byte other
-/// than a letter, a digit, a hyphen or an underscore, or with a leading hyphen). The answer is
-/// DNS data: its escaped text must not become the host of a service principal.
+/// MIT takes the canonical name that `getaddrinfo` gives (`src/lib/krb5/os/sn2princ.c:107-108`) and
+/// ignores a `getnameinfo` that fails (`:110-118`). `glibc` gives the name that was passed in when
+/// the CNAME target is no host name (a byte other than a letter, a digit, a hyphen or an underscore,
+/// or a leading hyphen), and `getnameinfo` fails for such a PTR name. The answer is DNS data: its
+/// escaped text must not become the host of a service principal.
 #[tokio::test]
 async fn a_cname_or_ptr_name_that_is_no_host_name_keeps_the_host() -> Result<(), TestError> {
     for label in [
@@ -279,12 +280,14 @@ async fn a_refused_answer_or_a_literal_is_not_qualified() -> Result<(), TestErro
         // Then the host is not qualified.
         assert_eq!(host, "short", "refused answer, rdns = {rdns}");
     }
+    // And an address literal is an answer under either `rdns`: `::1` only without it, because with it
+    // the resolver names `::1` itself and the host no longer stays `::1`.
     let dns = Dns::start([]).await?;
-    for literal in ["::1", "fe80::1"] {
-        let host = policy("rdns = false\nqualify_shortname = corp.example")?
+    for (rdns, literal) in [("false", "::1"), ("false", "fe80::1"), ("true", "fe80::1")] {
+        let host = policy(&format!("rdns = {rdns}\nqualify_shortname = corp.example"))?
             .expand(&via(&dns)?, literal, true)
             .await?;
-        assert_eq!(host, literal, "literal");
+        assert_eq!(host, literal, "literal {literal}, rdns = {rdns}");
     }
     Ok(())
 }
