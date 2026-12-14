@@ -322,7 +322,7 @@ pub(super) fn dh_group(value: &str) -> Result<DhGroup, Error> {
     }
 }
 
-/// The bound of a key file read, and the staging of its bytes (the erasure tests are with the reader).
+/// The bound of a key file read and the call site of the zeroizing reader.
 #[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,
