@@ -469,26 +469,34 @@ mod tests {
     }
 
     /// FU-DSC-P47: the reverse name of an address that a hosts table lists under several names is
-    /// the same for every table.
+    /// the same for every table, and a chosen name that is no host name gives none.
     ///
     /// `expand` reads the table anew for every call, and a table keeps its names in a `HashMap`
-    /// whose hasher is random per table: each table below is built anew from the same line, so the
-    /// order in which it would give the names differs between tables.
+    /// whose hasher is random per table: each table below is built anew from the same lines, so the
+    /// order in which it would give the names differs between tables. The second address lists a
+    /// wildcard name with more labels than its plain name: the wildcard is chosen, is no host name,
+    /// and the plain name is not taken instead.
     #[tokio::test]
     async fn the_reverse_name_of_a_hosts_address_is_the_same_for_every_table()
     -> Result<(), Box<dyn Error>> {
-        let ip = IpAddr::V4(Ipv4Addr::new(10, 9, 9, 9));
+        let listed = IpAddr::V4(Ipv4Addr::new(10, 9, 9, 9));
+        let wildcard = IpAddr::V4(Ipv4Addr::new(10, 9, 9, 8));
         // The server is never asked: the hosts table answers.
         let resolver = dns_resolver(Some((IpAddr::V4(Ipv4Addr::LOCALHOST), 9)))?;
         let mut seen = BTreeSet::new();
         for _ in 0_u8..64_u8 {
             let mut hosts = Hosts::default();
-            hosts.read_hosts_conf("10.9.9.9 host.domain.example host\n".as_bytes())?;
-            let _was_new = seen.insert(reverse_name(&resolver, &hosts, ip).await);
+            hosts.read_hosts_conf(
+                "10.9.9.9 host.domain.example host\n10.9.9.8 *.wild.example plain\n".as_bytes(),
+            )?;
+            let _was_new = seen.insert((
+                reverse_name(&resolver, &hosts, listed).await,
+                reverse_name(&resolver, &hosts, wildcard).await,
+            ));
         }
         assert_eq!(
             seen,
-            BTreeSet::from([Some("host.domain.example.".to_owned())])
+            BTreeSet::from([(Some("host.domain.example.".to_owned()), None)])
         );
         Ok(())
     }
