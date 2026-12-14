@@ -587,10 +587,11 @@ fn default_acquire_refuses_a_cache_that_names_no_client() -> Result<(), TestErro
 /// `Credential::from_ccache`, which the acceptor's delegated credential and the
 /// IAKERB holder also call, refuses a cache that names no client.
 #[test]
-fn from_ccache_refuses_a_cache_that_names_no_client() {
+fn from_ccache_refuses_a_cache_that_names_no_client() -> Result<(), TestError> {
     let nameless = ccache::CCache::new(ccache::Principal::new(REALM.to_owned(), 1, Vec::new()));
     let built = Credential::from_ccache(nameless);
     assert!(matches!(built, Err(Gss::NoCredential(_))), "{built:?}");
+    Ok(())
 }
 
 /// The default cache that names no client is refused when a desired name
