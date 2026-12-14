@@ -279,12 +279,14 @@ async fn a_refused_answer_or_a_literal_is_not_qualified() -> Result<(), TestErro
         // Then the host is not qualified.
         assert_eq!(host, "short", "refused answer, rdns = {rdns}");
     }
+    // And an address literal is an answer under either `rdns`: `::1` only without it, because with it
+    // the resolver names `::1` itself and the host no longer stays `::1`.
     let dns = Dns::start([]).await?;
-    for literal in ["::1", "fe80::1"] {
-        let host = policy("rdns = false\nqualify_shortname = corp.example")?
+    for (rdns, literal) in [("false", "::1"), ("false", "fe80::1"), ("true", "fe80::1")] {
+        let host = policy(&format!("rdns = {rdns}\nqualify_shortname = corp.example"))?
             .expand(&via(&dns)?, literal, true)
             .await?;
-        assert_eq!(host, literal, "literal");
+        assert_eq!(host, literal, "literal {literal}, rdns = {rdns}");
     }
     Ok(())
 }
