@@ -6,8 +6,8 @@
 //! passwords or plaintext in several writes therefore asks [`room`] for each
 //! value before its first byte is copied.
 
-use alloc::{alloc::handle_alloc_error, collections::TryReserveError};
-use core::{alloc::Layout, mem};
+use alloc::collections::TryReserveError;
+use core::mem;
 use std::{
     fs::File,
     io::{self, Read as _},
@@ -58,7 +58,11 @@ fn grown_capacity(live: usize, extra: usize) -> usize {
 ///
 /// [`read`] grows through [`try_room`] instead, so that a source of unknown length fails with an
 /// error.
+#[cfg(any(feature = "serde", feature = "spnego"))]
 pub(crate) fn room(bytes: &mut Zeroizing<Vec<u8>>, extra: usize) {
+    use alloc::alloc::handle_alloc_error;
+    use core::alloc::Layout;
+
     if try_room(bytes, extra).is_err() {
         let wanted = grown_capacity(bytes.len(), extra);
         handle_alloc_error(Layout::array::<u8>(wanted).unwrap_or(Layout::new::<u8>()));
@@ -150,3 +154,9 @@ pub(crate) fn concat(parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 #[path = "staging_tests.rs"]
 pub(crate) mod tests;
+
+/// The test that re-runs this test binary under an address-space limit (Linux only).
+#[cfg(test)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "staging_refusal_tests.rs"]
+mod refusal;

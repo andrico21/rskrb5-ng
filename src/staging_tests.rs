@@ -1,8 +1,8 @@
 //! The observer of the blocks [`super::room`] replaced and of the joins `concat` made, and the
-//! tests of `room`, `try_room`, `concat`, `read`, `read_file` and `presize`, of an allocator
-//! refusal, and of the load sites that stage through them (`Keytab::load`, `CCache::load`, the
-//! locked read), with the `pipe::Fed` helper and the erasure assertion that the pkinit key-read
-//! tests share.
+//! tests of `room`, `try_room`, `concat`, `read`, `read_file` and `presize`, and of the load
+//! sites that stage through them (`Keytab::load`, `CCache::load`, the locked read), with the
+//! `pipe::Fed` helper and the erasure assertion that the pkinit key-read tests share. The test
+//! of an allocator refusal is in `staging_refusal_tests.rs`.
 
 #[cfg(feature = "spnego")]
 use core::mem;
@@ -13,7 +13,9 @@ use zeroize::Zeroizing;
 
 #[cfg(feature = "spnego")]
 use super::concat;
-use super::{presize, read, read_file, room, try_room};
+#[cfg(any(feature = "serde", feature = "spnego"))]
+use super::room;
+use super::{presize, read, read_file, try_room};
 
 /// What a replaced block held, and whether every byte was zero after the wipe.
 pub(crate) type Replaced = (Vec<u8>, bool);
@@ -75,6 +77,7 @@ pub(crate) fn assert_every_block_is_wiped(site: &str) {
 
 /// A block whose spare room is exactly the room asked for stays; one byte less
 /// replaces it, wipes it and keeps the live bytes.
+#[cfg(any(feature = "serde", feature = "spnego"))]
 #[test]
 fn a_block_is_replaced_only_when_the_room_is_short() -> Result<(), Box<dyn Error>> {
     let spare = usize::try_from(6_u32)?;
@@ -94,6 +97,7 @@ fn a_block_is_replaced_only_when_the_room_is_short() -> Result<(), Box<dyn Error
 }
 
 /// The replacement at least doubles the live length, and holds the extra room.
+#[cfg(any(feature = "serde", feature = "spnego"))]
 #[test]
 fn the_replacement_holds_the_room_and_doubles() -> Result<(), Box<dyn Error>> {
     let live = usize::try_from(8_u32)?;
@@ -301,59 +305,6 @@ fn a_growth_that_cannot_be_reserved_is_an_error() -> Result<(), Box<dyn Error>> 
     let mut bytes = Zeroizing::new(vec![0x7E_u8; 8]);
     assert!(try_room(&mut bytes, usize::MAX).is_err());
     assert_eq!(bytes.as_slice(), [0x7E; 8]);
-    Ok(())
-}
-
-/// A growth the allocator refuses is an error of kind `OutOfMemory`, as with `std::fs::read`, and
-/// never an abort of the process.
-///
-/// The child process runs under an address-space limit and loads a keytab from a pipe that yields
-/// 1 GiB, finite and never held in memory by the feeder: the reservation of the first block
-/// succeeds, a later growth cannot, and the peak of the child stays under the limit.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_growth_the_allocator_refuses_is_an_error_not_an_abort() -> Result<(), Box<dyn Error>> {
-    use std::{env, process::Command};
-
-    use self::pipe::Fed;
-    use crate::{error::Keytab as KeytabError, keytab::Keytab};
-
-    /// Marks the child process.
-    const CHILD: &str = "RSKRB5_STAGING_REFUSED_CHILD";
-    /// The libtest name of this test.
-    const TEST: &str = "staging::tests::a_growth_the_allocator_refuses_is_an_error_not_an_abort";
-    /// The address-space limit of the child, in KiB: 600 MB.
-    const LIMIT_KIB: u32 = 600_000;
-    /// What the pipe yields: more than the limit.
-    const PAYLOAD: u64 = 1 << 30;
-
-    if env::var_os(CHILD).is_some() {
-        let fed = Fed::zeros(PAYLOAD)?;
-        let error = Keytab::load(fed.path())
-            .err()
-            .ok_or("the load of a pipe beyond the limit succeeded")?;
-        let KeytabError::Io(source) = error else {
-            return Err(format!("not an I/O error: {error:?}").into());
-        };
-        assert_eq!(source.kind(), io::ErrorKind::OutOfMemory);
-        return Ok(());
-    }
-    let output = Command::new("sh")
-        .args([
-            "-c",
-            &format!("ulimit -v {LIMIT_KIB} || exit 3; exec \"$0\" \"$@\""),
-        ])
-        .arg(env::current_exe()?)
-        .args([TEST, "--exact", "--nocapture", "--test-threads=1"])
-        .env(CHILD, "1")
-        .output()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("test result: ok. 1 passed;"),
-        "the child under the limit did not pass ({}):\n{stdout}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
     Ok(())
 }
 
