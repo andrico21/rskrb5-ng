@@ -7,6 +7,7 @@ use zeroize::Zeroizing;
 
 use super::{Error, Hmac, IovBuffer, IovKind, Pieces, Sha1, checksum_input, keyed};
 use crate::{
+    capacity_observer_tests::{assert_never_reallocated, forget},
     client::principal::Principal,
     crypto::CryptoPolicy,
     gss::{ContextFlags, EstablishedContext, Name, context::Mechanism, seq},
@@ -75,7 +76,9 @@ fn iov_checksum_staging_is_sized_before_the_first_plaintext_byte() -> Result<(),
         IovBuffer::new(IovKind::Data, vec![0x33; 100]),
         IovBuffer::new(IovKind::Trailer, vec![0x44; 24]),
     ];
+    forget();
     let staged = checksum_input(&buffers, &[0x55; 16]);
+    assert_never_reallocated("iov checksum input", "a signed token", 216);
 
     let mut expected = vec![0x22_u8; 100];
     expected.extend_from_slice(&[0x33; 100]);
@@ -104,7 +107,9 @@ fn iov_stream_staging_is_sized_before_the_first_plaintext_byte() -> Result<(), E
         trailer: Zeroizing::new(vec![0x44; 28]),
     };
 
+    forget();
     let joined = pieces.joined();
+    assert_never_reallocated("iov stream", "a sealed stream", 244);
 
     let mut expected = vec![0x11_u8; 16];
     expected.extend_from_slice(&[0x22; 100]);

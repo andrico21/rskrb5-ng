@@ -4,7 +4,12 @@ use core::{error::Error as StdError, time::Duration};
 use std::time::UNIX_EPOCH;
 
 use super::{Algorithm, CONFOUNDER_LEN, expired, staged, unwrap, wrap};
-use crate::{gss::iov::tests::established, keytab::EncryptionKey, staging::tests::joins};
+use crate::{
+    capacity_observer_tests::{assert_never_reallocated, forget},
+    gss::iov::tests::established,
+    keytab::EncryptionKey,
+    staging::tests::joins,
+};
 
 /// A context is expired only after its end instant: at the instant it is still usable.
 /// The deltas are a millisecond because platform clocks are coarse: Windows `SystemTime` counts 100 ns.
@@ -31,7 +36,7 @@ fn a_context_expires_after_its_end_instant_and_not_at_it() -> Result<(), &'stati
 /// The plaintext of a legacy wrap is staged in one block sized before the first byte.
 ///
 /// A block that filled up after the message was copied would be freed unerased by
-/// the growth the padding forces.
+/// the growth the padding forces: no write outgrows the block it was created as.
 #[test]
 fn legacy_wrap_staging_is_sized_before_the_first_plaintext_byte() -> Result<(), super::Error> {
     for algorithm in [Algorithm::Des3, Algorithm::Rc4] {
@@ -41,9 +46,15 @@ fn legacy_wrap_staging_is_sized_before_the_first_plaintext_byte() -> Result<(), 
                 Algorithm::Des3 => 8 - (length & 7),
                 Algorithm::Rc4 => 1,
             };
+            forget();
             let plain = staged(algorithm, &message)?;
 
             let body = CONFOUNDER_LEN + length;
+            assert_never_reallocated(
+                "legacy staged",
+                &format!("{algorithm:?} length {length}"),
+                body + pad,
+            );
             assert_eq!(plain.len(), body + pad, "{algorithm:?} length {length}");
             assert_eq!(
                 plain.capacity(),

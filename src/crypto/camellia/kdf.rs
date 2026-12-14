@@ -5,6 +5,8 @@ use cmac::{Cmac, KeyInit, Mac, block_api::CmacCipher, digest::InvalidLength};
 use zeroize::Zeroizing;
 
 use super::CtsCmacEtype;
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::error::Crypto as Error;
 
 /// CMAC output and Camellia block size in bytes.
@@ -86,6 +88,8 @@ pub(super) fn derive(
     let output_bits = u32::try_from(key_len.saturating_mul(8)).unwrap_or(u32::MAX);
     let mut previous = Zeroizing::new(vec![0; BLOCK]);
     let mut out = Zeroizing::new(Vec::with_capacity(key_len));
+    #[cfg(test)]
+    capacity_observer_tests::observe("camellia derive", &out);
     let mut counter = 0_u32;
     while out.len() < key_len {
         counter = counter.saturating_add(1);
@@ -101,6 +105,8 @@ pub(super) fn derive(
             ],
         )?;
         out.extend_from_slice(&block);
+        #[cfg(test)]
+        capacity_observer_tests::observe("camellia derive", &out);
         previous = block;
     }
     Ok(out)

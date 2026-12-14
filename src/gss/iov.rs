@@ -23,6 +23,8 @@ use zeroize::Zeroizing;
 use super::{
     ContextFlags, EncryptionKey, Error, EstablishedContext, IovBuffer, IovKind, Unwrapped,
 };
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::{
     crypto::{AesSha2Etype, KerberosEtype},
     spnego::{GSS_TOKEN_FLAG_SEALED, GSS_TOKEN_FLAG_SENT_BY_ACCEPTOR},
@@ -109,10 +111,16 @@ fn checksum_input(buffers: &[IovBuffer], header: &[u8]) -> Zeroizing<Vec<u8>> {
         total.saturating_add(buffer.value.len())
     });
     let mut data = Zeroizing::new(Vec::with_capacity(total));
+    #[cfg(test)]
+    capacity_observer_tests::observe("iov checksum input", &data);
     for buffer in covered() {
         data.extend_from_slice(&buffer.value);
+        #[cfg(test)]
+        capacity_observer_tests::observe("iov checksum input", &data);
     }
     data.extend_from_slice(header);
+    #[cfg(test)]
+    capacity_observer_tests::observe("iov checksum input", &data);
     data
 }
 
@@ -368,11 +376,19 @@ impl Pieces {
             |total, piece| total.saturating_add(piece.len()),
         );
         let mut out = Zeroizing::new(Vec::with_capacity(total));
+        #[cfg(test)]
+        capacity_observer_tests::observe("iov stream", &out);
         out.extend_from_slice(&self.confounder);
+        #[cfg(test)]
+        capacity_observer_tests::observe("iov stream", &out);
         for piece in &self.data {
             out.extend_from_slice(piece);
+            #[cfg(test)]
+            capacity_observer_tests::observe("iov stream", &out);
         }
         out.extend_from_slice(&self.trailer);
+        #[cfg(test)]
+        capacity_observer_tests::observe("iov stream", &out);
         out
     }
 
