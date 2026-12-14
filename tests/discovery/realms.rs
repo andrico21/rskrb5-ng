@@ -393,3 +393,43 @@ async fn a_host_that_forms_no_owner_name_is_a_lookup_error_without_a_question()
     assert_eq!(dns.questions()?, Vec::<String>::new());
     Ok(())
 }
+
+/// FU-DSC-P48: a host that ends in a backslash forms no fully qualified TXT name, so no question
+/// is sent and the host has no TXT realm (as a numeric address has none).
+///
+/// The root dot that the name ends in would be the escaped character of the last label: a name
+/// that is not fully qualified, which a resolver with a search list qualifies. The neighbours
+/// are the hosts that form a fully qualified name (asked), and a host with a cut-short numeric
+/// escape, which no name rule accepts (a lookup error, nothing asked).
+#[tokio::test]
+async fn a_host_that_ends_in_an_escaped_root_dot_sends_no_txt_question() -> Result<(), TestError> {
+    let on = profile(
+        "dns_lookup_realm = true",
+        "[plugins]\nhostrealm = {\n enable_only = dns\n}\n",
+    )?;
+    // Given a peer that answers every question, and the hosts of the table.
+    for (host, asked, refused) in [
+        ("host.example.com\\", false, false),
+        ("host.example.com\\1", false, true),
+        ("host.example.com\\12", false, true),
+        ("host.example.com\\123", true, false),
+        ("host\\.example.com", true, false),
+        ("host.example.com", true, false),
+    ] {
+        let dns = Dns::start([]).await?;
+        // When the TXT realm of the host is asked.
+        let found = via(&dns)?.host_realms(&on).fallback_realm(None, host).await;
+        // Then a host that forms no fully qualified name asks nothing and has no realm.
+        assert_eq!(found.is_err(), refused, "{host}: {found:?}");
+        if !refused {
+            assert_eq!(found?, None, "{host}");
+        }
+        assert_eq!(
+            !dns.questions()?.is_empty(),
+            asked,
+            "{host}: {:?}",
+            dns.questions()?
+        );
+    }
+    Ok(())
+}
