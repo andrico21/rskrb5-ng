@@ -22,6 +22,16 @@
 use core::mem;
 
 #[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+/// The staging blocks of the derivations and ciphers are sized once.
+#[path = "crypto/capacity_tests.rs"]
+mod capacity_tests;
+#[cfg(test)]
 /// RFC HMAC boundary tests.
 #[path = "crypto/mutation_tests.rs"]
 mod mutation_tests;
@@ -1102,9 +1112,17 @@ impl Des3CbcSha1KdEtype {
                 .saturating_add(message.len())
                 .saturating_add(DES3_BLOCK_SIZE - 1),
         ));
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 message plain", &plain);
         plain.extend_from_slice(confounder);
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 message plain", &plain);
         plain.extend_from_slice(message);
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 message plain", &plain);
         zero_pad(&mut plain, DES3_BLOCK_SIZE);
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 message plain", &plain);
 
         let encryption_key = SecretScratch::new(Self::derive_key(
             protocol_key,
@@ -1834,6 +1852,8 @@ pub fn nfold(input: &[u8], output_bits: usize) -> Result<Vec<u8>, Error> {
     Ok(folded)
 }
 
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::error::Crypto as Error;
 
 /// Split `ciphertext` into its encrypted part and the trailing `mac_len`-byte
