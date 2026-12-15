@@ -257,8 +257,9 @@ pub(crate) async fn txt_realm(
     clippy::missing_panics_doc,
     reason = "test code is not rendered API documentation"
 )]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
-    use hickory_resolver::proto::rr::Name;
+    use hickory_resolver::proto::{ProtoError, rr::Name};
 
     use super::owner_name;
 
@@ -287,7 +288,13 @@ mod tests {
     /// and every other text forms the name that the resolver's relaxed rule forms (or none), as
     /// written and with the root dot appended.
     #[test]
-    fn only_a_backslash_or_the_root_changes_what_the_relaxed_rule_forms() {
+    fn only_a_backslash_or_the_root_changes_what_the_relaxed_rule_forms() -> Result<(), ProtoError>
+    {
+        // A host name that no rule of the list touches is still formed.
+        assert_eq!(
+            owner_name("kdc.example.com.")?.to_ascii(),
+            "kdc.example.com."
+        );
         for text in texts() {
             for candidate in [text.clone(), format!("{text}.")] {
                 let relaxed = Name::from_str_relaxed(&candidate);
@@ -301,6 +308,7 @@ mod tests {
                 }
             }
         }
+        Ok(())
     }
 
     /// FU-DSC-P51: the root name and the empty name (which a resolver reads as the root) are no
@@ -315,12 +323,14 @@ mod tests {
     /// FU-DSC-P52: a text without a backslash that ends in the root dot forms a fully qualified
     /// name, which is why the lookups that append the dot need no check of their own.
     #[test]
-    fn a_rooted_text_without_a_backslash_forms_a_fully_qualified_name() {
+    fn a_rooted_text_without_a_backslash_forms_a_fully_qualified_name() -> Result<(), ProtoError> {
+        assert!(owner_name("kdc.example.com.")?.is_fqdn());
         for text in texts() {
             let rooted = format!("{text}.");
             if let Ok(name) = owner_name(&rooted) {
                 assert!(name.is_fqdn(), "{rooted:?}");
             }
         }
+        Ok(())
     }
 }
