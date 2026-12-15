@@ -17,6 +17,8 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use zeroize::Zeroizing;
 
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::{
     crypto::AesSha2Etype, error::HttpSession as Error, gss::TransferKey, service::Principal,
 };
@@ -70,7 +72,11 @@ fn put(out: &mut Vec<u8>, part: &str) -> Result<(), Error> {
         });
     }
     out.extend_from_slice(&u16::try_from(part.len()).unwrap_or(u16::MAX).to_be_bytes());
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", out);
     out.extend_from_slice(part.as_bytes());
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", out);
     Ok(())
 }
 
@@ -96,15 +102,33 @@ fn staged(principal: &Principal, fields: &Fields) -> Result<Zeroizing<Vec<u8>>, 
             LENGTH_LEN.saturating_mul(principal.components.len().saturating_add(1)),
         ),
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", &plain);
     plain.extend_from_slice(&MAGIC);
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", &plain);
     plain.push(VERSION);
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", &plain);
     plain.extend_from_slice(&fields.id);
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", &plain);
     plain.extend_from_slice(&fields.generation.to_be_bytes());
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", &plain);
     plain.extend_from_slice(&fields.issued.to_be_bytes());
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", &plain);
     plain.extend_from_slice(&fields.expires.to_be_bytes());
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", &plain);
     plain.extend_from_slice(&principal.name_type.to_be_bytes());
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", &plain);
     put(&mut plain, &principal.realm)?;
     plain.push(u8::try_from(principal.components.len()).unwrap_or(u8::MAX));
+    #[cfg(test)]
+    capacity_observer_tests::observe("blob staged", &plain);
     for component in &principal.components {
         put(&mut plain, component)?;
     }

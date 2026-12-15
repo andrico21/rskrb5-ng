@@ -17,6 +17,8 @@ use super::concat;
 #[cfg(any(feature = "serde", feature = "spnego"))]
 use super::room;
 use super::{presize, read, read_file, try_room};
+#[cfg(feature = "spnego")]
+use crate::capacity_observer_tests::{assert_never_reallocated, capacities, forget};
 
 /// What a replaced block held, and whether every byte was zero after the wipe.
 pub(crate) type Replaced = (Vec<u8>, bool);
@@ -116,6 +118,10 @@ fn the_replacement_holds_the_room_and_doubles() -> Result<(), Box<dyn Error>> {
 
 /// The join is one block of exactly the summed length, in a zeroizing owner,
 /// and it never goes through `room`, so no earlier block is replaced.
+///
+/// The block is observed after every write (`crate::capacity_observer_tests`): a block that is
+/// reallocated once to the same size ends at the same capacity, and its earlier block holds a
+/// prefix of the parts, freed unerased.
 #[cfg(feature = "spnego")]
 #[test]
 fn the_join_is_one_exact_zeroizing_block() -> Result<(), Box<dyn Error>> {
@@ -129,7 +135,14 @@ fn the_join_is_one_exact_zeroizing_block() -> Result<(), Box<dyn Error>> {
             .map(|part| part.len())
             .try_fold(0_usize, usize::checked_add)
             .ok_or("the lengths overflow")?;
+        forget();
         let joined = owner(parts);
+        assert_never_reallocated("staging concat", &format!("{parts:?}"), total);
+        assert_eq!(
+            capacities("staging concat").len(),
+            parts.len() + 1,
+            "the creation and each part are observed"
+        );
         assert_eq!(joined.as_slice(), parts.concat());
         assert_eq!(joined.capacity(), total, "the block is sized once");
         assert_eq!(joins(), [total], "one join of the summed length");

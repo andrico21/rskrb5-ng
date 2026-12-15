@@ -15,6 +15,9 @@ use std::{
 
 use zeroize::{Zeroize as _, Zeroizing};
 
+#[cfg(all(test, feature = "spnego"))]
+use crate::capacity_observer_tests;
+
 /// Make room for `extra` more bytes in `bytes` before any of them is written, or report that the
 /// allocator cannot give it.
 ///
@@ -145,8 +148,12 @@ pub(crate) fn concat(parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
     let mut joined = Zeroizing::new(Vec::with_capacity(
         parts.iter().map(|part| part.len()).sum(),
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("staging concat", &joined);
     for part in parts {
         joined.extend_from_slice(part);
+        #[cfg(test)]
+        capacity_observer_tests::observe("staging concat", &joined);
     }
     #[cfg(test)]
     tests::observe_join(joined.len());
