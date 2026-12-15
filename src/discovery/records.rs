@@ -263,9 +263,11 @@ mod tests {
 
     use super::owner_name;
 
-    /// The characters the generated texts are made of: letters, digits (including `8` and `9`,
-    /// which no octal escape has), the dot, the backslash, the punctuation the rule treats
-    /// apart, a non-ASCII letter, white space and a character that is none of them.
+    /// The characters the generated texts are made of.
+    ///
+    /// Letters, digits (including `8` and `9`, which no octal escape has), the dot, the
+    /// backslash, the punctuation the rule treats apart, a non-ASCII letter, white space and a
+    /// character that is none of them.
     const TOKENS: [&str; 14] = [
         "a", ".", "\\", "0", "1", "7", "8", "9", "*", "-", "_", "\u{e9}", " ", "!",
     ];
@@ -274,7 +276,7 @@ mod tests {
     fn texts() -> Vec<String> {
         let mut all = Vec::new();
         let mut layer = vec![String::new()];
-        for _length in 0..4 {
+        for _length in 0_u8..4_u8 {
             layer = layer
                 .iter()
                 .flat_map(|prefix| TOKENS.iter().map(move |token| format!("{prefix}{token}")))
@@ -284,8 +286,10 @@ mod tests {
         all
     }
 
-    /// FU-DSC-P52: a text that holds a backslash forms no owner name, a name without a label is none,
-    /// and every other text forms the name that the resolver's relaxed rule forms (or none), as
+    /// FU-DSC-P52: only a backslash or a name without a label changes what the rule forms.
+    ///
+    /// A text that holds a backslash forms no owner name, a name without a label is none, and
+    /// every other text forms the name that the resolver's relaxed rule forms (or none), as
     /// written and with the root dot appended.
     #[test]
     fn only_a_backslash_or_the_root_changes_what_the_relaxed_rule_forms() -> Result<(), ProtoError>
