@@ -280,6 +280,10 @@ impl CanonicalizationPolicy {
     /// named `localhost` here, and by its own name without `rdns` there). Any other address is
     /// named by the first PTR record of the DNS answer.
     ///
+    /// A hosts file that cannot be read is an empty table, as it is for the resolver's own table: a
+    /// byte that is not UTF-8, as in a Latin-1 comment, is enough. Every lookup then goes to
+    /// DNS, and a loopback address is named by the resolver's own `localhost` zone.
+    ///
     /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
     /// answered: a lookup that failed, or one never made (a name that is too long or forms
     /// no DNS name). A lookup that returned, whatever the name it gave, and an IP literal
@@ -472,6 +476,7 @@ mod tests {
         error::Error,
         net::{IpAddr, Ipv4Addr},
     };
+    use std::io::ErrorKind;
 
     use hickory_resolver::proto::rr::Name;
 
@@ -730,5 +735,21 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    /// FU-TST-P53: a hosts file with a byte that is not UTF-8 cannot be read, so `expand` reads
+    /// no table and the lookups go to DNS, as the resolver's own table does.
+    ///
+    /// `Hosts::from_system` is `Err` for such a file (a comment in Latin-1 is enough) and `expand`
+    /// takes `unwrap_or_default()` of it, an empty table.
+    #[test]
+    fn a_hosts_file_with_a_byte_that_is_not_utf8_gives_no_table() {
+        let mut hosts = Hosts::default();
+        let read =
+            hosts.read_hosts_conf(b"127.0.0.1 localhost\n# caf\xe9\n10.0.0.30 kdc\n".as_slice());
+        assert_eq!(
+            read.map_err(|error| error.kind()),
+            Err(ErrorKind::InvalidData)
+        );
     }
 }
