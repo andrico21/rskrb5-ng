@@ -89,9 +89,9 @@ pub(crate) fn lookup_name(
 /// label longer than 63 bytes, a name longer than 255 wire bytes, a control character or white
 /// space, a label that starts with a hyphen, ASCII punctuation other than `-` and `_` (a `*` is
 /// formed only as the first character of a label), a colon, and non-ASCII text that IDNA
-/// refuses. The rule refuses two more texts: one that holds a backslash (a host, realm or site
-/// name never has one), and the root name, which is no host, realm or site name. The caller
-/// keeps a refused name unasked.
+/// refuses. The rule refuses two more kinds of text: one that holds a backslash (a host, realm
+/// or site name never has one), and one that forms a name without a label, the root or the empty
+/// name, which is no host, realm or site name. The caller keeps a refused name unasked.
 ///
 /// A text without a backslash that ends in the root dot forms a fully qualified name, so a
 /// caller that appends the dot needs no check of its own.
@@ -102,9 +102,9 @@ pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
         ));
     }
     let name = Name::from_str_relaxed(text)?;
-    if name.is_root() {
+    if name.num_labels() == 0 {
         return Err(ProtoError::from(
-            "the root name is no host, realm or site name",
+            "a name without a label is no host, realm or site name",
         ));
     }
     Ok(name)
@@ -282,7 +282,7 @@ mod tests {
         all
     }
 
-    /// FU-DSC-P52: a text that holds a backslash forms no owner name, the root is no owner name,
+    /// FU-DSC-P52: a text that holds a backslash forms no owner name, a name without a label is none,
     /// and every other text forms the name that the resolver's relaxed rule forms (or none), as
     /// written and with the root dot appended.
     #[test]
@@ -291,12 +291,23 @@ mod tests {
             for candidate in [text.clone(), format!("{text}.")] {
                 let relaxed = Name::from_str_relaxed(&candidate);
                 let formed = owner_name(&candidate);
-                if candidate.contains('\\') || relaxed.as_ref().is_ok_and(Name::is_root) {
+                if candidate.contains('\\')
+                    || relaxed.as_ref().is_ok_and(|name| name.num_labels() == 0)
+                {
                     assert!(formed.is_err(), "{candidate:?}");
                 } else {
                     assert_eq!(formed.ok(), relaxed.ok(), "{candidate:?}");
                 }
             }
+        }
+    }
+
+    /// FU-DSC-P51: the root name and the empty name (which a resolver reads as the root) are no
+    /// owner names.
+    #[test]
+    fn a_name_without_a_label_is_refused() {
+        for text in ["", "."] {
+            assert!(owner_name(text).is_err(), "{text:?}");
         }
     }
 

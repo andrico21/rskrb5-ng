@@ -204,6 +204,7 @@ mod tests {
             ("a\\8", HostLookup::NoName),
             ("host\\.example", HostLookup::NoName),
             (".", HostLookup::NoName),
+            ("", HostLookup::NoName),
             (
                 "127.0.0.1",
                 HostLookup::Addresses(vec!["127.0.0.1".to_owned()]),

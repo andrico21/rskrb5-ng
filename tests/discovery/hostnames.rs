@@ -195,15 +195,18 @@ async fn a_host_that_forms_no_name_keeps_its_name_without_a_question() -> Result
     Ok(())
 }
 
-/// FU-DSC-P51: the root name is no host name, so a host that is the root dot is never looked up.
+/// FU-DSC-P51: the root name and the empty name are no host names, so a host that is the root dot
+/// or empty is never looked up.
 #[tokio::test]
 async fn a_root_host_asks_no_question() -> Result<(), TestError> {
-    let dns = Dns::start([]).await?;
-    let canonical = policy("rdns = false")?
-        .expand(&via(&dns)?, ".", true)
-        .await?;
-    assert_eq!(canonical, "");
-    assert_eq!(dns.questions()?, Vec::<String>::new());
+    for host in [".", ""] {
+        let dns = Dns::start([]).await?;
+        let canonical = policy("rdns = false")?
+            .expand(&via(&dns)?, host, true)
+            .await?;
+        assert_eq!(canonical, "", "{host:?}");
+        assert_eq!(dns.questions()?, Vec::<String>::new(), "{host:?}");
+    }
     Ok(())
 }
 
