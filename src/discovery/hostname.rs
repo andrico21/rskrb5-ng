@@ -483,10 +483,12 @@ mod tests {
     use core::{
         error::Error,
         net::{IpAddr, Ipv4Addr},
+        time::Duration,
     };
     use std::io::ErrorKind;
 
     use hickory_resolver::proto::rr::Name;
+    use tokio::time::timeout;
 
     use super::{CanonicalizationPolicy, Hosts, host_text, hosts_choice, reverse_name};
     use crate::{client::transport::Tokio, config::Config, discovery::records::dns_resolver};
@@ -663,7 +665,14 @@ mod tests {
         hosts.read_hosts_conf(lines.as_bytes())?;
         let transport = Tokio::new().with_dns_server("127.0.0.1:9")?;
         let policy = policy(settings)?;
-        Ok(policy.expand_with_hosts(&transport, host, &hosts).await?)
+        // A table answers, so nothing is asked of the server: a mutation that asks it fails at once
+        // with the elapsed deadline instead of waiting for the resolver's retries.
+        let expanded = timeout(
+            Duration::from_secs(5),
+            policy.expand_with_hosts(&transport, host, &hosts),
+        )
+        .await?;
+        Ok(expanded?)
     }
 
     /// FU-DSC-P50: a host that the hosts table lists as an alias is named by the table with and
