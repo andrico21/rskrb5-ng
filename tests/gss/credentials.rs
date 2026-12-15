@@ -16,7 +16,6 @@ use std::{
 
 use rskrb5_ng::{
     ccache::{self, file_store::collection, stores::CacheVersion},
-    client::principal::Principal,
     error::{Gss, Service},
     gss::{
         Acceptor, AcceptorOptions, CredStore, Credential, CredentialUsage, InitStep, Initiator,
@@ -603,7 +602,7 @@ fn from_ccache_refuses_a_cache_that_names_no_client() -> Result<(), TestError> {
 #[test]
 fn default_acquire_with_a_desired_name_refuses_a_cache_that_names_no_client()
 -> Result<(), TestError> {
-    use rskrb5_ng::config::Config;
+    use rskrb5_ng::{client::principal::Principal, config::Config};
 
     use crate::env::{in_child, run_in_child};
 
