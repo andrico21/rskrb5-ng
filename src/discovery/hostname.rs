@@ -63,11 +63,10 @@ fn host_text(name: &rr::Name) -> Option<String> {
     (!name.is_root() && name.iter().all(host_label)).then(|| name.to_ascii())
 }
 
-/// The name that names the host among the names that the hosts table lists for one address:
-/// `localhost` when it is one of them, else the name with the most labels, of equal label counts
-/// the first by lower-case text.
+/// The name that names the host among the names that the hosts table lists for one address.
 ///
-/// The table keeps its names in a `HashMap` whose hasher is random per table, so it has no line
+/// It is `localhost` when that is one of them, else the name with the most labels, of equal label
+/// counts the first by lower-case text. The table keeps its names in a `HashMap` whose hasher is random per table, so it has no line
 /// order to give: a name taken by position would change from call to call. `getnameinfo` of
 /// `glibc` takes the first name of the first line that lists the address, which is this name in
 /// the usual hosts files: the loopback lines (`127.0.0.1 localhost localhost.localdomain`,
@@ -114,6 +113,28 @@ fn ptr_names(records: &[rr::Record]) -> impl Iterator<Item = &rr::Name> {
     })
 }
 
+/// The name that `hosts` gives `ip` by [`hosts_choice`], or `None` when it does not list the
+/// address.
+fn hosts_name(hosts: &Hosts, ip: IpAddr) -> Option<rr::Name> {
+    let listed =
+        hosts.lookup_static_host(&Query::query(rr::Name::from(ip), rr::RecordType::PTR))?;
+    hosts_choice(ptr_names(listed.answers())).cloned()
+}
+
+/// The first address that `hosts` lists for `owner`: an IPv6 address before an IPv4 one, in the
+/// order of the resolver's own lookup, and the addresses of one name in the order of the file.
+fn hosts_address(hosts: &Hosts, owner: &rr::Name) -> Option<IpAddr> {
+    [rr::RecordType::AAAA, rr::RecordType::A]
+        .into_iter()
+        .find_map(|kind| {
+            hosts
+                .lookup_static_host(&Query::query(owner.clone(), kind))?
+                .answers()
+                .iter()
+                .find_map(|record| record.data.ip_addr())
+        })
+}
+
 /// The host name of the reverse lookup of `ip` (MIT `getnameinfo`, `sn2princ.c:110-118`).
 ///
 /// An address that `hosts` lists is named by the table, by [`hosts_choice`]; any other address
@@ -125,12 +146,49 @@ fn ptr_names(records: &[rr::Record]) -> impl Iterator<Item = &rr::Name> {
 ///
 /// cancel-safe: a DNS lookup changes no state.
 async fn reverse_name(resolver: &TokioResolver, hosts: &Hosts, ip: IpAddr) -> Option<String> {
-    let query = Query::query(rr::Name::from(ip), rr::RecordType::PTR);
-    if let Some(listed) = hosts.lookup_static_host(&query) {
-        return hosts_choice(ptr_names(listed.answers())).and_then(host_text);
+    if let Some(listed) = hosts_name(hosts, ip) {
+        return host_text(&listed);
     }
     let reverse = resolver.reverse_lookup(ip).await.ok()?;
     ptr_names(reverse.answers()).next().and_then(host_text)
+}
+
+/// The answer of the forward lookup of a host.
+struct Forward {
+    /// The first address.
+    address: Option<IpAddr>,
+    /// The canonical name, when it is a host name.
+    name: Option<String>,
+}
+
+/// The forward lookup of `owner` (MIT `getaddrinfo` with `AI_CANONNAME`, `sn2princ.c:101-108`),
+/// or `None` when nothing answers.
+///
+/// The hosts table answers before DNS is asked, as the `files` source of `getaddrinfo` does, and
+/// names the host as it names the first address that it lists for it. Any other host is looked up
+/// by DNS, and its canonical name is the name of the first address record.
+///
+/// # Cancel safety
+///
+/// cancel-safe: a DNS lookup changes no state.
+async fn forward(resolver: &TokioResolver, hosts: &Hosts, owner: rr::Name) -> Option<Forward> {
+    if let Some(ip) = hosts_address(hosts, &owner) {
+        return Some(Forward {
+            address: Some(ip),
+            name: hosts_name(hosts, ip).and_then(|name| host_text(&name)),
+        });
+    }
+    let lookup = resolver.lookup_ip(owner).await.ok()?;
+    let name = lookup
+        .as_lookup()
+        .answers()
+        .iter()
+        .find(|record| matches!(record.data, rr::RData::A(_) | rr::RData::AAAA(_)))
+        .and_then(|record| host_text(&record.name));
+    Some(Forward {
+        address: lookup.iter().next(),
+        name,
+    })
 }
 
 /// The suffix source for a one-label host name.
@@ -207,14 +265,20 @@ impl CanonicalizationPolicy {
     /// name. A name longer than a DNS name, or one that forms no DNS name even by the
     /// relaxed rule, is never looked up.
     ///
-    /// An address that the system hosts file lists under several names is named by `localhost`
-    /// when it is one of them, else by the one with the most labels, of equal label counts the
-    /// first by text, which is the same from call to call. `getnameinfo` of `glibc` takes the
-    /// first name of the first line that lists the address: the same name for the usual loopback
-    /// lines and for a line that starts with the host's full name (`127.0.1.1 host.domain
-    /// host`), another name when the first name has fewer labels than another name of the line or
-    /// as many and is later by text, or when a later line lists a name that this rule prefers.
-    /// Any other address is named by the first PTR record of the DNS answer.
+    /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
+    /// does: a host that it lists is named, with or without `rdns`, as the table names the first
+    /// address that it lists for the host (an IPv6 address before an IPv4 one), and no DNS question
+    /// is sent for it; an address that it lists is named by the table, not by a PTR question. The
+    /// table names an address by `localhost` when it is one of its names, else by the name with
+    /// the most labels, of equal label counts the first by text, which is the same from call to
+    /// call. `getaddrinfo` and `getnameinfo` of `glibc` take the first name of the first line
+    /// that lists the host or the address: the same name for the usual loopback lines and for a
+    /// line that starts with the host's full name (`127.0.1.1 host.domain host`), another name
+    /// when the first name has fewer labels than another name of the line or as many and is later
+    /// by text, or when a later line lists a name that this rule prefers (a host that such a line
+    /// adds to an address, `127.0.0.1 kubernetes.docker.internal` after `127.0.0.1 localhost`, is
+    /// named `localhost` here, and by its own name without `rdns` there). Any other address is
+    /// named by the first PTR record of the DNS answer.
     ///
     /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
     /// answered: a lookup that failed, or one never made (a name that is too long or forms
@@ -249,6 +313,25 @@ impl CanonicalizationPolicy {
         if !use_dns || host.len() > MAX_HOST_BYTES {
             return Ok(self.expand_without_dns(host));
         }
+        self.expand_with_hosts(transport, host, &Hosts::from_system().unwrap_or_default())
+            .await
+    }
+
+    /// [`Self::expand`] with DNS, over the hosts table `hosts`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::expand`].
+    ///
+    /// # Cancel safety
+    ///
+    /// cancel-safe: DNS lookups change no state.
+    async fn expand_with_hosts(
+        &self,
+        transport: &Tokio,
+        host: &str,
+        hosts: &Hosts,
+    ) -> Result<String, Error> {
         let resolver = dns_resolver(transport.dns_server())?;
         let mut canonical = host.to_owned();
         let mut address = host.parse::<IpAddr>().ok();
@@ -258,24 +341,17 @@ impl CanonicalizationPolicy {
         let mut answered = address.is_some();
         if address.is_none()
             && let Ok(owner) = owner_name(host)
-            && let Ok(lookup) = resolver.lookup_ip(owner).await
+            && let Some(found) = forward(&resolver, hosts, owner).await
         {
             answered = true;
-            address = lookup.iter().next();
-            if let Some(name) = lookup
-                .as_lookup()
-                .answers()
-                .iter()
-                .find(|record| matches!(record.data, rr::RData::A(_) | rr::RData::AAAA(_)))
-                .and_then(|record| host_text(&record.name))
-            {
+            address = found.address;
+            if let Some(name) = found.name {
                 canonical = name;
             }
         }
         if self.reverse
             && let Some(ip) = address
-            && let Some(name) =
-                reverse_name(&resolver, &Hosts::from_system().unwrap_or_default(), ip).await
+            && let Some(name) = reverse_name(&resolver, hosts, ip).await
         {
             canonical = name;
         }
@@ -399,8 +475,8 @@ mod tests {
 
     use hickory_resolver::proto::rr::Name;
 
-    use super::{Hosts, host_text, hosts_choice, reverse_name};
-    use crate::discovery::records::dns_resolver;
+    use super::{CanonicalizationPolicy, Hosts, host_text, hosts_choice, reverse_name};
+    use crate::{client::transport::Tokio, config::Config, discovery::records::dns_resolver};
 
     /// FU-DSC-P44: a name is a host name only when every label is a letter, digit, hyphen or
     /// underscore string that does not start with a hyphen, and the root is none.
@@ -552,6 +628,107 @@ mod tests {
             seen,
             BTreeSet::from([(Some("host.domain.example.".to_owned()), None)])
         );
+        Ok(())
+    }
+
+    /// The policy of a profile with the given `[libdefaults]` lines.
+    fn policy(lines: &str) -> Result<CanonicalizationPolicy, Box<dyn Error>> {
+        Ok(CanonicalizationPolicy::from_config(&Config::parse(
+            &format!("[libdefaults]\n{lines}\n"),
+        )?))
+    }
+
+    /// `expand` over `lines` as the hosts table, with a DNS server that is never asked.
+    async fn expand_over(
+        lines: &str,
+        settings: &str,
+        host: &str,
+    ) -> Result<String, Box<dyn Error>> {
+        let mut hosts = Hosts::default();
+        hosts.read_hosts_conf(lines.as_bytes())?;
+        let transport = Tokio::new().with_dns_server("127.0.0.1:9")?;
+        let policy = policy(settings)?;
+        Ok(policy.expand_with_hosts(&transport, host, &hosts).await?)
+    }
+
+    /// FU-DSC-P50: a host that the hosts table lists as an alias is named by the table with and
+    /// without `rdns`.
+    ///
+    /// MIT takes `ai_canonname` of `getaddrinfo`, which `glibc` gives as the first name of the line
+    /// (`sn2princ.c:107-108`); the crate takes the name that the table gives the address.
+    #[tokio::test]
+    async fn a_host_that_the_hosts_table_lists_as_an_alias_is_named_by_the_table()
+    -> Result<(), Box<dyn Error>> {
+        for rdns in ["false", "true"] {
+            for host in ["myhost", "MyHost.", "myhost.example.com"] {
+                assert_eq!(
+                    expand_over(
+                        "10.9.9.9 myhost.example.com myhost\n",
+                        &format!("rdns = {rdns}"),
+                        host
+                    )
+                    .await?,
+                    "myhost.example.com",
+                    "{host} rdns = {rdns}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P50: the address of a listed host is the first address that the table lists for it.
+    ///
+    /// An IPv6 address comes before an IPv4 one, and an address that only DNS or the resolver's own
+    /// `localhost` zone knows is never taken. The hosts files of Ubuntu and WSL list `localhost` on `127.0.0.1` and `::1` under the other
+    /// names `ip6-localhost ip6-loopback`: the resolver answers `localhost` with `::1` first, and the
+    /// host then took the name of that line.
+    #[tokio::test]
+    async fn the_address_of_a_listed_host_is_the_first_that_the_table_lists()
+    -> Result<(), Box<dyn Error>> {
+        for rdns in ["false", "true"] {
+            let settings = format!("rdns = {rdns}");
+            assert_eq!(
+                expand_over(
+                    "127.0.0.1 localhost\n::1 ip6-localhost ip6-loopback\n",
+                    &settings,
+                    "localhost"
+                )
+                .await?,
+                "localhost",
+                "{settings}"
+            );
+            assert_eq!(
+                expand_over(
+                    "10.1.1.1 dual dual.v4.example\nfd00::1 dual dual.v6.example\n",
+                    &settings,
+                    "dual"
+                )
+                .await?,
+                "dual.v6.example",
+                "{settings}"
+            );
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P45 and FU-DSC-P50: a listed host is an answer, so `qualify_shortname` does not
+    /// qualify it, and a name that is no host name does not name it.
+    #[tokio::test]
+    async fn a_listed_host_is_an_answer_whose_refused_name_keeps_the_host()
+    -> Result<(), Box<dyn Error>> {
+        for rdns in ["false", "true"] {
+            let settings = format!("rdns = {rdns}\nqualify_shortname = corp.example");
+            assert_eq!(
+                expand_over("10.9.9.8 solo\n", &settings, "solo").await?,
+                "solo",
+                "{settings}"
+            );
+            assert_eq!(
+                expand_over("10.9.9.7 *.wild.example plain\n", &settings, "plain").await?,
+                "plain",
+                "{settings}"
+            );
+        }
         Ok(())
     }
 }
