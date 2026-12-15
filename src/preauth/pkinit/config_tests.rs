@@ -102,7 +102,7 @@ fn a_key_file_over_one_chunk_is_staged_in_one_block() -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// A key file that reports no size is staged through `room`: every block the read outgrows
+/// A key file that reports no size is staged through `try_room`: every block the read outgrows
 /// holds a prefix of the key and was wiped before it was freed.
 ///
 /// The key is a pipe of more than any size a pipe reports ([`BEYOND_ANY_PIPE`]), so the read

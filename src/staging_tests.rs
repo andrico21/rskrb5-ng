@@ -1,4 +1,4 @@
-//! The observer of the blocks [`super::room`] replaced and of the joins `concat` made.
+//! The observer of the blocks [`super::try_room`] replaced and of the joins `concat` made.
 //!
 //! The tests of `room`, `try_room`, `concat`, `read`, `read_file` and `presize`, and of the load
 //! sites that stage through them (`Keytab::load`, `CCache::load`, the locked read), are here with
@@ -22,7 +22,7 @@ use super::{presize, read, read_file, try_room};
 pub(crate) type Replaced = (Vec<u8>, bool);
 
 std::thread_local! {
-    /// One event per block `room` replaced on this test thread.
+    /// One event per block `try_room` replaced on this test thread.
     static EVENTS: RefCell<Vec<Replaced>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -69,7 +69,7 @@ pub(crate) fn assert_every_block_is_wiped(site: &str) {
     let replaced = outgrown();
     assert!(
         !replaced.is_empty(),
-        "{site}: the buffer grew without replacing a block through staging::room"
+        "{site}: the buffer grew without replacing a block through staging::try_room"
     );
     for (_, wiped) in &replaced {
         assert!(wiped, "{site}: a replaced block was not wiped");
@@ -183,7 +183,7 @@ pub(crate) fn key(len: usize) -> Vec<u8> {
         .collect()
 }
 
-/// A source that reports no size grows the buffer through `room`: every block that held
+/// A source that reports no size grows the buffer through `try_room`: every block that held
 /// secret bytes is wiped and holds a prefix of them.
 #[test]
 fn a_source_without_a_size_erases_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
@@ -352,7 +352,7 @@ mod sizeless {
         Ok(())
     }
 
-    /// `Keytab::load` reads a size-less file through `staging::room`.
+    /// `Keytab::load` reads a size-less file through `staging::try_room`.
     #[test]
     fn the_keytab_load_wipes_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
         drop(outgrown());
@@ -365,7 +365,7 @@ mod sizeless {
         Ok(())
     }
 
-    /// `CCache::load` reads a size-less file through `staging::room`.
+    /// `CCache::load` reads a size-less file through `staging::try_room`.
     #[test]
     fn the_ccache_load_wipes_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
         drop(outgrown());
@@ -378,7 +378,7 @@ mod sizeless {
         Ok(())
     }
 
-    /// The locked read of the stores reads a size-less file through `staging::room`.
+    /// The locked read of the stores reads a size-less file through `staging::try_room`.
     #[test]
     fn the_locked_read_wipes_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
         drop(outgrown());

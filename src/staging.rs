@@ -123,7 +123,7 @@ pub(crate) fn read(
     }
 }
 
-/// The whole of an open credential file, sized from its metadata and grown through [`room`].
+/// The whole of an open credential file, sized from its metadata and grown through [`try_room`].
 ///
 /// A keytab, a credential cache or a locked file is read whole: a read that is bounded here
 /// would refuse a file that another reader accepts.
@@ -153,7 +153,7 @@ pub(crate) fn concat(parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
     joined
 }
 
-/// The blocks [`room`] replaced and the joins `concat` made, as the tests observe them.
+/// The blocks [`try_room`] replaced and the joins `concat` made, as the tests observe them.
 #[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,
