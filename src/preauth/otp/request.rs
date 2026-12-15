@@ -13,6 +13,8 @@ use zeroize::Zeroizing;
 use super::{
     Challenge, Format, KEY_USAGE_PA_OTP_REQUEST, PA_OTP_REQUEST, PinMode, Policy, Response, Token,
 };
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::{
     error::Otp as Error,
     keytab::EncryptionKey,
@@ -160,8 +162,14 @@ fn place_pin(
             let mut combined = Zeroizing::new(Vec::with_capacity(
                 text.len().saturating_add(response.value.len()),
             ));
+            #[cfg(test)]
+            capacity_observer_tests::observe("otp pin", &combined);
             combined.extend_from_slice(text.as_bytes());
+            #[cfg(test)]
+            capacity_observer_tests::observe("otp pin", &combined);
             combined.extend_from_slice(&response.value);
+            #[cfg(test)]
+            capacity_observer_tests::observe("otp pin", &combined);
             Ok((combined, None))
         }
         (_, None) => Ok((response.value.clone(), None)),

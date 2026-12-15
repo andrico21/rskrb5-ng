@@ -967,3 +967,34 @@ async fn an_unformable_realm_and_an_absent_set_fail_for_different_reasons() -> R
     );
     Ok(())
 }
+
+/// FU-DSC-P46: a realm that ends in a backslash forms no fully qualified lookup name, so no
+/// question is sent, at the SRV step and at the URI step alike.
+///
+/// The root dot that the lookup name ends in would be the escaped character of the last label:
+/// a name that is not fully qualified, which a resolver with a search list qualifies.
+#[tokio::test]
+async fn a_realm_that_ends_in_a_backslash_sends_no_question() -> Result<(), TestError> {
+    for uri_lookup in [false, true] {
+        // Given a peer that answers every question, and a realm that ends in a backslash.
+        let dns = Dns::start([]).await?;
+        // When the KDCs of the realm are discovered with the URI step off and on.
+        let found = via(&dns)?
+            .discover_kdcs(&config(uri_lookup, None)?, "EXAMPLE\\", KdcProtocol::Tcp)
+            .await;
+        // Then the lookup is an error and nothing was asked.
+        assert!(
+            matches!(
+                &found,
+                Err(ClientError::DnsSrvLookup {
+                    realm: _,
+                    protocol: _,
+                    message: _
+                })
+            ),
+            "{uri_lookup}: {found:?}"
+        );
+        assert_eq!(dns.questions()?, Vec::<String>::new(), "{uri_lookup}");
+    }
+    Ok(())
+}

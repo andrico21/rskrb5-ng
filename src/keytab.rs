@@ -17,6 +17,13 @@ use std::{
 
 use zeroize::Zeroizing;
 
+/// The staging of the body of an entry.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    reason = "test code is not rendered API documentation"
+)]
+mod body_tests;
 /// Password ownership retained through derivation and every early error.
 mod password;
 /// Capacity observations for the principal component count.
@@ -30,6 +37,8 @@ mod password;
 mod reservation_tests;
 
 pub mod stores;
+#[cfg(test)]
+use crate::capacity_observer_tests;
 #[cfg(feature = "messages")]
 use crate::config::{LibDefaults, credential_names, parameters::DefaultName};
 use crate::{crypto::selection, file_name, secure_env, staging};
@@ -405,17 +414,29 @@ impl Keytab {
             }
             entry.key().check_storable()?;
             let mut body = file_name::SecretBytes::new(Vec::with_capacity(body_length));
+            #[cfg(test)]
+            capacity_observer_tests::observe("keytab entry body", &body);
             entry.principal.write_to(&mut body, self.version, endian)?;
+            #[cfg(test)]
+            capacity_observer_tests::observe("keytab entry body", &body);
             write_u32(&mut body, entry.timestamp, endian);
             body.push(entry.kvno8);
+            #[cfg(test)]
+            capacity_observer_tests::observe("keytab entry body", &body);
             let etype = i16::try_from(entry.key().etype).map_err(|_range| Error::LengthOverflow)?;
             body.extend_from_slice(&match endian {
                 Endian::Big => etype.to_be_bytes(),
                 Endian::Little => etype.to_le_bytes(),
             });
             write_u16_checked(&mut body, entry.key().value.len(), endian)?;
+            #[cfg(test)]
+            capacity_observer_tests::observe("keytab entry body", &body);
             body.extend_from_slice(&entry.key().value);
+            #[cfg(test)]
+            capacity_observer_tests::observe("keytab entry body", &body);
             write_u32(&mut body, entry.kvno, endian);
+            #[cfg(test)]
+            capacity_observer_tests::observe("keytab entry body", &body);
 
             let body_len: i32 = body
                 .len()

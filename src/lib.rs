@@ -87,6 +87,10 @@ pub mod ap_req;
 pub mod asn1;
 #[cfg(feature = "messages")]
 pub mod authdata;
+/// The capacity of a secret staging block after each write, as the unit tests observe it.
+#[cfg(test)]
+#[path = "capacity_observer_tests.rs"]
+mod capacity_observer_tests;
 pub mod ccache;
 #[cfg(feature = "messages")]
 pub mod client;

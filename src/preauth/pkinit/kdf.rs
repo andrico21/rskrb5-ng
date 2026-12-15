@@ -11,6 +11,8 @@ use super::asn1::{
     AlgorithmIdentifier, KDF_SHA1, KDF_SHA256, KDF_SHA512, Krb5PrincipalName, OtherInfo,
     PkinitSuppPubInfo, oid,
 };
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::{
     client::principal::Principal,
     crypto::{KerberosEtype, prf},
@@ -47,6 +49,17 @@ impl Kdf {
         Self::OFFERED.into_iter().find(|kdf| kdf.arcs() == arcs)
     }
 }
+
+/// The staging of the key-derivation seeds.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "kdf_tests.rs"]
+mod tests;
 
 /// The inputs both derivations share.
 pub(super) struct Inputs<'input> {
@@ -92,6 +105,8 @@ fn to_key(kind: KerberosEtype, etype: i32, seed: &[u8]) -> Result<EncryptionKey,
 pub(super) fn octetstring2key(secret: &[u8], etype: i32) -> Result<EncryptionKey, Error> {
     let (kind, length) = etype_of(etype)?;
     let mut seed = Zeroizing::new(Vec::with_capacity(length.saturating_add(20)));
+    #[cfg(test)]
+    capacity_observer_tests::observe("pkinit octetstring2key seed", &seed);
     let mut counter = 0_u8;
     while seed.len() < length {
         let block = Sha1::new()
@@ -99,6 +114,8 @@ pub(super) fn octetstring2key(secret: &[u8], etype: i32) -> Result<EncryptionKey
             .chain_update(secret)
             .finalize();
         seed.extend_from_slice(&block);
+        #[cfg(test)]
+        capacity_observer_tests::observe("pkinit octetstring2key seed", &seed);
         counter = counter.wrapping_add(1);
     }
     seed.truncate(length);
@@ -175,6 +192,8 @@ pub(super) fn derive(kdf: Kdf, inputs: &Inputs<'_>) -> Result<EncryptionKey, Err
         },
     )?;
     let mut seed = Zeroizing::new(Vec::with_capacity(length.saturating_add(64)));
+    #[cfg(test)]
+    capacity_observer_tests::observe("pkinit rfc8636 seed", &seed);
     let mut counter = 1_u32;
     while seed.len() < length {
         let prefix = counter.to_be_bytes();
@@ -183,6 +202,8 @@ pub(super) fn derive(kdf: Kdf, inputs: &Inputs<'_>) -> Result<EncryptionKey, Err
             Kdf::Sha256 => seed.extend_from_slice(&hash::<Sha256>(prefix, inputs.secret, &info)),
             Kdf::Sha512 => seed.extend_from_slice(&hash::<Sha512>(prefix, inputs.secret, &info)),
         }
+        #[cfg(test)]
+        capacity_observer_tests::observe("pkinit rfc8636 seed", &seed);
         counter = counter.checked_add(1).ok_or(Error::Malformed {
             structure: "KDF",
             reason: "the counter overflows",

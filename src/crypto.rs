@@ -22,6 +22,16 @@
 use core::mem;
 
 #[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+/// The staging blocks of the derivations and ciphers are sized once.
+#[path = "crypto/capacity_tests.rs"]
+mod capacity_tests;
+#[cfg(test)]
 /// RFC HMAC boundary tests.
 #[path = "crypto/mutation_tests.rs"]
 mod mutation_tests;
@@ -265,6 +275,8 @@ impl AesSha1Etype {
         }
         let folded_usage = nfold(usage, AES_BLOCK_SIZE * 8)?;
         let mut out = SecretScratch::new(Vec::with_capacity(self.key_len()));
+        #[cfg(test)]
+        capacity_observer_tests::observe("aes derive_random", &out);
         let (initial_iv, initial_block) = self.encrypt_data(protocol_key, &folded_usage)?;
         let _initial_iv = SecretScratch::new(initial_iv);
         let mut block = SecretScratch::new(initial_block);
@@ -272,6 +284,8 @@ impl AesSha1Etype {
         while out.len() < self.key_len() {
             let remaining = self.key_len().saturating_sub(out.len());
             out.extend(block.iter().take(remaining));
+            #[cfg(test)]
+            capacity_observer_tests::observe("aes derive_random", &out);
             if out.len() < self.key_len() {
                 let (next_iv, next) = self.encrypt_data(protocol_key, &block)?;
                 let _next_iv = SecretScratch::new(next_iv);
@@ -1000,6 +1014,8 @@ impl Des3CbcSha1KdEtype {
         }
         let folded_usage = nfold(usage, DES3_BLOCK_SIZE * 8)?;
         let mut out = SecretScratch::new(Vec::with_capacity(DES3_SEED_SIZE));
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 derive_random", &out);
         let (initial_iv, initial_block) = Self::encrypt_data(protocol_key, &folded_usage)?;
         let _initial_iv = SecretScratch::new(initial_iv);
         let mut block = SecretScratch::new(initial_block);
@@ -1007,6 +1023,8 @@ impl Des3CbcSha1KdEtype {
         while out.len() < DES3_SEED_SIZE {
             let remaining = DES3_SEED_SIZE.saturating_sub(out.len());
             out.extend(block.iter().take(remaining));
+            #[cfg(test)]
+            capacity_observer_tests::observe("des3 derive_random", &out);
             if out.len() < DES3_SEED_SIZE {
                 let (next_iv, next) = Self::encrypt_data(protocol_key, &block)?;
                 let _next_iv = SecretScratch::new(next_iv);
@@ -1102,9 +1120,17 @@ impl Des3CbcSha1KdEtype {
                 .saturating_add(message.len())
                 .saturating_add(DES3_BLOCK_SIZE - 1),
         ));
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 message plain", &plain);
         plain.extend_from_slice(confounder);
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 message plain", &plain);
         plain.extend_from_slice(message);
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 message plain", &plain);
         zero_pad(&mut plain, DES3_BLOCK_SIZE);
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 message plain", &plain);
 
         let encryption_key = SecretScratch::new(Self::derive_key(
             protocol_key,
@@ -1276,8 +1302,12 @@ impl Rc4HmacEtype {
             return Err(Error::InvalidStringToKeySecret);
         };
         let mut utf16le = SecretScratch::new(Vec::with_capacity(password.len().saturating_mul(2)));
+        #[cfg(test)]
+        capacity_observer_tests::observe("rc4 utf16le password", &utf16le);
         for unit in password.encode_utf16() {
             utf16le.extend_from_slice(&unit.to_le_bytes());
+            #[cfg(test)]
+            capacity_observer_tests::observe("rc4 utf16le password", &utf16le);
         }
         let mut digest = Md4::digest(utf16le.as_slice());
         let out = digest.to_vec();
@@ -1819,10 +1849,14 @@ pub fn nfold(input: &[u8], output_bits: usize) -> Result<Vec<u8>, Error> {
     let mut sum_bytes = SecretScratch::new(Vec::with_capacity(
         input.len().checked_mul(replicate).ok_or(too_large)?,
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("nfold replication", &sum_bytes);
 
     for step in 0..replicate {
         let rotated = SecretScratch::new(rotate_right(input, step.saturating_mul(13)));
         sum_bytes.extend_from_slice(&rotated);
+        #[cfg(test)]
+        capacity_observer_tests::observe("nfold replication", &sum_bytes);
     }
 
     let mut folded = vec![0; output_len];
@@ -1834,6 +1868,8 @@ pub fn nfold(input: &[u8], output_bits: usize) -> Result<Vec<u8>, Error> {
     Ok(folded)
 }
 
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::error::Crypto as Error;
 
 /// Split `ciphertext` into its encrypted part and the trailing `mac_len`-byte
@@ -1910,8 +1946,14 @@ fn aes_cts_encrypt(key: &[u8], plaintext: &[u8]) -> Result<(Vec<u8>, Vec<u8>), E
     let mut padded = SecretScratch::new(Vec::with_capacity(
         plaintext.len().saturating_add(AES_BLOCK_SIZE - 1),
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("aes cts padded", &padded);
     padded.extend_from_slice(plaintext);
+    #[cfg(test)]
+    capacity_observer_tests::observe("aes cts padded", &padded);
     zero_pad(&mut padded, AES_BLOCK_SIZE);
+    #[cfg(test)]
+    capacity_observer_tests::observe("aes cts padded", &padded);
 
     // CTS is CBC over the zero-padded input with the last two output blocks
     // swapped and the result cut back to the input length.
@@ -2044,12 +2086,16 @@ where
 
     let mut previous = Zeroizing::new(*iv);
     let mut out = Vec::with_capacity(ciphertext.len());
+    #[cfg(test)]
+    capacity_observer_tests::observe("aes cbc plaintext", &out);
     for chunk in ciphertext.as_chunks::<AES_BLOCK_SIZE>().0 {
         let mut block = Zeroizing::new(*chunk);
         cipher.decrypt_block((&mut *block).into());
         xor_in_place(&mut *block, &*previous);
         *previous = *chunk;
         out.extend_from_slice(&*block);
+        #[cfg(test)]
+        capacity_observer_tests::observe("aes cbc plaintext", &out);
     }
     out
 }
@@ -2087,8 +2133,14 @@ fn des3_cbc_encrypt(key: &[u8], plaintext: &[u8]) -> Result<(Vec<u8>, Vec<u8>), 
     let mut padded = SecretScratch::new(Vec::with_capacity(
         plaintext.len().saturating_add(DES3_BLOCK_SIZE - 1),
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("des3 cbc padded", &padded);
     padded.extend_from_slice(plaintext);
+    #[cfg(test)]
+    capacity_observer_tests::observe("des3 cbc padded", &padded);
     zero_pad(&mut padded, DES3_BLOCK_SIZE);
+    #[cfg(test)]
+    capacity_observer_tests::observe("des3 cbc padded", &padded);
 
     let mut previous = Zeroizing::new([0; DES3_BLOCK_SIZE]);
     let mut out = Vec::with_capacity(padded.len());
@@ -2127,12 +2179,16 @@ fn des3_cbc_decrypt(key: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, Error> {
     let cipher = keyed_cipher::<TdesEde3>(key)?;
     let mut previous = Zeroizing::new([0; DES3_BLOCK_SIZE]);
     let mut out = Vec::with_capacity(ciphertext.len());
+    #[cfg(test)]
+    capacity_observer_tests::observe("des3 cbc plaintext", &out);
     for chunk in ciphertext.as_chunks::<DES3_BLOCK_SIZE>().0 {
         let mut block = Zeroizing::new(*chunk);
         cipher.decrypt_block((&mut *block).into());
         xor_in_place(&mut *block, &*previous);
         *previous = *chunk;
         out.extend_from_slice(&*block);
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 cbc plaintext", &out);
     }
 
     Ok(out)
@@ -2153,10 +2209,14 @@ fn des3_random_to_key(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     }
 
     let mut key = Vec::with_capacity(DES3_KEY_SIZE);
+    #[cfg(test)]
+    capacity_observer_tests::observe("des3 random_to_key", &key);
     for seed in bytes.as_chunks::<DES3_SEED_CHUNK_SIZE>().0 {
         let mut block = Zeroizing::new(des3_stretch_56_bits(*seed));
         des3_fix_weak_key(&mut block);
         key.extend_from_slice(&*block);
+        #[cfg(test)]
+        capacity_observer_tests::observe("des3 random_to_key", &key);
     }
     Ok(key)
 }

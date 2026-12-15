@@ -546,8 +546,9 @@ impl Config {
     /// relation, or, when it names none, its `admin_server` hosts on port 464.
     /// An `admin_server` entry that names no server (an empty host as in `:749`, `[]` and
     /// `[]:749`; a malformed port text as in `host:`, `host:abc` and `[host]:abc`; an unclosed `[`;
-    /// a blank inside the host; a bracketed host that starts with Unicode white space;
-    /// a `:` that is neither the port separator nor part of an IPv6
+    /// text after the closing `]` as in `[adm.example]x`; a bracketed host that holds another `[`
+    /// as in `[a[b]:749`; a blank inside the host; a bracketed host that starts with Unicode white
+    /// space; a `:` that is neither the port separator nor part of an IPv6
     /// address as in `adm.example:749:extra` and `http://adm.example:8080/kpx`; a bare number) is
     /// returned as written, so that the endpoint parser refuses it where the servers are used.
     ///

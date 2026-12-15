@@ -1,4 +1,9 @@
-//! The observer and the tests of [`super::room`], the one growth path of the staging buffers.
+//! The observer of the blocks [`super::room`] replaced and of the joins `concat` made.
+//!
+//! The tests of `room`, `try_room`, `concat`, `read`, `read_file` and `presize`, and of the load
+//! sites that stage through them (`Keytab::load`, `CCache::load`, the locked read), are here with
+//! the `pipe::Fed` helper and the erasure assertion that the pkinit key-read tests share. The test
+//! of an allocator refusal is in `staging_refusal_tests.rs`.
 
 #[cfg(feature = "spnego")]
 use core::mem;
@@ -9,7 +14,9 @@ use zeroize::Zeroizing;
 
 #[cfg(feature = "spnego")]
 use super::concat;
-use super::{presize, read, read_file, room};
+#[cfg(any(feature = "serde", feature = "spnego"))]
+use super::room;
+use super::{presize, read, read_file, try_room};
 
 /// What a replaced block held, and whether every byte was zero after the wipe.
 pub(crate) type Replaced = (Vec<u8>, bool);
@@ -54,8 +61,24 @@ pub(crate) fn outgrown() -> Vec<Replaced> {
     })
 }
 
+/// The blocks the read outgrew: there are some, and each was wiped before it was freed.
+///
+/// `site` names the reader under test, for the message of a failure.
+#[cfg(unix)]
+pub(crate) fn assert_every_block_is_wiped(site: &str) {
+    let replaced = outgrown();
+    assert!(
+        !replaced.is_empty(),
+        "{site}: the buffer grew without replacing a block through staging::room"
+    );
+    for (_, wiped) in &replaced {
+        assert!(wiped, "{site}: a replaced block was not wiped");
+    }
+}
+
 /// A block whose spare room is exactly the room asked for stays; one byte less
 /// replaces it, wipes it and keeps the live bytes.
+#[cfg(any(feature = "serde", feature = "spnego"))]
 #[test]
 fn a_block_is_replaced_only_when_the_room_is_short() -> Result<(), Box<dyn Error>> {
     let spare = usize::try_from(6_u32)?;
@@ -75,6 +98,7 @@ fn a_block_is_replaced_only_when_the_room_is_short() -> Result<(), Box<dyn Error
 }
 
 /// The replacement at least doubles the live length, and holds the extra room.
+#[cfg(any(feature = "serde", feature = "spnego"))]
 #[test]
 fn the_replacement_holds_the_room_and_doubles() -> Result<(), Box<dyn Error>> {
     let live = usize::try_from(8_u32)?;
@@ -153,7 +177,7 @@ impl io::Read for Steps<'_> {
 }
 
 /// Key text: no two blocks of it are alike.
-fn key(len: usize) -> Vec<u8> {
+pub(crate) fn key(len: usize) -> Vec<u8> {
     (0..len)
         .map(|index| u8::try_from(index & 0xFF).unwrap_or(0))
         .collect()
@@ -245,10 +269,10 @@ fn a_source_longer_than_the_bound_is_not_drained() -> Result<(), Box<dyn Error>>
 /// The reservation follows the size the source reports and never exceeds the bound.
 #[test]
 fn a_huge_size_is_capped_to_the_bound() {
-    assert_eq!(presize(1 << 40, 4097, 4096), 4097);
-    assert_eq!(presize(5, 4097, 4096), 5);
-    assert_eq!(presize(4097, 4097, 4096), 4097);
-    assert_eq!(presize(4098, 4097, 4096), 4097);
+    assert_eq!(presize(1 << 40, 4097), 4097);
+    assert_eq!(presize(5, 4097), 5);
+    assert_eq!(presize(4097, 4097), 4097);
+    assert_eq!(presize(4098, 4097), 4097);
 }
 
 /// The reader reserves what `presize` says: a source of 50 bytes that reports 10,000 under a
@@ -270,7 +294,19 @@ fn a_size_too_large_to_reserve_is_an_error() -> Result<(), Box<dyn Error>> {
     let error = read(source, (1_u64 << 62_u32, u64::MAX))
         .err()
         .ok_or("the reservation succeeded")?;
-    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert_eq!(error.kind(), io::ErrorKind::OutOfMemory);
+    Ok(())
+}
+
+/// A growth that cannot be reserved is an error, and the block and its bytes are left as they were.
+///
+/// The room asked for overflows the capacity of a `Vec`, so no allocation is attempted.
+#[test]
+fn a_growth_that_cannot_be_reserved_is_an_error() -> Result<(), Box<dyn Error>> {
+    let live = usize::try_from(8_u32)?;
+    let mut bytes = Zeroizing::new(vec![0x7E_u8; live]);
+    assert!(try_room(&mut bytes, usize::MAX).is_err());
+    assert_eq!(bytes.as_slice(), [0x7E; 8]);
     Ok(())
 }
 
@@ -301,23 +337,11 @@ mod sizeless {
     use core::error::Error;
     use std::{fs, path::Path};
 
-    use super::outgrown;
+    use super::{assert_every_block_is_wiped, outgrown};
     use crate::{ccache::CCache, file_name::locked::read_shared, keytab::Keytab};
 
     /// A procfs file: a regular file of reported size 0 that holds several blocks of text.
     const SIZELESS: &str = "/proc/self/smaps";
-
-    /// The blocks the read outgrew: there are some, and each was wiped before it was freed.
-    fn assert_every_block_is_wiped(site: &str) {
-        let replaced = outgrown();
-        assert!(
-            !replaced.is_empty(),
-            "{site}: the buffer grew without replacing a block through staging::room"
-        );
-        for (_, wiped) in &replaced {
-            assert!(wiped, "{site}: a replaced block was not wiped");
-        }
-    }
 
     /// The fixture is what the tests need: a regular file that reports no size and holds more
     /// than one 4 KiB read.
@@ -413,6 +437,22 @@ pub(crate) mod pipe {
             })
         }
 
+        /// Make a pipe and start writing `count` zero bytes into it, never more than `count`: a
+        /// source that is long and finite, without a payload held in memory.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn zeros(count: u64) -> Result<Self, Box<dyn Error>> {
+            let (reader, mut sink) = io::pipe()?;
+            let path = PathBuf::from(format!("/dev/fd/{}", reader.as_raw_fd()));
+            let writer = thread::spawn(move || {
+                io::copy(&mut io::Read::take(io::repeat(0), count), &mut sink).map(drop)
+            });
+            Ok(Self {
+                reader,
+                path,
+                writer,
+            })
+        }
+
         /// The name of the read end.
         pub(crate) fn path(&self) -> &Path {
             &self.path
@@ -431,7 +471,10 @@ pub(crate) mod pipe {
 }
 
 /// A keytab or a cache that is fed through a pipe still loads: `Keytab::load` and
-/// `CCache::load` do not refuse a source that is not a regular file (like MIT 1.22.2).
+/// `CCache::load` do not refuse a source that is not a regular file.
+///
+/// MIT 1.22.2 does not load such a source (`kt_file.c:490-492`, `cc_file.c:129-141, 211`), so
+/// this is a leniency.
 ///
 /// Each payload is longer than any size a pipe reports ([`BEYOND_ANY_PIPE`]), so the load
 /// outgrows blocks on every OS, whatever `fstat` says of the pipe.
@@ -442,7 +485,7 @@ mod fed {
     use zeroize::Zeroizing;
 
     use super::{
-        outgrown,
+        assert_every_block_is_wiped, outgrown,
         pipe::{BEYOND_ANY_PIPE, Fed},
     };
     use crate::{
@@ -455,18 +498,6 @@ mod fed {
 
     /// Credentials of the fed cache: enough for a payload beyond [`BEYOND_ANY_PIPE`].
     const CACHE_CREDENTIALS: u32 = 800;
-
-    /// The load outgrew at least one block, and every block it outgrew was wiped.
-    fn assert_every_block_is_wiped(site: &str) {
-        let replaced = outgrown();
-        assert!(
-            !replaced.is_empty(),
-            "{site}: the buffer grew without replacing a block through staging::room"
-        );
-        for (_, wiped) in &replaced {
-            assert!(wiped, "{site}: a replaced block was not wiped");
-        }
-    }
 
     /// A keytab fed through a pipe loads, and the load wipes every block it outgrows.
     #[test]

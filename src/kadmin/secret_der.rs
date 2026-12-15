@@ -3,6 +3,8 @@
 use zeroize::Zeroizing;
 
 use super::{ChangePasswdData, Error, codec::encode};
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::krb_priv::EncKrbPrivPartOptions;
 
 /// Wrap a DER body without reallocating after secret bytes are written.
@@ -62,8 +64,12 @@ fn constructed(tag: u8, fields: &[Zeroizing<Vec<u8>>]) -> Result<Zeroizing<Vec<u
             message: "length overflow".to_owned(),
         })?;
     let mut body = Zeroizing::new(Vec::with_capacity(capacity));
+    #[cfg(test)]
+    capacity_observer_tests::observe("password DER body", &body);
     for field in fields {
         body.extend_from_slice(field);
+        #[cfg(test)]
+        capacity_observer_tests::observe("password DER body", &body);
     }
     wrap(tag, &body)
 }
@@ -125,9 +131,11 @@ mod tests {
     use chrono::DateTime;
     use rasn::der;
     use rasn_kerberos::KerberosTime;
+    use zeroize::Zeroizing;
 
     use super::{change_data, private_part};
     use crate::{
+        capacity_observer_tests::{assert_never_reallocated, forget},
         client::Password,
         kadmin::ChangePasswdData,
         krb_priv::{self, EncKrbPrivPartOptions, ipv4_host_address},
@@ -143,6 +151,31 @@ mod tests {
         }
         Ok(())
     }
+
+    /// The joined fields are staged in one block of their total length: the new password is in
+    /// them, and a block that a field outgrows would be freed with a prefix of it, unerased.
+    #[test]
+    fn constructed_body_is_never_reallocated() -> Result<(), Box<dyn StdError>> {
+        for lengths in [
+            &[][..],
+            &[5],
+            &[5, 0, 9],
+            &[1, 127, 128, 300],
+            &[40, 40, 40],
+        ] {
+            let fields: Vec<_> = lengths
+                .iter()
+                .map(|length| Zeroizing::new(vec![0x61; *length]))
+                .collect();
+            let total: usize = lengths.iter().sum();
+            forget();
+            let wrapped = super::constructed(0x30, &fields)?;
+            assert!(wrapped.len() > total);
+            assert_never_reallocated("password DER body", &format!("{lengths:?}"), total);
+        }
+        Ok(())
+    }
+
     /// Short and long-form DER lengths match the independent ASN.1 encoder.
     #[test]
     fn password_der_matches_rasn() -> Result<(), Box<dyn StdError>> {

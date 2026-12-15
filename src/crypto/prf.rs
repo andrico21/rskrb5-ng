@@ -20,6 +20,8 @@ use super::{
     DES3_SEED_SIZE, Des3CbcSha1KdEtype, KerberosEtype, Purpose, RC4_HMAC_KEY_SIZE, Rc4HmacEtype,
     SecretScratch, hmac_sha1,
 };
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::error::Crypto as Error;
 
 /// Most blocks RFC 6113 can address with its one-octet counter.
@@ -319,6 +321,8 @@ fn plus(
             .map_err(|_overflow| too_long)?
             .saturating_mul(block_len),
     ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("prf plus output", &out);
     for index in counter.first()..counter.first().saturating_add(blocks) {
         let octets = index.to_be_bytes();
         let counter_octets = octets.get(octets.len().saturating_sub(width)..);
@@ -327,6 +331,8 @@ fn plus(
             .zip(counter_octets.unwrap_or_default())
             .for_each(|(slot, octet)| *slot = *octet);
         out.extend_from_slice(&prepared.apply(&message)?);
+        #[cfg(test)]
+        capacity_observer_tests::observe("prf plus output", &out);
     }
     out.truncate(len);
     Ok(out)

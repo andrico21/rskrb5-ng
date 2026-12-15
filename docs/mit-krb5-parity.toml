@@ -2349,7 +2349,7 @@ test_names = [
   "tests/http_client/canonicalization.rs::canonicalization_cannot_change_http_origin",
 ]
 feature_flags = []
-security_divergence = "unset adds no suffix (MIT uses the first search domain of the system resolver configuration, sn2princ.c:62-74; the library does not read that configuration to name a service)"
+security_divergence = "unset adds no suffix (MIT uses the first search domain of the system resolver configuration, sn2princ.c:62-74; the library does not read that configuration to name a service). An IP literal is what `std::net::IpAddr` parses: the numeric forms that `inet_aton` also accepts (`2130706433`, `0x7f000001`, `127.1`) and an IPv6 literal with a zone (`fe80::1%eth0`) are looked up as names, so a one-label one may be qualified, where MIT's `getaddrinfo` answers them as numeric (FU-DSC-P45)"
 disposition = "WP-10"
 closing_plan = 2
 closing_todo = 15
@@ -3085,6 +3085,11 @@ test_names = [
   "tests/discovery/hostnames.rs::dns_canonicalization_follows_the_name_and_then_the_address",
   "tests/discovery/hostnames.rs::fallback_candidates_are_distinct_and_ordered",
   "tests/discovery/hostnames.rs::qualify_shortname_adds_a_suffix_to_one_label_names",
+  "tests/discovery/hostnames.rs::a_cname_or_ptr_name_that_is_no_host_name_keeps_the_host",
+  "tests/discovery/hostnames.rs::a_refused_answer_or_a_literal_is_not_qualified",
+  "tests/discovery/hostnames.rs::the_first_ptr_record_decides_the_reverse_name",
+  "src/discovery/hostname.rs::the_reverse_name_of_a_hosts_address_is_the_same_for_every_table",
+  "src/discovery/hostname.rs::the_name_chosen_for_a_hosts_address_does_not_depend_on_the_order",
   "tests/discovery/acquisition.rs::fallback_does_not_resolve_after_plain_success",
   "tests/discovery/acquisition.rs::fallback_resolves_after_principal_unknown",
   "tests/discovery/acquisition.rs::unapproved_ptr_identity_is_refused",
@@ -3096,7 +3101,7 @@ test_names = [
   "tests/http_client/canonicalization.rs::canonicalization_cannot_change_http_origin",
 ]
 feature_flags = []
-security_divergence = "MIT uses a canonical name unconditionally (`sn2princ.c:130-144,270-307`); all three routes (the high-level client, the GSS-API credential and the HTTP client) use one operation, `CanonicalizationPolicy::acquire`, and a canonical name other than the requested host itself (a DNS answer, a PTR answer or a `qualify_shortname` suffix) names the service only when the caller's `HostNamePolicy` approves it, because DNS answers are not authenticated (EXECUTOR decision W11A-7). `Name::import`, `Principal::host_based_service` and the HTTP client without a policy never canonicalize. The HTTP route changes only the principal the token is for: the TLS server name, the Host header, the redirect and cookie origin and the channel binding stay the URI host's (EXECUTOR decision W11N-3). An explicit service realm of the HTTP client and an impersonator GSS credential do not canonicalize."
+security_divergence = "MIT uses a canonical name unconditionally (`sn2princ.c:130-144,270-307`); all three routes (the high-level client, the GSS-API credential and the HTTP client) use one operation, `CanonicalizationPolicy::acquire`, and a canonical name other than the requested host itself (a DNS answer, a PTR answer or a `qualify_shortname` suffix) names the service only when the caller's `HostNamePolicy` approves it, because DNS answers are not authenticated (EXECUTOR decision W11A-7). `Name::import`, `Principal::host_based_service` and the HTTP client without a policy never canonicalize. The HTTP route changes only the principal the token is for: the TLS server name, the Host header, the redirect and cookie origin and the channel binding stay the URI host's (EXECUTOR decision W11N-3). An explicit service realm of the HTTP client and an impersonator GSS credential do not canonicalize. A CNAME or PTR answer that is no host name (a label with a byte other than an ASCII letter, a digit, `-` or `_`, or one that starts with `-`) leaves the host as it is, where MIT takes the name that `getaddrinfo` and `getnameinfo` give (`sn2princ.c:107-117`) (FU-DSC-P44). An address that the system hosts file lists under several names is named by the name with the most labels, of equal counts the first by text, where `getnameinfo` takes the first name of the line (FU-DSC-P47). The numeric forms that `inet_aton` accepts and an IPv6 literal with a zone are not IP literals here: they are looked up as names, so a one-label one may be qualified and a numeric form does not get the reverse name of its address (FU-DSC-P45)."
 disposition = "WP-10"
 closing_plan = 2
 closing_todo = 15
@@ -3481,9 +3486,11 @@ test_names = [
   "tests/gss/credentials.rs::acquire_from_collection_selects_desired_principal",
   "tests/gss/credentials.rs::default_acquire_selects_desired_principal",
   "tests/gss/credentials.rs::missing_desired_principal_never_uses_primary",
+  "tests/gss/credentials.rs::acquire_from_refuses_a_cache_that_names_no_client",
+  "tests/gss/credentials.rs::default_acquire_refuses_a_cache_that_names_no_client",
 ]
 feature_flags = []
-security_divergence = "A desired name selects its cache inside the collection the `ccache` store key names too (realm and components equal, primary never switched or substituted); MIT 1.22.2 checks only the named cache there (acquire_cred.c:737-739, scan_ccache :380-384) and searches the collection only without a ccache key (get_cache_for_name, :446-500). gss_acquire_cred of a credential that names no rcache key gives it one in-memory replay store of its own (65,536 records, at most 8,192 per client, kept 900 s, so a full store refuses every client; lost at a restart, not shared across credentials or processes) and reads neither KRB5RCACHENAME nor default_rcache_name, where MIT opens the default dfl: replay cache (rd_req_dec.c:543-547, rc_base.c:28-67, acquire_cred.c:217-222; see MIT-client-16)."
+security_divergence = "A desired name selects its cache inside the collection the `ccache` store key names too (realm and components equal, primary never switched or substituted); MIT 1.22.2 checks only the named cache there (acquire_cred.c:737-739, scan_ccache :380-384) and searches the collection only without a ccache key (get_cache_for_name, :446-500). gss_acquire_cred of a credential that names no rcache key gives it one in-memory replay store of its own (65,536 records, at most 8,192 per client, kept 900 s, so a full store refuses every client; lost at a restart, not shared across credentials or processes) and reads neither KRB5RCACHENAME nor default_rcache_name, where MIT opens the default dfl: replay cache (rd_req_dec.c:543-547, rc_base.c:28-67, acquire_cred.c:217-222; see MIT-client-16). A cache whose primary principal has no components is refused with `NoCredential` by `acquire_cred_from`, `acquire_cred` and `Credential::from_ccache`; MIT 1.22.2 accepts it and names the credential `@REALM` (ccmarshal.c:179-184, acquire_cred.c:368-378)."
 disposition = "WP-12"
 closing_plan = 2
 closing_todo = 19
