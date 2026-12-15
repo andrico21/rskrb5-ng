@@ -69,7 +69,8 @@ fn the_three_modes_order_their_forms() -> Result<(), TestError> {
     Ok(())
 }
 
-/// MIT-config-34: a one-label name gets the suffix only without DNS and only when one is set.
+/// MIT-config-34: `expand_without_dns` gives a one-label name the suffix when one is set (with DNS
+/// only a name that no lookup answered gets it, see `a_failed_lookup_keeps_the_name`).
 #[test]
 fn qualify_shortname_adds_a_suffix_to_one_label_names() -> Result<(), TestError> {
     let set = policy("qualify_shortname = Example.ORG")?;
