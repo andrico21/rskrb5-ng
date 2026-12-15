@@ -64,20 +64,43 @@ fn host_text(name: &rr::Name) -> Option<String> {
 }
 
 /// The name that names the host among the names that the hosts table lists for one address:
-/// the name with the most labels, then the first by text.
+/// `localhost` when it is one of them, else the name with the most labels, of equal label counts
+/// the first by lower-case text.
 ///
 /// The table keeps its names in a `HashMap` whose hasher is random per table, so it has no line
 /// order to give: a name taken by position would change from call to call. `getnameinfo` of
-/// `glibc` takes the first name of the line, which is this name when the first name has more
-/// labels than every other name of the address, as in the usual line that starts with the host's
-/// full name (`127.0.1.1 host.domain host`); it is another name when a line starts with a name of
-/// fewer labels (`127.0.0.1 localhost localhost.localdomain`).
+/// `glibc` takes the first name of the first line that lists the address, which is this name in
+/// the usual hosts files: the loopback lines (`127.0.0.1 localhost localhost.localdomain`,
+/// `::1 localhost ip6-localhost ip6-loopback`) and the line that starts with the host's full name
+/// (`127.0.1.1 host.domain host`). It is another name when
+///
+/// - the first name has fewer labels than another name of the line and is not `localhost`
+///   (`10.0.0.1 krb kdc.example.com kdc`, `::1 localhost6 localhost6.localdomain6`);
+/// - the first name has as many labels as another and comes later by text
+///   (`10.0.0.2 zeta alpha`);
+/// - a later line lists the address under a name that the rule prefers
+///   (`192.168.65.254 host.docker.internal` and then `192.168.65.254 gateway.docker.internal`,
+///   which Docker Desktop writes, and a first line `127.0.0.1 myhost.example.com myhost` before
+///   `127.0.0.1 localhost`, the cloud-init template of Red Hat systems);
+/// - the first name is `localhost.localdomain` and `localhost` follows it
+///   (`127.0.0.1 localhost.localdomain localhost`, old Fedora).
+///
+/// Names are compared by their lower-case text, because `Name` equality is case-insensitive, and
+/// by the text as written when that ties: two names that differ only in case give the same choice
+/// in every order.
 fn hosts_choice<'names>(
     names: impl IntoIterator<Item = &'names rr::Name>,
 ) -> Option<&'names rr::Name> {
-    names
-        .into_iter()
-        .min_by_key(|name| (Reverse(name.num_labels()), name.to_ascii()))
+    names.into_iter().min_by_key(|name| {
+        let written = name.to_ascii();
+        let text = written.to_ascii_lowercase();
+        (
+            text != "localhost.",
+            Reverse(name.num_labels()),
+            text,
+            written,
+        )
+    })
 }
 
 /// The PTR names of `records`, in the order of the records.
@@ -184,10 +207,13 @@ impl CanonicalizationPolicy {
     /// name. A name longer than a DNS name, or one that forms no DNS name even by the
     /// relaxed rule, is never looked up.
     ///
-    /// An address that the system hosts file lists under several names is named by the one
-    /// with the most labels, of equal label counts the first by text, which is the same from
-    /// call to call; `getnameinfo` of `glibc` takes the first name of the line, which is that
-    /// name for a line that starts with the host's full name (`127.0.1.1 host.domain host`).
+    /// An address that the system hosts file lists under several names is named by `localhost`
+    /// when it is one of them, else by the one with the most labels, of equal label counts the
+    /// first by text, which is the same from call to call. `getnameinfo` of `glibc` takes the
+    /// first name of the first line that lists the address: the same name for the usual loopback
+    /// lines and for a line that starts with the host's full name (`127.0.1.1 host.domain
+    /// host`), another name when the first name has fewer labels than another name of the line or
+    /// as many and is later by text, or when a later line lists a name that this rule prefers.
     /// Any other address is named by the first PTR record of the DNS answer.
     ///
     /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
@@ -458,6 +484,26 @@ mod tests {
                 "ip6-localhost.",
             ),
             (["3b2f4c8d5e6a."].as_slice(), "3b2f4c8d5e6a."),
+            (["B.example.", "a.example."].as_slice(), "a.example."),
+            (
+                ["Host.Example.", "host.example."].as_slice(),
+                "Host.Example.",
+            ),
+            (["LOCALHOST.", "a.b."].as_slice(), "LOCALHOST."),
+            (
+                ["localhost.", "ip6-localhost.", "ip6-loopback."].as_slice(),
+                "localhost.",
+            ),
+            (
+                [
+                    "localhost.",
+                    "localhost.localdomain.",
+                    "localhost4.",
+                    "localhost4.localdomain4.",
+                ]
+                .as_slice(),
+                "localhost.",
+            ),
         ] {
             let names = line
                 .iter()
