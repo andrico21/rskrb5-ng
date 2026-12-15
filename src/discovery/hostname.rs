@@ -49,7 +49,8 @@ const MAX_HOST_BYTES: usize = 253;
 /// byte other than a letter, a digit, a hyphen or an underscore, and it is not the root.
 ///
 /// MIT takes the canonical name that `getaddrinfo` and `getnameinfo` give
-/// (`src/lib/krb5/os/sn2princ.c:103-118`), and `glibc` does not give a name that is no host name.
+/// (`src/lib/krb5/os/sn2princ.c:103-118`), and `glibc` gives none for a DNS answer whose name is
+/// no host name (for a hosts-table name it gives the name whatever it is: see [`reverse_name`]).
 /// The escaped text of such a name (`a\$b.example`) must not become the host of a service
 /// principal. The lookup still counts as answered, so no `qualify_shortname` suffix is added to
 /// the host (`sn2princ.c:123`).
@@ -139,8 +140,10 @@ fn hosts_address(hosts: &Hosts, owner: &rr::Name) -> Option<IpAddr> {
 ///
 /// An address that `hosts` lists is named by the table, by [`hosts_choice`]; any other address
 /// by the resolver, with the first record of the server's answer. The name chosen decides: a
-/// name that is no host name gives none, and no other name is taken, as `getnameinfo` of
-/// `glibc` does.
+/// name that is no host name gives none, and no other name is taken, as `getnameinfo` of `glibc`
+/// does for a DNS answer. For a hosts-table name `glibc` gives the first name of the line
+/// whatever it is (`10.0.0.13 *.wild.example plain` gives `*.wild.example`, and
+/// `10.0.0.14 plain2 *.wild2.example` gives `plain2`), so this refusal is stricter.
 ///
 /// # Cancel safety
 ///
