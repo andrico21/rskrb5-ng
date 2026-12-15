@@ -288,10 +288,11 @@ impl CanonicalizationPolicy {
     /// answered: a lookup that failed, or one never made (a name that is too long or forms
     /// no DNS name). A lookup that returned, whatever the name it gave, and an IP literal
     /// are answers and are not qualified (`sn2princ.c:104-108,123`). An IP literal is what
-    /// [`IpAddr`] parses: the numeric forms that `inet_aton` also accepts (`2130706433`,
-    /// `0x7f000001`, `127.1`) and an IPv6 literal with a zone (`fe80::1%eth0`) are looked up as
-    /// names, so a one-label one may be qualified and a numeric form does not get the reverse
-    /// name of its address, where MIT's `getaddrinfo` answers them as numeric.
+    /// [`IpAddr`] parses. The numeric forms that `inet_aton` also accepts (`2130706433`,
+    /// `0x7f000001`, `127.1`) are looked up as names, and an IPv6 literal with a zone
+    /// (`fe80::1%eth0`) forms no DNS name and is not looked up; neither is an answer, so a
+    /// one-label one may be qualified and a numeric form does not get the reverse name of its
+    /// address, where MIT's `getaddrinfo` answers them as numeric.
     ///
     /// # Security
     ///
