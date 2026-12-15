@@ -67,13 +67,13 @@ fn host_text(name: &rr::Name) -> Option<String> {
 /// The name that names the host among the names that the hosts table lists for one address.
 ///
 /// It is `localhost` when that is one of them, else the name with the most labels, of equal label
-/// counts the first by lower-case text. The table keeps its names in a `HashMap` whose hasher is random per table, so it has no line
-/// order to give: a name taken by position would change from call to call. `getnameinfo` of
-/// `glibc` takes the first name of the first line that lists the address, which is this name on
-/// the loopback lines of the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE,
-/// Docker, Kubernetes and WSL (`127.0.0.1 localhost localhost.localdomain`,
-/// `::1 localhost ip6-localhost ip6-loopback`) and on a line that starts with the host's full
-/// name (`127.0.1.1 host.domain host`). It is another name when
+/// counts the first by lower-case text. The table keeps its names in a `HashMap` whose hasher is
+/// random per table, so it has no line order to give: a name taken by position would change from
+/// call to call. `getnameinfo` of `glibc` takes the first name of the first line that lists the
+/// address, which is this name on the loopback lines of the stock hosts files of Debian, Ubuntu,
+/// RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes and WSL (`127.0.0.1 localhost
+/// localhost.localdomain`, `::1 localhost ip6-localhost ip6-loopback`) and on a line that starts
+/// with the host's full name (`127.0.1.1 host.domain host`). It is another name when
 ///
 /// - the first name has fewer labels than another name of the line and is not `localhost`
 ///   (`10.0.0.1 krb kdc.example.com kdc`, `::1 localhost6 localhost6.localdomain6`);
@@ -548,13 +548,13 @@ mod tests {
         all
     }
 
-    /// FU-DSC-P47, FU-DSC-P49 and FU-TST-P54: the name chosen among the names of one hosts address is
-    /// the same for every ordering of them.
+    /// FU-DSC-P47, FU-DSC-P49 and FU-TST-P54: the name chosen among the names of one hosts address
+    /// is the same for every ordering of them.
     ///
-    /// It is `localhost` of any case when it is one of the names, else the name with the most labels
-    /// (not the longest text), of equal label counts the first by lower-case text and then by the
-    /// text as written. The first rows are lines of real hosts files, where `glibc` takes the first
-    /// name of the line, which is this name; the others pin the parts of the key.
+    /// It is `localhost` of any case when it is one of the names, else the name with the most
+    /// labels (not the longest text), of equal label counts the first by lower-case text and then
+    /// by the text as written. The first rows are lines of real hosts files, where `glibc` takes
+    /// the first name of the line, which is this name; the others pin the parts of the key.
     #[test]
     fn the_name_chosen_for_a_hosts_address_does_not_depend_on_the_order()
     -> Result<(), Box<dyn Error>> {
@@ -703,9 +703,9 @@ mod tests {
     /// FU-DSC-P50: the address of a listed host is the first address that the table lists for it.
     ///
     /// An IPv6 address comes before an IPv4 one, and an address that only DNS or the resolver's own
-    /// `localhost` zone knows is never taken. The hosts files of Ubuntu and WSL list `localhost` on `127.0.0.1` and `::1` under the other
-    /// names `ip6-localhost ip6-loopback`: the resolver answers `localhost` with `::1` first, and the
-    /// host then took the name of that line.
+    /// `localhost` zone knows is never taken. The hosts files of Ubuntu and WSL list `localhost` on
+    /// `127.0.0.1` and `::1` under the other names `ip6-localhost ip6-loopback`: the resolver
+    /// answers `localhost` with `::1` first, and the host then took the name of that line.
     #[tokio::test]
     async fn the_address_of_a_listed_host_is_the_first_that_the_table_lists()
     -> Result<(), Box<dyn Error>> {
