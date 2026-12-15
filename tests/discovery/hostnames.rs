@@ -195,6 +195,18 @@ async fn a_host_that_forms_no_name_keeps_its_name_without_a_question() -> Result
     Ok(())
 }
 
+/// FU-DSC-P51: the root name is no host name, so a host that is the root dot is never looked up.
+#[tokio::test]
+async fn a_root_host_asks_no_question() -> Result<(), TestError> {
+    let dns = Dns::start([]).await?;
+    let canonical = policy("rdns = false")?
+        .expand(&via(&dns)?, ".", true)
+        .await?;
+    assert_eq!(canonical, "");
+    assert_eq!(dns.questions()?, Vec::<String>::new());
+    Ok(())
+}
+
 /// The question name a double matches for `name`: the lower-case escaped text.
 fn rule_name(name: &Name) -> &'static str {
     Box::leak(name.to_ascii().to_ascii_lowercase().into_boxed_str())

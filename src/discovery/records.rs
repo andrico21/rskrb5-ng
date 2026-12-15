@@ -91,11 +91,18 @@ pub(crate) fn lookup_name(
 /// formed only as the first character of a label, and an escaped dot is formed as a dot inside
 /// the label), a colon, a numeric backslash escape (`\DDD`, read as three octal digits) that
 /// has another digit or that another character cuts short, and non-ASCII text that IDNA
-/// refuses. A lone backslash, or a numeric escape of fewer than three digits, that ends the
-/// text is dropped, not refused: a caller that roots the text by appending a dot refuses it
-/// ([`fully_qualified_name`]). The caller keeps a refused name unasked.
+/// refuses, and the root name, which is no host, realm or site name. A lone backslash, or a
+/// numeric escape of fewer than three digits, that ends the text is dropped, not refused: a
+/// caller that roots the text by appending a dot refuses it ([`fully_qualified_name`]). The
+/// caller keeps a refused name unasked.
 pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
-    Name::from_str_relaxed(text)
+    let name = Name::from_str_relaxed(text)?;
+    if name.is_root() {
+        return Err(ProtoError::from(
+            "the root name is no host, realm or site name",
+        ));
+    }
+    Ok(name)
 }
 
 /// The fully qualified DNS name of `text`, which ends in the root dot ([`owner_name`]).

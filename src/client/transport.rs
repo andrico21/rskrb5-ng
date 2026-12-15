@@ -3070,10 +3070,10 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 /// with a hyphen, ASCII punctuation other than `-` and `_` (a `*` is formed only as the first
 /// character of a label, and an escaped dot is formed as a dot inside the label), a colon, a
 /// numeric backslash escape (`\DDD`, read as three octal digits) that has another digit or that
-/// another character cuts short, and non-ASCII text that IDNA refuses. A lone backslash, or a
-/// numeric escape of fewer than three digits, that ends the text is dropped, and a target host
-/// that ends in a backslash forms no name: the root dot that this function appends would be its
-/// escaped character.
+/// another character cuts short, non-ASCII text that IDNA refuses, and the root name (a host
+/// that is the root dot). A lone backslash, or a numeric escape of fewer than three digits,
+/// that ends the text is dropped, and a target host that ends in a backslash forms no name: the
+/// root dot that this function appends would be its escaped character.
 /// Either way the target is skipped, as MIT skips an entry whose lookup gives
 /// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
 /// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`).

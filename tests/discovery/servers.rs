@@ -518,6 +518,14 @@ async fn the_root_name_is_skipped_and_an_ip_literal_passes_through() -> Result<(
         .discover_kdcs(&config(false, None)?, REALM, KdcProtocol::Tcp)
         .await;
     assert_eq!(authorities(&by_srv?), vec!["127.0.0.1:2088".to_owned()]);
+    // And the root name was asked for nothing (FU-DSC-P51): `.` is the owner name of a question.
+    assert!(
+        dns.questions()?
+            .iter()
+            .all(|question| !question.ends_with(" .")),
+        "{:?}",
+        dns.questions()?
+    );
     Ok(())
 }
 
