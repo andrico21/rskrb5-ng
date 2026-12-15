@@ -51,8 +51,8 @@ pub(crate) fn dns_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolve
 /// `make_lookup_name` builds it (`src/lib/krb5/os/dnssrv.c:42-75`), always fully
 /// qualified so that the resolver adds no search domain.
 ///
-/// A realm that ends in a backslash makes the appended root dot an escaped
-/// character, and the lookup then forms no name ([`fully_qualified_name`]).
+/// A realm or a site that holds a backslash makes a text that forms no DNS name
+/// ([`owner_name`]).
 pub(crate) fn lookup_name(
     service: &str,
     label: Option<&str>,
@@ -88,14 +88,19 @@ pub(crate) fn lookup_name(
 /// Returns the parse error of a name that even the relaxed rule refuses: an empty label, a
 /// label longer than 63 bytes, a name longer than 255 wire bytes, a control character or white
 /// space, a label that starts with a hyphen, ASCII punctuation other than `-` and `_` (a `*` is
-/// formed only as the first character of a label, and an escaped dot is formed as a dot inside
-/// the label), a colon, a numeric backslash escape (`\DDD`, read as three octal digits) that
-/// has another digit or that another character cuts short, and non-ASCII text that IDNA
-/// refuses, and the root name, which is no host, realm or site name. A lone backslash, or a
-/// numeric escape of fewer than three digits, that ends the text is dropped, not refused: a
-/// caller that roots the text by appending a dot refuses it ([`fully_qualified_name`]). The
-/// caller keeps a refused name unasked.
+/// formed only as the first character of a label), a colon, and non-ASCII text that IDNA
+/// refuses. The rule refuses two more texts: one that holds a backslash (a host, realm or site
+/// name never has one), and the root name, which is no host, realm or site name. The caller
+/// keeps a refused name unasked.
+///
+/// A text without a backslash that ends in the root dot forms a fully qualified name, so a
+/// caller that appends the dot needs no check of its own.
 pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
+    if text.contains('\\') {
+        return Err(ProtoError::from(
+            "a backslash is no character of a host, realm or site name",
+        ));
+    }
     let name = Name::from_str_relaxed(text)?;
     if name.is_root() {
         return Err(ProtoError::from(
@@ -103,24 +108,6 @@ pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
         ));
     }
     Ok(name)
-}
-
-/// The fully qualified DNS name of `text`, which ends in the root dot ([`owner_name`]).
-///
-/// A text that ends in a backslash before the root dot that the caller appended forms a name that
-/// the dot only escapes: its last label carries a literal dot and the name is not fully
-/// qualified, which a resolver with a search list qualifies. Such a text forms no name here.
-///
-/// # Errors
-///
-/// The errors of [`owner_name`], and an error for a name that is not fully qualified.
-pub(crate) fn fully_qualified_name(text: &str) -> Result<Name, ProtoError> {
-    let name = owner_name(text)?;
-    if name.is_fqdn() {
-        Ok(name)
-    } else {
-        Err(ProtoError::from("the root dot is an escaped character"))
-    }
 }
 
 /// The URI records of one name as `(priority, target)`, ordered by priority.
@@ -133,8 +120,8 @@ pub(crate) fn fully_qualified_name(text: &str) -> Result<Name, ProtoError> {
 /// # Errors
 ///
 /// Returns [`Error::DnsSrvLookup`] when the lookup fails for another reason than
-/// finding no record, or when `name` forms no fully qualified DNS name
-/// ([`fully_qualified_name`]), in which case no question is sent.
+/// finding no record, or when `name` forms no DNS name ([`owner_name`]), in which case no
+/// question is sent.
 ///
 /// # Cancel safety
 ///
@@ -145,7 +132,7 @@ async fn uri_at(
     realm: &str,
     protocol: KdcProtocol,
 ) -> Result<Option<Vec<(u16, Vec<u8>)>>, Error> {
-    let owner = fully_qualified_name(name).map_err(|source| Error::DnsSrvLookup {
+    let owner = owner_name(name).map_err(|source| Error::DnsSrvLookup {
         realm: realm.to_owned(),
         protocol,
         message: format!("URI {name}: {source}"),
@@ -260,4 +247,68 @@ pub(crate) async fn txt_realm(
         return Ok(None);
     };
     Ok(uri::realm_from_txt(&first))
+}
+
+/// The rule that forms the owner name of a lookup.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+mod tests {
+    use hickory_resolver::proto::rr::Name;
+
+    use super::owner_name;
+
+    /// The characters the generated texts are made of: letters, digits (including `8` and `9`,
+    /// which no octal escape has), the dot, the backslash, the punctuation the rule treats
+    /// apart, a non-ASCII letter, white space and a character that is none of them.
+    const TOKENS: [&str; 14] = [
+        "a", ".", "\\", "0", "1", "7", "8", "9", "*", "-", "_", "\u{e9}", " ", "!",
+    ];
+
+    /// Every text of one to four tokens.
+    fn texts() -> Vec<String> {
+        let mut all = Vec::new();
+        let mut layer = vec![String::new()];
+        for _length in 0..4 {
+            layer = layer
+                .iter()
+                .flat_map(|prefix| TOKENS.iter().map(move |token| format!("{prefix}{token}")))
+                .collect();
+            all.extend(layer.iter().cloned());
+        }
+        all
+    }
+
+    /// FU-DSC-P52: a text that holds a backslash forms no owner name, the root is no owner name,
+    /// and every other text forms the name that the resolver's relaxed rule forms (or none), as
+    /// written and with the root dot appended.
+    #[test]
+    fn only_a_backslash_or_the_root_changes_what_the_relaxed_rule_forms() {
+        for text in texts() {
+            for candidate in [text.clone(), format!("{text}.")] {
+                let relaxed = Name::from_str_relaxed(&candidate);
+                let formed = owner_name(&candidate);
+                if candidate.contains('\\') || relaxed.as_ref().is_ok_and(Name::is_root) {
+                    assert!(formed.is_err(), "{candidate:?}");
+                } else {
+                    assert_eq!(formed.ok(), relaxed.ok(), "{candidate:?}");
+                }
+            }
+        }
+    }
+
+    /// FU-DSC-P52: a text without a backslash that ends in the root dot forms a fully qualified
+    /// name, which is why the lookups that append the dot need no check of their own.
+    #[test]
+    fn a_rooted_text_without_a_backslash_forms_a_fully_qualified_name() {
+        for text in texts() {
+            let rooted = format!("{text}.");
+            if let Ok(name) = owner_name(&rooted) {
+                assert!(name.is_fqdn(), "{rooted:?}");
+            }
+        }
+    }
 }
