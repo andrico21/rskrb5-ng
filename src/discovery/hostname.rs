@@ -284,8 +284,9 @@ impl CanonicalizationPolicy {
     /// name when the first name has fewer labels than another name of the line or as many and is
     /// later by text, or when a later line lists a name that this rule prefers (a host that such
     /// a line adds to an address, `127.0.0.1 kubernetes.docker.internal` after
-    /// `127.0.0.1 localhost`, is named `localhost` here, and by its own name without `rdns`
-    /// there). Any other address is named by the first PTR record of the DNS answer.
+    /// `127.0.0.1 localhost`, is named `localhost` here, with or without `rdns`, where `glibc`
+    /// names it by its own name without `rdns`). Any other address is named by the first PTR
+    /// record of the DNS answer.
     ///
     /// A hosts file that cannot be read is an empty table, as it is for the resolver's own table: a
     /// byte that is not UTF-8, as in a Latin-1 comment, is enough. Every lookup then goes to
