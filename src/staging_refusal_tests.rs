@@ -1,8 +1,8 @@
-//! A growth the allocator refuses, in a child process under an address-space limit.
+//! A growth the allocator refuses, and the abort of `room`, in child processes.
 //!
-//! The child is this test binary run again through `sh`, so the file reads the environment
-//! and the path of the running binary: it is a test-only file for the ambient-read guard.
-//! `ulimit -v` is Linux's, so no other target compiles it.
+//! Each child is this test binary run again, so the file reads the environment and the path of
+//! the running binary: it is a test-only file for the ambient-read guard. The refusal test runs
+//! its child through `sh` under `ulimit -v`, which is Linux's, so no other target compiles it.
 
 #![cfg(target_os = "linux")]
 
@@ -75,4 +75,64 @@ fn a_growth_the_allocator_refuses_is_an_error_not_an_abort() -> Result<(), Box<d
         );
     }
     Ok(())
+}
+
+/// `room`, the writer path, aborts when the allocator refuses the room: it does not return having
+/// made none.
+#[cfg(all(
+    target_pointer_width = "64",
+    any(feature = "serde", feature = "spnego")
+))]
+mod room_abort {
+    use core::error::Error;
+    use std::{env, os::unix::process::ExitStatusExt as _, process::Command};
+
+    use zeroize::Zeroizing;
+
+    use crate::staging::room;
+
+    /// Marks the child process.
+    const CHILD: &str = "RSKRB5_STAGING_ROOM_CHILD";
+
+    /// The libtest name of the test that runs the child.
+    const TEST: &str = "staging::refusal::room_abort::room_aborts_when_the_allocator_refuses";
+
+    /// The signal of an abort.
+    const SIGABRT: i32 = 6;
+
+    /// The room the child asks for: with the 8 live bytes it makes `isize::MAX`, the largest
+    /// layout Rust accepts and no allocator gives. Nothing is allocated, and the child ends at
+    /// once.
+    const ROOM: usize = isize::MAX.unsigned_abs() - 8;
+
+    /// The size the allocator error handler reports: the capacity of the block that was asked for.
+    const WANTED: &str = "9223372036854775807";
+
+    /// `room` ends the process by an abort, and the handler reports the size that was refused.
+    ///
+    /// The child asks for more room than any allocator gives. A `room` that swallowed the refusal
+    /// would return and the child would exit with success; one that reported another layout would
+    /// name another size. The text of the handler is the standard library's, so only the size is
+    /// asserted.
+    #[test]
+    fn room_aborts_when_the_allocator_refuses() -> Result<(), Box<dyn Error>> {
+        if env::var_os(CHILD).is_some() {
+            let mut bytes = Zeroizing::new(vec![0x7E_u8; 8]);
+            room(&mut bytes, ROOM);
+            return Ok(());
+        }
+        let output = Command::new(env::current_exe()?)
+            .args([TEST, "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.signal(),
+            Some(SIGABRT),
+            "room did not abort ({}):\n{stderr}",
+            output.status
+        );
+        assert!(stderr.contains(WANTED), "{stderr}");
+        Ok(())
+    }
 }
