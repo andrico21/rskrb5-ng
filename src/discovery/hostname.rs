@@ -749,13 +749,13 @@ mod tests {
     /// `Hosts::from_system` is `Err` for such a file (a comment in Latin-1 is enough) and `expand`
     /// takes `unwrap_or_default()` of it, an empty table.
     #[test]
-    fn a_hosts_file_with_a_byte_that_is_not_utf8_gives_no_table() {
+    fn a_hosts_file_with_a_byte_that_is_not_utf8_gives_no_table() -> Result<(), Box<dyn Error>> {
         let mut hosts = Hosts::default();
-        let read =
-            hosts.read_hosts_conf(b"127.0.0.1 localhost\n# caf\xe9\n10.0.0.30 kdc\n".as_slice());
-        assert_eq!(
-            read.map_err(|error| error.kind()),
-            Err(ErrorKind::InvalidData)
-        );
+        let error = hosts
+            .read_hosts_conf(b"127.0.0.1 localhost\n# caf\xe9\n10.0.0.30 kdc\n".as_slice())
+            .err()
+            .ok_or("a line that is not UTF-8 was read")?;
+        assert_eq!(error.kind(), ErrorKind::InvalidData);
+        Ok(())
     }
 }

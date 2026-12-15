@@ -1,6 +1,8 @@
 //! Hostname canonicalization (MIT-config-14, -34, -35, MIT-dns-4).
 
-use std::collections::BTreeSet;
+extern crate alloc;
+
+use alloc::collections::BTreeSet;
 
 use hickory_resolver::proto::rr::{
     Name, RData, RecordType,
