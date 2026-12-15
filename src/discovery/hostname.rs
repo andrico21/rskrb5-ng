@@ -69,10 +69,11 @@ fn host_text(name: &rr::Name) -> Option<String> {
 /// It is `localhost` when that is one of them, else the name with the most labels, of equal label
 /// counts the first by lower-case text. The table keeps its names in a `HashMap` whose hasher is random per table, so it has no line
 /// order to give: a name taken by position would change from call to call. `getnameinfo` of
-/// `glibc` takes the first name of the first line that lists the address, which is this name in
-/// the usual hosts files: the loopback lines (`127.0.0.1 localhost localhost.localdomain`,
-/// `::1 localhost ip6-localhost ip6-loopback`) and the line that starts with the host's full name
-/// (`127.0.1.1 host.domain host`). It is another name when
+/// `glibc` takes the first name of the first line that lists the address, which is this name on
+/// the loopback lines of the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE,
+/// Docker, Kubernetes and WSL (`127.0.0.1 localhost localhost.localdomain`,
+/// `::1 localhost ip6-localhost ip6-loopback`) and on a line that starts with the host's full
+/// name (`127.0.1.1 host.domain host`). It is another name when
 ///
 /// - the first name has fewer labels than another name of the line and is not `localhost`
 ///   (`10.0.0.1 krb kdc.example.com kdc`, `::1 localhost6 localhost6.localdomain6`);
@@ -158,7 +159,9 @@ async fn reverse_name(resolver: &TokioResolver, hosts: &Hosts, ip: IpAddr) -> Op
 
 /// The answer of the forward lookup of a host.
 struct Forward {
-    /// The first address.
+    /// The first address of a DNS answer, which the reverse lookup names. A host that the hosts
+    /// table lists has none: the table names it as it names its address, which is the name that
+    /// the reverse lookup of that address would give.
     address: Option<IpAddr>,
     /// The canonical name, when it is a host name.
     name: Option<String>,
@@ -177,7 +180,7 @@ struct Forward {
 async fn forward(resolver: &TokioResolver, hosts: &Hosts, owner: rr::Name) -> Option<Forward> {
     if let Some(ip) = hosts_address(hosts, &owner) {
         return Some(Forward {
-            address: Some(ip),
+            address: None,
             name: hosts_name(hosts, ip).and_then(|name| host_text(&name)),
         });
     }
@@ -275,13 +278,14 @@ impl CanonicalizationPolicy {
     /// table names an address by `localhost` when it is one of its names, else by the name with
     /// the most labels, of equal label counts the first by text, which is the same from call to
     /// call. `getaddrinfo` and `getnameinfo` of `glibc` take the first name of the first line
-    /// that lists the host or the address: the same name for the usual loopback lines and for a
-    /// line that starts with the host's full name (`127.0.1.1 host.domain host`), another name
-    /// when the first name has fewer labels than another name of the line or as many and is later
-    /// by text, or when a later line lists a name that this rule prefers (a host that such a line
-    /// adds to an address, `127.0.0.1 kubernetes.docker.internal` after `127.0.0.1 localhost`, is
-    /// named `localhost` here, and by its own name without `rdns` there). Any other address is
-    /// named by the first PTR record of the DNS answer.
+    /// that lists the host or the address: the same name on the loopback lines of the stock
+    /// hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes and WSL and
+    /// on a line that starts with the host's full name (`127.0.1.1 host.domain host`), another
+    /// name when the first name has fewer labels than another name of the line or as many and is
+    /// later by text, or when a later line lists a name that this rule prefers (a host that such
+    /// a line adds to an address, `127.0.0.1 kubernetes.docker.internal` after
+    /// `127.0.0.1 localhost`, is named `localhost` here, and by its own name without `rdns`
+    /// there). Any other address is named by the first PTR record of the DNS answer.
     ///
     /// A hosts file that cannot be read is an empty table, as it is for the resolver's own table: a
     /// byte that is not UTF-8, as in a Latin-1 comment, is enough. Every lookup then goes to
