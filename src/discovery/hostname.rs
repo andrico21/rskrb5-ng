@@ -538,12 +538,13 @@ mod tests {
         all
     }
 
-    /// FU-DSC-P47: the name chosen among the names of one hosts address is the same for every
-    /// ordering of them.
+    /// FU-DSC-P47, FU-DSC-P49 and FU-TST-P54: the name chosen among the names of one hosts address is
+    /// the same for every ordering of them.
     ///
-    /// It is the name with the most labels, and of equal label counts the first by text. The
-    /// shapes are lines of real hosts files; `glibc` takes the first name of each line, which is
-    /// this name in each of them.
+    /// It is `localhost` of any case when it is one of the names, else the name with the most labels
+    /// (not the longest text), of equal label counts the first by lower-case text and then by the
+    /// text as written. The first rows are lines of real hosts files, where `glibc` takes the first
+    /// name of the line, which is this name; the others pin the parts of the key.
     #[test]
     fn the_name_chosen_for_a_hosts_address_does_not_depend_on_the_order()
     -> Result<(), Box<dyn Error>> {
@@ -565,6 +566,7 @@ mod tests {
                 "ip6-localhost.",
             ),
             (["3b2f4c8d5e6a."].as_slice(), "3b2f4c8d5e6a."),
+            (["a.b.", "averyverylongsinglelabelname."].as_slice(), "a.b."),
             (["B.example.", "a.example."].as_slice(), "a.example."),
             (
                 ["Host.Example.", "host.example."].as_slice(),
