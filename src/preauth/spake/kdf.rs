@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256, Sha384, Sha512};
 use zeroize::Zeroizing;
 
 use super::{Derivation, Params};
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::{
     crypto::{KerberosEtype, prf},
     error::{Crypto, Policy, Spake as Error},
@@ -91,7 +93,11 @@ pub(super) fn derive(input: &Derivation<'_>, number: u32) -> Result<EncryptionKe
         input.key.etype().to_be_bytes(),
         number.to_be_bytes(),
     );
-    let mut seed: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(seed_len));
+    let mut seed: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(
+        seed_len.saturating_add(input.params.hash_len),
+    ));
+    #[cfg(test)]
+    capacity_observer_tests::observe("spake seed", &seed);
     let mut counter = 1_u8;
     while seed.len() < seed_len {
         let block = Zeroizing::new((input.params.hash)(&[
@@ -106,6 +112,8 @@ pub(super) fn derive(input: &Derivation<'_>, number: u32) -> Result<EncryptionKe
             &[counter],
         ]));
         seed.extend_from_slice(&block);
+        #[cfg(test)]
+        capacity_observer_tests::observe("spake seed", &seed);
         counter = counter.checked_add(1).ok_or_else(|| {
             Error::Crypto(Crypto::PrfOutputTooLong {
                 maximum: usize::from(u8::MAX),
