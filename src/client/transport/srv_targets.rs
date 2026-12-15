@@ -22,7 +22,7 @@ impl Target {
     ///
     /// The text is the wire text of the name without the dot that roots it: a punycode label
     /// stays as it is and a byte that is not a host-name byte is escaped, as MIT reads the
-    /// name (`ns_name_uncompress`, `src/lib/krb5/os/dnsglue.c:230-243`) before it hands the
+    /// name (`ns_name_uncompress`, `src/lib/krb5/os/dnsglue.c:232-246`) before it hands the
     /// text to `getaddrinfo`, which refuses such a host. The resolver's `Display` decodes a
     /// punycode label to Unicode, which no zone holds.
     pub(crate) fn of_srv(name: &rr::Name) -> Self {

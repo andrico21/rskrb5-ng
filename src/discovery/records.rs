@@ -48,7 +48,7 @@ pub(crate) fn dns_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolve
 }
 
 /// The label `<service>.[<protocol>.][<site>._sites.]<realm>.`, as MIT's
-/// `make_lookup_name` builds it (`src/lib/krb5/os/dnssrv.c:42-75`), always fully
+/// `make_lookup_name` builds it (`src/lib/krb5/os/dnssrv.c:48-78`), always fully
 /// qualified so that the resolver adds no search domain.
 ///
 /// A realm or a site that holds a backslash makes a text that forms no DNS name
@@ -81,7 +81,7 @@ pub(crate) fn lookup_name(
 /// The resolver's own conversion of a `&str` (`Name::from_utf8`) refuses an underscore
 /// label that does not start the label (an Active Directory host or realm name such as
 /// `MY_REALM.EXAMPLE`), so no question would be sent; MIT sends whatever text it was given
-/// (`src/lib/krb5/os/dnssrv.c:56-77`, `dnsglue.c:93-161`).
+/// (`src/lib/krb5/os/dnssrv.c:56-77`, `dnsglue.c:93,161`).
 ///
 /// # Errors
 ///
@@ -115,7 +115,7 @@ pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
 ///
 /// MIT collects `priority`, `weight` and the target text and orders by priority
 /// alone, keeping the order of records with equal priority
-/// (`src/lib/krb5/os/dnssrv.c:77-103,214-257`). `Ok(None)` means the name holds
+/// (`src/lib/krb5/os/dnssrv.c:80-105,217-242`). `Ok(None)` means the name holds
 /// no URI record: NXDOMAIN or an empty NOERROR answer.
 ///
 /// # Errors
@@ -170,7 +170,7 @@ async fn uri_at(
 /// The URI records for `service` in `realm`: the site's first, then the generic name.
 ///
 /// MIT asks `<service>.<site>._sites.<realm>` and, when that query yields
-/// nothing, the name without the site (`src/lib/krb5/os/dnssrv.c:202-211`). A
+/// nothing, the name without the site (`src/lib/krb5/os/dnssrv.c:202-213`). A
 /// site name that fails for any reason still falls back, since the fallback stays
 /// within the same realm. A failure of the generic name is an error.
 ///

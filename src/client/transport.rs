@@ -2557,7 +2557,7 @@ impl Tokio {
     /// resolve a target for another reason than a name with no address data.
     /// Returns [`Error::KdcEndpointFailures`] when, with an explicit DNS server,
     /// no target of the set resolves (MIT skips such hosts and then cannot
-    /// contact any KDC, `src/lib/krb5/os/sendto_kdc.c:758-786,1603`), and
+    /// contact any KDC, `src/lib/krb5/os/sendto_kdc.c:773-779,1603`), and
     /// [`Error::DnsServiceUnavailable`] when the set is a lone root target.
     ///
     /// # Cancel safety
