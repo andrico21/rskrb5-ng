@@ -397,7 +397,7 @@ mod sizeless {
 pub(crate) mod pipe {
     use core::error::Error;
     use std::{
-        io::{self, PipeReader, Read as _, Write as _},
+        io::{self, PipeReader, Write as _},
         os::fd::AsRawFd as _,
         path::{Path, PathBuf},
         thread::{self, JoinHandle},
@@ -444,7 +444,7 @@ pub(crate) mod pipe {
             let (reader, mut sink) = io::pipe()?;
             let path = PathBuf::from(format!("/dev/fd/{}", reader.as_raw_fd()));
             let writer = thread::spawn(move || {
-                io::copy(&mut io::repeat(0).take(count), &mut sink).map(drop)
+                io::copy(&mut io::Read::take(io::repeat(0), count), &mut sink).map(drop)
             });
             Ok(Self {
                 reader,
