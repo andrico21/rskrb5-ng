@@ -87,7 +87,8 @@ pub(crate) fn lookup_name(
 ///
 /// Returns the parse error of a name that even the relaxed rule refuses: an empty label, a
 /// label longer than 63 bytes, a name longer than 255 wire bytes, a control character or white
-/// space, a label that starts with a hyphen, ASCII punctuation other than `-` and `_` (a `*` is
+/// space, an ASCII label that starts with a hyphen (a label with non-ASCII text is IDNA-encoded
+/// first, so `-é` is formed as `xn----bga`), ASCII punctuation other than `-` and `_` (a `*` is
 /// formed only as the first character of a label), a colon, and non-ASCII text that IDNA
 /// refuses. The rule refuses two more kinds of text: one that holds a backslash (a host, realm
 /// or site name never has one), and one that forms a name without a label, the root or the empty
