@@ -40,8 +40,16 @@ pub(crate) fn try_room(
     grown.try_reserve_exact(grown_capacity(live, extra))?;
     grown.extend_from_slice(bytes);
     let mut outgrown = mem::replace(bytes, grown);
+    // The recorder copies fallibly, so that a test under an address-space limit gets the refusal
+    // of the code under test and never an abort of its own; an empty copy is not recorded.
     #[cfg(test)]
-    let before = outgrown.to_vec();
+    let before = {
+        let mut copy = Vec::new();
+        if copy.try_reserve_exact(outgrown.len()).is_ok() {
+            copy.extend_from_slice(&outgrown);
+        }
+        copy
+    };
     outgrown.as_mut_slice().zeroize();
     #[cfg(test)]
     tests::observe(before, &outgrown);
