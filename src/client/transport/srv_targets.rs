@@ -203,6 +203,13 @@ mod tests {
             ("a\\400", HostLookup::NoName),
             ("a\\8", HostLookup::NoName),
             ("host\\.example", HostLookup::NoName),
+            ("*", HostLookup::NoName),
+            ("*.example", HostLookup::NoName),
+            ("*kdc.example", HostLookup::NoName),
+            ("a.*.example", HostLookup::NoName),
+            ("kdc\u{3002}example", HostLookup::NoName),
+            ("\u{ff0e}", HostLookup::NoName),
+            ("a\u{ff61}b.example", HostLookup::NoName),
             (".", HostLookup::NoName),
             ("", HostLookup::NoName),
             (
