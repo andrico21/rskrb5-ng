@@ -646,12 +646,12 @@ mod tests {
     ///
     /// A byte-order mark is dropped at the start of the file only, a line ends at its FIRST `#`,
     /// white space separates the words, names are lower-cased, and a line that has no IP address
-    /// (`IpAddr` syntax: no zone, no `inet_aton` form) or no name is ignored. The lines keep the
-    /// order of the file.
+    /// (`IpAddr` syntax: no zone, no `inet_aton` form) or no name is ignored. A purely numeric
+    /// name stays a name (`glibc` reads it as an address). The lines keep the order of the file.
     #[test]
     fn a_hosts_file_is_read_line_by_line_in_the_syntax_of_the_resolvers_table()
     -> Result<(), Box<dyn Error>> {
-        let rows: [(&str, Vec<HostsLine>); 14] = [
+        let rows: [(&str, Vec<HostsLine>); 15] = [
             ("10.0.0.1 a\n", vec![line("10.0.0.1", &["a"])?]),
             ("10.0.0.1 a", vec![line("10.0.0.1", &["a"])?]),
             ("\u{feff}10.0.0.1 a\n", vec![line("10.0.0.1", &["a"])?]),
@@ -684,6 +684,10 @@ mod tests {
                 vec![line("10.0.0.9", &["ok"])?],
             ),
             ("10.0.0.1\n10.0.0.2   \n::1 # no name\n", Vec::new()),
+            (
+                "10.0.0.23 num.example 456 0x7f000001\n",
+                vec![line("10.0.0.23", &["num.example", "456", "0x7f000001"])?],
+            ),
             (
                 "::1 a\n::ffff:10.0.0.1 b\n",
                 vec![line("::1", &["a"])?, line("::ffff:10.0.0.1", &["b"])?],
@@ -998,6 +1002,19 @@ mod tests {
                     "{host} {settings}"
                 );
             }
+        }
+        // A purely numeric host name is a name of its line (`glibc` reads it as an address).
+        for rdns in ["false", "true"] {
+            assert_eq!(
+                expand_over(
+                    "10.0.0.23 num.example 456\n",
+                    &format!("rdns = {rdns}"),
+                    "456"
+                )
+                .await?,
+                "num.example",
+                "rdns = {rdns}"
+            );
         }
         let shared = "10.8.8.8 other\n10.8.8.8 kdc.example.com kdc\n";
         assert_eq!(
