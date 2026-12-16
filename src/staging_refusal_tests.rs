@@ -1,8 +1,9 @@
 //! A growth the allocator refuses, and the abort of `room`, in child processes.
 //!
 //! Each child is this test binary run again, so the file reads the environment and the path of
-//! the running binary: it is a test-only file for the ambient-read guard. The refusal test runs
-//! its child through `sh` under `ulimit -v`, which is Linux's, so no other target compiles it.
+//! the running binary: it is a test-only file for the ambient-read guard. Both tests run their
+//! child through `sh` (`ulimit -v` for the refusal, `ulimit -c 0` for the abort, so that the abort
+//! leaves no core file), which is Linux's, so no other target compiles it.
 
 #![cfg(target_os = "linux")]
 
@@ -113,7 +114,8 @@ mod room_abort {
     /// The child asks for more room than any allocator gives. A `room` that swallowed the refusal
     /// would return and the child would exit with success; one that reported another layout would
     /// name another size. The text of the handler is the standard library's, so only the size is
-    /// asserted.
+    /// asserted. The child runs with the core limit at 0, so the abort leaves no core file where
+    /// core dumps are enabled.
     #[test]
     fn room_aborts_when_the_allocator_refuses() -> Result<(), Box<dyn Error>> {
         if env::var_os(CHILD).is_some() {
@@ -121,7 +123,9 @@ mod room_abort {
             room(&mut bytes, ROOM);
             return Ok(());
         }
-        let output = Command::new(env::current_exe()?)
+        let output = Command::new("sh")
+            .args(["-c", "ulimit -c 0 || exit 3; exec \"$0\" \"$@\""])
+            .arg(env::current_exe()?)
             .args([TEST, "--exact", "--nocapture", "--test-threads=1"])
             .env(CHILD, "1")
             .output()?;
@@ -130,6 +134,11 @@ mod room_abort {
             output.status.signal(),
             Some(SIGABRT),
             "room did not abort ({}):\n{stderr}",
+            output.status
+        );
+        assert!(
+            !output.status.core_dumped(),
+            "the abort child dumped core ({}):\n{stderr}",
             output.status
         );
         assert!(stderr.contains(WANTED), "{stderr}");
