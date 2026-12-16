@@ -685,7 +685,7 @@ mod tests {
         Ok(())
     }
 
-    /// FU-DSC-P54: an address and a host are named by the FIRST line, in file order,
+    /// FU-DSC-P54 and FU-TST-P59: an address and a host are named by the FIRST line, in file order,
     /// that lists them, and a line names them by its FIRST name.
     ///
     /// `glibc` takes the first name of the first line that lists the address (`getnameinfo`) or the
@@ -698,6 +698,7 @@ mod tests {
     -> Result<(), Box<dyn Error>> {
         let table = HostsTable::parse(
             "10.0.0.1 kdc alpha.example.com\n\
+             10.0.0.2 kdc beta.one.two.example.com\n\
              fd00::1 v6 v6.example.com\n\
              10.0.0.3 v6 v6.v4.example.com\n\
              10.0.0.4 w4 w4.example.com\n\
@@ -715,6 +716,7 @@ mod tests {
         for (host, expected) in [
             ("kdc", Some(("10.0.0.1", "kdc"))),
             ("alpha.example.com", Some(("10.0.0.1", "kdc"))),
+            ("beta.one.two.example.com", Some(("10.0.0.2", "kdc"))),
             ("v6", Some(("fd00::1", "v6"))),
             ("v6.v4.example.com", Some(("10.0.0.3", "v6"))),
             ("w4", Some(("10.0.0.4", "w4"))),
@@ -737,6 +739,7 @@ mod tests {
         }
         for (query, expected) in [
             ("10.0.0.1", Some(("10.0.0.1", "kdc"))),
+            ("10.0.0.2", Some(("10.0.0.2", "kdc"))),
             ("fd00::2", Some(("fd00::2", "w4"))),
             ("10.0.0.6", Some(("10.0.0.6", "other"))),
             ("10.0.0.7", None),
@@ -919,7 +922,7 @@ mod tests {
         Ok(())
     }
 
-    /// FU-DSC-P50 and FU-DSC-P54: the address of a listed host is that of the first line that lists
+    /// FU-DSC-P50 and FU-TST-P59: the address of a listed host is that of the first line that lists
     /// it, whatever its family.
     ///
     /// The addresses name the host through `rdns`: the host then takes the name of the first line
@@ -945,6 +948,21 @@ mod tests {
                     "fd00::1 dual.v6.example dual\n10.1.1.1 dual.v4.example dual\n",
                     "dual",
                     "dual.v6.example",
+                ),
+                (
+                    "10.0.0.1 kdc alpha.example.com\n10.0.0.2 kdc beta.one.two.example.com\n",
+                    "kdc",
+                    "kdc",
+                ),
+                (
+                    "10.0.0.1 alpha.example.com kdc\n10.0.0.2 beta.one.two.example.com kdc\n",
+                    "kdc",
+                    "alpha.example.com",
+                ),
+                (
+                    "10.0.0.2 beta.one.two.example.com kdc\n10.0.0.1 alpha.example.com kdc\n",
+                    "kdc",
+                    "beta.one.two.example.com",
                 ),
             ] {
                 assert_eq!(
