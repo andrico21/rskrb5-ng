@@ -7,8 +7,7 @@ use rskrb5_ng::{
     error::Ccache as Error,
 };
 
-use super::bounded::bounded;
-use crate::context::TestError;
+use super::bounded::{TestError, bounded};
 
 /// A cache is destroyed: its file is gone and the call returns.
 ///

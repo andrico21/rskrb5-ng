@@ -14,6 +14,12 @@
 #[cfg(all(feature = "tokio", feature = "http"))]
 extern crate alloc;
 
+/// The `Context` trait, compiled where a canary calls it.
+///
+/// The `unix` canaries call it, and so does every canary that needs `messages` (each feature of
+/// the others implies it). Elsewhere it would be dead code, which a Windows build of a closure
+/// without `messages` denies; the canaries that run there take their `TestError` from `bounded`.
+#[cfg(any(unix, feature = "messages"))]
 #[path = "support/context.rs"]
 mod context;
 

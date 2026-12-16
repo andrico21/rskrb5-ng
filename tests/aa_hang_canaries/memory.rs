@@ -5,8 +5,7 @@ use rskrb5_ng::{
     error::Ccache as Error,
 };
 
-use super::bounded::bounded;
-use crate::context::TestError;
+use super::bounded::{TestError, bounded};
 
 /// Two new caches of one store get two distinct sixteen-digit names.
 #[test]
