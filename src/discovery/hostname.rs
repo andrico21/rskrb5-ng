@@ -1141,6 +1141,9 @@ mod tests {
             HostsTable::from_read(Ok(b"10.0.0.30 kdc\n".to_vec())),
             HostsTable::default()
         );
+        // An empty file and a file that cannot be read give the same table, so a read error that
+        // were turned into an empty file would change nothing a caller can see.
+        assert_eq!(HostsTable::from_read(Ok(Vec::new())), HostsTable::default());
         for read in [
             Err(io::Error::from(io::ErrorKind::InvalidData)),
             Err(io::Error::from(io::ErrorKind::NotFound)),
