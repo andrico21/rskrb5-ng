@@ -10,8 +10,8 @@
 //! MIT `k5_parse_host_string` (`src/lib/krb5/krb/parse_host_string.c:69-124`) takes the port
 //! with `strtoul`, which also accepts a sign and leading white space, and ends a host at the
 //! first blank or colon. This crate takes ASCII digits only and refuses a host that holds a
-//! blank, a control character or a colon that is not part of an IPv6 address, or that starts with
-//! white space.
+//! blank, an ASCII control character or a colon that is not part of an IPv6 address, or that
+//! starts with white space.
 
 use core::net::Ipv6Addr;
 
@@ -20,7 +20,7 @@ use core::net::Ipv6Addr;
 pub(crate) enum Entry<'text> {
     /// A host name or address, bracketed or not, and the port the entry names, if any.
     ///
-    /// The host is never empty, holds no blank or control character and does not start with
+    /// The host is never empty, holds no blank or ASCII control character and does not start with
     /// white space; it holds a `:` only as a bracketed IPv6 address does.
     Host {
         /// The host, without brackets.
@@ -134,7 +134,7 @@ fn is_name(host: &str) -> bool {
 /// Whether `text` is an IPv6 address, with an optional `%zone`.
 ///
 /// A zone is one name, as `getaddrinfo` reads a scope: not empty, and with no further `%`,
-/// `:`, `[`, `]`, blank or control character.
+/// `:`, `[`, `]`, blank or ASCII control character.
 fn is_ipv6_text(text: &str) -> bool {
     let (address, zone) = match text.split_once('%') {
         Some((address, zone)) => (address, Some(zone)),

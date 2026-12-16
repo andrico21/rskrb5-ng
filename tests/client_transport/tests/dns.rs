@@ -29,8 +29,8 @@ fn root_srv_error_is_precise() -> Result<(), TestError> {
 
 /// Texts that name no server.
 ///
-/// A port that is not ASCII digits of a `u16`, an empty host, a host that holds a blank or a
-/// control character, a colon that is not part of an IPv6 address, a bare number, a URL, an
+/// A port that is not ASCII digits of a `u16`, an empty host, a host that holds a blank or an
+/// ASCII control character, a colon that is not part of an IPv6 address, a bare number, a URL, an
 /// unclosed or empty bracket.
 const MALFORMED_ENTRIES: [&str; 24] = [
     "host:",

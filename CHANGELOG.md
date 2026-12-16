@@ -2024,9 +2024,9 @@ Transport:
   unbracketed IPv6 address followed by a port (`fe80::1%eth0:749`,
   `::ffff:192.0.2.1:749`: an address with a port needs brackets), a bare number
   (`749`), a bracketed text that is neither an address nor a host name, and a
-  host with a blank or control character (`host :749`). (FU-DSC-P28).
+  host with a blank or an ASCII control character (`host :749`). (FU-DSC-P28).
 - `kadm5::admin_server` refuses an `admin_server` entry whose port carries a
-  sign (`host:+749`), whose host holds a blank or control character, or that is
+  sign (`host:+749`), whose host holds a blank or an ASCII control character, or that is
   a bare number, with `BadAdminServer`, as every other parser of the relation
   does; the port is ASCII digits everywhere. (FU-KAD-P09).
 - The connect error of the kadm5 client names an IPv6 administration server with
@@ -2037,7 +2037,7 @@ Transport:
   or `::1%%`) is no longer read as a server: the zone must be one non-empty
   name, and the entry is refused like any other malformed host. (FU-DSC-P29).
 - A DNS URI record whose target is a bracketed text that is not an address or a
-  host name, or whose host holds a blank or a control character, is skipped:
+  host name, or whose host holds a blank or an ASCII control character, is skipped:
   the record target is read by the same rule as a `krb5.conf` server entry.
   (FU-DSC-P30).
 - Unicode white space at the edge of a server entry (such as a no-break space
