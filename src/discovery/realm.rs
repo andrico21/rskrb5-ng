@@ -9,7 +9,7 @@ use crate::{
     config::Config,
     discovery::{
         locate::EndpointRole,
-        records::{dns_resolver, fully_qualified_name, owner_name, txt_realm},
+        records::{dns_resolver, txt_realm},
     },
     error::Client as Error,
     extensions::{Interface, RealmQuery, Registry, order},
@@ -294,9 +294,8 @@ impl<'config> HostRealmResolver<'config> {
 
     /// The `_kerberos` TXT realm of `host` or of the first parent that has one.
     ///
-    /// A host that ends in a backslash makes the root dot of the name an escaped character, so
-    /// the name is not fully qualified ([`fully_qualified_name`]): no question is sent and the
-    /// host has no TXT realm.
+    /// A host that holds a backslash forms no TXT name: no question is sent and the lookup fails
+    /// like that of any other host that forms no name ([`txt_realm`]).
     ///
     /// # Errors
     ///
@@ -313,9 +312,6 @@ impl<'config> HostRealmResolver<'config> {
         let mut name = host;
         loop {
             let query = format!("_kerberos.{name}.");
-            if owner_name(&query).is_ok() && fully_qualified_name(&query).is_err() {
-                return Ok(None);
-            }
             if let Some(realm) = txt_realm(&resolver, &query, host).await? {
                 return Ok(Some(realm));
             }

@@ -18,7 +18,7 @@ mod tests {
     use core::error::Error;
 
     use super::EVENTS;
-    use crate::ccache::{AuthorizationDataEntry, CCache, Credential, Principal};
+    use crate::ccache::{AuthorizationDataEntry, CCache, Credential, HeaderField, Principal};
 
     /// Payload setters erase previous live allocations before container destruction.
     #[test]
@@ -125,6 +125,49 @@ mod tests {
         // When it is serialized (the test build asserts the output never outgrows its capacity).
         let encoded = cache.to_bytes()?;
         // Then the bytes parse back to the same version 3 cache.
+        assert_eq!(CCache::parse(&encoded)?, cache);
+        Ok(())
+    }
+
+    /// A version 1 cache with a credential serializes within its preallocated capacity.
+    #[test]
+    fn version_one_serialization_fits_preallocation() -> Result<(), Box<dyn Error>> {
+        // Given a version 1 cache holding one credential (v1 stores no name type, so the
+        // principal has type 0, and its principal size is 4 bytes smaller).
+        let principal = Principal::new("R", 0, vec!["alice".to_owned()]);
+        let credential =
+            Credential::config_entry(principal.clone(), "opaque", None, vec![7; 7].into());
+        let mut cache = CCache::new(principal);
+        cache.version = 1;
+        cache.credentials_mut().push(credential);
+        // When it is serialized (the test build asserts the output never outgrows its capacity).
+        let encoded = cache.to_bytes()?;
+        // Then the bytes parse back to the same version 1 cache.
+        assert_eq!(CCache::parse(&encoded)?, cache);
+        Ok(())
+    }
+
+    /// A version 4 cache with header fields and a credential serializes within its preallocated
+    /// capacity.
+    #[test]
+    fn version_four_header_fields_fit_preallocation() -> Result<(), Box<dyn Error>> {
+        // Given a version 4 cache with two header fields, one of them a KDC offset, and a credential.
+        let principal = Principal::new("R", 1, vec!["alice".to_owned()]);
+        let credential =
+            Credential::config_entry(principal.clone(), "opaque", None, vec![7; 7].into());
+        let mut cache = CCache::new(principal);
+        cache
+            .header_mut()
+            .fields
+            .push(HeaderField::new(1, vec![0; 8])?);
+        cache
+            .header_mut()
+            .fields
+            .push(HeaderField::new(2, vec![9; 3])?);
+        cache.credentials_mut().push(credential);
+        // When it is serialized (the test build asserts the output never outgrows its capacity).
+        let encoded = cache.to_bytes()?;
+        // Then the bytes parse back to the same cache.
         assert_eq!(CCache::parse(&encoded)?, cache);
         Ok(())
     }

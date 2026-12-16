@@ -75,7 +75,7 @@ pub fn parse(record: &[u8]) -> Option<Target> {
 /// four-byte header.
 ///
 /// MIT keeps the weight unused and the target as the rest of the data
-/// (`src/lib/krb5/os/dnssrv.c:214-257`).
+/// (`src/lib/krb5/os/dnssrv.c:224-234`).
 #[must_use]
 #[inline]
 pub fn split_rdata(rdata: &[u8]) -> Option<(u16, &[u8])> {

@@ -111,7 +111,7 @@ async fn a_lone_root_target_stays_service_unavailable() -> Result<(), TestError>
 }
 
 /// FU-DSC-P02: an unresolvable published KDC target gives the endpoint-failure shape of
-/// kpasswd (MIT `sendto_kdc.c:758-786` skips it, `:1603` is `KRB5_KDC_UNREACH`).
+/// kpasswd (MIT `sendto_kdc.c:773-779` skips it, `:1603` is `KRB5_KDC_UNREACH`).
 #[tokio::test]
 async fn kdc_target_that_does_not_resolve_is_an_endpoint_failure() -> Result<(), TestError> {
     // Given a published set whose only target does not exist.

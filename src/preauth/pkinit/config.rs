@@ -45,7 +45,7 @@ fn relation<'config>(config: &'config Config, realm: &str, name: &str) -> Option
 ///
 /// The buffer is sized from the file, and a source that reports no size (a pipe, a `/dev/fd`
 /// path, a `/proc` file, a file that grows while it is read) grows it through
-/// [`crate::staging::room`], which wipes the block it replaces, so no copy of the key text is
+/// [`crate::staging::try_room`], which wipes the block it replaces, so no copy of the key text is
 /// freed unerased. One byte past `limit` is read, so a longer file is told from one of exactly
 /// `limit` bytes, and no more.
 ///

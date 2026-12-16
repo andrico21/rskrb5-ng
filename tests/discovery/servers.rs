@@ -518,6 +518,14 @@ async fn the_root_name_is_skipped_and_an_ip_literal_passes_through() -> Result<(
         .discover_kdcs(&config(false, None)?, REALM, KdcProtocol::Tcp)
         .await;
     assert_eq!(authorities(&by_srv?), vec!["127.0.0.1:2088".to_owned()]);
+    // And the root name was asked for nothing (FU-DSC-P51): `.` is the owner name of a question.
+    assert!(
+        dns.questions()?
+            .iter()
+            .all(|question| !question.ends_with(" .")),
+        "{:?}",
+        dns.questions()?
+    );
     Ok(())
 }
 
@@ -701,6 +709,47 @@ async fn a_realm_that_forms_no_owner_name_is_a_lookup_error_without_a_question()
         );
         assert_eq!(dns.questions()?, Vec::<String>::new(), "{uri_lookup}");
     }
+    Ok(())
+}
+
+/// FU-DSC-P52: a site that holds a backslash forms no lookup name: it is not asked, and the
+/// realm's own name answers, as it does for a site whose lookup fails (`dnssrv.c:289-294`).
+#[tokio::test]
+async fn a_site_that_holds_a_backslash_is_not_asked() -> Result<(), TestError> {
+    // Given the servers of the realm's own name, which the profile's sites do not have.
+    let dns = Dns::start([
+        (
+            "_kerberos._tcp.test.gokrb5.",
+            RecordType::SRV,
+            Reply::Records(vec![srv(0, 4088, "127.0.0.1.")?]),
+        ),
+        (
+            KDC_URI,
+            RecordType::Unknown(256),
+            Reply::Records(vec![uri(0, "krb5srv::tcp:127.0.0.1:6088")]),
+        ),
+    ])
+    .await?;
+    for site in ["site\\", "site\\1", "site\\123"] {
+        // When the KDCs are discovered for such a site by SRV and by URI.
+        let by_srv = via(&dns)?
+            .discover_kdcs(&config(false, Some(site))?, REALM, KdcProtocol::Tcp)
+            .await;
+        let by_uri = via(&dns)?
+            .discover_kdcs(&config(true, Some(site))?, REALM, KdcProtocol::Tcp)
+            .await;
+        // Then the realm's servers answer.
+        assert_eq!(authorities(&by_srv?), ["127.0.0.1:4088"], "{site}");
+        assert_eq!(authorities(&by_uri?), ["127.0.0.1:6088"], "{site}");
+    }
+    // And no question named a site.
+    assert!(
+        dns.questions()?
+            .iter()
+            .all(|question| !question.contains("_sites")),
+        "{:?}",
+        dns.questions()?
+    );
     Ok(())
 }
 
@@ -968,33 +1017,47 @@ async fn an_unformable_realm_and_an_absent_set_fail_for_different_reasons() -> R
     Ok(())
 }
 
-/// FU-DSC-P46: a realm that ends in a backslash forms no fully qualified lookup name, so no
-/// question is sent, at the SRV step and at the URI step alike.
+/// FU-DSC-P46, FU-DSC-P52: a realm that holds a backslash forms no lookup name, so no question
+/// is sent, at the SRV step and at the URI step alike.
 ///
-/// The root dot that the lookup name ends in would be the escaped character of the last label:
-/// a name that is not fully qualified, which a resolver with a search list qualifies.
+/// The rule refuses the text whatever follows the backslash: the end of the realm (the root dot
+/// that the lookup name ends in would be the escaped character), a numeric escape, a dot,
+/// another backslash.
 #[tokio::test]
-async fn a_realm_that_ends_in_a_backslash_sends_no_question() -> Result<(), TestError> {
-    for uri_lookup in [false, true] {
-        // Given a peer that answers every question, and a realm that ends in a backslash.
-        let dns = Dns::start([]).await?;
-        // When the KDCs of the realm are discovered with the URI step off and on.
-        let found = via(&dns)?
-            .discover_kdcs(&config(uri_lookup, None)?, "EXAMPLE\\", KdcProtocol::Tcp)
-            .await;
-        // Then the lookup is an error and nothing was asked.
-        assert!(
-            matches!(
-                &found,
-                Err(ClientError::DnsSrvLookup {
-                    realm: _,
-                    protocol: _,
-                    message: _
-                })
-            ),
-            "{uri_lookup}: {found:?}"
-        );
-        assert_eq!(dns.questions()?, Vec::<String>::new(), "{uri_lookup}");
+async fn a_realm_that_holds_a_backslash_sends_no_question() -> Result<(), TestError> {
+    for realm in [
+        "EXAMPLE\\",
+        "EXAMPLE\\1",
+        "EXAMPLE\\12",
+        "EXAMPLE\\123",
+        "EXAMPLE\\\\",
+        "EXAM\\.PLE",
+    ] {
+        for uri_lookup in [false, true] {
+            // Given a peer that answers every question, and a realm that holds a backslash.
+            let dns = Dns::start([]).await?;
+            // When the KDCs of the realm are discovered with the URI step off and on.
+            let found = via(&dns)?
+                .discover_kdcs(&config(uri_lookup, None)?, realm, KdcProtocol::Tcp)
+                .await;
+            // Then the lookup is an error and nothing was asked.
+            assert!(
+                matches!(
+                    &found,
+                    Err(ClientError::DnsSrvLookup {
+                        realm: _,
+                        protocol: _,
+                        message: _
+                    })
+                ),
+                "{realm} {uri_lookup}: {found:?}"
+            );
+            assert_eq!(
+                dns.questions()?,
+                Vec::<String>::new(),
+                "{realm} {uri_lookup}"
+            );
+        }
     }
     Ok(())
 }

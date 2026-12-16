@@ -2208,22 +2208,22 @@ Further behaviour changes of this release:
   Active Directory host name) is looked up. The DNS name of a URI target is
   formed by a relaxed rule that refuses an empty label, a label longer than 63
   bytes, a name longer than 255 wire bytes, a control character or white space,
-  a label that starts with a hyphen, ASCII punctuation other than `-` and `_`
-  (a `*` is formed only as the first character of a label, and an escaped dot
-  is formed as a dot inside the label), a colon, a numeric backslash escape
-  (`\DDD`, read as three octal digits) that has another digit or that another
-  character cuts short, and non-ASCII text that IDNA refuses. A lone backslash,
-  or a numeric escape of fewer than three digits, that ends the text is
-  dropped, and a target host that ends in a backslash forms no name. A failing
-  resolver (SERVFAIL, refusal, timeout) aborts the discovery of the role. An
-  SRV target is not read that way: it is looked up under the name its record
-  carries (FU-DSC-P37), so a target with a control character in a label is
-  asked and skipped only when the server has no address data for it, and a
-  failing resolver aborts the discovery for it as for any other target.
-  (FU-DSC-P34).
-- A URI target host, a realm and a host whose TXT realm is looked up that end
-  in a backslash form no DNS name: no question is sent for them, and such a
-  host has no TXT realm. (FU-DSC-P46, FU-DSC-P48).
+  an ASCII label that starts with a hyphen (a label with non-ASCII text is
+  IDNA-encoded first, so `-é` is formed as `xn----bga`), ASCII punctuation
+  other than `-` and `_` (a `*` is formed only as the first character of a
+  label), a colon, a backslash, non-ASCII text that IDNA refuses, and a name
+  without a label (the root name, the empty name and a lone `*`, whose wildcard
+  the resolver does not count as a label). A failing resolver (SERVFAIL,
+  refusal, timeout) aborts the discovery of the role. An SRV target is not read
+  that way: it is looked up under the name its record carries (FU-DSC-P37), so
+  a target with a control character in a label is asked and skipped only when
+  the server has no address data for it, and a failing resolver aborts the
+  discovery for it as for any other target. (FU-DSC-P34, FU-DSC-P52).
+- A URI target host, a realm, a site, a host whose TXT realm is looked up and a
+  host whose canonical name is looked up that hold a backslash form no DNS
+  name: no question is sent for them. (FU-DSC-P46, FU-DSC-P48, FU-DSC-P53).
+- A URI target host and a host to canonicalize that are the root dot or empty
+  form no DNS name: no question is sent for them. (FU-DSC-P51).
 - A realm, a site or a host name with an underscore label (such as
   `MY_REALM.EXAMPLE`) is looked up in DNS for SRV, URI, TXT realm and
   canonical-name discovery. v0.2.2 sent no SRV question for such a realm and
@@ -2239,23 +2239,36 @@ Further behaviour changes of this release:
   text, which the system resolver refuses. (FU-DSC-P42).
 - The canonical host name of a host-based service principal is taken from DNS
   (the name that the address records of the host carry and, with `rdns`, the
-  PTR name of its first address) only when it is a host name: every label holds
-  letters, digits, hyphens and underscores and none starts with a hyphen. A
-  CNAME or PTR answer that is no host name leaves the host as it is, where MIT
-  takes the name that `getaddrinfo` and `getnameinfo` give (`glibc` gives the
-  passed-in name for such a CNAME target and fails `getnameinfo` for such a PTR
-  name). The first PTR record of a DNS answer decides the reverse name, and an
-  address that the system hosts file lists under several names is named by the
-  name with the most labels, of equal counts the first by text, so the name is
-  the same on every call. A one-label host gets the `qualify_shortname` suffix
-  only when DNS gave no answer for it: an answer whose name is refused and an
-  IP literal are answers and are not qualified, as in MIT. An IP literal is
-  what `std::net::IpAddr` parses: the numeric forms that `inet_aton` also
-  accepts (`2130706433`, `0x7f000001`, `127.1`) and an IPv6 literal with a zone
-  (`fe80::1%eth0`, which MIT answers as numeric when the interface exists) are
-  looked up as names, so a one-label one may be qualified and a numeric form
+  PTR name of its first address) or from the system hosts file only when it is
+  a host name: every label holds letters, digits, hyphens and underscores and
+  none starts with a hyphen. A CNAME, PTR or hosts-table name that is no host
+  name leaves the host as it is, where MIT takes the name that `getaddrinfo`
+  and `getnameinfo` give: `glibc` gives the passed-in name for such a CNAME
+  target, fails `getnameinfo` for such a PTR name and returns a hosts-table
+  name whatever it is, so only the hosts-table refusal is stricter than MIT.
+  The first PTR record of a DNS answer decides the reverse name. The system
+  hosts file answers before DNS is asked, as in `getaddrinfo`: a host that it
+  lists, with or without `rdns`, and an address that it lists are named by
+  `localhost` when that is one of the names of the address, else by the name
+  with the most labels, of equal counts the first by text, so the name is the
+  same on every call. `glibc` takes the first name of the first line that lists
+  the host or the address, which is the same name on the loopback lines of the
+  stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker,
+  Kubernetes and WSL and on a line that starts with the host's full name, and
+  another name when the first name has fewer labels than another (`::1
+  localhost6 localhost6.localdomain6`) or as many and is later by text, when a
+  later line lists a name that this rule prefers, and for `127.0.0.1
+  localhost.localdomain localhost`. A hosts file that cannot be read (one byte
+  that is not UTF-8 is enough) is an empty table, as it is for the resolver's
+  own table. A one-label host gets the `qualify_shortname` suffix only when no
+  lookup answered for it: an answer whose name is refused and an IP literal are
+  answers and are not qualified, as in MIT. An IP literal is what
+  `std::net::IpAddr` parses. The numeric forms that `inet_aton` also accepts
+  (`2130706433`, `0x7f000001`, `127.1`) are looked up as names, and an IPv6
+  literal with a zone (`fe80::1%eth0`) forms no DNS name and is not looked up.
+  Neither is an answer, so a one-label one may be qualified and a numeric form
   does not get the reverse name of its address, where MIT's `getaddrinfo`
-  answers them as numeric. (FU-DSC-P44, FU-DSC-P45).
+  answers them as numeric. (FU-DSC-P44, FU-DSC-P45, FU-DSC-P49, FU-DSC-P50).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).
