@@ -9,11 +9,15 @@ use core::iter;
 use sha1::{Digest, Sha1};
 
 #[cfg(feature = "spake")]
-use super::{Client, Group, Message, Policy, Step, group};
-use super::{Derivation, Params, kdf};
-use crate::keytab::EncryptionKey;
+use super::{Client, Message, Policy, Step, group};
+use super::{Derivation, Group, Params, kdf};
 #[cfg(feature = "spake")]
-use crate::{crypto::KerberosEtype, error::Spake};
+use crate::error::Spake;
+use crate::{
+    capacity_observer_tests::{assert_never_reallocated, forget},
+    crypto::{KerberosEtype, prf},
+    keytab::EncryptionKey,
+};
 
 /// One appendix C vector; every field is hex.
 struct Vector {
@@ -508,6 +512,18 @@ fn sha1(parts: &[&[u8]]) -> Vec<u8> {
         .to_vec()
 }
 
+/// The registry parameters of the SHA-1 copy of edwards25519 (group -1).
+const fn sha1_params() -> Params {
+    Params {
+        id: -1,
+        name: "edwards25519 with SHA-1",
+        mult_len: 32,
+        elem_len: 32,
+        hash_len: 20,
+        hash: sha1,
+    }
+}
+
 /// The SHA-1 vector: transcript and the multi-block `K'[n]` derivation.
 #[test]
 fn rfc9588_sha1_vector_derives_two_hash_blocks() -> Result<(), Box<dyn Error>> {
@@ -521,13 +537,49 @@ fn rfc9588_sha1_vector_derives_two_hash_blocks() -> Result<(), Box<dyn Error>> {
         vector.wbytes,
         "w of group -1"
     );
-    let params = Params {
-        id: -1,
-        name: "edwards25519 with SHA-1",
-        mult_len: 32,
-        elem_len: 32,
-        hash_len: 20,
-        hash: sha1,
-    };
-    assert_transcript_and_keys(vector, &params)
+    assert_transcript_and_keys(vector, &sha1_params())
+}
+
+/// The `K'[n]` seed is staged in a block that no write outgrows.
+///
+/// The seed holds key material: a block that a write outgrows is freed with a prefix of it,
+/// unerased. The block has room for the seed and the last hash block, whatever the group's hash
+/// (the SHA-1 vector writes two blocks) and the enctype.
+#[test]
+fn spake_seed_is_never_reallocated() -> Result<(), Box<dyn Error>> {
+    for vector in &VECTORS {
+        let params = if vector.group == -1_i32 {
+            sha1_params()
+        } else {
+            Group::from_id(vector.group)
+                .ok_or("unknown group")?
+                .params()
+        };
+        let key = EncryptionKey::new(vector.etype, bytes(vector.key)?);
+        let etype = KerberosEtype::from_etype_id(vector.etype).ok_or("unknown etype")?;
+        let (wbytes, result, thash, body) = (
+            bytes(vector.wbytes)?,
+            bytes(vector.shared)?,
+            bytes(vector.thash_final)?,
+            bytes(vector.body)?,
+        );
+        let derivation = Derivation {
+            params,
+            key: &key,
+            wbytes: &wbytes,
+            result: &result,
+            thash: &thash,
+            body: &body,
+        };
+        for index in 0_u32..4 {
+            forget();
+            drop(kdf::derive(&derivation, index)?);
+            assert_never_reallocated(
+                "spake seed",
+                &format!("{} K'[{index}]", vector.name),
+                prf::seed_len(etype) + params.hash_len,
+            );
+        }
+    }
+    Ok(())
 }
