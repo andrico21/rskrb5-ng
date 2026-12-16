@@ -10,6 +10,7 @@ use core::{net::IpAddr, str::FromStr as _};
 use std::{
     fs::File,
     io::{self, Read as _},
+    path::Path,
 };
 
 use hickory_resolver::{Hosts, TokioResolver, proto::rr};
@@ -164,10 +165,20 @@ impl HostsTable {
     }
 
     /// The table of the system hosts file.
+    ///
+    /// The tests of `expand` read a file of their own through the path that a test injects on its
+    /// thread: the system file is the machine's, and no test may change it.
     fn from_system() -> Self {
-        Self::from_read(
-            File::open(SYSTEM_HOSTS).and_then(|file| read_bounded(file, MAX_HOSTS_BYTES)),
-        )
+        #[cfg(test)]
+        if let Some(path) = tests::injected_path() {
+            return Self::from_path(path);
+        }
+        Self::from_path(SYSTEM_HOSTS)
+    }
+
+    /// The table of the hosts file at `path`.
+    fn from_path(path: impl AsRef<Path>) -> Self {
+        Self::from_read(File::open(path).and_then(|file| read_bounded(file, MAX_HOSTS_BYTES)))
     }
 
     /// The first line that lists `address`: the line that names the address.
@@ -567,18 +578,19 @@ impl CanonicalizationPolicy {
 mod tests {
     use alloc::sync::Arc;
     use core::{
+        cell::RefCell,
         error::Error,
         net::{Ipv4Addr, SocketAddr},
         sync::atomic::{AtomicUsize, Ordering},
         time::Duration,
     };
-    use std::{fs, io};
+    use std::{env, fs, io, path::PathBuf, process};
 
     use hickory_resolver::proto::rr::Name;
     use tokio::{net::UdpSocket, task::JoinHandle, time::timeout};
 
     use super::{
-        CanonicalizationPolicy, HostsLine, HostsTable, SYSTEM_HOSTS, host_text, read_bounded,
+        CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, host_text, read_bounded,
         reverse_name,
     };
     use crate::{client::transport::Tokio, config::Config, discovery::records::dns_resolver};
@@ -762,6 +774,62 @@ mod tests {
         Ok(())
     }
 
+    std::thread_local! {
+        /// The file that stands for the system hosts file on this thread.
+        static SYSTEM_FILE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    }
+
+    /// The file that stands for the system hosts file on this thread, if a test injected one.
+    pub(super) fn injected_path() -> Option<PathBuf> {
+        SYSTEM_FILE.with(|cell| cell.borrow().clone())
+    }
+
+    /// A path that stands for the system hosts file on this thread until it is dropped.
+    ///
+    /// `expand` reads the table itself, and the machine's file must not decide a test, so a test
+    /// that runs the real read on a file of its own injects the path here; no test changes the
+    /// system file or the environment.
+    struct SystemFile {
+        /// The file or directory that the read opens.
+        path: PathBuf,
+        /// Whether the file was written for this test and is removed when it is dropped.
+        owned: bool,
+    }
+
+    impl SystemFile {
+        /// A file of `contents`, written for this test, that stands for the system hosts file.
+        fn with(contents: &[u8]) -> io::Result<Self> {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let path = env::temp_dir().join(format!(
+                "rskrb5-hosts-{}-{}",
+                process::id(),
+                NEXT.fetch_add(1, Ordering::SeqCst)
+            ));
+            fs::write(&path, contents)?;
+            Ok(Self::stand_in(path, true))
+        }
+
+        /// An existing path, which is never removed, as the system hosts file.
+        fn at(path: PathBuf) -> Self {
+            Self::stand_in(path, false)
+        }
+
+        /// Inject `path` on this thread.
+        fn stand_in(path: PathBuf, owned: bool) -> Self {
+            SYSTEM_FILE.with(|cell| *cell.borrow_mut() = Some(path.clone()));
+            Self { path, owned }
+        }
+    }
+
+    impl Drop for SystemFile {
+        fn drop(&mut self) {
+            SYSTEM_FILE.with(|cell| *cell.borrow_mut() = None);
+            if self.owned {
+                let _removed = fs::remove_file(&self.path);
+            }
+        }
+    }
+
     /// A DNS server on a loopback UDP port that refuses every name (NXDOMAIN) and counts the
     /// questions it received.
     ///
@@ -874,9 +942,10 @@ mod tests {
             }
         }
         for literal in ["127.0.0.1", "::1"] {
+            let table = HostsTable::parse(GENTOO);
             assert_eq!(
-                expand_over(GENTOO, "rdns = true", literal).await?,
-                "tux.homenetwork",
+                expand_counting(&table, "rdns = true", literal).await?,
+                ("tux.homenetwork".to_owned(), 0),
                 "{literal} rdns = true"
             );
             assert_eq!(
@@ -1079,8 +1148,20 @@ mod tests {
         Ok(())
     }
 
+    /// A reader whose every read fails.
+    struct Failing;
+
+    impl io::Read for Failing {
+        fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        }
+    }
+
     /// FU-DSC-P54: the read of the hosts file stops at its bound and never returns a part of a
-    /// longer file.
+    /// longer file, and a read that fails is an error.
+    ///
+    /// The bound of `expand` holds the largest hosts-format block list that `StevenBlack/hosts`
+    /// publishes (5,030,945 bytes on 2026-12-16) and refuses a file of the bound plus one byte.
     #[test]
     fn a_file_over_the_bound_is_an_error_and_one_at_the_bound_is_read() -> Result<(), Box<dyn Error>>
     {
@@ -1096,18 +1177,140 @@ mod tests {
                 .ok_or("a file over the bound was read")?;
             assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{bound}");
         }
+        let largest = io::Read::take(io::repeat(b'#'), 5_030_945);
+        assert_eq!(read_bounded(largest, MAX_HOSTS_BYTES)?.len(), 5_030_945);
+        let over = io::Read::take(io::repeat(b'#'), MAX_HOSTS_BYTES.saturating_add(1));
+        let error = read_bounded(over, MAX_HOSTS_BYTES)
+            .err()
+            .ok_or("a file over the bound of expand was read")?;
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        let failed = read_bounded(Failing, 4)
+            .err()
+            .ok_or("a failed read gave bytes")?;
+        assert_eq!(failed.kind(), io::ErrorKind::PermissionDenied);
         Ok(())
     }
 
-    /// FU-DSC-P54: `expand` reads the table of the system hosts file, which opens on Windows
-    /// through the object-manager link `\SystemRoot`.
+    /// FU-DSC-P54: `expand` reads the table of the system hosts file, at the path that
+    /// `Hosts::from_system` of `hickory-resolver` 0.26.3 reads (`hosts_path`).
     ///
-    /// The table is that of the file this machine has, read and parsed here by the same functions.
+    /// The oracle names that path itself, not the constant of the code: `/etc/hosts` on Unix and
+    /// `%SystemRoot%\System32\drivers\etc\hosts` on Windows, where the code opens it through the
+    /// object-manager link `\SystemRoot`. The two reads parse the same bytes, so the tables are
+    /// equal on every machine (an empty one where the file cannot be read).
     #[test]
     fn the_system_table_is_the_table_of_the_system_file() {
-        let file = fs::read(SYSTEM_HOSTS);
+        #[cfg(unix)]
+        let path = PathBuf::from("/etc/hosts");
         #[cfg(windows)]
-        assert!(file.is_ok(), "{SYSTEM_HOSTS} did not open");
-        assert_eq!(HostsTable::from_system(), HostsTable::from_read(file));
+        let path = PathBuf::from(env::var_os("SystemRoot").unwrap_or_default())
+            .join(r"System32\drivers\etc\hosts");
+        assert_eq!(
+            HostsTable::from_system(),
+            HostsTable::from_read(fs::read(path))
+        );
+    }
+
+    /// FU-TST-P60: the real `expand` reads the system hosts file and names a host that it lists.
+    ///
+    /// The file is one of the test's own, injected as the system file of this thread. No DNS
+    /// question is sent for the listed host, with and without `rdns`, and a mutant that hands an
+    /// empty table to `expand_with_hosts` (or reads another file) names `sysmarker` by the
+    /// question that it asks instead.
+    #[tokio::test]
+    async fn expand_names_a_host_by_the_system_hosts_file() -> Result<(), Box<dyn Error>> {
+        let _file = SystemFile::with(b"# a comment\n10.9.8.7 sysmarker.example sysmarker\n")?;
+        for rdns in ["false", "true"] {
+            let dns = Refusing::start().await?;
+            let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
+            let policy = policy(&format!("rdns = {rdns}"))?;
+            for host in ["sysmarker", "10.9.8.7"] {
+                let expected = if host == "10.9.8.7" && rdns == "false" {
+                    host
+                } else {
+                    "sysmarker.example"
+                };
+                assert_eq!(
+                    policy.expand(&transport, host, true).await?,
+                    expected,
+                    "{host} rdns = {rdns}"
+                );
+            }
+            assert_eq!(dns.questions(), 0, "rdns = {rdns}");
+        }
+        Ok(())
+    }
+
+    /// FU-TST-P60: a system hosts file that cannot be read is an empty table for the real
+    /// `expand`, and the question IS asked.
+    ///
+    /// A path that does not exist, a directory (the read fails after the open on Unix), a file
+    /// with a byte that is not UTF-8 and a file with a UTF-16 byte-order mark each leave the
+    /// host `kdc` unlisted, so DNS is asked, finds nothing and `qualify_shortname` qualifies the
+    /// host. A mutant that panics on the failed read, or returns its error, fails here.
+    #[tokio::test]
+    async fn expand_over_an_unreadable_system_hosts_file_asks_dns() -> Result<(), Box<dyn Error>> {
+        let missing = env::temp_dir().join(format!("rskrb5-hosts-missing-{}", process::id()));
+        let unreadable = [
+            SystemFile::at(missing),
+            SystemFile::at(env::temp_dir()),
+            SystemFile::with(b"127.0.0.1 localhost\n# caf\xe9\n10.0.0.30 kdc\n")?,
+            SystemFile::with(b"\xff\xfe1\x000\x00.\x000\x00 \x00k\x00d\x00c\x00\n\x00")?,
+        ];
+        for file in unreadable {
+            let dns = Refusing::start().await?;
+            let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
+            let policy = policy("rdns = false\nqualify_shortname = corp.example")?;
+            assert_eq!(
+                policy.expand(&transport, "kdc", true).await?,
+                "kdc.corp.example",
+                "{:?}",
+                file.path
+            );
+            assert!(
+                dns.questions() > 0,
+                "{:?}: no question was asked",
+                file.path
+            );
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P54: a host that forms no DNS name is never looked up, so the table is not consulted
+    /// for it, and no question is sent.
+    #[tokio::test]
+    async fn a_host_that_forms_no_dns_name_is_not_looked_up_in_the_table()
+    -> Result<(), Box<dyn Error>> {
+        let table = HostsTable::parse("10.0.0.3 a--b.example -lead.example\n");
+        for rdns in ["false", "true"] {
+            assert_eq!(
+                expand_counting(&table, &format!("rdns = {rdns}"), "-lead.example").await?,
+                ("-lead.example".to_owned(), 0),
+                "rdns = {rdns}"
+            );
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P54: with an empty table the resolver's own `localhost` zone names a loopback
+    /// address, on every call, and its own copy of the machine's hosts file is not consulted.
+    ///
+    /// The machine's file lists `::1` under several names on Debian, Ubuntu and WSL, and the
+    /// resolver's table keeps them in a `HashMap` of random order: 32 calls with the real file
+    /// behind the resolver would name `::1` by another name than `localhost` in all but 2^-31 of
+    /// the runs there.
+    #[tokio::test]
+    async fn an_empty_table_names_loopback_by_the_resolvers_own_zone() -> Result<(), Box<dyn Error>>
+    {
+        for literal in ["127.0.0.1", "::1"] {
+            for _ in 0_u8..32_u8 {
+                assert_eq!(
+                    expand_counting(&HostsTable::default(), "rdns = true", literal).await?,
+                    ("localhost".to_owned(), 0),
+                    "{literal}"
+                );
+            }
+        }
+        Ok(())
     }
 }
