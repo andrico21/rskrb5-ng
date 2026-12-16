@@ -353,16 +353,17 @@ impl CanonicalizationPolicy {
     /// relaxed rule, is never looked up.
     ///
     /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
-    /// does, and is read once per call, in file order. A host that it lists is named by the first
-    /// name of the first line that lists it and, with `rdns`, by the first name of the first line
-    /// that lists the address of that line; an address that it lists is named, with `rdns`, by the
-    /// first name of the first line that lists the address, not by a PTR question; and no DNS
-    /// question is sent for either. A first name that is no host name leaves the host as it is.
-    /// Any other address is named by the first PTR record of the DNS answer. `getaddrinfo` and
-    /// `getnameinfo` of `glibc` give the same names, so the names equal theirs on the stock hosts
-    /// files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes, WSL and cloud-init
-    /// and on the file of the Gentoo handbook, and a host written with its root dot (`kdc.`) is
-    /// compared as text and finds no entry, as in `glibc`. The names differ where
+    /// does. This crate reads it once per call and keeps its lines in file order. A host that it
+    /// lists is named by the first name of the first line that lists it and, with `rdns`, by the
+    /// first name of the first line that lists the address of that line; an address that it lists
+    /// is named, with `rdns`, by the first name of the first line that lists the address, not by a
+    /// PTR question; and no DNS question is sent for either. A first name that is no host name
+    /// leaves the host as it is. Any other address is named by the first PTR record of the DNS
+    /// answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names, so the names equal
+    /// theirs on the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker,
+    /// Kubernetes, WSL and cloud-init and on the file of the Gentoo handbook, and a host written
+    /// with its root dot (`kdc.`) is compared as text and finds no entry, as in `glibc`. The names
+    /// differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
     ///   `glibc` the address that it sorts first (RFC 6724: `::1` before `127.0.0.1` where both are
@@ -641,14 +642,14 @@ mod tests {
 
     /// FU-DSC-P54: the syntax of a hosts file is that of `Hosts::read_hosts_conf` of the resolver.
     ///
-    /// A byte-order mark is dropped at the start of the file only, a line ends at its first `#`,
+    /// A byte-order mark is dropped at the start of the file only, a line ends at its FIRST `#`,
     /// white space separates the words, names are lower-cased, and a line that has no IP address
     /// (`IpAddr` syntax: no zone, no `inet_aton` form) or no name is ignored. The lines keep the
     /// order of the file.
     #[test]
     fn a_hosts_file_is_read_line_by_line_in_the_syntax_of_the_resolvers_table()
     -> Result<(), Box<dyn Error>> {
-        let rows: [(&str, Vec<HostsLine>); 13] = [
+        let rows: [(&str, Vec<HostsLine>); 14] = [
             ("10.0.0.1 a\n", vec![line("10.0.0.1", &["a"])?]),
             ("10.0.0.1 a", vec![line("10.0.0.1", &["a"])?]),
             ("\u{feff}10.0.0.1 a\n", vec![line("10.0.0.1", &["a"])?]),
@@ -659,6 +660,14 @@ mod tests {
             (
                 "10.0.0.1 a # b\n# 10.0.0.2 c\n10.0.0.3 d#e\n#\n10.0.0.4\t#f\n",
                 vec![line("10.0.0.1", &["a"])?, line("10.0.0.3", &["d"])?],
+            ),
+            (
+                "10.0.0.1 a # b # c\n10.0.0.2 d ## e\n10.0.0.3 f#g#h\n",
+                vec![
+                    line("10.0.0.1", &["a"])?,
+                    line("10.0.0.2", &["d"])?,
+                    line("10.0.0.3", &["f"])?,
+                ],
             ),
             (
                 "10.0.0.1 a\r\n10.0.0.2\tb \t c\r\n\r\n",
@@ -853,7 +862,13 @@ mod tests {
             let counted = Arc::clone(&received);
             let task = tokio::spawn(async move {
                 let mut buffer = [0_u8; 1500];
-                while let Ok((length, peer)) = socket.recv_from(&mut buffer).await {
+                loop {
+                    let (length, peer) = match socket.recv_from(&mut buffer).await {
+                        Ok(datagram) => datagram,
+                        // Windows reports an earlier reply to a closed client port on the next read.
+                        Err(error) if error.kind() == io::ErrorKind::ConnectionReset => continue,
+                        Err(_) => break,
+                    };
                     let _count = counted.fetch_add(1, Ordering::SeqCst);
                     let Some(reply) = buffer.get_mut(..length).filter(|reply| reply.len() > 3)
                     else {
