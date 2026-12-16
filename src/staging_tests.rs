@@ -1,4 +1,4 @@
-//! The observer of the blocks [`super::room`] replaced and of the joins `concat` made.
+//! The observer of the blocks [`super::try_room`] replaced and of the joins `concat` made.
 //!
 //! The tests of `room`, `try_room`, `concat`, `read`, `read_file` and `presize`, and of the load
 //! sites that stage through them (`Keytab::load`, `CCache::load`, the locked read), are here with
@@ -17,12 +17,14 @@ use super::concat;
 #[cfg(any(feature = "serde", feature = "spnego"))]
 use super::room;
 use super::{presize, read, read_file, try_room};
+#[cfg(feature = "spnego")]
+use crate::capacity_observer_tests::{assert_never_reallocated, capacities, forget};
 
 /// What a replaced block held, and whether every byte was zero after the wipe.
 pub(crate) type Replaced = (Vec<u8>, bool);
 
 std::thread_local! {
-    /// One event per block `room` replaced on this test thread.
+    /// One event per block `try_room` replaced on this test thread.
     static EVENTS: RefCell<Vec<Replaced>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -69,7 +71,7 @@ pub(crate) fn assert_every_block_is_wiped(site: &str) {
     let replaced = outgrown();
     assert!(
         !replaced.is_empty(),
-        "{site}: the buffer grew without replacing a block through staging::room"
+        "{site}: the buffer grew without replacing a block through staging::try_room"
     );
     for (_, wiped) in &replaced {
         assert!(wiped, "{site}: a replaced block was not wiped");
@@ -116,6 +118,10 @@ fn the_replacement_holds_the_room_and_doubles() -> Result<(), Box<dyn Error>> {
 
 /// The join is one block of exactly the summed length, in a zeroizing owner,
 /// and it never goes through `room`, so no earlier block is replaced.
+///
+/// The block is observed after every write (`crate::capacity_observer_tests`): a block that is
+/// reallocated once to the same size ends at the same capacity, and its earlier block holds a
+/// prefix of the parts, freed unerased.
 #[cfg(feature = "spnego")]
 #[test]
 fn the_join_is_one_exact_zeroizing_block() -> Result<(), Box<dyn Error>> {
@@ -129,7 +135,14 @@ fn the_join_is_one_exact_zeroizing_block() -> Result<(), Box<dyn Error>> {
             .map(|part| part.len())
             .try_fold(0_usize, usize::checked_add)
             .ok_or("the lengths overflow")?;
+        forget();
         let joined = owner(parts);
+        assert_never_reallocated("staging concat", &format!("{parts:?}"), total);
+        assert_eq!(
+            capacities("staging concat").len(),
+            parts.len() + 1,
+            "the creation and each part are observed"
+        );
         assert_eq!(joined.as_slice(), parts.concat());
         assert_eq!(joined.capacity(), total, "the block is sized once");
         assert_eq!(joins(), [total], "one join of the summed length");
@@ -183,7 +196,7 @@ pub(crate) fn key(len: usize) -> Vec<u8> {
         .collect()
 }
 
-/// A source that reports no size grows the buffer through `room`: every block that held
+/// A source that reports no size grows the buffer through `try_room`: every block that held
 /// secret bytes is wiped and holds a prefix of them.
 #[test]
 fn a_source_without_a_size_erases_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
@@ -352,7 +365,7 @@ mod sizeless {
         Ok(())
     }
 
-    /// `Keytab::load` reads a size-less file through `staging::room`.
+    /// `Keytab::load` reads a size-less file through `staging::try_room`.
     #[test]
     fn the_keytab_load_wipes_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
         drop(outgrown());
@@ -365,7 +378,7 @@ mod sizeless {
         Ok(())
     }
 
-    /// `CCache::load` reads a size-less file through `staging::room`.
+    /// `CCache::load` reads a size-less file through `staging::try_room`.
     #[test]
     fn the_ccache_load_wipes_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
         drop(outgrown());
@@ -378,7 +391,7 @@ mod sizeless {
         Ok(())
     }
 
-    /// The locked read of the stores reads a size-less file through `staging::room`.
+    /// The locked read of the stores reads a size-less file through `staging::try_room`.
     #[test]
     fn the_locked_read_wipes_every_block_it_outgrows() -> Result<(), Box<dyn Error>> {
         drop(outgrown());
