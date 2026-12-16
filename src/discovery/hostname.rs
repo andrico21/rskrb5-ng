@@ -434,8 +434,8 @@ impl CanonicalizationPolicy {
         let mut canonical = host.to_owned();
         let mut address = host.parse::<IpAddr>().ok();
         // MIT qualifies a one-label name only when `getaddrinfo` gave no answer
-        // (`sn2princ.c:104-108,123`): an address literal and an answer whose name
-        // is refused are answers.
+        // (`sn2princ.c:104-108,123`): a hosts-table entry, an address literal and an
+        // answer whose name is refused are answers.
         let mut answered = address.is_some();
         if address.is_none()
             && let Ok(owner) = owner_name(host)
@@ -538,9 +538,9 @@ impl CanonicalizationPolicy {
 
     /// Qualify, fold and strip `canonical` (MIT `expand_hostname`, `sn2princ.c:121-144`).
     ///
-    /// `answered` is whether DNS answered for `host` (a lookup that returned, or an address
-    /// literal): MIT adds the suffix of `qualify_shortname` only to a one-label name that
-    /// no lookup answered, however the answer's name is judged.
+    /// `answered` is whether a lookup answered for `host` (a DNS answer, a hosts-table entry or
+    /// an address literal): MIT adds the suffix of `qualify_shortname` only to a one-label name
+    /// that no lookup answered, however the answer's name is judged.
     fn finish(&self, host: &str, canonical: &str, answered: bool) -> String {
         let mut name = match &self.qualify {
             Qualify::Suffix(suffix) if !answered && !host.contains('.') => {
