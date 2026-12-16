@@ -276,9 +276,9 @@ mod tests {
 
     /// The characters the generated texts are made of.
     ///
-    /// Letters, digits (including `8` and `9`, which no octal escape has), the dot, the
-    /// backslash, the punctuation the rule treats apart, a non-ASCII letter, white space and a
-    /// character that is none of them.
+    /// Letters, digits, the dot, the backslash, the punctuation the rule treats apart, a
+    /// non-ASCII letter, the three IDNA full stops that the resolver maps to a dot, white space
+    /// and a character that is none of them.
     const TOKENS: [&str; 17] = [
         "a", ".", "\\", "0", "1", "7", "8", "9", "*", "-", "_", "\u{e9}", " ", "!", "\u{3002}",
         "\u{ff0e}", "\u{ff61}",
