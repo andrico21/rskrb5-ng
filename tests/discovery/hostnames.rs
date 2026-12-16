@@ -1,5 +1,9 @@
 //! Hostname canonicalization (MIT-config-14, -34, -35, MIT-dns-4).
 
+extern crate alloc;
+
+use alloc::collections::BTreeSet;
+
 use hickory_resolver::proto::rr::{
     Name, RData, RecordType,
     rdata::{CNAME, PTR},
@@ -67,7 +71,8 @@ fn the_three_modes_order_their_forms() -> Result<(), TestError> {
     Ok(())
 }
 
-/// MIT-config-34: a one-label name gets the suffix only without DNS and only when one is set.
+/// MIT-config-34: `expand_without_dns` gives a one-label name the suffix when one is set (with DNS
+/// only a name that no lookup answered gets it, see `a_failed_lookup_keeps_the_name`).
 #[test]
 fn qualify_shortname_adds_a_suffix_to_one_label_names() -> Result<(), TestError> {
     let set = policy("qualify_shortname = Example.ORG")?;
@@ -288,6 +293,32 @@ async fn a_refused_answer_or_a_literal_is_not_qualified() -> Result<(), TestErro
             .expand(&via(&dns)?, literal, true)
             .await?;
         assert_eq!(host, literal, "literal {literal}, rdns = {rdns}");
+    }
+    Ok(())
+}
+
+/// FU-TST-P53: an address that the system hosts file lists is named the same on every call.
+///
+/// `expand` reads the system hosts file once and names an address that the file lists under
+/// several names by one rule. The resolver's own table keeps its names in a `HashMap` whose hasher
+/// is random per table, so an `expand` that left the file's table out would name `::1` by a name
+/// that changes from call to call on a machine whose loopback line lists several names (Debian,
+/// Ubuntu, WSL, Docker, Kubernetes: `::1 ip6-localhost ip6-loopback`). The test depends on the
+/// file of the machine that runs it: it is vacuous where the loopback lines list one name (macOS,
+/// Windows), and where they list two it fails an `expand` without the table in all but 2^-63 of
+/// runs (64 calls).
+#[tokio::test]
+async fn an_address_that_the_system_hosts_file_lists_is_named_the_same_on_every_call()
+-> Result<(), TestError> {
+    let dns = Dns::start([]).await?;
+    let transport = via(&dns)?;
+    let any = policy("rdns = true")?;
+    for literal in ["::1", "127.0.0.1"] {
+        let mut named = BTreeSet::new();
+        for _ in 0_u8..64_u8 {
+            let _was_new = named.insert(any.expand(&transport, literal, true).await?);
+        }
+        assert_eq!(named.len(), 1, "{literal}: {named:?}");
     }
     Ok(())
 }
