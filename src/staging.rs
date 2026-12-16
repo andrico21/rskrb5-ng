@@ -45,7 +45,8 @@ pub(crate) fn try_room(
     grown.extend_from_slice(bytes);
     let mut outgrown = mem::replace(bytes, grown);
     // The recorder copies fallibly, so that a test under an address-space limit gets the refusal
-    // of the code under test and never an abort of its own; an empty copy is not recorded.
+    // of the code under test and never an abort of its own. An empty copy (the empty first block,
+    // or a copy the allocator refused) is recorded as empty, and `outgrown()` drops it.
     #[cfg(test)]
     let before = {
         let mut copy = Vec::new();
