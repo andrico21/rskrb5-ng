@@ -22,7 +22,7 @@ impl Target {
     ///
     /// The text is the wire text of the name without the dot that roots it: a punycode label
     /// stays as it is and a byte that is not a host-name byte is escaped, as MIT reads the
-    /// name (`ns_name_uncompress`, `src/lib/krb5/os/dnsglue.c:230-243`) before it hands the
+    /// name (`ns_name_uncompress`, `src/lib/krb5/os/dnsglue.c:232-246`) before it hands the
     /// text to `getaddrinfo`, which refuses such a host. The resolver's `Display` decodes a
     /// punycode label to Unicode, which no zone holds.
     pub(crate) fn of_srv(name: &rr::Name) -> Self {
@@ -182,10 +182,10 @@ mod tests {
     /// A URI target that forms no DNS name is `NoName`, not the `NoRecords` of a name that was
     /// asked, and an IP literal is its own address; none of these sends a question.
     ///
-    /// FU-DSC-P46: a text that ends in a backslash forms no fully qualified name either: the root
-    /// dot that the lookup appends would be the escaped character of the last label. The resolver
-    /// is bound to a closed loopback port, so a question that is wrongly sent ends in a failure
-    /// and not in an answer from the network.
+    /// FU-DSC-P46, FU-DSC-P52: a text that holds a backslash forms no DNS name, whatever follows
+    /// it (the end of the text, a digit, a dot, another backslash). The resolver is bound to a
+    /// closed loopback port, so a question that is wrongly sent ends in a failure and not in an
+    /// answer from the network.
     #[tokio::test]
     async fn a_target_that_forms_no_name_is_told_from_an_address() -> Result<(), Box<dyn StdError>>
     {
@@ -196,6 +196,15 @@ mod tests {
             ("a\u{1}b.example", HostLookup::NoName),
             ("a\\", HostLookup::NoName),
             ("host.example\\", HostLookup::NoName),
+            ("a\\1", HostLookup::NoName),
+            ("a\\12", HostLookup::NoName),
+            ("a\\\\", HostLookup::NoName),
+            ("a\\123", HostLookup::NoName),
+            ("a\\400", HostLookup::NoName),
+            ("a\\8", HostLookup::NoName),
+            ("host\\.example", HostLookup::NoName),
+            (".", HostLookup::NoName),
+            ("", HostLookup::NoName),
             (
                 "127.0.0.1",
                 HostLookup::Addresses(vec!["127.0.0.1".to_owned()]),

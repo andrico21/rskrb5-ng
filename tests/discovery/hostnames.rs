@@ -200,6 +200,43 @@ async fn a_host_that_forms_no_name_keeps_its_name_without_a_question() -> Result
     Ok(())
 }
 
+/// FU-DSC-P51: the root name and the empty name are no host names, so a host that is the root dot
+/// or empty is never looked up.
+#[tokio::test]
+async fn a_root_host_asks_no_question() -> Result<(), TestError> {
+    for host in [".", ""] {
+        let dns = Dns::start([]).await?;
+        let canonical = policy("rdns = false")?
+            .expand(&via(&dns)?, host, true)
+            .await?;
+        assert_eq!(canonical, "", "{host:?}");
+        assert_eq!(dns.questions()?, Vec::<String>::new(), "{host:?}");
+    }
+    Ok(())
+}
+
+/// FU-DSC-P53, FU-DSC-P52: a host that holds a backslash forms no DNS name, so it is never looked
+/// up and is qualified like any text that forms no name.
+///
+/// The forward lookup asked `kdc` for `kdc\`, `kdc\1` and `kdc\12` (the text without its cut-short
+/// escape), where `glibc` refuses all three, and it answered with the address of `kdc`.
+#[tokio::test]
+async fn a_host_that_holds_a_backslash_is_never_looked_up() -> Result<(), TestError> {
+    for host in ["kdc\\", "kdc\\1", "kdc\\12", "kdc\\\\"] {
+        // Given a zone that holds `kdc`.
+        let dns =
+            Dns::start([("kdc.", RecordType::A, Reply::Records(vec![documentation()]))]).await?;
+        // When the host is expanded with DNS.
+        let canonical = policy("rdns = false\nqualify_shortname = corp.example")?
+            .expand(&via(&dns)?, host, true)
+            .await?;
+        // Then nothing was asked, and the name is qualified as for a lookup that was never made.
+        assert_eq!(dns.questions()?, Vec::<String>::new(), "{host}");
+        assert_eq!(canonical, format!("{host}.corp.example"), "{host}");
+    }
+    Ok(())
+}
+
 /// The question name a double matches for `name`: the lower-case escaped text.
 fn rule_name(name: &Name) -> &'static str {
     Box::leak(name.to_ascii().to_ascii_lowercase().into_boxed_str())
