@@ -91,8 +91,9 @@ pub(crate) fn lookup_name(
 /// first, so `-é` is formed as `xn----bga`), ASCII punctuation other than `-` and `_` (a `*` is
 /// formed only as the first character of a label), a colon, and non-ASCII text that IDNA
 /// refuses. The rule refuses two more kinds of text: one that holds a backslash (a host, realm
-/// or site name never has one), and one that forms a name without a label, the root or the empty
-/// name, which is no host, realm or site name. The caller keeps a refused name unasked.
+/// or site name never has one), and one that forms a name without a label, which is no host,
+/// realm or site name: the root, the empty name and a lone `*` (the resolver does not count a
+/// leading wildcard as a label). The caller keeps a refused name unasked.
 ///
 /// A text without a backslash that ends in the root dot forms a fully qualified name, so a
 /// caller that appends the dot needs no check of its own.

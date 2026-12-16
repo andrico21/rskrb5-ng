@@ -2212,13 +2212,13 @@ Further behaviour changes of this release:
   IDNA-encoded first, so `-é` is formed as `xn----bga`), ASCII punctuation
   other than `-` and `_` (a `*` is formed only as the first character of a
   label), a colon, a backslash, non-ASCII text that IDNA refuses, and a name
-  without a label (the root name or the empty name). A failing resolver
-  (SERVFAIL, refusal, timeout) aborts the discovery of the role. An SRV target
-  is not read that way: it is looked up under the name its record carries
-  (FU-DSC-P37), so a target with a control character in a label is asked and
-  skipped only when the server has no address data for it, and a failing
-  resolver aborts the discovery for it as for any other target. (FU-DSC-P34,
-  FU-DSC-P52).
+  without a label (the root name, the empty name and a lone `*`, whose wildcard
+  the resolver does not count as a label). A failing resolver (SERVFAIL,
+  refusal, timeout) aborts the discovery of the role. An SRV target is not read
+  that way: it is looked up under the name its record carries (FU-DSC-P37), so
+  a target with a control character in a label is asked and skipped only when
+  the server has no address data for it, and a failing resolver aborts the
+  discovery for it as for any other target. (FU-DSC-P34, FU-DSC-P52).
 - A URI target host, a realm, a site, a host whose TXT realm is looked up and a
   host whose canonical name is looked up that hold a backslash form no DNS
   name: no question is sent for them. (FU-DSC-P46, FU-DSC-P48, FU-DSC-P53).
