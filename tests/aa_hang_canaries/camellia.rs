@@ -3,8 +3,7 @@
 
 use rskrb5_ng::crypto::camellia::CtsCmacEtype;
 
-use super::bounded::bounded;
-use crate::context::TestError;
+use super::bounded::{TestError, bounded};
 
 /// The key derivation of RFC 6803 section 10 returns the checksum key `Kc`.
 ///
