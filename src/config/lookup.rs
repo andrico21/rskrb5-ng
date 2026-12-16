@@ -148,13 +148,13 @@ pub(super) fn admin_kpasswd_servers(realm: &Realm) -> Vec<String> {
 /// (`changepw.c:76-84`). The host is read as the endpoint parser reads it
 /// ([`endpoint_text::classify`]).
 ///
-/// An entry that names no server (an empty host, a host that holds a blank or a colon that
-/// is not part of an IPv6 address, a bracketed host that starts with Unicode white space, a
-/// port text that is not ASCII digits of a `u16`, a `[` that never closes, text after the
-/// closing `]`, a bracketed host that holds another `[`, a bare number) is returned as
-/// written, never rewritten into a server nobody configured, so that the endpoint parser
-/// (`KdcEndpoint::configured_with_default_port`) refuses it by name where the servers are
-/// used.
+/// An entry that names no server (an empty host, a host that holds a blank or a control
+/// character, or a colon that is not part of an IPv6 address, a bracketed host that starts with
+/// Unicode white space, a port text that is not ASCII digits of a `u16`, a `[` that never
+/// closes, text after the closing `]`, a bracketed host that holds another `[`, a bare number)
+/// is returned as written, never rewritten into a server nobody configured, so that the
+/// endpoint parser (`KdcEndpoint::configured_with_default_port`) refuses it by name where the
+/// servers are used.
 ///
 /// An `https://` entry (MIT `parse_uri_if_https`, `locate_kdc.c:217-230`) is
 /// malformed for [`endpoint_text::classify`] (a `:` that is neither a port
