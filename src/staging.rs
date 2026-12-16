@@ -25,8 +25,9 @@ use crate::capacity_observer_tests;
 /// owner and the owner it replaces is wiped, so no earlier byte is freed
 /// unerased. The new block at least doubles the live length, so a run of small
 /// writes copies the staging a logarithmic number of times. A writer calls
-/// this once per value, before copying the value, so a secret is never copied
-/// into a block that a later write of the same value outgrows.
+/// [`room`], which calls this, once per value, before copying the value, so a
+/// secret is never copied into a block that a later write of the same value
+/// outgrows.
 ///
 /// # Errors
 /// Returns the error of the reservation when the room overflows the capacity of a `Vec` or the
@@ -171,7 +172,8 @@ pub(crate) fn concat(parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
 #[path = "staging_tests.rs"]
 pub(crate) mod tests;
 
-/// The test that re-runs this test binary under an address-space limit (Linux only).
+/// The tests that re-run this test binary in child processes: a growth refused under an
+/// address-space limit, and the abort of [`room`] (Linux only).
 #[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,
