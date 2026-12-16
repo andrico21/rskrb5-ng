@@ -591,6 +591,8 @@ mod tests {
     use hickory_resolver::proto::rr::Name;
     use tokio::{net::UdpSocket, task::JoinHandle, time::timeout};
 
+    #[cfg(windows)]
+    use super::SYSTEM_HOSTS;
     use super::{
         CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, host_text, read_bounded,
         reverse_name,
@@ -1257,6 +1259,28 @@ mod tests {
             HostsTable::from_system(),
             HostsTable::from_read(fs::read(resolver_hosts_path()))
         );
+    }
+
+    /// FU-TST-P60: the link that `SYSTEM_HOSTS` names opens on Windows and gives the bytes of the
+    /// hosts file.
+    ///
+    /// Windows ships the file with comments only, so the table of the test above is empty whether
+    /// or not the link opens. This test opens the link and compares the BYTES with a direct read
+    /// of `%SystemRoot%\System32\drivers\etc\hosts` (the path that `hickory-resolver` reads, from
+    /// the `SystemRoot` variable, which a test may read and the code may not). The file exists on
+    /// every Windows install, so a failure to open is a defect.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_system_hosts_file_opens_through_the_object_manager_link()
+    -> Result<(), Box<dyn Error>> {
+        let file = fs::File::open(SYSTEM_HOSTS)
+            .map_err(|error| format!("open {SYSTEM_HOSTS}: {error}"))?;
+        let through_the_link = read_bounded(file, MAX_HOSTS_BYTES)?;
+        let oracle = resolver_hosts_path();
+        let direct =
+            fs::read(&oracle).map_err(|error| format!("read {}: {error}", oracle.display()))?;
+        assert_eq!(through_the_link, direct);
+        Ok(())
     }
 
     /// FU-TST-P60: the real `expand` reads the system hosts file and names a host that it lists.
