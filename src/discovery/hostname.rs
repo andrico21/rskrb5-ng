@@ -86,10 +86,12 @@ const MAX_HOSTS_BYTES: u64 = 16 * 1024 * 1024;
 #[cfg(unix)]
 const SYSTEM_HOSTS: &str = "/etc/hosts";
 
-/// The system hosts file, `%SystemRoot%\System32\drivers\etc\hosts` where `hickory-resolver`
-/// 0.26.3 reads it, through the object-manager link `\SystemRoot` to the same directory: the
-/// ambient-input gate (`tests/ambient_guard.rs`) admits no read of the `SystemRoot` variable on
-/// this path, and no environment variable decides which file names a service.
+/// The system hosts file on Windows, through the object-manager link `\SystemRoot`.
+///
+/// `hickory-resolver` 0.26.3 reads `%SystemRoot%\System32\drivers\etc\hosts`, the same file. The
+/// link avoids the `SystemRoot` variable: the ambient-input gate (`tests/ambient_guard.rs`)
+/// admits no read of it on this path, and no environment variable decides which file names a
+/// service.
 #[cfg(windows)]
 const SYSTEM_HOSTS: &str = r"\\?\GLOBALROOT\SystemRoot\System32\drivers\etc\hosts";
 
@@ -1209,6 +1211,23 @@ mod tests {
         Ok(())
     }
 
+    /// The path that `Hosts::from_system` of `hickory-resolver` 0.26.3 reads (`hosts_path`).
+    fn resolver_hosts_path() -> PathBuf {
+        #[cfg(unix)]
+        {
+            PathBuf::from("/etc/hosts")
+        }
+        #[cfg(windows)]
+        {
+            PathBuf::from(env::var_os("SystemRoot").unwrap_or_default())
+                .join(r"System32\drivers\etc\hosts")
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            PathBuf::new()
+        }
+    }
+
     /// FU-DSC-P54: `expand` reads the table of the system hosts file, at the path that
     /// `Hosts::from_system` of `hickory-resolver` 0.26.3 reads (`hosts_path`).
     ///
@@ -1218,14 +1237,9 @@ mod tests {
     /// equal on every machine (an empty one where the file cannot be read).
     #[test]
     fn the_system_table_is_the_table_of_the_system_file() {
-        #[cfg(unix)]
-        let path = PathBuf::from("/etc/hosts");
-        #[cfg(windows)]
-        let path = PathBuf::from(env::var_os("SystemRoot").unwrap_or_default())
-            .join(r"System32\drivers\etc\hosts");
         assert_eq!(
             HostsTable::from_system(),
-            HostsTable::from_read(fs::read(path))
+            HostsTable::from_read(fs::read(resolver_hosts_path()))
         );
     }
 
