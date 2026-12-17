@@ -171,7 +171,7 @@ where
 /// chosen hash, then random-to-key.
 ///
 /// # Errors
-/// Returns the encoding and key errors.
+/// Returns the encoding and key errors, and [`Error::Malformed`] when the counter overflows.
 pub(super) fn derive(kdf: Kdf, inputs: &Inputs<'_>) -> Result<EncryptionKey, Error> {
     let (kind, length) = etype_of(inputs.etype)?;
     let supp = PkinitSuppPubInfo {

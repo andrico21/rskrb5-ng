@@ -84,7 +84,9 @@ pub(super) fn update(params: &Params, thash: Option<&[u8]>, parts: &[&[u8]]) -> 
 /// Section 7: `K'[number]`, a key of the initial reply key's enctype (MIT `util.c:148-212`).
 ///
 /// # Errors
-/// Returns the enctype, `random-to-key` and `KRB-FX-CF2` errors.
+/// Returns the enctype, `random-to-key` and `KRB-FX-CF2` errors, and
+/// [`Crypto::PrfOutputTooLong`] when the 255 values of the counter, one hash block each, do not
+/// give the seed (no registered group has a hash short enough).
 pub(super) fn derive(input: &Derivation<'_>, number: u32) -> Result<EncryptionKey, Error> {
     let etype = etype(input.key)?;
     let seed_len = prf::seed_len(etype);
@@ -116,7 +118,7 @@ pub(super) fn derive(input: &Derivation<'_>, number: u32) -> Result<EncryptionKe
         capacity_observer_tests::observe("spake seed", &seed);
         counter = counter.checked_add(1).ok_or_else(|| {
             Error::Crypto(Crypto::PrfOutputTooLong {
-                maximum: usize::from(u8::MAX),
+                maximum: usize::from(u8::MAX).saturating_mul(input.params.hash_len),
                 requested: seed_len,
             })
         })?;
