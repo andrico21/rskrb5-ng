@@ -94,7 +94,7 @@ fn host_and_port_are_split_by_the_endpoint_rule() -> Result<(), TestError> {
         ("", None),
         ("host name", None),
         // The record is the least trusted server text: what the profile refuses is refused here
-        // (FU-DSC-P30): a bracket that holds no address, a blank or a control character.
+        // (FU-DSC-P30): a bracket that holds no address, a blank or an ASCII control character.
         ("[a:b]", None),
         ("[a:b]:88", None),
         ("[g::1]", None),

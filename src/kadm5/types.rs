@@ -933,8 +933,8 @@ impl AdminServer {
 ///
 /// Returns [`Error::NoAdminServer`] without a value and
 /// [`Error::BadAdminServer`] for a value that is read as every other server entry is
-/// (`config::endpoint_text`) and names no server: an empty host or one with a blank or a
-/// control character, a bracketed host that starts with Unicode white space, an unclosed
+/// (`config::endpoint_text`) and names no server: an empty host or one with a blank or an
+/// ASCII control character, a bracketed host that starts with Unicode white space, an unclosed
 /// bracket, text after the closing `]`, a bracketed host that holds another `[`, a bare IPv6
 /// address (it needs its brackets), a colon that is not the port separator, a bare number, or
 /// a port that is not ASCII digits of 1 to 65535 (MIT's `atoi` would take a sign and 0).

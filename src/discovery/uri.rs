@@ -116,8 +116,8 @@ fn strip_prefix_ignore_case<'text>(text: &'text str, prefix: &str) -> Option<&'t
 ///
 /// A URI record is unauthenticated DNS data, so it is held to the text the profile accepts: the
 /// port is ASCII digits only (MIT takes `strtoul`, which also accepts a sign,
-/// `src/lib/krb5/krb/parse_host_string.c:106`), a host holds no blank or control character, and
-/// `[host]` and `[host]:port` bracket a host name or an IPv6 address.
+/// `src/lib/krb5/krb/parse_host_string.c:106`), a host holds no blank or ASCII control character,
+/// and `[host]` and `[host]:port` bracket a host name or an IPv6 address.
 ///
 /// A bare number is a port without a host, which a server record cannot use, so it gives `None`,
 /// as an empty text, a leading `:`, a non-numeric port, a `[` in a host that is not bracketed and
