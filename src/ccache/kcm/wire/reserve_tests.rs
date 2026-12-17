@@ -42,6 +42,15 @@ fn assert_exact(request: &Request, what: &str) {
     );
 }
 
+/// The block of `frame` was never grown.
+fn assert_frame_exact(frame: &Zeroizing<Vec<u8>>) {
+    assert_eq!(
+        frame.capacity(),
+        Vec::<u8>::with_capacity(frame.len()).capacity(),
+        "the frame was grown"
+    );
+}
+
 /// `INITIALIZE` reserves the encoded principal before it writes the first byte of it,
 /// also behind a cache name longer than the principal (an amortised reservation
 /// would double the block there).
@@ -100,11 +109,6 @@ fn a_named_request_is_one_exact_block() -> Result<(), Box<dyn Error>> {
 fn a_frame_is_one_exact_block() -> Result<(), Box<dyn Error>> {
     let name = Residual::new("0:1").ok_or("a bad residual")?;
     let call = calls::store(&name, &credential(1, 32, 24))?;
-    let frame = call.request().frame()?;
-    assert_eq!(
-        frame.capacity(),
-        Vec::<u8>::with_capacity(frame.len()).capacity(),
-        "the frame was grown"
-    );
+    assert_frame_exact(&call.request().frame()?);
     Ok(())
 }

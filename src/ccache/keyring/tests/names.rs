@@ -101,7 +101,7 @@ fn primary_payload_matches_mit() -> Result<(), TestError> {
 
 /// The primary-name payload is built in one block of its length.
 #[test]
-fn primary_payload_is_one_exact_block() {
+fn primary_payload_is_one_exact_block() -> Result<(), TestError> {
     for name in ["", "abc", "a-longer-collection-name"] {
         let payload = primary_payload(name);
         assert_eq!(
@@ -110,6 +110,7 @@ fn primary_payload_is_one_exact_block() {
             "{name}"
         );
     }
+    Ok(())
 }
 
 /// The malformed primary payloads of `parse_index` and the version check
