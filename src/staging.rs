@@ -173,8 +173,7 @@ pub(crate) fn concat(parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
 #[path = "staging_tests.rs"]
 pub(crate) mod tests;
 
-/// The tests that re-run this test binary in child processes: a growth refused under an
-/// address-space limit, and the abort of [`room`] (Linux only).
+/// The tests that re-run this test binary in child processes (Linux only).
 #[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,
