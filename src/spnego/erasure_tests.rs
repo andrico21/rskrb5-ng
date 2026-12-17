@@ -598,28 +598,30 @@ fn wrap_encode_staging_is_sized_once() -> Result<(), Error> {
     Ok(())
 }
 
-/// The sealed Wrap plaintext is staged in a block sized for the payload, the filler and the
-/// embedded header, and no write to it grows it. AES has no filler; DES3 pads the payload and the
-/// filler to its eight-octet block, so a payload that is not a multiple of eight has a filler.
+/// The sealed Wrap plaintext is staged in a block sized once for the payload, the filler and the
+/// embedded header.
+///
+/// AES has no filler; DES3 pads the payload and the filler to its eight-octet block, so a payload
+/// that is not a multiple of eight has a filler.
 #[test]
 fn wrap_seal_staging_is_sized_once() -> Result<(), Error> {
     let aes = EncryptionKey::new(17, vec![0x42; 16]);
     let des3 = EncryptionKey::new(16, vec![0x42; 24]);
     for size in PAYLOAD_SIZES {
         forget();
-        let sealed =
+        let aes_sealed =
             WrapToken::new_initiator_sealed_with_confounder(vec![0x77; size], &aes, &[0x55; 16])?;
-        assert_eq!(sealed.ec, 0);
+        assert_eq!(aes_sealed.ec, 0);
         assert_never_reallocated(
             "spnego wrap seal",
             &format!("aes, payload of {size} octets"),
             size + GSS_HEADER_OCTETS,
         );
         forget();
-        let sealed =
+        let des3_sealed =
             WrapToken::new_initiator_sealed_with_confounder(vec![0x77; size], &des3, &[0x55; 8])?;
         let filler = size.wrapping_neg() & 7;
-        assert_eq!(usize::from(sealed.ec), filler);
+        assert_eq!(usize::from(des3_sealed.ec), filler);
         assert_never_reallocated(
             "spnego wrap seal",
             &format!("des3, payload of {size} octets"),
@@ -682,12 +684,15 @@ fn offer_fields_staging_is_reserved_once() -> Result<(), Error> {
     Ok(())
 }
 
+/// A constructor of a response that carries no token yet.
+type ResponseBase = fn() -> super::NegTokenResp;
+
 /// The elements of a response are staged in a block reserved for the response token and the MIC
 /// before the token is written, and for the MIC alone when there is no token.
 #[test]
 fn response_fields_staging_is_reserved_once() -> Result<(), Error> {
     let mic_sizes = [None, Some(0), Some(1), Some(17), Some(256)];
-    let bases: [(&str, usize, fn() -> super::NegTokenResp); 3] = [
+    let bases: [(&str, usize, ResponseBase); 3] = [
         (
             "accept-completed",
             RESPONSE_PREFIX_OCTETS,
