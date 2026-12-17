@@ -334,16 +334,14 @@ async fn a_refused_answer_or_a_literal_is_not_qualified() -> Result<(), TestErro
     Ok(())
 }
 
-/// FU-TST-P53: an address that the system hosts file lists is named the same on every call.
+/// FU-TST-P53 and FU-DSC-P54: an address that the system hosts file lists is named the same on
+/// every call.
 ///
-/// `expand` reads the system hosts file once and names an address that the file lists under
-/// several names by one rule. The resolver's own table keeps its names in a `HashMap` whose hasher
-/// is random per table, so an `expand` that left the file's table out would name `::1` by a name
-/// that changes from call to call on a machine whose loopback line lists several names (Debian,
-/// Ubuntu, WSL, Docker, Kubernetes: `::1 ip6-localhost ip6-loopback`). The test depends on the
-/// file of the machine that runs it: it is vacuous where the loopback lines list one name (macOS,
-/// Windows), and where they list two it fails an `expand` without the table in all but 2^-63 of
-/// runs (64 calls).
+/// `expand` reads the system hosts file once per call and names an address that the file lists by
+/// the first name of the first line that lists it, so the name cannot change from call to call.
+/// The test depends on the file of the machine that runs it: it is vacuous where the file lists
+/// neither loopback address, and it passes on any other file, so it pins no name, only that one
+/// name is given.
 #[tokio::test]
 async fn an_address_that_the_system_hosts_file_lists_is_named_the_same_on_every_call()
 -> Result<(), TestError> {

@@ -744,6 +744,9 @@ does.
 | `rskrb5_ng::discovery::uri::host_port` | `src/discovery/uri.rs` | `discovery_uri` |  |
 | `rskrb5_ng::discovery::uri::split_rdata` | `src/discovery/uri.rs` | `discovery_uri` |  |
 | `rskrb5_ng::discovery::uri::realm_from_txt` | `src/discovery/uri.rs` | `discovery_uri` |  |
+| `rskrb5_ng::discovery::hostname::HostsTable::parse` | `src/discovery/hostname.rs` | - | the text of the local system hosts file, read from a fixed path (`/etc/hosts`, the Windows `drivers\etc\hosts`) after `read_bounded` and a UTF-8 check; no network peer writes it. The function is total over `str` (no index, no `unwrap`), and a scratch test ran it over every text of up to six tokens of address, name, space, tab, CR, LF, `#`, BOM and CRLF (1,111,111 texts) without a panic |
+| `rskrb5_ng::discovery::hostname::read_bounded` | `src/discovery/hostname.rs` | - | reads a local file into a `Vec` and stops one byte past a 16 MiB bound with an error; it parses nothing, and its tests run the bound at, over and under, a failing reader and the largest published block list |
+| `<rskrb5_ng::discovery::hostname::tests::Failing as Read>::read` | `src/discovery/hostname.rs` | - | unit-test double: a reader whose every read fails; it parses nothing |
 | `rskrb5_ng::extensions::K5Identity::from_bytes` | `src/extensions.rs` | `extensions` |  |
 | `rskrb5_ng::extensions::Registry::parse_config` | `src/extensions.rs` | `extensions` |  |
 | `rskrb5_ng::extensions::k5identity::parse_line` | `src/extensions/k5identity.rs` | `extensions` |  |

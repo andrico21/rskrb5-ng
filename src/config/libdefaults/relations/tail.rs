@@ -106,7 +106,7 @@ pub(crate) const RELATIONS_TAIL: [(&str, &str, &str, &str, &str, &str); 22] = [
         "optional string",
         "first system DNS search domain",
         "discovery::hostname::CanonicalizationPolicy::acquire through client::Tokio::get_host_service_ticket, gss::Credential::acquire_host_service_ticket and http::agent::NegotiateHttpClient::with_host_name_policy",
-        "Effective suffix of a one-label name that no DNS lookup answered (an IP literal, and an answer whose name is refused, count as answers); unset adds none because the system resolver configuration is not read to name a service, empty disables",
+        "Effective suffix of a one-label name that no lookup answered (a DNS answer or a hosts-table entry; an IP literal and an answer whose name is refused count as answers); unset adds none because the system resolver configuration is not read to name a service, empty disables",
         "qualify_shortname",
     ),
     (
