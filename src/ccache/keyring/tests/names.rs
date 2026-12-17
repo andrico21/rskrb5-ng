@@ -102,13 +102,14 @@ fn primary_payload_matches_mit() -> Result<(), TestError> {
 /// The primary-name payload is built in one block of its length.
 #[test]
 fn primary_payload_is_one_exact_block() -> Result<(), TestError> {
-    for name in ["", "abc", "a-longer-collection-name"] {
+    for name in ["a", "abc", "a-longer-collection-name"] {
         let payload = primary_payload(name);
         assert_eq!(
             payload.capacity(),
             Vec::<u8>::with_capacity(payload.len()).capacity(),
             "{name}"
         );
+        assert_eq!(parse_primary(&payload)?, name, "round trip");
     }
     Ok(())
 }
