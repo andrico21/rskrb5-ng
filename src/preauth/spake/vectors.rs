@@ -583,12 +583,12 @@ fn spake_seed_is_never_reallocated() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The counter overflow of `K'[n]` reports its limit in bytes.
+///
 /// A hash that yields nothing never fills the seed, so the counter overflows: the error reports
 /// the output the 255 counter values give in BYTES (255 blocks of the group's hash) and the seed
-/// length that was asked for.
-///
-/// The registry's shortest hash is 32 bytes, so no group reaches the guard; a hash function that
-/// returns an empty block is the only way to it.
+/// length that was asked for. The registry's shortest hash is 32 bytes, so no group reaches the
+/// guard; a hash function that returns an empty block is the only way to it.
 #[test]
 fn a_counter_overflow_reports_bytes_not_blocks() -> Result<(), Box<dyn Error>> {
     fn empty(_parts: &[&[u8]]) -> Vec<u8> {
