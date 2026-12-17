@@ -18,7 +18,10 @@ mod tests {
     use core::error::Error;
 
     use super::EVENTS;
-    use crate::ccache::{AuthorizationDataEntry, CCache, Credential, HeaderField, Principal};
+    use crate::ccache::{
+        AuthorizationDataEntry, CCache, Credential, CredentialTimes, EncryptionKey, HeaderField,
+        HostAddress, Principal,
+    };
 
     /// Payload setters erase previous live allocations before container destruction.
     #[test]
@@ -129,6 +132,24 @@ mod tests {
         Ok(())
     }
 
+    /// A version 2 cache with a credential serializes within its preallocated capacity.
+    #[test]
+    fn version_two_serialization_fits_preallocation() -> Result<(), Box<dyn Error>> {
+        // Given a version 2 cache holding one credential (v2 stores the name type, 4 bytes more
+        // per principal than v1, and the key etype once, as v1 and v4 do).
+        let principal = Principal::new("R", 1, vec!["alice".to_owned()]);
+        let credential =
+            Credential::config_entry(principal.clone(), "opaque", None, vec![7; 7].into());
+        let mut cache = CCache::new(principal);
+        cache.version = 2;
+        cache.credentials_mut().push(credential);
+        // When it is serialized (the test build asserts the output never outgrows its capacity).
+        let encoded = cache.to_bytes()?;
+        // Then the bytes parse back to the same version 2 cache.
+        assert_eq!(CCache::parse(&encoded)?, cache);
+        Ok(())
+    }
+
     /// A version 1 cache with a credential serializes within its preallocated capacity.
     #[test]
     fn version_one_serialization_fits_preallocation() -> Result<(), Box<dyn Error>> {
@@ -169,6 +190,76 @@ mod tests {
         let encoded = cache.to_bytes()?;
         // Then the bytes parse back to the same cache.
         assert_eq!(CCache::parse(&encoded)?, cache);
+        Ok(())
+    }
+
+    /// The reservation of `to_bytes` is the encoded length in every version: the block is neither
+    /// outgrown nor longer than the bytes it holds.
+    #[test]
+    fn serialization_reserves_exactly_the_bytes_it_writes_in_every_version()
+    -> Result<(), Box<dyn Error>> {
+        for version in 1_u8..=4 {
+            // Given a cache of this version with a credential that uses every variable part (two
+            // addresses, two authorization data entries, a second ticket) and a configuration entry
+            // (v1 stores no name type, so its principals have type 0).
+            let name_type = i32::from(version != 1);
+            let client =
+                Principal::new("R", name_type, vec!["alice".to_owned(), "admin".to_owned()]);
+            let server = Principal::new(
+                "EXAMPLE.ORG",
+                name_type,
+                vec![
+                    "krbtgt".to_owned(),
+                    "EXAMPLE.ORG".to_owned(),
+                    "x".to_owned(),
+                ],
+            );
+            let rich = Credential::new(
+                client.clone(),
+                server,
+                EncryptionKey::new(18, vec![1; 32]),
+                CredentialTimes::default(),
+                [0; 4],
+                vec![2; 5].into(),
+            )
+            .with_second_ticket(vec![3; 3].into())
+            .with_addresses(vec![
+                HostAddress::ipv4([10, 0, 0, 1]),
+                HostAddress::ipv6([1; 16]),
+            ])
+            .with_auth_data(vec![
+                AuthorizationDataEntry::new(1, vec![4; 3].into()),
+                AuthorizationDataEntry::new(2, vec![5; 9].into()),
+            ]);
+            let mut cache = CCache::new(client.clone());
+            cache.version = version;
+            if version == 4 {
+                cache
+                    .header_mut()
+                    .fields
+                    .push(HeaderField::new(1, vec![0; 8])?);
+                cache
+                    .header_mut()
+                    .fields
+                    .push(HeaderField::new(2, vec![9; 3])?);
+            }
+            cache.credentials_mut().push(rich);
+            cache.credentials_mut().push(Credential::config_entry(
+                client,
+                "opaque",
+                None,
+                vec![7; 7].into(),
+            ));
+            // When it is serialized (the test build asserts the output never outgrows its capacity).
+            let encoded = cache.to_bytes()?;
+            // Then the block holds exactly the bytes, and they parse back to the same cache.
+            assert_eq!(
+                encoded.capacity(),
+                Vec::<u8>::with_capacity(encoded.len()).capacity(),
+                "version {version}: the reservation is not the encoded length"
+            );
+            assert_eq!(CCache::parse(&encoded)?, cache, "version {version}");
+        }
         Ok(())
     }
 

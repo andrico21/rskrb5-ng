@@ -11,11 +11,10 @@ use sha1::{Digest, Sha1};
 #[cfg(feature = "spake")]
 use super::{Client, Message, Policy, Step, group};
 use super::{Derivation, Group, Params, kdf};
-#[cfg(feature = "spake")]
-use crate::error::Spake;
 use crate::{
     capacity_observer_tests::{assert_never_reallocated, forget},
     crypto::{KerberosEtype, prf},
+    error::{Crypto, Spake},
     keytab::EncryptionKey,
 };
 
@@ -580,6 +579,57 @@ fn spake_seed_is_never_reallocated() -> Result<(), Box<dyn Error>> {
                 prf::seed_len(etype) + params.hash_len,
             );
         }
+    }
+    Ok(())
+}
+
+/// The counter overflow of `K'[n]` reports its limit in bytes.
+///
+/// A hash that yields nothing never fills the seed, so the counter overflows: the error reports
+/// the output the 255 counter values give in BYTES (255 blocks of the group's hash) and the seed
+/// length that was asked for. The registry's shortest hash is 32 bytes, so no group reaches the
+/// guard; a hash function that returns an empty block is the only way to it.
+#[test]
+fn a_counter_overflow_reports_bytes_not_blocks() -> Result<(), Box<dyn Error>> {
+    fn empty(_parts: &[&[u8]]) -> Vec<u8> {
+        Vec::new()
+    }
+    let vector = VECTORS
+        .iter()
+        .find(|vector| vector.group == -1_i32)
+        .ok_or("no SHA-1 vector")?;
+    let key = EncryptionKey::new(vector.etype, bytes(vector.key)?);
+    let etype = KerberosEtype::from_etype_id(vector.etype).ok_or("unknown etype")?;
+    let (wbytes, result, thash, body) = (
+        bytes(vector.wbytes)?,
+        bytes(vector.shared)?,
+        bytes(vector.thash_final)?,
+        bytes(vector.body)?,
+    );
+    for hash_len in [1_usize, 20, 32, 64] {
+        let derivation = Derivation {
+            params: Params {
+                hash_len,
+                hash: empty,
+                ..sha1_params()
+            },
+            key: &key,
+            wbytes: &wbytes,
+            result: &result,
+            thash: &thash,
+            body: &body,
+        };
+        let error = kdf::derive(&derivation, 0)
+            .err()
+            .ok_or("a key was derived from an empty hash")?;
+        let Spake::Crypto(Crypto::PrfOutputTooLong { maximum, requested }) = error else {
+            return Err(format!("not a PRF+ length error: {error:?}").into());
+        };
+        assert_eq!(
+            (maximum, requested),
+            (255 * hash_len, prf::seed_len(etype)),
+            "hash of {hash_len} bytes"
+        );
     }
     Ok(())
 }
