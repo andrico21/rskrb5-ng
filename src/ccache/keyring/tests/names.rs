@@ -99,6 +99,19 @@ fn primary_payload_matches_mit() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The primary-name payload is built in one block of its length.
+#[test]
+fn primary_payload_is_one_exact_block() {
+    for name in ["", "abc", "a-longer-collection-name"] {
+        let payload = primary_payload(name);
+        assert_eq!(
+            payload.capacity(),
+            Vec::<u8>::with_capacity(payload.len()).capacity(),
+            "{name}"
+        );
+    }
+}
+
 /// The malformed primary payloads of `parse_index` and the version check
 /// (`cc_keyring.c:555-570,628-630`): a short header, a length past the
 /// payload, an empty name, a NUL, and a name that is not UTF-8.

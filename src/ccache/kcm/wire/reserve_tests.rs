@@ -86,3 +86,25 @@ fn replace_reserves_the_encoded_cache() -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+/// A request that carries only a name is one block of its header and the name.
+#[test]
+fn a_named_request_is_one_exact_block() -> Result<(), Box<dyn Error>> {
+    let name = Residual::new("0:1").ok_or("a bad residual")?;
+    assert_exact(calls::destroy(&name).request(), "destroy");
+    Ok(())
+}
+
+/// The frame of a request that carries a session key is built in one block of its length.
+#[test]
+fn a_frame_is_one_exact_block() -> Result<(), Box<dyn Error>> {
+    let name = Residual::new("0:1").ok_or("a bad residual")?;
+    let call = calls::store(&name, &credential(1, 32, 24))?;
+    let frame = call.request().frame()?;
+    assert_eq!(
+        frame.capacity(),
+        Vec::<u8>::with_capacity(frame.len()).capacity(),
+        "the frame was grown"
+    );
+    Ok(())
+}
