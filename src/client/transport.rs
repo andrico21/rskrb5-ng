@@ -281,7 +281,7 @@ impl KdcEndpoint {
     ///
     /// - a value that `core::net::Ipv6Addr` parses, with an optional `%zone`, is the host, with
     ///   `default_port` (so `fd00::1:88` is an IPv6 address); this form is checked first. A zone
-    ///   is one name: it is not empty and holds no `%`, `:`, `[`, `]`, blank or control
+    ///   is one name: it is not empty and holds no `%`, `:`, `[`, `]`, blank or ASCII control
     ///   character;
     /// - a value that starts with `[` takes the host from between that `[` and the first `]`
     ///   (an IPv6 address as above or a host name, which must not contain another `[`); after
@@ -306,8 +306,8 @@ impl KdcEndpoint {
     /// forms: an empty one (or one of white space only); one of digits only; one that starts
     /// with `[` and has no `]`, has no host or another `[` between the `[` and the first `]`, or
     /// has text after that `]` that is not `:` and a port; one with a port that is not ASCII
-    /// digits of a `u16`; one whose host is empty, holds a blank or a control character, or
-    /// starts with white space; one with a `:` that is neither a port separator nor part of an
+    /// digits of a `u16`; one whose host is empty, holds a blank or an ASCII control character,
+    /// or starts with white space; one with a `:` that is neither a port separator nor part of an
     /// IPv6 address (`host:`, `a:b:80`, `http://adm.example:8080/kpx`); and one that looks like
     /// an IPv6 address but is not one or has an empty or repeated zone (`:::`, `1::2::3`,
     /// `1:2:3:4:5:6:7:8:9`, `::1%`, `::1%%`, and `fe80::1%eth0:749`, an address with a port and
@@ -3068,10 +3068,10 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 /// of the name ([`owner_name`]) refuses an empty label, a label longer than 63 bytes, a name
 /// longer than 255 wire bytes, a control character or white space, an ASCII label that starts
 /// with a hyphen (a label with non-ASCII text is IDNA-encoded first, so `-é` is formed as
-/// `xn----bga`), ASCII punctuation other than `-` and `_` (a `*` is formed only as the first
-/// character of a label), a colon, and non-ASCII text that IDNA refuses; the rule also refuses a
-/// text that holds a backslash and a name without a label (a host that is the root dot, empty or
-/// a lone `*`).
+/// `xn----bga`), ASCII punctuation other than `-` and `_`, a colon, and non-ASCII text that IDNA
+/// refuses; the rule also refuses a text that holds a backslash, a name without a label (a host
+/// that is the root dot or empty) and a label that holds a dot or starts with a star (the
+/// ideographic full stop U+3002 and its two siblings are IDNA-mapped to a dot inside the label).
 /// Either way the target is skipped, as MIT skips an entry whose lookup gives
 /// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
 /// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`).

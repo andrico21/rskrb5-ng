@@ -25,8 +25,9 @@ use crate::capacity_observer_tests;
 /// owner and the owner it replaces is wiped, so no earlier byte is freed
 /// unerased. The new block at least doubles the live length, so a run of small
 /// writes copies the staging a logarithmic number of times. A writer calls
-/// this once per value, before copying the value, so a secret is never copied
-/// into a block that a later write of the same value outgrows.
+/// [`room`], which calls this, once per value, before copying the value, so a
+/// secret is never copied into a block that a later write of the same value
+/// outgrows.
 ///
 /// # Errors
 /// Returns the error of the reservation when the room overflows the capacity of a `Vec` or the
@@ -44,7 +45,8 @@ pub(crate) fn try_room(
     grown.extend_from_slice(bytes);
     let mut outgrown = mem::replace(bytes, grown);
     // The recorder copies fallibly, so that a test under an address-space limit gets the refusal
-    // of the code under test and never an abort of its own; an empty copy is not recorded.
+    // of the code under test and never an abort of its own. An empty copy (the empty first block,
+    // or a copy the allocator refused) is recorded as empty, and `outgrown()` drops it.
     #[cfg(test)]
     let before = {
         let mut copy = Vec::new();
@@ -171,7 +173,7 @@ pub(crate) fn concat(parts: &[&[u8]]) -> Zeroizing<Vec<u8>> {
 #[path = "staging_tests.rs"]
 pub(crate) mod tests;
 
-/// The test that re-runs this test binary under an address-space limit (Linux only).
+/// The tests that re-run this test binary in child processes (Linux only).
 #[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,

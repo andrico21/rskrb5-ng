@@ -213,7 +213,7 @@ mod tests {
             ("http://adm.example/kpx", "http://adm.example/kpx"),
             // An entry that names no server comes back as written, whatever the shape of its
             // fault: an empty host, a colon that is not part of an IPv6 address, a bare number,
-            // a blank or a control character inside the host.
+            // a blank or an ASCII control character inside the host.
             (":749", ":749"),
             ("[]", "[]"),
             ("[]:749", "[]:749"),

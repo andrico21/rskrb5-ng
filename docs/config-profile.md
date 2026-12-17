@@ -170,7 +170,7 @@ value are value data.
   `kadm5::admin_server`, which also refuses a port of 0 (MIT's `atoi` takes it);
   MIT refuses the bare address, because a leading colon is an error and the host
   ends at the first colon. An
-  empty or repeated zone is refused. A host with a blank or control character
+  empty or repeated zone is refused. A host with a blank or an ASCII control character
   inside it, a bracketed host that starts with Unicode white space, a signed or
   blank-padded port, text after `]`, an unclosed `[`, bracket text that is not a
   host name or an IPv6 address and a port that is not ASCII digits of a `u16` are

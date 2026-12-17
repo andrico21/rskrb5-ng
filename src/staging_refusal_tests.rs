@@ -1,8 +1,12 @@
 //! A growth the allocator refuses, and the abort of `room`, in child processes.
 //!
 //! Each child is this test binary run again, so the file reads the environment and the path of
-//! the running binary: it is a test-only file for the ambient-read guard. The refusal test runs
-//! its child through `sh` under `ulimit -v`, which is Linux's, so no other target compiles it.
+//! the running binary: it is a test-only file for the ambient-read guard. Both tests run their
+//! child through `sh` (`ulimit -v` for the refusal, `ulimit -c 0` for the abort), which is Linux's,
+//! so no other target compiles it. The abort child also runs in a directory of its own, and the
+//! test fails if a core file appears there: the core limit is the child's, the directory is the
+//! witness, and no machine setting (a core pattern that names a pipe handler, say) changes what
+//! it asserts.
 
 #![cfg(target_os = "linux")]
 
@@ -85,7 +89,12 @@ fn a_growth_the_allocator_refuses_is_an_error_not_an_abort() -> Result<(), Box<d
 ))]
 mod room_abort {
     use core::error::Error;
-    use std::{env, os::unix::process::ExitStatusExt as _, process::Command};
+    use std::{
+        env, fs,
+        os::unix::process::ExitStatusExt as _,
+        path::{Path, PathBuf},
+        process::Command,
+    };
 
     use zeroize::Zeroizing;
 
@@ -108,12 +117,48 @@ mod room_abort {
     /// The size the allocator error handler reports: the capacity of the block that was asked for.
     const WANTED: &str = "9223372036854775807";
 
+    /// A fresh, empty directory, removed with whatever the child left in it when it is dropped, so
+    /// also when an assertion fails.
+    struct EmptyDirectory(PathBuf);
+
+    impl EmptyDirectory {
+        /// Create the directory under the temporary directory, with a random name.
+        fn new() -> Result<Self, Box<dyn Error>> {
+            let mut random = [0_u8; 16];
+            getrandom::fill(&mut random)?;
+            let path = env::temp_dir().join(format!(
+                "rskrb5-room-abort-{:032x}",
+                u128::from_be_bytes(random)
+            ));
+            fs::create_dir_all(&path)?;
+            Ok(Self(path))
+        }
+
+        /// The directory.
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    // Drop audit: removes the directory of this test, with what the child left in it, by the
+    // synchronous `remove_dir_all` on the test's own thread; an error is ignored because nothing
+    // can act on it while an assertion failure unwinds.
+    impl Drop for EmptyDirectory {
+        fn drop(&mut self) {
+            let _removed = fs::remove_dir_all(&self.0);
+        }
+    }
+
     /// `room` ends the process by an abort, and the handler reports the size that was refused.
     ///
     /// The child asks for more room than any allocator gives. A `room` that swallowed the refusal
     /// would return and the child would exit with success; one that reported another layout would
     /// name another size. The text of the handler is the standard library's, so only the size is
-    /// asserted.
+    /// asserted. The child runs with the core limit at 0 and in a directory of its own, and the
+    /// test fails if a file whose name starts with `core` is in that directory when the child has
+    /// ended: with a core file pattern and the limit at 0 none is written, and with a pattern that
+    /// names a pipe handler the handler writes elsewhere. The exit status is not asked whether a
+    /// core was dumped, because the kernel reports one for a pipe handler whatever the limit.
     #[test]
     fn room_aborts_when_the_allocator_refuses() -> Result<(), Box<dyn Error>> {
         if env::var_os(CHILD).is_some() {
@@ -121,15 +166,29 @@ mod room_abort {
             room(&mut bytes, ROOM);
             return Ok(());
         }
-        let output = Command::new(env::current_exe()?)
+        let directory = EmptyDirectory::new()?;
+        let output = Command::new("sh")
+            .args(["-c", "ulimit -c 0 || exit 3; exec \"$0\" \"$@\""])
+            .arg(env::current_exe()?)
             .args([TEST, "--exact", "--nocapture", "--test-threads=1"])
             .env(CHILD, "1")
+            .current_dir(directory.path())
             .output()?;
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(
             output.status.signal(),
             Some(SIGABRT),
             "room did not abort ({}):\n{stderr}",
+            output.status
+        );
+        let cores: Vec<_> = fs::read_dir(directory.path())?
+            .map(|entry| entry.map(|found| found.file_name()))
+            .collect::<Result<_, _>>()?;
+        assert!(
+            cores
+                .iter()
+                .all(|name| !name.to_string_lossy().starts_with("core")),
+            "the abort child left a core file in its directory ({}): {cores:?}",
             output.status
         );
         assert!(stderr.contains(WANTED), "{stderr}");

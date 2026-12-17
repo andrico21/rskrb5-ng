@@ -15,6 +15,8 @@ use base64::{Engine as _, engine::general_purpose};
 use rasn::types::Integer;
 use zeroize::{Zeroize as _, Zeroizing};
 
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::{
     ap_rep::{decode as decode_ap_rep, decrypt_ap_rep_enc_part},
     client::{TgsRepSession, build_ap_req_with_confounder, options::ApReq, principal::Principal},
@@ -394,8 +396,14 @@ impl MicToken {
             Vec::with_capacity(payload.len().saturating_add(GSS_MIC_HEADER_LEN)),
             "mic-checksum",
         );
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego mic compute_checksum", &data);
         data.extend_from_slice(payload);
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego mic compute_checksum", &data);
         data.extend_from_slice(&self.checksum_header());
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego mic compute_checksum", &data);
 
         let etype = selection::enctype(key.etype())?.ok_or(Error::UnsupportedEtype(key.etype()))?;
         etype
@@ -745,9 +753,17 @@ impl WrapToken {
             ),
             "wrap-encode",
         );
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap encode", &bytes);
         bytes.extend_from_slice(&self.header(self.rrc));
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap encode", &bytes);
         bytes.extend_from_slice(payload);
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap encode", &bytes);
         bytes.extend_from_slice(checksum);
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap encode", &bytes);
         if let Some(body) = bytes.get_mut(GSS_WRAP_HEADER_LEN..)
             && let Some(shift) = usize::from(self.rrc).checked_rem(body.len())
         {
@@ -960,9 +976,17 @@ impl WrapToken {
             ),
             "wrap-seal",
         );
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap seal", &plaintext);
         plaintext.extend_from_slice(payload);
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap seal", &plaintext);
         plaintext.extend(iter::repeat_n(0, usize::from(ec)));
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap seal", &plaintext);
         plaintext.extend_from_slice(&wrap_header(flags, ec, 0, self.snd_seq_num));
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap seal", &plaintext);
 
         let encrypted = etype.encrypt_message_with_confounder(
             key.value(),
@@ -1067,8 +1091,14 @@ impl WrapToken {
             Vec::with_capacity(payload.len().saturating_add(GSS_WRAP_HEADER_LEN)),
             "wrap-checksum",
         );
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap compute_checksum", &data);
         data.extend_from_slice(payload);
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap compute_checksum", &data);
         data.extend_from_slice(&wrap_checksum_header(self.flags, self.snd_seq_num));
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego wrap compute_checksum", &data);
 
         let etype = selection::enctype(key.etype())?.ok_or(Error::UnsupportedEtype(key.etype()))?;
         etype
@@ -1269,8 +1299,14 @@ impl Krb5MechToken {
 
         let mut content = Scratch::new(encode_oid(&self.oid)?, "mechanism-encode");
         content.reserve(self.message.len().saturating_add(2));
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego mechanism encode", &content);
         content.extend_from_slice(&self.token_id.bytes());
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego mechanism encode", &content);
         content.extend_from_slice(&self.message);
+        #[cfg(test)]
+        capacity_observer_tests::observe("spnego mechanism encode", &content);
         Ok(encode_tlv(TAG_APPLICATION_0, &content))
     }
 
@@ -1463,6 +1499,8 @@ impl NegTokenInit {
                     .saturating_add(self.mech_list_mic.as_ref().map_or(0, |mic| mic.len()))
                     .saturating_add(64),
             );
+            #[cfg(test)]
+            capacity_observer_tests::observe("spnego init fields token", &fields);
             fields.extend_from_slice(&Scratch::new(
                 encode_explicit(
                     TAG_CONTEXT_2,
@@ -1473,9 +1511,13 @@ impl NegTokenInit {
                 ),
                 "init-token-field",
             ));
+            #[cfg(test)]
+            capacity_observer_tests::observe("spnego init fields token", &fields);
         }
         if let Some(mech_list_mic) = &self.mech_list_mic {
             fields.reserve(mech_list_mic.len().saturating_add(32));
+            #[cfg(test)]
+            capacity_observer_tests::observe("spnego init fields mic", &fields);
             fields.extend_from_slice(&Scratch::new(
                 encode_explicit(
                     TAG_CONTEXT_3,
@@ -1486,6 +1528,8 @@ impl NegTokenInit {
                 ),
                 "init-mic-field",
             ));
+            #[cfg(test)]
+            capacity_observer_tests::observe("spnego init fields mic", &fields);
         }
 
         Ok(encode_explicit(
@@ -1679,6 +1723,8 @@ impl NegTokenResp {
                     .saturating_add(self.mech_list_mic.as_ref().map_or(0, |mic| mic.len()))
                     .saturating_add(64),
             );
+            #[cfg(test)]
+            capacity_observer_tests::observe("spnego response fields token", &fields);
             fields.extend_from_slice(&Scratch::new(
                 encode_explicit(
                     TAG_CONTEXT_2,
@@ -1689,9 +1735,13 @@ impl NegTokenResp {
                 ),
                 "response-token-field",
             ));
+            #[cfg(test)]
+            capacity_observer_tests::observe("spnego response fields token", &fields);
         }
         if let Some(mech_list_mic) = &self.mech_list_mic {
             fields.reserve(mech_list_mic.len().saturating_add(32));
+            #[cfg(test)]
+            capacity_observer_tests::observe("spnego response fields mic", &fields);
             fields.extend_from_slice(&Scratch::new(
                 encode_explicit(
                     TAG_CONTEXT_3,
@@ -1702,6 +1752,8 @@ impl NegTokenResp {
                 ),
                 "response-mic-field",
             ));
+            #[cfg(test)]
+            capacity_observer_tests::observe("spnego response fields mic", &fields);
         }
         Ok(encode_explicit(
             TAG_CONTEXT_1,

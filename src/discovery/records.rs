@@ -88,12 +88,14 @@ pub(crate) fn lookup_name(
 /// Returns the parse error of a name that even the relaxed rule refuses: an empty label, a
 /// label longer than 63 bytes, a name longer than 255 wire bytes, a control character or white
 /// space, an ASCII label that starts with a hyphen (a label with non-ASCII text is IDNA-encoded
-/// first, so `-é` is formed as `xn----bga`), ASCII punctuation other than `-` and `_` (a `*` is
-/// formed only as the first character of a label), a colon, and non-ASCII text that IDNA
-/// refuses. The rule refuses two more kinds of text: one that holds a backslash (a host, realm
-/// or site name never has one), and one that forms a name without a label, which is no host,
-/// realm or site name: the root, the empty name and a lone `*` (the resolver does not count a
-/// leading wildcard as a label). The caller keeps a refused name unasked.
+/// first, so `-é` is formed as `xn----bga`), ASCII punctuation other than `-` and `_`, a colon,
+/// and non-ASCII text that IDNA refuses. The rule refuses three more kinds of text: one that
+/// holds a backslash (a host, realm or site name never has one), one that forms a name without a
+/// label, which is no host, realm or site name (the root and the empty name), and one that forms
+/// a label that holds a dot or starts with a star (`*.example`, `a.*.example`, a lone `*`, or the
+/// ideographic full stop U+3002, which the IDNA mapping turns into a dot inside the label;
+/// `getaddrinfo`, which MIT calls, forms no such name and sends no question). The caller keeps a
+/// refused name unasked.
 ///
 /// A text without a backslash that ends in the root dot forms a fully qualified name, so a
 /// caller that appends the dot needs no check of its own.
@@ -104,6 +106,14 @@ pub(crate) fn owner_name(text: &str) -> Result<Name, ProtoError> {
         ));
     }
     let name = Name::from_str_relaxed(text)?;
+    if name
+        .iter()
+        .any(|label| label.first() == Some(&b'*') || label.contains(&b'.'))
+    {
+        return Err(ProtoError::from(
+            "a label that holds a dot or starts with a star is no label of a host, realm or site name",
+        ));
+    }
     if name.num_labels() == 0 {
         return Err(ProtoError::from(
             "a name without a label is no host, realm or site name",
@@ -266,11 +276,12 @@ mod tests {
 
     /// The characters the generated texts are made of.
     ///
-    /// Letters, digits (including `8` and `9`, which no octal escape has), the dot, the
-    /// backslash, the punctuation the rule treats apart, a non-ASCII letter, white space and a
-    /// character that is none of them.
-    const TOKENS: [&str; 14] = [
-        "a", ".", "\\", "0", "1", "7", "8", "9", "*", "-", "_", "\u{e9}", " ", "!",
+    /// Letters, digits, the dot, the backslash, the punctuation the rule treats apart, a
+    /// non-ASCII letter, the three IDNA full stops that the resolver maps to a dot, white space
+    /// and a character that is none of them.
+    const TOKENS: [&str; 17] = [
+        "a", ".", "\\", "0", "1", "7", "8", "9", "*", "-", "_", "\u{e9}", " ", "!", "\u{3002}",
+        "\u{ff0e}", "\u{ff61}",
     ];
 
     /// Every text of one to four tokens.
@@ -305,7 +316,12 @@ mod tests {
                 let relaxed = Name::from_str_relaxed(&candidate);
                 let formed = owner_name(&candidate);
                 if candidate.contains('\\')
-                    || relaxed.as_ref().is_ok_and(|name| name.num_labels() == 0)
+                    || relaxed.as_ref().is_ok_and(|name| {
+                        name.num_labels() == 0
+                            || name
+                                .iter()
+                                .any(|label| label.first() == Some(&b'*') || label.contains(&b'.'))
+                    })
                 {
                     assert!(formed.is_err(), "{candidate:?}");
                 } else {
@@ -334,6 +350,11 @@ mod tests {
             let rooted = format!("{text}.");
             if let Ok(name) = owner_name(&rooted) {
                 assert!(name.is_fqdn(), "{rooted:?}");
+                assert!(
+                    name.iter()
+                        .all(|label| label.first() != Some(&b'*') && !label.contains(&b'.')),
+                    "{rooted:?}"
+                );
             }
         }
         Ok(())

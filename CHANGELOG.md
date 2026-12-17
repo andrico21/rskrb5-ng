@@ -2024,9 +2024,9 @@ Transport:
   unbracketed IPv6 address followed by a port (`fe80::1%eth0:749`,
   `::ffff:192.0.2.1:749`: an address with a port needs brackets), a bare number
   (`749`), a bracketed text that is neither an address nor a host name, and a
-  host with a blank or control character (`host :749`). (FU-DSC-P28).
+  host with a blank or an ASCII control character (`host :749`). (FU-DSC-P28).
 - `kadm5::admin_server` refuses an `admin_server` entry whose port carries a
-  sign (`host:+749`), whose host holds a blank or control character, or that is
+  sign (`host:+749`), whose host holds a blank or an ASCII control character, or that is
   a bare number, with `BadAdminServer`, as every other parser of the relation
   does; the port is ASCII digits everywhere. (FU-KAD-P09).
 - The connect error of the kadm5 client names an IPv6 administration server with
@@ -2037,7 +2037,7 @@ Transport:
   or `::1%%`) is no longer read as a server: the zone must be one non-empty
   name, and the entry is refused like any other malformed host. (FU-DSC-P29).
 - A DNS URI record whose target is a bracketed text that is not an address or a
-  host name, or whose host holds a blank or a control character, is skipped:
+  host name, or whose host holds a blank or an ASCII control character, is skipped:
   the record target is read by the same rule as a `krb5.conf` server entry.
   (FU-DSC-P30).
 - Unicode white space at the edge of a server entry (such as a no-break space
@@ -2210,15 +2210,17 @@ Further behaviour changes of this release:
   bytes, a name longer than 255 wire bytes, a control character or white space,
   an ASCII label that starts with a hyphen (a label with non-ASCII text is
   IDNA-encoded first, so `-é` is formed as `xn----bga`), ASCII punctuation
-  other than `-` and `_` (a `*` is formed only as the first character of a
-  label), a colon, a backslash, non-ASCII text that IDNA refuses, and a name
-  without a label (the root name, the empty name and a lone `*`, whose wildcard
-  the resolver does not count as a label). A failing resolver (SERVFAIL,
-  refusal, timeout) aborts the discovery of the role. An SRV target is not read
-  that way: it is looked up under the name its record carries (FU-DSC-P37), so
-  a target with a control character in a label is asked and skipped only when
-  the server has no address data for it, and a failing resolver aborts the
-  discovery for it as for any other target. (FU-DSC-P34, FU-DSC-P52).
+  other than `-` and `_`, a colon, a backslash, non-ASCII text that IDNA
+  refuses, a label that holds a dot or starts with a star (the ideographic full
+  stop U+3002, the full-width full stop U+FF0E and the half-width ideographic
+  full stop U+FF61 are IDNA-mapped to a dot inside the label), and a name
+  without a label (the root name and the empty name). A failing resolver
+  (SERVFAIL, refusal, timeout) aborts the discovery of the role. An SRV target
+  is not read that way: it is looked up under the name its record carries
+  (FU-DSC-P37), so a target with a control character in a label is asked and
+  skipped only when the server has no address data for it, and a failing
+  resolver aborts the discovery for it as for any other target. (FU-DSC-P34,
+  FU-DSC-P52, FU-DSC-P55, FU-DSC-P56).
 - A URI target host, a realm, a site, a host whose TXT realm is looked up and a
   host whose canonical name is looked up that hold a backslash form no DNS
   name: no question is sent for them. (FU-DSC-P46, FU-DSC-P48, FU-DSC-P53).
@@ -2247,28 +2249,40 @@ Further behaviour changes of this release:
   target, fails `getnameinfo` for such a PTR name and returns a hosts-table
   name whatever it is, so only the hosts-table refusal is stricter than MIT.
   The first PTR record of a DNS answer decides the reverse name. The system
-  hosts file answers before DNS is asked, as in `getaddrinfo`: a host that it
-  lists, with or without `rdns`, and an address that it lists are named by
-  `localhost` when that is one of the names of the address, else by the name
-  with the most labels, of equal counts the first by text, so the name is the
-  same on every call. `glibc` takes the first name of the first line that lists
-  the host or the address, which is the same name on the loopback lines of the
-  stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker,
-  Kubernetes and WSL and on a line that starts with the host's full name, and
-  another name when the first name has fewer labels than another (`::1
-  localhost6 localhost6.localdomain6`) or as many and is later by text, when a
-  later line lists a name that this rule prefers, and for `127.0.0.1
-  localhost.localdomain localhost`. A hosts file that cannot be read (one byte
-  that is not UTF-8 is enough) is an empty table, as it is for the resolver's
-  own table. A one-label host gets the `qualify_shortname` suffix only when no
-  lookup answered for it: an answer whose name is refused and an IP literal are
+  hosts file answers before DNS is asked, as in `getaddrinfo`, and is read in
+  file order: a host that it lists is named by the first name of the first line
+  that lists it and, with `rdns`, by the first name of the first line that
+  lists the address of that line; an address that it lists is named, with
+  `rdns`, by the first name of the first line that lists the address; and no
+  DNS question is sent for either. `getaddrinfo` and `getnameinfo` of `glibc`
+  give the same names on the stock hosts files of Debian, Ubuntu, RHEL, Alpine,
+  FreeBSD, SUSE, Docker, Kubernetes, WSL and cloud-init and on the file of the
+  Gentoo handbook, and compare a host written with its root dot (`kdc.`) as
+  text, so that it finds no entry, as here. The names differ for a host that
+  the file lists under several addresses (this takes the first line, `glibc`
+  sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1`
+  on the host measured), a first line that starts with a byte-order mark (read
+  here, ignored by `glibc`), a purely numeric host name (`456`, which `glibc`
+  reads as an address), a first name that is no host name (`10.0.0.13
+  *.wild.example plain`: `glibc` gives it, this keeps the host), a line that
+  lists an address without a name (`glibc` names the address by the empty name
+  with `rdns`), a non-ASCII name (named in its `xn--` form), a host that forms
+  no DNS name (for example a label that starts with a hyphen: never looked up),
+  `localhost.` with `rdns` (the resolver answers it itself, and the table names
+  its address), and a file that cannot be read, is not UTF-8 (a Latin-1 comment
+  is enough, and `glibc` reads it) or is larger than 16 MiB, which is an empty
+  table, as it is for the resolver's own table. A one-label host gets the
+  `qualify_shortname` suffix only when no lookup answered for it: a host that
+  the hosts file lists, an answer whose name is refused and an IP literal are
   answers and are not qualified, as in MIT. An IP literal is what
   `std::net::IpAddr` parses. The numeric forms that `inet_aton` also accepts
   (`2130706433`, `0x7f000001`, `127.1`) are looked up as names, and an IPv6
   literal with a zone (`fe80::1%eth0`) forms no DNS name and is not looked up.
   Neither is an answer, so a one-label one may be qualified and a numeric form
   does not get the reverse name of its address, where MIT's `getaddrinfo`
-  answers them as numeric. (FU-DSC-P44, FU-DSC-P45, FU-DSC-P49, FU-DSC-P50).
+  answers the numeric forms, and a zone literal whose interface exists
+  (`fe80::1%lo`), as numeric. (FU-DSC-P44, FU-DSC-P45, FU-DSC-P49, FU-DSC-P50,
+  FU-DSC-P54).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).
