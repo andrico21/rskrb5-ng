@@ -9,7 +9,10 @@ use rasn::der;
 use zeroize::Zeroizing;
 
 use super::{Error, GSSAPI_INITIATOR_SEAL_USAGE, GSSAPI_INITIATOR_SIGN_USAGE, MicToken, WrapToken};
-use crate::keytab::EncryptionKey;
+use crate::{
+    capacity_observer_tests::{assert_never_reallocated, forget},
+    keytab::EncryptionKey,
+};
 
 /// Negotiation setters erase every old live token and MIC allocation before assignment.
 #[test]
@@ -513,5 +516,217 @@ fn credential_staging_is_erased() -> Result<(), Error> {
         );
         events.clear();
     });
+    Ok(())
+}
+
+/// Payload sizes around the block and header boundaries of the token encodings.
+const PAYLOAD_SIZES: [usize; 7] = [0, 1, 15, 16, 17, 255, 256];
+
+/// Octets of the MIC and Wrap token headers (RFC 4121 sections 4.2.6.1 and 4.2.6.2).
+const GSS_HEADER_OCTETS: usize = 16;
+
+/// Octets of an HMAC-SHA1-96 checksum, the checksum of the AES-128 key the tests use.
+const AES_CHECKSUM_OCTETS: usize = 12;
+
+/// Octets of the `fields` staged before the mechanism token of an offer that selects Kerberos 5:
+/// the explicit `mechTypes` element, `A0 0D 30 0B 06 09` and the nine content octets.
+const INIT_PREFIX_OCTETS: usize = 15;
+
+/// Octets of the `fields` of an `accept-completed` or `accept-incomplete` response before its
+/// token: the five of the `negState` element and the thirteen of the `supportedMech` element.
+const RESPONSE_PREFIX_OCTETS: usize = 18;
+
+/// Octets of the `fields` of a rejection before its token: the `negState` element only.
+const REJECT_PREFIX_OCTETS: usize = 5;
+
+/// Slack of the first reservation of a `fields` block: the headers of the token and the MIC.
+const FIRST_RESERVATION_SLACK: usize = 64;
+
+/// Slack of the reservation of the MIC element of a `fields` block.
+const MIC_RESERVATION_SLACK: usize = 32;
+
+/// The MIC checksum input is staged in a block sized for the payload and the header, and no write
+/// to it grows it.
+#[test]
+fn mic_checksum_staging_is_sized_once() -> Result<(), Error> {
+    let key = EncryptionKey::new(17, vec![0x42; 16]);
+    for size in PAYLOAD_SIZES {
+        forget();
+        drop(MicToken::new_initiator(vec![0x77; size], &key)?);
+        assert_never_reallocated(
+            "spnego mic compute_checksum",
+            &format!("payload of {size} octets"),
+            size + GSS_HEADER_OCTETS,
+        );
+    }
+    Ok(())
+}
+
+/// The Wrap checksum input is staged in a block sized for the payload and the header, and no
+/// write to it grows it.
+#[test]
+fn wrap_checksum_staging_is_sized_once() -> Result<(), Error> {
+    let key = EncryptionKey::new(17, vec![0x42; 16]);
+    for size in PAYLOAD_SIZES {
+        forget();
+        drop(WrapToken::new_initiator(vec![0x77; size], &key)?);
+        assert_never_reallocated(
+            "spnego wrap compute_checksum",
+            &format!("payload of {size} octets"),
+            size + GSS_HEADER_OCTETS,
+        );
+    }
+    Ok(())
+}
+
+/// The unsealed Wrap encoding is staged in a block sized for the header, the payload and the
+/// checksum, and no write to it grows it.
+#[test]
+fn wrap_encode_staging_is_sized_once() -> Result<(), Error> {
+    let key = EncryptionKey::new(17, vec![0x42; 16]);
+    for size in PAYLOAD_SIZES {
+        let token = WrapToken::new_initiator(vec![0x77; size], &key)?;
+        assert_eq!(token.checksum().map(<[u8]>::len), Some(AES_CHECKSUM_OCTETS));
+        forget();
+        drop(token.encode()?);
+        assert_never_reallocated(
+            "spnego wrap encode",
+            &format!("payload of {size} octets"),
+            GSS_HEADER_OCTETS + size + AES_CHECKSUM_OCTETS,
+        );
+    }
+    Ok(())
+}
+
+/// The sealed Wrap plaintext is staged in a block sized for the payload, the filler and the
+/// embedded header, and no write to it grows it. AES has no filler; DES3 pads the payload and the
+/// filler to its eight-octet block, so a payload that is not a multiple of eight has a filler.
+#[test]
+fn wrap_seal_staging_is_sized_once() -> Result<(), Error> {
+    let aes = EncryptionKey::new(17, vec![0x42; 16]);
+    let des3 = EncryptionKey::new(16, vec![0x42; 24]);
+    for size in PAYLOAD_SIZES {
+        forget();
+        let sealed =
+            WrapToken::new_initiator_sealed_with_confounder(vec![0x77; size], &aes, &[0x55; 16])?;
+        assert_eq!(sealed.ec, 0);
+        assert_never_reallocated(
+            "spnego wrap seal",
+            &format!("aes, payload of {size} octets"),
+            size + GSS_HEADER_OCTETS,
+        );
+        forget();
+        let sealed =
+            WrapToken::new_initiator_sealed_with_confounder(vec![0x77; size], &des3, &[0x55; 8])?;
+        let filler = size.wrapping_neg() & 7;
+        assert_eq!(usize::from(sealed.ec), filler);
+        assert_never_reallocated(
+            "spnego wrap seal",
+            &format!("des3, payload of {size} octets"),
+            size + filler + GSS_HEADER_OCTETS,
+        );
+    }
+    Ok(())
+}
+
+/// The Kerberos mechanism token content is staged in the block of the encoded OID, reserved for
+/// the token identifier and the message before the first write, and no write to it grows it.
+#[test]
+fn mechanism_token_staging_is_reserved_once() -> Result<(), Error> {
+    for size in PAYLOAD_SIZES.into_iter().filter(|size| *size > 0) {
+        let mut reserved = super::encode_oid(&super::ObjectIdentifier::krb5())?;
+        reserved.reserve(2 + size);
+        forget();
+        drop(super::Krb5MechToken::ap_req(vec![0x41; size]).encode()?);
+        assert_never_reallocated(
+            "spnego mechanism encode",
+            &format!("message of {size} octets"),
+            reserved.capacity(),
+        );
+    }
+    Ok(())
+}
+
+/// The elements of an offer are staged in a block reserved for the mechanism token and the MIC
+/// before the token is written, and for the MIC alone when there is no token.
+#[test]
+fn offer_fields_staging_is_reserved_once() -> Result<(), Error> {
+    let mic_sizes = [None, Some(0), Some(1), Some(17), Some(256)];
+    for token_size in PAYLOAD_SIZES {
+        for mic_size in mic_sizes {
+            let mut offer = super::NegTokenInit::krb5(vec![0x52; token_size]);
+            offer.set_mech_list_mic(mic_size.map(|size| Zeroizing::new(vec![0x63; size])));
+            forget();
+            drop(offer.encode()?);
+            let case = format!("token of {token_size} octets, MIC {mic_size:?}");
+            let reserved =
+                INIT_PREFIX_OCTETS + token_size + mic_size.unwrap_or(0) + FIRST_RESERVATION_SLACK;
+            assert_never_reallocated("spnego init fields token", &case, reserved);
+            if mic_size.is_some() {
+                assert_never_reallocated("spnego init fields mic", &case, reserved);
+            }
+        }
+    }
+    for mic_size in PAYLOAD_SIZES {
+        let mut offer = super::NegTokenInit::krb5(vec![0x52; 1]);
+        offer.set_mech_token(None);
+        offer.set_mech_list_mic(Some(Zeroizing::new(vec![0x63; mic_size])));
+        forget();
+        drop(offer.encode()?);
+        assert_never_reallocated(
+            "spnego init fields mic",
+            &format!("no token, MIC of {mic_size} octets"),
+            INIT_PREFIX_OCTETS + mic_size + MIC_RESERVATION_SLACK,
+        );
+    }
+    Ok(())
+}
+
+/// The elements of a response are staged in a block reserved for the response token and the MIC
+/// before the token is written, and for the MIC alone when there is no token.
+#[test]
+fn response_fields_staging_is_reserved_once() -> Result<(), Error> {
+    let mic_sizes = [None, Some(0), Some(1), Some(17), Some(256)];
+    let bases: [(&str, usize, fn() -> super::NegTokenResp); 3] = [
+        (
+            "accept-completed",
+            RESPONSE_PREFIX_OCTETS,
+            super::NegTokenResp::accept_completed,
+        ),
+        (
+            "accept-incomplete",
+            RESPONSE_PREFIX_OCTETS,
+            super::NegTokenResp::accept_incomplete_krb5,
+        ),
+        ("reject", REJECT_PREFIX_OCTETS, super::NegTokenResp::reject),
+    ];
+    for (name, prefix, base) in bases {
+        for token_size in PAYLOAD_SIZES {
+            for mic_size in mic_sizes {
+                let mut response = base().with_response_token(vec![0x74; token_size]);
+                response.set_mech_list_mic(mic_size.map(|size| Zeroizing::new(vec![0x85; size])));
+                forget();
+                drop(response.encode()?);
+                let case = format!("{name}, token of {token_size} octets, MIC {mic_size:?}");
+                let reserved =
+                    prefix + token_size + mic_size.unwrap_or(0) + FIRST_RESERVATION_SLACK;
+                assert_never_reallocated("spnego response fields token", &case, reserved);
+                if mic_size.is_some() {
+                    assert_never_reallocated("spnego response fields mic", &case, reserved);
+                }
+            }
+        }
+        for mic_size in PAYLOAD_SIZES {
+            let mut response = base();
+            response.set_mech_list_mic(Some(Zeroizing::new(vec![0x85; mic_size])));
+            forget();
+            drop(response.encode()?);
+            assert_never_reallocated(
+                "spnego response fields mic",
+                &format!("{name}, no token, MIC of {mic_size} octets"),
+                prefix + mic_size + MIC_RESERVATION_SLACK,
+            );
+        }
+    }
     Ok(())
 }
