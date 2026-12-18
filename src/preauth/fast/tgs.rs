@@ -74,7 +74,8 @@ pub(crate) enum Reply {
 ///
 /// # Errors
 /// Returns [`Error::Malformed`] for a request without exactly the `PA-TGS-REQ`
-/// of `parts.1`, the policy refusal of the armor key and the encoding errors.
+/// of `parts.1`, the policy refusal of the armor key, the encoding errors and the key-derivation,
+/// checksum and encryption errors.
 pub(crate) fn wrap(
     parts: (&TgsReq, &[u8]),
     keys: (&EncryptionKey, &EncryptionKey),

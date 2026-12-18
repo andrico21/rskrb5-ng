@@ -140,8 +140,9 @@ impl Client {
     /// Build, remember and return the support message (MIT `spake_client.c:155-178`).
     ///
     /// # Errors
-    /// Returns [`Error::Unexpected`] for a second support message and
-    /// [`Error::NoGroups`] when no permitted group is available.
+    /// Returns [`Error::Unexpected`] for a second support message,
+    /// [`Error::NoGroups`] when no permitted group is available and [`Error::Malformed`] when the
+    /// encoder fails.
     fn support(&mut self) -> Result<Step, Error> {
         if self.support.is_some() {
             return Err(unexpected("a second request for the support message"));

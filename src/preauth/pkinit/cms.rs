@@ -186,7 +186,8 @@ pub(super) struct Context<'input> {
 ///
 /// # Errors
 /// Returns [`Error::TooLarge`], [`Error::TooMany`], [`Error::Malformed`],
-/// [`Error::Signature`] and the chain errors.
+/// [`Error::Signature`], [`Error::UnsupportedAlgorithm`] for a signature or digest algorithm
+/// that the scheme does not use, and the chain errors.
 pub(super) fn verify(
     bytes: &[u8],
     content_type: ObjectIdentifier,
@@ -316,7 +317,9 @@ fn signer_certificate(
 /// Check the signed attributes and the signature of `signer`.
 ///
 /// # Errors
-/// Returns [`Error::Malformed`] and [`Error::Signature`].
+/// Returns [`Error::Malformed`], [`Error::Signature`], [`Error::UnsupportedAlgorithm`] for a
+/// signature or digest algorithm that the scheme does not use, and [`Error::Certificate`] for an
+/// RSA key below the size bound.
 fn check_signature(
     signer: &SignerInfo,
     certificate: &Certificate,

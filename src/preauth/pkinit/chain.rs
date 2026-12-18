@@ -82,7 +82,8 @@ pub(super) fn parse(der: &[u8]) -> Result<Parsed, Error> {
 /// Check `issuer`'s signature on `subject`.
 ///
 /// # Errors
-/// Returns the signature errors.
+/// Returns [`Error::Malformed`] for a certificate whose `tbsCertificate` cannot be encoded or
+/// whose signature has unused bits, and the signature errors.
 fn signed_by(subject: &Certificate, issuer: &Certificate) -> Result<(), Error> {
     let algorithm = keys::signature_algorithm(&subject.signature_algorithm().oid)?;
     let tbs = subject

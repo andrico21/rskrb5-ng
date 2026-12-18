@@ -3073,8 +3073,21 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 /// that is the root dot or empty) and a label that holds a dot or starts with a star (the
 /// ideographic full stop U+3002 and its two siblings are IDNA-mapped to a dot inside the label).
 /// Either way the target is skipped, as MIT skips an entry whose lookup gives
-/// `EAI_NONAME` or `EAI_NODATA`, which is what `getaddrinfo` gives a name it
-/// cannot form (`src/lib/krb5/os/sendto_kdc.c:773-779`).
+/// `EAI_NONAME` or `EAI_NODATA` (`src/lib/krb5/os/sendto_kdc.c:773-779`).
+///
+/// MIT looks a URI or SRV target host up with `getaddrinfo(host, port, AI_ADDRCONFIG |
+/// AI_NUMERICSERV)` (`sendto_kdc.c:845-858`), and glibc sends no question for a name of most of
+/// the kinds that the rule refuses (an empty label, a label or name that is too long, white
+/// space, a control character, ASCII punctuation, a label that starts with a star or holds a
+/// dot), so the skip follows MIT there. The rule is stricter than `getaddrinfo` for four kinds
+/// of name that glibc asks or answers (an EXECUTOR decision: security beats leniency): a lone
+/// `*`, which glibc reads as no host name and, with the port, answers with the loopback
+/// addresses; a label that starts with a hyphen after the first label (`a.-b.example`); a
+/// backslash before a letter, a hyphen or an underscore (`a\b.example` is asked as
+/// `ab.example`); and the root dot. A realm, a site and the host of a TXT realm lookup are not
+/// looked up by `getaddrinfo` but by `res_nsearch` (`src/lib/krb5/os/dnsglue.c:93,161`),
+/// which asks a name with a star-led label or an IDNA full stop too: for those the star and dot
+/// refusals are this crate's own stricter rule, not MIT behaviour.
 ///
 /// # Errors
 ///

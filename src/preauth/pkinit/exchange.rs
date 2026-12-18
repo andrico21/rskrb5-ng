@@ -76,7 +76,7 @@ impl fmt::Debug for ReplyInput<'_> {
 ///
 /// # Errors
 /// Returns [`Error::Unavailable`] without the leaf, the identity
-/// provider's failure and the encoding and signing errors.
+/// provider's failure and the key-agreement, encoding and signing errors.
 pub(crate) fn request(
     exchange: &Exchange,
     input: &RequestInput<'_>,

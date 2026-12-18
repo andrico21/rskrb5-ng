@@ -288,7 +288,8 @@ impl Identity {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Io`](crate::error::Pkinit::Io) for an unreadable file
+    /// Returns [`Error::Io`](crate::error::Pkinit::Io) for an unreadable file,
+    /// [`Error::TooLarge`](crate::error::Pkinit::TooLarge) for a file past its bound
     /// and the errors of [`Identity::from_pem`].
     #[inline]
     pub fn from_files(certificate: &Path, key: Option<&Path>) -> Result<Self, Error> {

@@ -107,7 +107,8 @@ fn oid_well_formed(oid: &[u8]) -> bool {
     (1..=MAX_OID_BYTES).contains(&oid.len()) && starts
 }
 
-/// A realm, principal component, local name or host: bounded, no control bytes.
+/// A realm, principal component, local name or host: bounded, no control characters (Unicode
+/// `Cc`: C0, DEL and C1).
 pub(super) fn name(value: &str) -> bool {
     (1..=MAX_NAME_BYTES).contains(&value.len()) && !value.chars().any(char::is_control)
 }

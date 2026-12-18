@@ -184,7 +184,8 @@ fn single(padata: &[PaData], pa_type: i32) -> Result<Option<&PaData>, Error> {
 /// The KDC's cookie, bounded.
 ///
 /// # Errors
-/// Returns [`Error::CookieTooLarge`] above [`MAX_COOKIE_BYTES`].
+/// Returns [`Error::CookieTooLarge`] above [`MAX_COOKIE_BYTES`] and [`Error::Malformed`] for a
+/// cookie that occurs twice.
 fn cookie(padata: &[PaData]) -> Result<Option<Vec<u8>>, Error> {
     let Some(entry) = single(padata, PA_FX_COOKIE)? else {
         return Ok(None);
