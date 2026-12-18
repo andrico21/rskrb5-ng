@@ -2,11 +2,12 @@
 //!
 //! Each child is this test binary run again, so the file reads the environment and the path of
 //! the running binary: it is a test-only file for the ambient-read guard. Both tests run their
-//! child through `sh` (`ulimit -v` for the refusal, `ulimit -c 0` for the abort), which is Linux's,
-//! so no other target compiles it. The abort child also runs in a directory of its own, where it
-//! writes a marker before it aborts, and the test fails unless the marker is the only entry there
-//! afterwards: the core limit is the child's and the directory is the witness. A core pattern that
-//! names a pipe handler, say, writes the dump elsewhere, and there the directory cannot show it.
+//! child through `sh` (`ulimit -v` for the refusal, `ulimit -c 0` for the abort). The limit of the
+//! refusal and a core file in the working directory are Linux's, so no other target compiles it.
+//! The abort child also runs in a directory of its own, where it writes a marker before it aborts,
+//! and the test fails unless the marker is the only entry there afterwards: the core limit is the
+//! child's and the directory is the witness. A core pattern that names a pipe handler, say, writes
+//! the dump elsewhere, and there the directory cannot show it.
 
 #![cfg(target_os = "linux")]
 
