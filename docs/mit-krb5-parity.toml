@@ -3004,7 +3004,7 @@ test_names = [
   "tests/discovery/roles.rs::the_admin_role_uses_its_own_profile_key_and_dns_labels",
 ]
 feature_flags = []
-security_divergence = "an SRV or target lookup failure other than absence propagates (MIT swallows an SRV error, locate_kdc.c:370-374, and aborts only on a target error, sendto_kdc.c:764-766); the plan-1 baseline of A8 for kpasswd is kept"
+security_divergence = "an SRV or target lookup failure other than absence propagates (MIT swallows an SRV error, locate_kdc.c:370-374, and aborts only on a target error, sendto_kdc.c:764-766); the plan-1 baseline of A8 for kpasswd is kept; a realm, site, URI target host or TXT realm host is looked up by a stricter name rule than MIT applies: a lone `*` host (glibc getaddrinfo answers loopback for it, sendto_kdc.c:844-856), a label that starts with a star or holds a dot or an IDNA full stop in a realm, site or TXT host (MIT asks through res_nsearch, dnsglue.c:90-98,147), a label that starts with a hyphen after the first label and a backslash before a letter, a hyphen or an underscore (getaddrinfo asks these) are refused with no question, an EXECUTOR decision"
 disposition = "WP-10"
 closing_plan = 2
 closing_todo = 15
@@ -3033,7 +3033,7 @@ test_names = [
   "tests/discovery/uri.rs::other_records_are_ignored",
 ]
 feature_flags = []
-security_divergence = "An MS-KKDCP URI record is used as a KDC proxy endpoint (MIT-dns-5 describes the transport): its target must be an `https://` URL, any other target is skipped (MIT locate_kdc.c:683-690), and a UDP-only request skips it."
+security_divergence = "An MS-KKDCP URI record is used as a KDC proxy endpoint (MIT-dns-5 describes the transport): its target must be an `https://` URL, any other target is skipped (MIT locate_kdc.c:683-690), and a UDP-only request skips it. The host of a URI target is formed by the name rule that MIT-dns-1 lists as stricter than MIT."
 disposition = "WP-10"
 closing_plan = 2
 closing_todo = 15

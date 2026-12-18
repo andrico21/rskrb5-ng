@@ -93,9 +93,19 @@ pub(crate) fn lookup_name(
 /// holds a backslash (a host, realm or site name never has one), one that forms a name without a
 /// label, which is no host, realm or site name (the root and the empty name), and one that forms
 /// a label that holds a dot or starts with a star (`*.example`, `a.*.example`, a lone `*`, or the
-/// ideographic full stop U+3002, which the IDNA mapping turns into a dot inside the label;
-/// `getaddrinfo`, which MIT calls, forms no such name and sends no question). The caller keeps a
-/// refused name unasked.
+/// ideographic full stop U+3002, which the IDNA mapping turns into a dot inside the label). The
+/// caller keeps a refused name unasked.
+///
+/// For a URI or SRV target host MIT calls `getaddrinfo(host, port, ...)`
+/// (`src/lib/krb5/os/sendto_kdc.c:844-856`), which sends no question for a name with such a
+/// label. A lone `*` is the one that differs: glibc reads it as no host name and, with the port,
+/// answers the loopback addresses (again with no question), so MIT connects to loopback where
+/// this crate refuses the name. For a realm, a site and the host of a TXT realm lookup MIT calls
+/// `res_nsearch` (`src/lib/krb5/os/dnsglue.c:90-98,147`), which asks these names too, so there
+/// the refusal is this crate's stricter rule. So is the refusal of a label that starts with a
+/// hyphen after the first label, of a backslash before a letter, a hyphen or an underscore, and
+/// of the root dot, all of which `getaddrinfo` asks (an EXECUTOR decision: security beats
+/// leniency).
 ///
 /// A text without a backslash that ends in the root dot forms a fully qualified name, so a
 /// caller that appends the dot needs no check of its own.
