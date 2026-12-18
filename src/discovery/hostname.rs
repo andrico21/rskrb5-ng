@@ -399,36 +399,49 @@ impl CanonicalizationPolicy {
     /// relaxed rule, is never looked up.
     ///
     /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
-    /// does. This crate reads it once per call and keeps its lines in file order. A host that it
-    /// lists is named by the first name of the first line that lists it and, with `rdns`, by the
-    /// first name of the first line that lists the address of that line; an address that it lists
-    /// is named, with `rdns`, by the first name of the first line that lists the address, not by a
-    /// PTR question; and no DNS question is sent for either. A first name that is no host name
-    /// leaves the host as it is. Any other address is named by the first PTR record of the DNS
-    /// answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names on the stock hosts
-    /// files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes, WSL and cloud-init
-    /// and on the file of the Gentoo handbook, and compare a host written with its root dot
-    /// (`kdc.`) as text, so that it finds no entry, as here. The names differ where
+    /// does. This crate reads it once per call, by the byte classes of `glibc`, and keeps its lines
+    /// in file order: a line ends at its first NUL or `#`, words are split by the white space of
+    /// the C locale only (a space, a tab, a vertical tab, a form feed and a carriage return, not a
+    /// no-break space or U+3000), and names are folded to lower case by ASCII only (the Kelvin sign
+    /// is no `k`). A host that it lists is named by the first name of the first line that lists it
+    /// and, with `rdns`, by the first name of the first line that lists the address of that line;
+    /// an address that it lists is named, with `rdns`, by the first name of the first line that
+    /// lists the address, not by a PTR question; and no DNS question is sent for either. An
+    /// IPv4-mapped IPv6 address and the IPv4 address that it maps are one address, in the file and
+    /// in the question (a mapped address that the file does not list is asked as the IPv4 address,
+    /// `in-addr.arpa`, never `ip6.arpa`), and an IPv4-compatible address (`::10.0.0.4`) is an
+    /// address of its own; `::` is named by nothing: no line and no question. A first name that is
+    /// no host name leaves the host as it is. Any other address is named by the first PTR record of
+    /// the DNS answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names for an
+    /// address on the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker,
+    /// Kubernetes, WSL and cloud-init and on the file of the Gentoo handbook, and for a host on all
+    /// of them except the cloud-init SUSE template, which lists `localhost` under `127.0.0.1` and
+    /// `::1`; and they compare a host written with its root dot (`kdc.`) as text, so that it finds
+    /// no entry, as here. The names differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
-    ///   `glibc` sorts the addresses (RFC 6724) and takes the first (`::1` before `127.0.0.1` on
-    ///   the host measured), which with `rdns` can name the host by another line;
+    ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
+    ///   the host measured, which with `rdns` can name the host by another line;
     /// - the first line of the file starts with a byte-order mark: this reads it, `glibc` does not;
     /// - a host name is purely numeric (`456`): `glibc` reads it as an address;
     /// - the first name of a line is no host name (`10.0.0.13 *.wild.example plain`): `glibc` gives
     ///   it, this leaves the host as it is;
-    /// - a line lists an address without a name: `glibc` names the address by the empty name (with
-    ///   `rdns`), this ignores the line;
-    /// - a name holds non-ASCII text: it is named in its `xn--` form;
+    /// - a line lists an address without a name: `glibc` names the address by the empty name with
+    ///   `rdns`, this ignores the line;
+    /// - a name holds non-ASCII text: it is named as the resolver's name type maps it, in its
+    ///   `xn--` form or in ASCII where the mapping gives ASCII, as for the Kelvin sign U+212A,
+    ///   which gives `k`, where `glibc` gives the bytes;
     /// - the host forms no DNS name (for example a label that starts with a hyphen): it is never
     ///   looked up, so the file is not consulted for it;
     /// - the host is `localhost.` and `rdns` is set: the resolver answers it itself and the table
     ///   names its address, where `glibc` finds no answer;
-    /// - the file cannot be read, is not UTF-8 (a Latin-1 comment is enough, and `glibc` reads such
-    ///   a file) or is larger than 16 MiB: it is an empty table, every lookup goes to DNS, and a
-    ///   loopback address is named by the resolver's own `localhost` zone. The resolver of the
-    ///   other lookups of this crate (SRV and KDC targets) reads the file without a bound and gives
-    ///   an empty table only when the file cannot be read or is not UTF-8.
+    /// - the file cannot be read, is not UTF-8 or is larger than 16 MiB: this takes an empty table
+    ///   (a Latin-1 comment is enough to make a file not UTF-8, and `glibc` reads such a file),
+    ///   every lookup goes to DNS, and a loopback address is named by the resolver's own
+    ///   `localhost` zone.
+    ///
+    /// The resolver of the other lookups of this crate (SRV and KDC targets) reads the file without
+    /// a bound and takes an empty table only when it cannot read it or it is not UTF-8.
     ///
     /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
     /// answered: a lookup that failed, or one never made (a name that is too long or forms
