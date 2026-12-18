@@ -864,6 +864,7 @@ mod tests {
             (Some(Vec::new()), false),
             (Some(vec![String::new()]), false),
             (Some(vec!["A\u{7}B".to_owned()]), false),
+            (Some(vec!["a\u{85}b".to_owned()]), false),
             (Some(vec!["R".to_owned(); 32]), true),
             (Some(vec!["R".to_owned(); 33]), false),
         ] {
