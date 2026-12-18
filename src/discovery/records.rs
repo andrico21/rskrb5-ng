@@ -4,7 +4,7 @@ use core::net::IpAddr;
 
 use hickory_resolver::{
     TokioResolver,
-    config::{ConnectionConfig, NameServerConfig, ResolverConfig},
+    config::{ConnectionConfig, NameServerConfig, ResolveHosts, ResolverConfig},
     net::runtime,
     proto::{
         ProtoError,
@@ -24,6 +24,21 @@ const URI_TYPE: u16 = 256;
 /// Returns [`Error::DnsResolverConfig`] when the override is invalid or the
 /// resolver cannot be built.
 pub(crate) fn dns_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolver, Error> {
+    dns_resolver_with_hosts(server, ResolveHosts::Auto)
+}
+
+/// [`dns_resolver`] with `use_hosts_file` as the use of the system hosts file.
+///
+/// The builder reads and parses the whole file, with no bound, unless `use_hosts_file` is
+/// [`ResolveHosts::Never`].
+///
+/// # Errors
+///
+/// The errors of [`dns_resolver`].
+pub(crate) fn dns_resolver_with_hosts(
+    server: Option<(IpAddr, u16)>,
+    use_hosts_file: ResolveHosts,
+) -> Result<TokioResolver, Error> {
     if let Some((ip, port)) = server {
         let mut udp = ConnectionConfig::udp();
         udp.port = port;
@@ -33,16 +48,18 @@ pub(crate) fn dns_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolve
         let mut config = ResolverConfig::default();
         config.name_servers = vec![NameServerConfig::new(ip, true, vec![udp, tcp])];
 
-        return TokioResolver::builder_with_config(
-            config,
-            runtime::TokioRuntimeProvider::default(),
-        )
-        .build()
-        .map_err(|source| Error::DnsResolverConfig(source.to_string()));
+        let mut builder =
+            TokioResolver::builder_with_config(config, runtime::TokioRuntimeProvider::default());
+        builder.options_mut().use_hosts_file = use_hosts_file;
+        return builder
+            .build()
+            .map_err(|source| Error::DnsResolverConfig(source.to_string()));
     }
 
-    TokioResolver::builder_tokio()
-        .map_err(|source| Error::DnsResolverConfig(source.to_string()))?
+    let mut builder = TokioResolver::builder_tokio()
+        .map_err(|source| Error::DnsResolverConfig(source.to_string()))?;
+    builder.options_mut().use_hosts_file = use_hosts_file;
+    builder
         .build()
         .map_err(|source| Error::DnsResolverConfig(source.to_string()))
 }

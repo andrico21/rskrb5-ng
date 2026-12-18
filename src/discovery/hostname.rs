@@ -5,7 +5,6 @@
 //! lookup of the address to the forward lookup; `qualify_shortname` gives the
 //! domain suffix of a one-label name that no lookup answered.
 
-use alloc::sync::Arc;
 use core::{net::IpAddr, str::FromStr as _};
 use std::{
     fs::File,
@@ -13,12 +12,12 @@ use std::{
     path::Path,
 };
 
-use hickory_resolver::{Hosts, TokioResolver, proto::rr};
+use hickory_resolver::{TokioResolver, config::ResolveHosts, proto::rr};
 
 use crate::{
     client::transport::Tokio,
     config::{Config, hostname::Canonicalization},
-    discovery::records::{dns_resolver, owner_name},
+    discovery::records::{dns_resolver_with_hosts, owner_name},
     error::Client as Error,
     iana::error_code::KDC_ERR_S_PRINCIPAL_UNKNOWN,
 };
@@ -76,6 +75,20 @@ fn ptr_names(records: &[rr::Record]) -> impl Iterator<Item = &rr::Name> {
             None
         }
     })
+}
+
+/// The resolver of `expand`: it reads no hosts file, the table of [`HostsTable::from_system`] is
+/// the only source of the file.
+///
+/// The builder of the resolver reads and parses the whole system hosts file with no bound unless
+/// it is told to use none, so a resolver that is given another table afterwards would still read
+/// the file, and the bound of [`MAX_HOSTS_BYTES`] would protect nothing.
+///
+/// # Errors
+///
+/// Returns [`Error::DnsResolverConfig`] when the resolver cannot be built.
+fn expand_resolver(transport: &Tokio) -> Result<TokioResolver, Error> {
+    dns_resolver_with_hosts(transport.dns_server(), ResolveHosts::Never)
 }
 
 /// The most bytes of the system hosts file that are read: 16 MiB.
@@ -154,12 +167,14 @@ impl HostsTable {
     /// The table of a hosts file as its read gave it.
     ///
     /// A file that cannot be read, is not UTF-8 or is larger than [`MAX_HOSTS_BYTES`] is an empty
-    /// table, and no error: every lookup then goes to DNS. `hickory-resolver` does the same for its
-    /// own table (`Hosts::from_system().unwrap_or_default()`), and a byte that is not UTF-8, as in
-    /// a Latin-1 comment, is enough. The cap is this crate's: `hickory-resolver` reads the whole
-    /// file without a bound, and the largest block list that `StevenBlack/hosts` publishes as a
-    /// hosts file is 5.0 MB (2026-12-16), so 16 MiB only stops a path that is no hosts file (a
-    /// device, a runaway file) from filling memory.
+    /// table, and no error: every lookup then goes to DNS. `hickory-resolver` does the same for the
+    /// table it reads itself (`Hosts::from_system().unwrap_or_default()`) when the file cannot be
+    /// read or is not UTF-8, and a byte that is not UTF-8, as in a Latin-1 comment, is enough. The
+    /// cap is this crate's: `hickory-resolver` reads the whole file without a bound, and the
+    /// largest block list that `StevenBlack/hosts` publishes as a hosts file is 5.0 MB
+    /// (2026-12-16), so 16 MiB only stops a path that is no hosts file (a device, a runaway
+    /// file) from filling memory. The resolver of `expand` reads no hosts file ([`expand_resolver`]),
+    /// so this is the one read of the file in a call.
     fn from_read(read: io::Result<Vec<u8>>) -> Self {
         read.ok()
             .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -381,9 +396,10 @@ impl CanonicalizationPolicy {
     /// - the host is `localhost.` and `rdns` is set: the resolver answers it itself and the table
     ///   names its address, where `glibc` finds no answer;
     /// - the file cannot be read, is not UTF-8 (a Latin-1 comment is enough, and `glibc` reads such
-    ///   a file) or is larger than 16 MiB: it is an empty table, as it is for the resolver's own
-    ///   table, every lookup goes to DNS, and a loopback address is named by the resolver's own
-    ///   `localhost` zone.
+    ///   a file) or is larger than 16 MiB: it is an empty table, every lookup goes to DNS, and a
+    ///   loopback address is named by the resolver's own `localhost` zone. The resolver of the
+    ///   other lookups of this crate (SRV and KDC targets) reads the file without a bound and gives
+    ///   an empty table only when the file cannot be read or is not UTF-8.
     ///
     /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
     /// answered: a lookup that failed, or one never made (a name that is too long or forms
@@ -439,11 +455,10 @@ impl CanonicalizationPolicy {
         host: &str,
         hosts: &HostsTable,
     ) -> Result<String, Error> {
-        let mut resolver = dns_resolver(transport.dns_server())?;
         // The table is the only hosts source: the resolver's own copy of the file would answer a
         // host that the table does not list (a host written with its root dot) and name it by the
         // address that the table lists.
-        resolver.set_hosts(Arc::new(Hosts::default()));
+        let resolver = expand_resolver(transport)?;
         let mut canonical = host.to_owned();
         let mut address = host.parse::<IpAddr>().ok();
         // MIT qualifies a one-label name only when `getaddrinfo` gave no answer
@@ -594,8 +609,8 @@ mod tests {
     #[cfg(windows)]
     use super::SYSTEM_HOSTS;
     use super::{
-        CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, host_text, read_bounded,
-        reverse_name,
+        CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts,
+        expand_resolver, host_text, read_bounded, reverse_name,
     };
     use crate::{client::transport::Tokio, config::Config, discovery::records::dns_resolver};
 
@@ -1343,6 +1358,28 @@ mod tests {
                 dns.questions() > 0,
                 "{:?}: no question was asked",
                 file.path
+            );
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P57: the resolver of `expand` reads no hosts file.
+    ///
+    /// The resolver builder reads and parses the whole system hosts file, with no bound, unless
+    /// its options say `Never`: `expand` reads the file itself, bounded, and no second read of
+    /// it, whose table `expand` would drop, may happen. Both ways to build the resolver (the
+    /// system's and one with an explicit server) are checked.
+    #[test]
+    fn the_resolver_of_expand_reads_no_hosts_file() -> Result<(), Box<dyn Error>> {
+        for transport in [
+            Tokio::new(),
+            Tokio::new().with_dns_server("127.0.0.1:5300")?,
+        ] {
+            assert_eq!(
+                expand_resolver(&transport)?.options().use_hosts_file,
+                ResolveHosts::Never,
+                "{:?}",
+                transport.dns_server()
             );
         }
         Ok(())
