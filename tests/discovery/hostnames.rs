@@ -122,6 +122,30 @@ async fn an_address_literal_is_named_only_by_the_reverse_lookup() -> Result<(), 
     Ok(())
 }
 
+/// FU-DSC-P59: an IPv4-mapped IPv6 literal is named by the PTR record of the IPv4 address it maps.
+///
+/// `getnameinfo` of `glibc` reads `::ffff:192.0.2.7` as `192.0.2.7` and asks `in-addr.arpa` for it,
+/// never `ip6.arpa` (measured on `glibc` 2.43 with a stub server in a private namespace), so the
+/// answer that names the mapped literal is the one for the IPv4 address.
+#[tokio::test]
+async fn a_mapped_literal_is_named_by_the_reverse_lookup_of_the_address_it_maps()
+-> Result<(), TestError> {
+    let dns = zone().await?;
+    let reverse = policy("rdns = true")?
+        .expand(&via(&dns)?, "::ffff:192.0.2.7", true)
+        .await?;
+    assert_eq!(reverse, "ptr.example.com");
+    let questions = dns.questions()?;
+    assert!(
+        !questions.is_empty()
+            && questions
+                .iter()
+                .all(|question| question == "PTR 7.2.0.192.in-addr.arpa."),
+        "{questions:?}"
+    );
+    Ok(())
+}
+
 /// A lookup that fails leaves the name as it was, and a name longer than a DNS name is
 /// not looked up at all.
 #[tokio::test]

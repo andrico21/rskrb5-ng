@@ -5,7 +5,10 @@
 //! lookup of the address to the forward lookup; `qualify_shortname` gives the
 //! domain suffix of a one-label name that no lookup answered.
 
-use core::{net::IpAddr, str::FromStr as _};
+use core::{
+    net::{IpAddr, Ipv6Addr},
+    str::FromStr as _,
+};
 use std::{
     fs::File,
     io::{self, Read as _},
@@ -203,8 +206,15 @@ impl HostsTable {
     }
 
     /// The first line that lists `address`: the line that names the address.
+    ///
+    /// An IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) and the IPv4 address that it maps are one
+    /// address, as `getnameinfo` of `glibc` reads them: a line that lists either names both. An
+    /// IPv4-compatible address (`::10.0.0.1`) is an address of its own.
     fn hosts_name(&self, address: IpAddr) -> Option<&HostsLine> {
-        self.lines.iter().find(|line| line.address == address)
+        let canonical = address.to_canonical();
+        self.lines
+            .iter()
+            .find(|line| line.address.to_canonical() == canonical)
     }
 
     /// The first line that lists `host` among its names: the line that gives the host its address
@@ -250,7 +260,9 @@ fn read_bounded(source: impl io::Read, bound: u64) -> io::Result<Vec<u8>> {
 ///
 /// An address that `hosts` lists is named by the first name of the first line that lists it, as
 /// `getnameinfo` of `glibc` names it; any other address by the resolver, with the first record of
-/// the server's answer. The name chosen decides: a name that is no host name gives none, and no
+/// the server's answer. `glibc` reads an IPv4-mapped IPv6 address as the IPv4 address it maps, so
+/// the resolver is asked for that address (`in-addr.arpa`, not `ip6.arpa`), and it names `::` by
+/// nothing: no line, no question. The name chosen decides: a name that is no host name gives none, and no
 /// other name is taken, as `getnameinfo` of `glibc` does for a DNS answer. For a hosts-table name
 /// `glibc` gives the first name of the line whatever it is (`10.0.0.13 *.wild.example plain`
 /// gives `*.wild.example`), so this refusal is stricter.
@@ -259,10 +271,13 @@ fn read_bounded(source: impl io::Read, bound: u64) -> io::Result<Vec<u8>> {
 ///
 /// cancel-safe: a DNS lookup changes no state.
 async fn reverse_name(resolver: &TokioResolver, hosts: &HostsTable, ip: IpAddr) -> Option<String> {
+    if ip == IpAddr::V6(Ipv6Addr::UNSPECIFIED) {
+        return None;
+    }
     if let Some(line) = hosts.hosts_name(ip) {
         return line.name();
     }
-    let reverse = resolver.reverse_lookup(ip).await.ok()?;
+    let reverse = resolver.reverse_lookup(ip.to_canonical()).await.ok()?;
     ptr_names(reverse.answers()).next().and_then(host_text)
 }
 
@@ -841,7 +856,14 @@ mod tests {
              10.0.0.1 again\n\
              10.0.0.5 Mixed.Example LAST\n\
              10.0.0.6 other LAST\n\
-             10.0.0.9 \u{212a}elvin\n",
+             10.0.0.9 \u{212a}elvin\n\
+             ::ffff:10.0.0.20 mapped\n\
+             10.0.0.21 plain\n\
+             ::10.0.0.22 compat\n\
+             10.0.0.23 first\n\
+             ::ffff:10.0.0.23 second\n\
+             ::ffff:10.0.0.24 second24\n\
+             10.0.0.24 first24\n",
         );
         let found = |line: Option<&HostsLine>| {
             line.map(|found| (found.address.to_string(), found.names.first().cloned()))
@@ -883,7 +905,24 @@ mod tests {
             ("fd00::2", Some(("fd00::2", "w4"))),
             ("10.0.0.6", Some(("10.0.0.6", "other"))),
             ("10.0.0.7", None),
-            ("::ffff:10.0.0.1", None),
+            // FU-DSC-P59: `glibc` reads an IPv4-mapped IPv6 address and the IPv4 address that it
+            // maps as one address, in both directions and in the order of the file, and reads an
+            // IPv4-compatible address (`::10.0.0.22`) as an address of its own.
+            ("::ffff:10.0.0.1", Some(("10.0.0.1", "kdc"))),
+            ("::ffff:a00:1", Some(("10.0.0.1", "kdc"))),
+            ("::ffff:10.0.0.7", None),
+            ("10.0.0.20", Some(("::ffff:10.0.0.20", "mapped"))),
+            ("::ffff:10.0.0.20", Some(("::ffff:10.0.0.20", "mapped"))),
+            ("::ffff:a00:14", Some(("::ffff:10.0.0.20", "mapped"))),
+            ("::ffff:10.0.0.21", Some(("10.0.0.21", "plain"))),
+            ("::10.0.0.21", None),
+            ("10.0.0.22", None),
+            ("::10.0.0.22", Some(("::a00:16", "compat"))),
+            ("::a00:16", Some(("::a00:16", "compat"))),
+            ("10.0.0.23", Some(("10.0.0.23", "first"))),
+            ("::ffff:10.0.0.23", Some(("10.0.0.23", "first"))),
+            ("10.0.0.24", Some(("::ffff:10.0.0.24", "second24"))),
+            ("::ffff:10.0.0.24", Some(("::ffff:10.0.0.24", "second24"))),
         ] {
             assert_eq!(
                 found(table.hosts_name(query.parse()?)),
@@ -1515,6 +1554,95 @@ mod tests {
                 ResolveHosts::Never,
                 "{:?}",
                 transport.dns_server()
+            );
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P59: a mapped address and the address it maps are one address for `expand`, and `::`
+    /// is named by nothing.
+    ///
+    /// `getnameinfo` of `glibc` reads `::ffff:10.0.0.1` as `10.0.0.1` (it names it by the file and
+    /// asks `in-addr.arpa`), names an IPv4-compatible address (`::10.0.0.4`) as an address of its
+    /// own, and refuses `::` without a hosts line and without a question, where `0.0.0.0` is an
+    /// address like any other (measured on `glibc` 2.43 in a private namespace, 24 special
+    /// addresses). The listed names are the answers of the table: no question is sent.
+    #[tokio::test]
+    async fn a_mapped_address_is_the_address_it_maps_and_the_unspecified_address_has_no_name()
+    -> Result<(), Box<dyn Error>> {
+        for (lines, host, rdns, expected, asks) in [
+            // The address a host is given as, in the other family spelling.
+            ("10.0.0.1 plain\n", "::ffff:10.0.0.1", true, "plain", false),
+            (
+                "10.0.0.1 plain\n",
+                "::ffff:10.0.0.1",
+                false,
+                "::ffff:10.0.0.1",
+                false,
+            ),
+            (
+                "::ffff:10.0.0.2 mapped\n",
+                "10.0.0.2",
+                true,
+                "mapped",
+                false,
+            ),
+            (
+                "::ffff:10.0.0.2 mapped\n",
+                "::ffff:a00:2",
+                true,
+                "mapped",
+                false,
+            ),
+            // A host listed under a mapped address, named by the first line of either spelling.
+            ("::ffff:10.0.0.3 fwd\n", "fwd", true, "fwd", false),
+            ("::ffff:10.0.0.3 fwd\n", "fwd", false, "fwd", false),
+            (
+                "10.0.0.5 first\n::ffff:10.0.0.5 second\n",
+                "second",
+                false,
+                "second",
+                false,
+            ),
+            (
+                "10.0.0.5 first\n::ffff:10.0.0.5 second\n",
+                "second",
+                true,
+                "first",
+                false,
+            ),
+            (
+                "::ffff:10.0.0.6 second\n10.0.0.6 first\n",
+                "first",
+                false,
+                "first",
+                false,
+            ),
+            (
+                "::ffff:10.0.0.6 second\n10.0.0.6 first\n",
+                "first",
+                true,
+                "second",
+                false,
+            ),
+            // An IPv4-compatible address is not the IPv4 address: the question is asked.
+            ("::10.0.0.4 compat\n", "10.0.0.4", true, "10.0.0.4", true),
+            ("::10.0.0.4 compat\n", "::10.0.0.4", true, "compat", false),
+            // `::` is named by nothing, `0.0.0.0` by the file or by DNS.
+            (":: kdc\n", "::", true, "::", false),
+            (":: kdc\n", "kdc", true, "kdc", false),
+            ("::ffff:0.0.0.0 zero\n", "::", true, "::", false),
+            ("0.0.0.0 kdc4\n", "0.0.0.0", true, "kdc4", false),
+            ("::ffff:0.0.0.0 zero\n", "0.0.0.0", true, "zero", false),
+            ("", "0.0.0.0", true, "0.0.0.0", true),
+            ("", "::", true, "::", false),
+        ] {
+            let (name, questions) =
+                expand_counting(&HostsTable::parse(lines), &format!("rdns = {rdns}"), host).await?;
+            assert_eq!(
+                (name.as_str(), questions > 0),
+                (expected, asks),
+                "{lines:?} {host} rdns = {rdns}"
             );
         }
         Ok(())
