@@ -86,7 +86,9 @@ pub(super) fn update(params: &Params, thash: Option<&[u8]>, parts: &[&[u8]]) -> 
 /// # Errors
 /// Returns the enctype, `random-to-key` and `KRB-FX-CF2` errors, and
 /// [`Crypto::PrfOutputTooLong`] when the 255 values of the counter, one hash block each, do not
-/// give the seed (no registered group has a hash short enough).
+/// give the seed (only a hash that returns less than one byte per block on average can reach
+/// this, because a seed is at most 32 bytes: the registered groups give 32 to 64 bytes and a seed
+/// needs one block).
 pub(super) fn derive(input: &Derivation<'_>, number: u32) -> Result<EncryptionKey, Error> {
     let etype = etype(input.key)?;
     let seed_len = prf::seed_len(etype);
