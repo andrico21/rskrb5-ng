@@ -1244,6 +1244,38 @@ mod tests {
         Ok(())
     }
 
+    /// FU-TST-P62: the read of the system hosts file is bounded by [`MAX_HOSTS_BYTES`], not by
+    /// another number: a file of exactly that size is read and one byte more is an empty table.
+    ///
+    /// The test above calls `read_bounded` with the constant itself, so it cannot see the bound
+    /// that `from_path` hands it. Both files here go through the real read of the system file
+    /// (the path injected on this thread), start with a line that lists `bigmarker` and are
+    /// padded with a comment; a bound of half the size or of `u64::MAX` fails one of the two.
+    #[test]
+    fn a_system_file_at_the_bound_is_read_and_one_byte_over_is_an_empty_table()
+    -> Result<(), Box<dyn Error>> {
+        let table_of = |bytes: &[u8]| -> io::Result<HostsTable> {
+            let _file = SystemFile::with(bytes)?;
+            Ok(HostsTable::from_system())
+        };
+        let mut bytes = b"10.9.8.7 bigmarker\n".to_vec();
+        bytes.resize(usize::try_from(MAX_HOSTS_BYTES)?, b'#');
+        assert_eq!(
+            table_of(&bytes)?,
+            HostsTable {
+                lines: vec![line("10.9.8.7", &["bigmarker"])?]
+            },
+            "a file of the bound"
+        );
+        bytes.push(b'#');
+        assert_eq!(
+            table_of(&bytes)?,
+            HostsTable::default(),
+            "a file of the bound plus one byte"
+        );
+        Ok(())
+    }
+
     /// The path that `Hosts::from_system` of `hickory-resolver` 0.26.3 reads (`hosts_path`).
     fn resolver_hosts_path() -> PathBuf {
         #[cfg(unix)]
