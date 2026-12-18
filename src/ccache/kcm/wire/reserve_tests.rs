@@ -67,32 +67,40 @@ fn initialize_reserves_the_encoded_principal() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// `STORE` reserves the encoded credential before it writes the first byte of it.
+/// `STORE` reserves the encoded credential before it writes the first byte of it,
+/// also behind a cache name longer than the credential's fixed parts (an amortised
+/// reservation would double the block there).
 #[test]
 fn store_reserves_the_encoded_credential() -> Result<(), Box<dyn Error>> {
-    let name = Residual::new("0:1").ok_or("a bad residual")?;
-    for (tag, key_len, ticket_len) in [(1, 32, 24), (2, 16, 1), (3, 32, 300)] {
-        let call = calls::store(&name, &credential(tag, key_len, ticket_len))?;
-        assert_exact(call.request(), "store");
+    let long = "x".repeat(300);
+    for text in ["0:1", long.as_str()] {
+        let name = Residual::new(text).ok_or("a bad residual")?;
+        for (tag, key_len, ticket_len) in [(1, 32, 24), (2, 16, 1), (3, 32, 300)] {
+            let call = calls::store(&name, &credential(tag, key_len, ticket_len))?;
+            assert_exact(call.request(), "store");
+        }
     }
     Ok(())
 }
 
 /// `REPLACE` reserves the whole cache (the principal, and each credential and its
-/// length) before it writes the first byte of it.
+/// length) before it writes the first byte of it, also behind a long cache name.
 #[test]
 fn replace_reserves_the_encoded_cache() -> Result<(), Box<dyn Error>> {
-    let name = Residual::new("0:1").ok_or("a bad residual")?;
-    let mut empty = CCache::new(principal("TEST.RSKRB5", &["alice"]));
-    assert_exact(calls::replace(&name, &empty)?.request(), "an empty cache");
-    empty.credentials_mut().push(credential(1, 32, 24));
-    assert_exact(calls::replace(&name, &empty)?.request(), "one credential");
-    empty.credentials_mut().push(credential(2, 16, 1));
-    empty.credentials_mut().push(credential(3, 32, 300));
-    assert_exact(
-        calls::replace(&name, &empty)?.request(),
-        "three credentials",
-    );
+    let long = "x".repeat(300);
+    for text in ["0:1", long.as_str()] {
+        let name = Residual::new(text).ok_or("a bad residual")?;
+        let mut cache = CCache::new(principal("TEST.RSKRB5", &["alice"]));
+        assert_exact(calls::replace(&name, &cache)?.request(), "an empty cache");
+        cache.credentials_mut().push(credential(1, 32, 24));
+        assert_exact(calls::replace(&name, &cache)?.request(), "one credential");
+        cache.credentials_mut().push(credential(2, 16, 1));
+        cache.credentials_mut().push(credential(3, 32, 300));
+        assert_exact(
+            calls::replace(&name, &cache)?.request(),
+            "three credentials",
+        );
+    }
     Ok(())
 }
 

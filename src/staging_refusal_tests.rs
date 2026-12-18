@@ -2,11 +2,12 @@
 //!
 //! Each child is this test binary run again, so the file reads the environment and the path of
 //! the running binary: it is a test-only file for the ambient-read guard. Both tests run their
-//! child through `sh` (`ulimit -v` for the refusal, `ulimit -c 0` for the abort), which is Linux's,
-//! so no other target compiles it. The abort child also runs in a directory of its own, and the
-//! test fails if a core file appears there: the core limit is the child's, the directory is the
-//! witness, and no machine setting (a core pattern that names a pipe handler, say) changes what
-//! it asserts.
+//! child through `sh` (`ulimit -v` for the refusal, `ulimit -c 0` for the abort). The limit of the
+//! refusal and a core file in the working directory are Linux's, so no other target compiles it.
+//! The abort child also runs in a directory of its own, where it writes a marker before it aborts,
+//! and the test fails unless the marker is the only entry there afterwards: the core limit is the
+//! child's and the directory is the witness. A core pattern that names a pipe handler, say, writes
+//! the dump elsewhere, and there the directory cannot show it.
 
 #![cfg(target_os = "linux")]
 
@@ -90,7 +91,9 @@ fn a_growth_the_allocator_refuses_is_an_error_not_an_abort() -> Result<(), Box<d
 mod room_abort {
     use core::error::Error;
     use std::{
-        env, fs,
+        env,
+        ffi::OsString,
+        fs,
         os::unix::process::ExitStatusExt as _,
         path::{Path, PathBuf},
         process::Command,
@@ -116,6 +119,9 @@ mod room_abort {
 
     /// The size the allocator error handler reports: the capacity of the block that was asked for.
     const WANTED: &str = "9223372036854775807";
+
+    /// The file the child writes into its working directory before it calls `room`.
+    const WITNESS: &str = "witness";
 
     /// A fresh, empty directory, removed with whatever the child left in it when it is dropped, so
     /// also when an assertion fails.
@@ -154,14 +160,18 @@ mod room_abort {
     /// The child asks for more room than any allocator gives. A `room` that swallowed the refusal
     /// would return and the child would exit with success; one that reported another layout would
     /// name another size. The text of the handler is the standard library's, so only the size is
-    /// asserted. The child runs with the core limit at 0 and in a directory of its own, and the
-    /// test fails if a file whose name starts with `core` is in that directory when the child has
-    /// ended: with a core file pattern and the limit at 0 none is written, and with a pattern that
-    /// names a pipe handler the handler writes elsewhere. The exit status is not asked whether a
-    /// core was dumped, because the kernel reports one for a pipe handler whatever the limit.
+    /// asserted. The child runs with the core limit at 0 and in a directory of its own, where it
+    /// writes [`WITNESS`] before it calls `room`; the test fails unless that file is the only entry
+    /// of the directory when the child has ended. The marker shows that the child ran in the
+    /// directory, so a child that ran elsewhere cannot pass, and any other entry is a failure
+    /// whatever its name: with a core file pattern and the limit at 0 no core file is written, and
+    /// with a pattern that names a pipe handler the handler writes elsewhere, so there the
+    /// directory cannot show a dump. The exit status is not asked whether a core was dumped,
+    /// because the kernel reports one for a pipe handler whatever the limit.
     #[test]
     fn room_aborts_when_the_allocator_refuses() -> Result<(), Box<dyn Error>> {
         if env::var_os(CHILD).is_some() {
+            fs::write(WITNESS, b"")?;
             let mut bytes = Zeroizing::new(vec![0x7E_u8; 8]);
             room(&mut bytes, ROOM);
             return Ok(());
@@ -181,14 +191,14 @@ mod room_abort {
             "room did not abort ({}):\n{stderr}",
             output.status
         );
-        let cores: Vec<_> = fs::read_dir(directory.path())?
+        let entries: Vec<_> = fs::read_dir(directory.path())?
             .map(|entry| entry.map(|found| found.file_name()))
             .collect::<Result<_, _>>()?;
-        assert!(
-            cores
-                .iter()
-                .all(|name| !name.to_string_lossy().starts_with("core")),
-            "the abort child left a core file in its directory ({}): {cores:?}",
+        assert_eq!(
+            entries,
+            [OsString::from(WITNESS)],
+            "the directory of the abort child holds more or less than its witness: {} ({})",
+            directory.path().display(),
             output.status
         );
         assert!(stderr.contains(WANTED), "{stderr}");
