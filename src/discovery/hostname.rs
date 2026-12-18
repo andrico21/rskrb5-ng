@@ -1328,23 +1328,29 @@ mod tests {
         Ok(())
     }
 
-    /// FU-TST-P60: a system hosts file that cannot be read is an empty table for the real
-    /// `expand`, and the question IS asked.
+    /// FU-TST-P60 and FU-TST-P61: a system hosts file that cannot be read is an empty table for
+    /// the real `expand`, and the question IS asked.
     ///
     /// A path that does not exist, a directory (the read fails after the open on Unix), a file
     /// with a byte that is not UTF-8 and a file with a UTF-16 byte-order mark each leave the
     /// host `kdc` unlisted, so DNS is asked, finds nothing and `qualify_shortname` qualifies the
     /// host. A mutant that panics on the failed read, or returns its error, fails here.
+    ///
+    /// The stand-in of each case is made in its own iteration: a stand-in replaces the one before
+    /// it on the thread, and the drop of any of them clears it, so four stand-ins made before the
+    /// loop would leave the machine's file to the first three cases.
     #[tokio::test]
     async fn expand_over_an_unreadable_system_hosts_file_asks_dns() -> Result<(), Box<dyn Error>> {
+        const LATIN1: &[u8] = b"127.0.0.1 localhost\n# caf\xe9\n10.0.0.30 kdc\n";
+        const UTF16: &[u8] = b"\xff\xfe1\x000\x00.\x000\x00 \x00k\x00d\x00c\x00\n\x00";
         let missing = env::temp_dir().join(format!("rskrb5-hosts-missing-{}", process::id()));
-        let unreadable = [
-            SystemFile::at(missing),
-            SystemFile::at(env::temp_dir()),
-            SystemFile::with(b"127.0.0.1 localhost\n# caf\xe9\n10.0.0.30 kdc\n")?,
-            SystemFile::with(b"\xff\xfe1\x000\x00.\x000\x00 \x00k\x00d\x00c\x00\n\x00")?,
-        ];
-        for file in unreadable {
+        for index in 0_u8..4_u8 {
+            let file = match index {
+                0 => SystemFile::at(missing.clone()),
+                1 => SystemFile::at(env::temp_dir()),
+                2 => SystemFile::with(LATIN1)?,
+                _ => SystemFile::with(UTF16)?,
+            };
             let dns = Refusing::start().await?;
             let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
             let policy = policy("rdns = false\nqualify_shortname = corp.example")?;
