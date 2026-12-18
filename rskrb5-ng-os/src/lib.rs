@@ -55,6 +55,9 @@ use rskrb5_ng::{
     extensions::{Extension, Registry, StoreProvider},
 };
 
+/// The capacity of a secret staging block after each write, as the unit tests observe it.
+#[cfg(test)]
+mod capacity_observer_tests;
 #[cfg(any(target_os = "macos", test))]
 mod ccapi_name;
 pub mod error;

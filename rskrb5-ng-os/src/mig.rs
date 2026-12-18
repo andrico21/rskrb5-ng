@@ -14,6 +14,8 @@
 //!
 //! Every field is checked as MIG's `__MIG_check__Reply__call_t` checks it.
 
+#[cfg(test)]
+use crate::capacity_observer_tests;
 use crate::{Secret, error::Platform};
 
 /// The largest in-band body (`k5_kcm_inband_msg`).
@@ -130,14 +132,28 @@ fn message(
     let size = fixed.saturating_add(padded(inband.len()));
     let (size_field, count_field) = (length(size)?, length(inband.len())?);
     let mut out = Vec::with_capacity(size);
+    #[cfg(test)]
+    capacity_observer_tests::observe("mig message", &out);
     head(&mut out, bits, size_field, ports, id, region);
+    #[cfg(test)]
+    capacity_observer_tests::observe("mig message", &out);
     if let Some(value) = code {
         out.extend_from_slice(&value.to_le_bytes());
+        #[cfg(test)]
+        capacity_observer_tests::observe("mig message", &out);
     }
     word(&mut out, count_field);
+    #[cfg(test)]
+    capacity_observer_tests::observe("mig message", &out);
     out.extend_from_slice(inband);
+    #[cfg(test)]
+    capacity_observer_tests::observe("mig message", &out);
     out.resize(size.saturating_sub(4), 0);
+    #[cfg(test)]
+    capacity_observer_tests::observe("mig message", &out);
     word(&mut out, region.1);
+    #[cfg(test)]
+    capacity_observer_tests::observe("mig message", &out);
     Ok(Secret::from(out))
 }
 
@@ -264,6 +280,16 @@ mod tests {
     use super::{
         INBAND_MAX, NDR, Platform, Ports, Secret, decode_reply, decode_request, reply, request,
     };
+    use crate::capacity_observer_tests::{assert_never_reallocated, capacities, forget};
+
+    /// The fixed bytes of a request and of a reply around the in-band body, as the layout in
+    /// the module documentation counts them.
+    const REQUEST_BYTES: usize = 60;
+    /// See [`REQUEST_BYTES`].
+    const REPLY_BYTES: usize = 64;
+    /// The body lengths of the staging test: empty, shorter than a word, a word, the two ends
+    /// of the in-band bound, and two out-of-line bodies.
+    const STAGED_LENGTHS: [usize; 8] = [0, 1, 3, 4, 2047, 2048, 2049, 4096];
 
     /// The ports of the test messages.
     const PORTS: Ports = (0x1103, 0x2207);
@@ -376,6 +402,50 @@ mod tests {
             "truncated"
         );
         assert!(decode_reply(&answer).is_err(), "a reply right in a reply");
+        Ok(())
+    }
+
+    /// A message is one block of its final size: the room is made before the first write, so
+    /// the last write, which follows the in-band body, frees no block that holds it.
+    ///
+    /// Every write is observed (`crate::capacity_observer_tests`): a block that grew once to the
+    /// final capacity ends where a block sized once ends. The body lengths cover the padding of
+    /// the in-band body to a word, both ends of the in-band bound, and the out-of-line shape;
+    /// both the request and the reply (the test fixture's side) are staged by `message`.
+    #[test]
+    fn request_is_staged_in_one_block() -> Result<(), Platform> {
+        for length in STAGED_LENGTHS {
+            // Given a body of this length.
+            let payload = vec![0xA5_u8; length];
+            let inband = if length <= INBAND_MAX { length } else { 0 };
+            let padded = inband.next_multiple_of(4);
+            let case = format!("body {length}");
+            // When a request is encoded.
+            forget();
+            let message = request(PORTS, &payload, 0x1000)?;
+            // Then the block never left the capacity of one block of the final size, with one
+            // observation after the reservation and one after each of the five writes.
+            let request_size = REQUEST_BYTES.saturating_add(padded);
+            assert_never_reallocated("mig message", &format!("request, {case}"), request_size);
+            assert_eq!(
+                capacities("mig message").len(),
+                6,
+                "request, {case}: the reservation and five writes are observed"
+            );
+            assert_eq!(message.len(), request_size, "request, {case}: the length");
+            // When a reply is encoded.
+            forget();
+            let answer = reply(9, -5, &payload, 0x2000)?;
+            // Then so does the reply, with one more write for the return value.
+            let reply_size = REPLY_BYTES.saturating_add(padded);
+            assert_never_reallocated("mig message", &format!("reply, {case}"), reply_size);
+            assert_eq!(
+                capacities("mig message").len(),
+                7,
+                "reply, {case}: the reservation and six writes are observed"
+            );
+            assert_eq!(answer.len(), reply_size, "reply, {case}: the length");
+        }
         Ok(())
     }
 }
