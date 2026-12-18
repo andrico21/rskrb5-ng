@@ -100,8 +100,7 @@ pub(super) fn derive(input: &Derivation<'_>, number: u32) -> Result<EncryptionKe
     ));
     #[cfg(test)]
     capacity_observer_tests::observe("spake seed", &seed);
-    let mut counter = 1_u8;
-    while seed.len() < seed_len {
+    for counter in 1..=u8::MAX {
         let block = Zeroizing::new((input.params.hash)(&[
             b"SPAKEkey",
             &group,
@@ -116,12 +115,15 @@ pub(super) fn derive(input: &Derivation<'_>, number: u32) -> Result<EncryptionKe
         seed.extend_from_slice(&block);
         #[cfg(test)]
         capacity_observer_tests::observe("spake seed", &seed);
-        counter = counter.checked_add(1).ok_or_else(|| {
-            Error::Crypto(Crypto::PrfOutputTooLong {
-                maximum: usize::from(u8::MAX).saturating_mul(input.params.hash_len),
-                requested: seed_len,
-            })
-        })?;
+        if seed.len() >= seed_len {
+            break;
+        }
+    }
+    if seed.len() < seed_len {
+        return Err(Error::Crypto(Crypto::PrfOutputTooLong {
+            maximum: usize::from(u8::MAX).saturating_mul(input.params.hash_len),
+            requested: seed_len,
+        }));
     }
     seed.truncate(seed_len);
     let intermediate = prf::random_to_key(etype, &seed)?;
