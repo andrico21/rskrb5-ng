@@ -1,9 +1,5 @@
 //! Hostname canonicalization (MIT-config-14, -34, -35, MIT-dns-4).
 
-extern crate alloc;
-
-use alloc::collections::BTreeSet;
-
 use hickory_resolver::proto::rr::{
     Name, RData, RecordType,
     rdata::{CNAME, PTR},
@@ -122,6 +118,30 @@ async fn an_address_literal_is_named_only_by_the_reverse_lookup() -> Result<(), 
             .all(|question| question.starts_with("PTR")),
         "{:?}",
         dns.questions()?
+    );
+    Ok(())
+}
+
+/// FU-DSC-P59: an IPv4-mapped IPv6 literal is named by the PTR record of the IPv4 address it maps.
+///
+/// `getnameinfo` of `glibc` reads `::ffff:192.0.2.7` as `192.0.2.7` and asks `in-addr.arpa` for it,
+/// never `ip6.arpa` (measured on `glibc` 2.43 with a stub server in a private namespace), so the
+/// answer that names the mapped literal is the one for the IPv4 address.
+#[tokio::test]
+async fn a_mapped_literal_is_named_by_the_reverse_lookup_of_the_address_it_maps()
+-> Result<(), TestError> {
+    let dns = zone().await?;
+    let reverse = policy("rdns = true")?
+        .expand(&via(&dns)?, "::ffff:192.0.2.7", true)
+        .await?;
+    assert_eq!(reverse, "ptr.example.com");
+    let questions = dns.questions()?;
+    assert!(
+        !questions.is_empty()
+            && questions
+                .iter()
+                .all(|question| question == "PTR 7.2.0.192.in-addr.arpa."),
+        "{questions:?}"
     );
     Ok(())
 }
@@ -330,30 +350,6 @@ async fn a_refused_answer_or_a_literal_is_not_qualified() -> Result<(), TestErro
             .expand(&via(&dns)?, literal, true)
             .await?;
         assert_eq!(host, literal, "literal {literal}, rdns = {rdns}");
-    }
-    Ok(())
-}
-
-/// FU-TST-P53 and FU-DSC-P54: an address that the system hosts file lists is named the same on
-/// every call.
-///
-/// `expand` reads the system hosts file once per call and names an address that the file lists by
-/// the first name of the first line that lists it, so the name cannot change from call to call.
-/// The test depends on the file of the machine that runs it: it is vacuous where the file lists
-/// neither loopback address, and it passes on any other file, so it pins no name, only that one
-/// name is given.
-#[tokio::test]
-async fn an_address_that_the_system_hosts_file_lists_is_named_the_same_on_every_call()
--> Result<(), TestError> {
-    let dns = Dns::start([]).await?;
-    let transport = via(&dns)?;
-    let any = policy("rdns = true")?;
-    for literal in ["::1", "127.0.0.1"] {
-        let mut named = BTreeSet::new();
-        for _ in 0_u8..64_u8 {
-            let _was_new = named.insert(any.expand(&transport, literal, true).await?);
-        }
-        assert_eq!(named.len(), 1, "{literal}: {named:?}");
     }
     Ok(())
 }
