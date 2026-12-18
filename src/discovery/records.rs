@@ -308,14 +308,14 @@ mod tests {
         all
     }
 
-    /// FU-DSC-P52: only a backslash or a name without a label changes what the rule forms.
+    /// FU-DSC-P52, FU-DSC-P55: three kinds of text change what the rule forms.
     ///
-    /// A text that holds a backslash forms no owner name, a name without a label is none, and
-    /// every other text forms the name that the resolver's relaxed rule forms (or none), as
-    /// written and with the root dot appended.
+    /// A text that holds a backslash, a name without a label and a name with a label that starts
+    /// with a star or holds a dot byte form no owner name; every other text forms the name that
+    /// the resolver's relaxed rule forms (or none), as written and with the root dot appended.
     #[test]
-    fn only_a_backslash_or_the_root_changes_what_the_relaxed_rule_forms() -> Result<(), ProtoError>
-    {
+    fn a_backslash_a_missing_label_a_star_or_a_dotted_label_is_refused_and_nothing_else_changes()
+    -> Result<(), ProtoError> {
         // A host name that no rule of the list touches is still formed.
         assert_eq!(
             owner_name("kdc.example.com.")?.to_ascii(),
