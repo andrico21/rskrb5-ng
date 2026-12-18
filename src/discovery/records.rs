@@ -97,11 +97,11 @@ pub(crate) fn lookup_name(
 /// caller keeps a refused name unasked.
 ///
 /// For a URI or SRV target host MIT calls `getaddrinfo(host, port, ...)`
-/// (`src/lib/krb5/os/sendto_kdc.c:844-856`), which sends no question for a name with such a
+/// (`src/lib/krb5/os/sendto_kdc.c:845-858`), which sends no question for a name with such a
 /// label. A lone `*` is the one that differs: glibc reads it as no host name and, with the port,
 /// answers the loopback addresses (again with no question), so MIT connects to loopback where
 /// this crate refuses the name. For a realm, a site and the host of a TXT realm lookup MIT calls
-/// `res_nsearch` (`src/lib/krb5/os/dnsglue.c:90-98,147`), which asks these names too, so there
+/// `res_nsearch` (`src/lib/krb5/os/dnsglue.c:93,161`), which asks these names too, so there
 /// the refusal is this crate's stricter rule. So is the refusal of a label that starts with a
 /// hyphen after the first label, of a backslash before a letter, a hyphen or an underscore, and
 /// of the root dot, all of which `getaddrinfo` asks (an EXECUTOR decision: security beats
