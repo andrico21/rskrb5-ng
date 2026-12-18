@@ -144,20 +144,24 @@ struct HostsTable {
 }
 
 impl HostsTable {
-    /// The table of `text`, read by the syntax of `Hosts::read_hosts_conf` of `hickory-resolver`
-    /// 0.26.3: a byte-order mark at the start is dropped, a line ends at its first `#`, its words
-    /// are separated by white space, the first is an IP address (`IpAddr` syntax) and the others
-    /// are names, lower-cased. A line without an address or without a name is ignored.
+    /// The table of `text`, read as the `files` source of `getaddrinfo` in `glibc` reads a hosts
+    /// file: its bytes by the classes of the C locale, not its text by those of Unicode. A
+    /// byte-order mark at the start is dropped, a line ends at its first NUL or `#`, its words are
+    /// separated by [`is_hosts_space`], the first is an IP address (`IpAddr` syntax) and the others
+    /// are names, lower-cased by ASCII only (the Kelvin sign is no `k`). A line without an address
+    /// or without a name is ignored.
     fn parse(text: &str) -> Self {
         let lines = text
             .strip_prefix('\u{feff}')
             .unwrap_or(text)
             .lines()
             .filter_map(|line| {
-                let code = line.split_once('#').map_or(line, |(code, _comment)| code);
-                let mut words = code.split_whitespace();
+                let code = line
+                    .split_once(['\0', '#'])
+                    .map_or(line, |(code, _ignored)| code);
+                let mut words = code.split(is_hosts_space).filter(|word| !word.is_empty());
                 let address = IpAddr::from_str(words.next()?).ok()?;
-                let names: Vec<String> = words.map(str::to_lowercase).collect();
+                let names: Vec<String> = words.map(str::to_ascii_lowercase).collect();
                 (!names.is_empty()).then_some(HostsLine { address, names })
             })
             .collect();
@@ -204,12 +208,22 @@ impl HostsTable {
     }
 
     /// The first line that lists `host` among its names: the line that gives the host its address
-    /// and its name. `host` is compared by its lower-case text, as `glibc` compares the text, so
-    /// a host written with its root dot (`kdc.`) does not find the entry `kdc`.
+    /// and its name. `host` is compared by its ASCII lower-case text, as `glibc` compares the text,
+    /// so a host written with its root dot (`kdc.`) does not find the entry `kdc`.
     fn hosts_address(&self, host: &str) -> Option<&HostsLine> {
-        let text = host.to_lowercase();
+        let text = host.to_ascii_lowercase();
         self.lines.iter().find(|line| line.names.contains(&text))
     }
+}
+
+/// Whether `character` separates the words of a hosts-file line.
+///
+/// `glibc` splits a line by the white space of the C locale (`isspace`): a space, a tab, a vertical
+/// tab, a form feed or a carriage return. The characters that Unicode calls white space (no-break
+/// space, U+0085, U+2028, U+3000) are none, and `char::is_ascii_whitespace` is no stand-in: it
+/// leaves out the vertical tab.
+const fn is_hosts_space(character: char) -> bool {
+    matches!(character, ' ' | '\t'..='\r')
 }
 
 /// Every byte of `source` up to `bound`.
@@ -667,7 +681,7 @@ mod tests {
     #[test]
     fn a_hosts_file_is_read_line_by_line_in_the_syntax_of_the_resolvers_table()
     -> Result<(), Box<dyn Error>> {
-        let rows: [(&str, Vec<HostsLine>); 15] = [
+        let rows: [(&str, Vec<HostsLine>); 25] = [
             ("10.0.0.1 a\n", vec![line("10.0.0.1", &["a"])?]),
             ("10.0.0.1 a", vec![line("10.0.0.1", &["a"])?]),
             ("\u{feff}10.0.0.1 a\n", vec![line("10.0.0.1", &["a"])?]),
@@ -721,9 +735,87 @@ mod tests {
                 vec![line("10.0.0.1", &["a", "a", "b", "a"])?],
             ),
             ("", Vec::new()),
+            // FU-DSC-P58: no-break space is no separator, as it is none for `glibc`.
+            ("10.0.0.1\u{a0}kdc\n", Vec::new()),
+            (
+                "10.0.0.2 a\u{a0}b\n",
+                vec![line("10.0.0.2", &["a\u{a0}b"])?],
+            ),
+            // A line is a C string: it ends at its first NUL, whatever follows.
+            ("10.0.0.3 a\0b\n", vec![line("10.0.0.3", &["a"])?]),
+            (
+                "10.0.0.4 a\u{0}10.0.0.5 b\n10.0.0.6 c\n",
+                vec![line("10.0.0.4", &["a"])?, line("10.0.0.6", &["c"])?],
+            ),
+            ("10.0.0.7\0 a\n\u{0}10.0.0.8 b\n", Vec::new()),
+            // Vertical tab and form feed separate words as the C locale says, a carriage return too.
+            (
+                "10.0.0.9\u{b}a\u{c}b\rc\n",
+                vec![line("10.0.0.9", &["a", "b", "c"])?],
+            ),
+            // Names are folded by ASCII only: the Kelvin sign is no `k`, and `\u{c9}` is no `\u{e9}`.
+            (
+                "10.0.0.10 \u{212a}DC KDC CAF\u{c9}\n",
+                vec![line("10.0.0.10", &["\u{212a}dc", "kdc", "caf\u{c9}"])?],
+            ),
+            // The hash ends a line after a NUL-free word as before, and a NUL ends it before a hash.
+            (
+                "10.0.0.11 a\0 # b\n10.0.0.12 c#d\n",
+                vec![line("10.0.0.11", &["a"])?, line("10.0.0.12", &["c"])?],
+            ),
+            // Every other white space of Unicode keeps the word whole (see the test of the classes).
+            (
+                "10.0.0.13 a\u{2028}b\u{3000}c\u{85}d \u{1680}\n",
+                vec![line(
+                    "10.0.0.13",
+                    &["a\u{2028}b\u{3000}c\u{85}d", "\u{1680}"],
+                )?],
+            ),
+            ("\u{85}10.0.0.14 a\n", Vec::new()),
         ];
         for (text, lines) in rows {
             assert_eq!(HostsTable::parse(text), HostsTable { lines }, "{text:?}");
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P58: the words of a line are separated by the white space of the C locale, and by no
+    /// other character.
+    ///
+    /// `glibc` reads the bytes of a line with `isspace`: a space, a tab, a vertical tab, a form
+    /// feed or a carriage return (the line feed ends the line). This crate reads text, so a
+    /// character that Rust calls white space (no-break space, U+0085, U+2028, U+3000 ...) must not
+    /// split a word, whatever the character is. The grid runs every ASCII character and every
+    /// Unicode white space between an address and a name, and inside a name.
+    #[test]
+    fn a_hosts_file_splits_its_words_by_the_ascii_white_space_of_the_c_locale_only()
+    -> Result<(), Box<dyn Error>> {
+        let characters = ('\0'..='\u{7f}')
+            .chain(('\u{80}'..=char::MAX).filter(|character| character.is_whitespace()))
+            .chain(['\u{200b}', '\u{feff}']);
+        for character in characters {
+            let separates = matches!(character, ' ' | '\t' | '\u{b}' | '\u{c}' | '\r');
+            let between = HostsTable::parse(&format!("10.0.0.1{character}kdc\n"));
+            let listed = if separates {
+                vec![line("10.0.0.1", &["kdc"])?]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(
+                between,
+                HostsTable { lines: listed },
+                "{character:?} between"
+            );
+            let inside = HostsTable::parse(&format!("10.0.0.2 a{character}b\n"));
+            let named = if separates {
+                vec![line("10.0.0.2", &["a", "b"])?]
+            } else if matches!(character, '\0' | '#' | '\n') {
+                vec![line("10.0.0.2", &["a"])?]
+            } else {
+                let word = format!("a{character}b").to_ascii_lowercase();
+                vec![line("10.0.0.2", &[word.as_str()])?]
+            };
+            assert_eq!(inside, HostsTable { lines: named }, "{character:?} inside");
         }
         Ok(())
     }
@@ -748,7 +840,8 @@ mod tests {
              fd00::2 w4 w4.v6.example.com\n\
              10.0.0.1 again\n\
              10.0.0.5 Mixed.Example LAST\n\
-             10.0.0.6 other LAST\n",
+             10.0.0.6 other LAST\n\
+             10.0.0.9 \u{212a}elvin\n",
         );
         let found = |line: Option<&HostsLine>| {
             line.map(|found| (found.address.to_string(), found.names.first().cloned()))
@@ -768,6 +861,10 @@ mod tests {
             ("mixed.example", Some(("10.0.0.5", "mixed.example"))),
             ("MIXED.EXAMPLE", Some(("10.0.0.5", "mixed.example"))),
             ("last", Some(("10.0.0.5", "mixed.example"))),
+            // The fold is ASCII only: the Kelvin sign names no `kdc`, nor a `kdc` the Kelvin sign.
+            ("\u{212a}dc", None),
+            ("kelvin", None),
+            ("\u{212a}ELVIN", Some(("10.0.0.9", "\u{212a}elvin"))),
             ("kdc.", None),
             ("alpha.example.com.", None),
             ("alpha", None),
