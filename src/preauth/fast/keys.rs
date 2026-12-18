@@ -104,7 +104,8 @@ pub(crate) fn checksum(key: &EncryptionKey, usage: u32, data: &[u8]) -> Result<C
 /// (as the A7 rule demands of the enc-pa-rep checksum) and match.
 ///
 /// # Errors
-/// Returns [`Error::ChecksumType`] for another type and `mismatch` when it fails.
+/// Returns [`Error::ChecksumType`] for another type, `mismatch` when it fails and [`Error::Crypto`]
+/// for an enctype or checksum type that the policy rejects.
 pub(crate) fn verify(
     (key, usage): (&EncryptionKey, u32),
     data: &[u8],

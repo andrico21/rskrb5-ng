@@ -338,7 +338,8 @@ impl Signer for SoftwareSigner {
 /// checked against `certificate`'s public key when one is given.
 ///
 /// # Errors
-/// Returns [`Error::Identity`] for a missing, unsupported or mismatched key.
+/// Returns [`Error::Identity`] for a missing, unsupported or mismatched key, and the errors of
+/// [`blocks`].
 pub(super) fn software_signer(
     text: &[u8],
     certificate: Option<&Vec<u8>>,
