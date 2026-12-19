@@ -6,7 +6,7 @@
 //! domain suffix of a one-label name that no lookup answered.
 
 use core::{
-    net::{IpAddr, Ipv6Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     str::FromStr as _,
 };
 use std::{
@@ -207,14 +207,20 @@ impl HostsTable {
 
     /// The first line that lists `address`: the line that names the address.
     ///
-    /// An IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) and the IPv4 address that it maps are one
-    /// address, as `getnameinfo` of `glibc` reads them: a line that lists either names both. An
-    /// IPv4-compatible address (`::10.0.0.1`) is an address of its own.
+    /// `glibc` reads the address of a line for the family of the query (`files-hosts.c`,
+    /// `parse_line`), so an IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) and the IPv4 address that
+    /// it maps are one address: a line that lists either names both. For a query that is an IPv4
+    /// address a `::1` line is also the line of `127.0.0.1`, in any spelling of `::1`; the rule is
+    /// one way, so a mapped query (`::ffff:127.0.0.1`) and `::1` itself are IPv6 queries that a
+    /// `::1` line and a `127.0.0.1` line, respectively, do not name. An IPv4-compatible address
+    /// (`::10.0.0.1`) is an address of its own in the file.
     fn hosts_name(&self, address: IpAddr) -> Option<&HostsLine> {
         let canonical = address.to_canonical();
-        self.lines
-            .iter()
-            .find(|line| line.address.to_canonical() == canonical)
+        let loopback = address == IpAddr::V4(Ipv4Addr::LOCALHOST);
+        self.lines.iter().find(|line| {
+            line.address.to_canonical() == canonical
+                || (loopback && line.address == IpAddr::V6(Ipv6Addr::LOCALHOST))
+        })
     }
 
     /// The first line that lists `host` among its names: the line that gives the host its address
@@ -639,7 +645,7 @@ mod tests {
     use core::{
         cell::RefCell,
         error::Error,
-        net::{Ipv4Addr, SocketAddr},
+        net::{IpAddr, Ipv4Addr, SocketAddr},
         sync::atomic::{AtomicUsize, Ordering},
         time::Duration,
     };
@@ -1657,6 +1663,132 @@ mod tests {
                 (expected, asks),
                 "{lines:?} {host} rdns = {rdns}"
             );
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P61: for a query that is an IPv4 address `glibc` reads a `::1` line as `127.0.0.1`,
+    /// in any spelling of `::1` and in file order, and for no other query.
+    ///
+    /// `parse_line` of `files-hosts.c` reads the IPv6 word of a line with `inet_pton(AF_INET6)`
+    /// when the query is `AF_INET`: a mapped address gives the IPv4 address it maps, `::1` gives
+    /// `htonl(INADDR_LOOPBACK)` and any other address no line. A mapped query and `::1` are IPv6
+    /// queries, so the rule is one way: a `::1` line does not name `::ffff:127.0.0.1` (the
+    /// resolver's own zone names it), and a `127.0.0.1` line does not name `::1`.
+    #[tokio::test]
+    async fn a_loopback_line_of_ipv6_names_127_0_0_1_for_an_ipv4_query_only()
+    -> Result<(), Box<dyn Error>> {
+        for (lines, host, expected) in [
+            ("::1 only6\n", "127.0.0.1", "only6"),
+            ("::1 first\n127.0.0.1 second\n", "127.0.0.1", "first"),
+            ("::1 first\n127.0.0.1 second\n", "second", "first"),
+            ("0::1 first\n127.0.0.1 second\n", "127.0.0.1", "first"),
+            (
+                "0000:0000:0000:0000:0000:0000:0000:0001 first\n127.0.0.1 second\n",
+                "127.0.0.1",
+                "first",
+            ),
+            ("::0.0.0.1 first\n127.0.0.1 second\n", "second", "first"),
+            ("127.0.0.1 second\n::1 first\n", "127.0.0.1", "second"),
+            ("::1 only6\n", "::ffff:127.0.0.1", "localhost"),
+            ("127.0.0.1 only4\n", "::1", "localhost"),
+            ("127.0.0.1 only4\n::1 only6\n", "::1", "only6"),
+        ] {
+            let (name, questions) =
+                expand_counting(&HostsTable::parse(lines), "rdns = true", host).await?;
+            assert_eq!(
+                (name.as_str(), questions),
+                (expected, 0),
+                "{lines:?} {host}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The address spellings of the grid: IPv4, IPv6, mapped, compatible, loopback and the
+    /// unspecified address, each in the spellings `inet_pton` reads.
+    const SPELLINGS: [&str; 30] = [
+        "0.0.0.0",
+        "127.0.0.1",
+        "127.0.0.2",
+        "10.0.0.1",
+        "255.255.255.255",
+        "::",
+        "::1",
+        "::2",
+        "::ffff:10.0.0.1",
+        "::ffff:a00:1",
+        "::ffff:0.0.0.0",
+        "::ffff:127.0.0.1",
+        "::ffff:7f00:1",
+        "::ffff:127.0.0.2",
+        "::10.0.0.1",
+        "::a00:1",
+        "::0.0.0.1",
+        "::0.0.0.2",
+        "::127.0.0.1",
+        "::7f00:1",
+        "64:ff9b::a00:1",
+        "::ffff:0:10.0.0.1",
+        "fe80::1",
+        "FE80::1",
+        "2001:db8::1",
+        "::FFFF:10.0.0.1",
+        "0:0:0:0:0:ffff:10.0.0.1",
+        "0::1",
+        "0000:0000:0000:0000:0000:0000:0000:0001",
+        "1::",
+    ];
+
+    /// Whether `glibc` reads a hosts line that lists `file` as the address `query`.
+    ///
+    /// `parse_line` of `files-hosts.c` reads the address of a line for the family of the query
+    /// (`hostbyaddr` compares the bytes): for an IPv4 query an IPv4 word is itself, an IPv6 word
+    /// is the IPv4 address that it maps when it is mapped, `127.0.0.1` when it is `::1`, and
+    /// no address otherwise; for an IPv6 query an IPv6 word is itself and an IPv4 word is the
+    /// address that it maps (`AI_V4MAPPED`). Written over the bytes, not over the crate's rule.
+    fn glibc_lists(file: IpAddr, query: IpAddr) -> bool {
+        const MAPPED: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
+        match (query, file) {
+            (IpAddr::V4(wanted), IpAddr::V4(listed)) => wanted.octets() == listed.octets(),
+            (IpAddr::V4(wanted), IpAddr::V6(listed)) => {
+                let octets = listed.octets();
+                let (prefix, word) = octets.split_at(12);
+                if prefix == MAPPED {
+                    word == wanted.octets()
+                } else if octets == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] {
+                    wanted.octets() == [127, 0, 0, 1]
+                } else {
+                    false
+                }
+            }
+            (IpAddr::V6(wanted), IpAddr::V4(listed)) => {
+                let octets = wanted.octets();
+                let (prefix, word) = octets.split_at(12);
+                prefix == MAPPED && word == listed.octets()
+            }
+            (IpAddr::V6(wanted), IpAddr::V6(listed)) => wanted.octets() == listed.octets(),
+        }
+    }
+
+    /// FU-DSC-P61: a hosts line names an address exactly when `glibc` reads the line as that
+    /// address for the family of the query, over every pair of the grid.
+    ///
+    /// The query is an IPv4 address or an IPv6 address as the code received it: a mapped
+    /// address is an IPv6 query, so a `::1` line does not name `::ffff:127.0.0.1`, and a
+    /// `127.0.0.1` line does not name `::1`.
+    #[test]
+    fn a_hosts_line_names_an_address_as_glibc_reads_the_line_for_the_family_of_the_query()
+    -> Result<(), Box<dyn Error>> {
+        for file in SPELLINGS {
+            let table = HostsTable::parse(&format!("{file} name\n"));
+            for query in SPELLINGS {
+                assert_eq!(
+                    table.hosts_name(query.parse()?).is_some(),
+                    glibc_lists(file.parse()?, query.parse()?),
+                    "file {file} query {query}"
+                );
+            }
         }
         Ok(())
     }
