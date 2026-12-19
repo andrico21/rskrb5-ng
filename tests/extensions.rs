@@ -385,7 +385,11 @@ mod tests {
         );
         assert_eq!(
             registry.select_cache(&config, &web("www.other.org", "OTHER.ORG"), &caches)?,
-            Selection::Principal(Principal::new("HOME.ORG", 1, vec!["dave".to_owned()])),
+            Selection::Principal(Box::new(Principal::new(
+                "HOME.ORG",
+                1,
+                vec!["dave".to_owned()]
+            ))),
             "wanted principal without a cache"
         );
         assert_eq!(
@@ -435,8 +439,11 @@ mod tests {
     /// only a host-based server (MIT `ccselect_k5identity.c:68-82`).
     #[test]
     fn k5identity_classes_and_service_constraint() -> Result<(), ProviderError> {
-        let wanted =
-            Selection::Principal(Principal::new("EXAMPLE.ORG", 1, vec!["user".to_owned()]));
+        let wanted = Selection::Principal(Box::new(Principal::new(
+            "EXAMPLE.ORG",
+            1,
+            vec!["user".to_owned()],
+        )));
         for (class, byte) in [
             ("alnum", 'a'),
             ("alpha", 'a'),
@@ -583,17 +590,21 @@ mod tests {
         let server = web("www.example.org", "EXAMPLE.ORG");
         for answer in [
             Some(Selection::Cache(1)),
-            Some(Selection::Principal(Principal::new(
+            Some(Selection::Principal(Box::new(Principal::new(
                 "",
                 1,
                 vec!["x".to_owned()],
-            ))),
-            Some(Selection::Principal(Principal::new("R", 1, Vec::new()))),
-            Some(Selection::Principal(Principal::new(
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "R",
+                1,
+                Vec::new(),
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
                 "R",
                 1,
                 vec!["a\nb".to_owned()],
-            ))),
+            )))),
         ] {
             let mut registry = Registry::new();
             registry.register(selector("bad", answer))?;
@@ -1032,11 +1043,11 @@ mod tests {
         let selected = registry.select_cache(&config, &server, &caches)?;
         assert_eq!(
             selected,
-            Selection::Principal(Principal::new(
+            Selection::Principal(Box::new(Principal::new(
                 "EXAMPLE.ORG",
                 1,
                 vec!["secret-user".to_owned()]
-            )),
+            ))),
             "k5identity answered"
         );
         let events = recorder

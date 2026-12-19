@@ -281,7 +281,7 @@ enum Role {
     /// The initiator.
     Initiator(Box<initiator::State>),
     /// The acceptor.
-    Acceptor(acceptor::State),
+    Acceptor(Box<acceptor::State>),
 }
 
 impl fmt::Debug for Context {
@@ -335,9 +335,9 @@ impl Context {
     /// An acceptor context that relays under `policy`.
     #[inline]
     #[must_use]
-    pub const fn acceptor(policy: RelayPolicy) -> Self {
+    pub fn acceptor(policy: RelayPolicy) -> Self {
         Self {
-            role: Role::Acceptor(acceptor::new(policy)),
+            role: Role::Acceptor(Box::new(acceptor::new(policy))),
         }
     }
 
