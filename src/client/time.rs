@@ -9,7 +9,8 @@ use crate::messages::microseconds_fit;
 
 /// Validate explicit authenticator seconds and microseconds before encryption.
 /// # Errors
-/// Returns a local encoding error for fractions or microseconds outside RFC 4120.
+/// Returns a local encoding error for fractions or microseconds outside RFC 4120, and
+/// [`TimeOverflow`](super::Error::TimeOverflow) for a time that is not a Kerberos time.
 pub(super) fn authenticator(
     value: SystemTime,
     usec: u32,

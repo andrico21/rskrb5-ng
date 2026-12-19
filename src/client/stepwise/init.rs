@@ -448,7 +448,8 @@ fn initial_as_rep(
 /// ETYPE-INFO2 (MIT `fast.c:569-592` strengthens it).
 ///
 /// # Errors
-/// Returns the enctype, policy, keytab and derivation errors.
+/// Returns [`Error::UnexpectedStepInput`] for a reply that is no AS-REP, and the enctype,
+/// policy, keytab and derivation errors.
 fn initial_reply_key(
     engine: &InitCreds<'_>,
     request: &BuiltAsReq,

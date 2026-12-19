@@ -22,7 +22,9 @@ use crate::{
 
 /// Check explicit PA selections before preparing cryptographic request data.
 /// # Errors
-/// Returns policy rejection for a forbidden selection, or malformed credential DER.
+/// Returns policy rejection for a forbidden selection, malformed credential DER,
+/// [`Error::Pkinit`] for a PA-PK-AS-REQ that is not the client's DER value, and the
+/// [`Error::Encode`] of an armor type that FAST does not support.
 pub(super) fn padata(policy: &CryptoPolicy, data: &[rasn_kerberos::PaData]) -> Result<(), Error> {
     for entry in data {
         selection::preauth(entry.r#type)?;
@@ -202,7 +204,8 @@ pub(super) fn request(
 
 /// Check session and visible ticket enctypes before admission or use.
 /// # Errors
-/// Returns policy rejection before key use, or a malformed-ticket error.
+/// Returns policy rejection before key use, a malformed-ticket error, or
+/// [`Error::ServicePrincipalMismatch`] when the ticket names another service than the session.
 pub(super) fn session(
     policy: &CryptoPolicy,
     session: &AsRepSession,
