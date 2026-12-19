@@ -134,6 +134,8 @@ pub(super) fn credentials(reply: &Reply) -> Result<Vec<Credential>, Error> {
         .filter(|count| count.saturating_mul(4) <= reader.rest.len())
         .ok_or_else(|| malformed(reply, "credential count exceeds the payload"))?;
     let mut credentials = Vec::with_capacity(count);
+    #[cfg(test)]
+    super::reserve_tests::record(credentials.capacity());
     for _ in 0..count {
         let bytes = reader
             .u32()
