@@ -794,14 +794,16 @@ mod tests {
         })
     }
 
-    /// FU-DSC-P54: the syntax of a hosts file is that of `Hosts::read_hosts_conf` of the resolver.
+    /// FU-DSC-P54 and FU-DOC-P99: a hosts file is read line by line in the syntax of the `files`
+    /// source of `getaddrinfo` in `glibc`.
     ///
-    /// A byte-order mark is dropped at the start of the file only, a line ends at its FIRST `#`,
-    /// white space separates the words, names are lower-cased, and a line that has no IP address
-    /// (`IpAddr` syntax: no zone, no `inet_aton` form) or no name is ignored. A purely numeric
-    /// name stays a name (`glibc` reads it as an address). The lines keep the order of the file.
+    /// A byte-order mark is dropped at the start of the file only, a line ends at its FIRST `#` or
+    /// NUL, the words of a line are separated by the white space of the C locale and by no other
+    /// character, names are lower-cased by ASCII only, and a line that has no IP address (`IpAddr`
+    /// syntax: no zone, no `inet_aton` form) or no name is ignored. A purely numeric name stays a
+    /// name (`glibc` reads it as an address). The lines keep the order of the file.
     #[test]
-    fn a_hosts_file_is_read_line_by_line_in_the_syntax_of_the_resolvers_table()
+    fn a_hosts_file_is_read_line_by_line_in_the_syntax_of_glibcs_files_source()
     -> Result<(), Box<dyn Error>> {
         let rows: [(&str, Vec<HostsLine>); 25] = [
             ("10.0.0.1 a\n", vec![line("10.0.0.1", &["a"])?]),
