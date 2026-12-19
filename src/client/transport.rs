@@ -3079,15 +3079,21 @@ pub(crate) fn parse_kdc_endpoint(value: &str, default_port: u16) -> Result<(Stri
 /// AI_NUMERICSERV)` (`sendto_kdc.c:845-858`), and glibc sends no question for a name of most of
 /// the kinds that the rule refuses (an empty label, a label or name that is too long, white
 /// space, a control character, ASCII punctuation, a label that starts with a star or holds a
-/// dot), so the skip follows MIT there. The rule is stricter than `getaddrinfo` for four kinds
-/// of name that glibc asks or answers (an EXECUTOR decision: security beats leniency): a lone
-/// `*`, which glibc reads as no host name and, with the port, answers with the loopback
-/// addresses; a label that starts with a hyphen after the first label (`a.-b.example`); a
-/// backslash before a letter, a hyphen or an underscore (`a\b.example` is asked as
-/// `ab.example`); and the root dot. A realm, a site and the host of a TXT realm lookup are not
-/// looked up by `getaddrinfo` but by `res_nsearch` (`src/lib/krb5/os/dnsglue.c:93,161`),
-/// which asks a name with a star-led label or an IDNA full stop too: for those the star and dot
-/// refusals are this crate's own stricter rule, not MIT behaviour.
+/// dot, a first label that starts with a hyphen), so the skip follows MIT there. The rule is
+/// stricter than `getaddrinfo` for five kinds of name that glibc asks or answers (an EXECUTOR
+/// decision: security beats leniency): a lone `*`, which glibc reads as no host name and, with
+/// the port, answers with the loopback addresses; a label that starts with a hyphen after the
+/// first label (`a.-b.example`); a backslash before a letter, an underscore, or a hyphen that
+/// does not start the first label (`a\b.example` is asked as `ab.example`); the three-digit
+/// decimal escape of a digit, a letter, an underscore or a hyphen (`a\065b.example` is asked as
+/// `aAb.example`: glibc asks 64 of the 256 values, 63 at the start of the first label, where the
+/// hyphen is not asked); and the root dot. A realm, a site and the host of a TXT realm lookup
+/// are not looked up by `getaddrinfo` but by `res_nsearch` (`src/lib/krb5/os/dnsglue.c:93,161`),
+/// which asks every name except one with an empty label, a label over 63 bytes, a name over 253
+/// bytes or a malformed escape (`\1`, `\12`). For those names every other refusal of the rule
+/// is this crate's stricter rule too, not MIT behaviour: a backslash that forms an escape, a
+/// control character, white space, ASCII punctuation, a colon, a label that starts with a star
+/// or a hyphen (and so a lone `*`), and non-ASCII text that IDNA refuses or maps to a dot.
 ///
 /// # Errors
 ///
