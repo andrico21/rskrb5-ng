@@ -128,11 +128,13 @@ struct HostsLine {
 impl HostsLine {
     /// The name that the line gives its address and its names: the first, when it is a host name.
     ///
-    /// `getaddrinfo` and `getnameinfo` of `glibc` take the first name of the line. A first name
-    /// that is no host name gives none, and no later name is taken in its place: the line names
-    /// nothing, as a DNS answer whose name is refused does (see [`host_text`]).
+    /// `getaddrinfo` and `getnameinfo` of `glibc` take the first name of the line, as its bytes. A
+    /// first name that is no host name gives none, and no later name is taken in its place: the
+    /// line names nothing, as a DNS answer whose name is refused does (see [`host_text`]). The
+    /// text becomes a DNS name by the crate's one rule for a name from text ([`owner_name`]), which
+    /// refuses a backslash: the name parser would read `a\b` as the escape that makes `ab`.
     fn name(&self) -> Option<String> {
-        host_text(&rr::Name::from_str(self.names.first()?).ok()?)
+        host_text(&owner_name(self.names.first()?).ok()?)
     }
 }
 
@@ -1845,6 +1847,44 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// FU-DSC-P63: a first name that holds a backslash is no host name, at any position of the
+    /// backslash, and the host is kept as it is.
+    ///
+    /// `glibc` gives the raw bytes of the name. The resolver's name parser reads `\c` as an escape
+    /// and `\DDD` as a decimal byte, so `a\b` would become `ab`, `\a` would become `a` and
+    /// `kdc\` would become `kdc`: a name that is not in the file would name the service. The
+    /// crate's one rule for a name from text refuses every backslash ([`owner_name`]).
+    #[tokio::test]
+    async fn a_first_name_that_holds_a_backslash_is_no_host_name() -> Result<(), Box<dyn Error>> {
+        let mut kept_wrongly = Vec::new();
+        for (lines, host, rdns) in [
+            ("10.0.0.5 a\\b other\n", "10.0.0.5", true),
+            ("10.0.0.19 \\a other\n", "10.0.0.19", true),
+            ("10.0.0.20 a\\ other\n", "10.0.0.20", true),
+            ("10.0.0.21 kdc\\\n", "10.0.0.21", true),
+            ("10.0.0.22 \\ other\n", "10.0.0.22", true),
+            ("10.0.0.23 a\\\\b\n", "10.0.0.23", true),
+            ("10.0.0.24 a\\.b\n", "10.0.0.24", true),
+            ("10.0.0.25 a\\046b\n", "10.0.0.25", true),
+            ("10.0.0.26 a\\098\n", "10.0.0.26", true),
+            ("10.0.0.27 a\\1\n", "10.0.0.27", true),
+            ("10.0.0.28 kdc\\ kdc\n", "kdc", false),
+            ("10.0.0.29 kdc\\ kdc\n", "kdc", true),
+        ] {
+            let name = expand_over(lines, &format!("rdns = {rdns}"), host).await?;
+            if name != host {
+                kept_wrongly.push((lines, host, rdns, name));
+            }
+        }
+        assert_eq!(kept_wrongly, Vec::new());
+        // A later name that holds a backslash does not matter: the line is named by its first.
+        assert_eq!(
+            expand_over("10.0.0.30 ok a\\b\n", "rdns = true", "10.0.0.30").await?,
+            "ok"
+        );
         Ok(())
     }
 
