@@ -46,10 +46,10 @@ pub(crate) fn asks_about_otp(
     profile: &str,
 ) -> Result<bool, TestError> {
     let mut kdc = Kdc::new(
-        Offer::Of(PaOtpChallenge::new(
+        Offer::Of(Box::new(PaOtpChallenge::new(
             Vec::new().into(),
             vec![OtpTokenInfo::new(OtpFlags(BitString::repeat(false, 32)))],
-        )),
+        ))),
         b"123456",
     )
     .offering_also(offered);
@@ -162,10 +162,10 @@ fn asks_about_otp_with_a_registered_mechanism(
     offered: &[i32],
 ) -> Result<bool, TestError> {
     let mut kdc = Kdc::new(
-        Offer::Of(PaOtpChallenge::new(
+        Offer::Of(Box::new(PaOtpChallenge::new(
             Vec::new().into(),
             vec![OtpTokenInfo::new(OtpFlags(BitString::repeat(false, 32)))],
-        )),
+        ))),
         b"123456",
     )
     .offering_also(offered);

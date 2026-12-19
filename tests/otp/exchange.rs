@@ -44,7 +44,7 @@ fn token(bits: &[usize]) -> OtpTokenInfo {
 /// A KDC that offers these tokens and accepts [`VALUE`].
 fn kdc(tokens: Vec<OtpTokenInfo>) -> Kdc {
     Kdc::new(
-        Offer::Of(PaOtpChallenge::new(Vec::new().into(), tokens)),
+        Offer::Of(Box::new(PaOtpChallenge::new(Vec::new().into(), tokens))),
         VALUE,
     )
 }

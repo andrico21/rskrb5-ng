@@ -43,7 +43,7 @@ pub(crate) const PREAUTH_FAILED: i32 = 24;
 #[derive(Clone)]
 pub(crate) enum Offer {
     /// This challenge.
-    Of(PaOtpChallenge),
+    Of(Box<PaOtpChallenge>),
     /// These exact bytes as the `PA-OTP-CHALLENGE` value.
     Raw(Vec<u8>),
 }
@@ -193,7 +193,7 @@ impl Kdc {
     fn challenge_value(&self) -> Result<Vec<u8>, TestError> {
         Ok(match &self.challenge {
             Offer::Of(offered) => {
-                let mut with_nonce = offered.clone();
+                let mut with_nonce = PaOtpChallenge::clone(offered);
                 with_nonce.nonce = self.nonce.clone().into();
                 der::encode(&with_nonce)?
             }
