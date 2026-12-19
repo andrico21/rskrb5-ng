@@ -50,23 +50,44 @@ where
 /// The longest host name canonicalized: a DNS name.
 const MAX_HOST_BYTES: usize = 253;
 
-/// The text of `name` when it is a host name: no label is empty, starts with a hyphen or holds a
-/// byte other than a letter, a digit, a hyphen or an underscore, and it is not the root.
+/// The text of `name` when it is a host name.
+///
+/// No label is empty or holds a byte other than a letter, a digit, a hyphen or an underscore, the
+/// first label does not start with a hyphen, and the name is not the root.
 ///
 /// MIT takes the canonical name that `getaddrinfo` and `getnameinfo` give
 /// (`src/lib/krb5/os/sn2princ.c:103-118`), and `glibc` gives none for a DNS answer whose name is
 /// no host name (for a hosts-table name it gives the name whatever it is: see [`reverse_name`]).
-/// The escaped text of such a name (`a\$b.example`) must not become the host of a service
+/// Its check (`res_hnok`) refuses a hyphen at the start of the first label only, to keep the name
+/// from being read as a program option (`binary_leading_dash` of `res-name-checking.c`), so a
+/// label after the first may start with one (`a.-x.example`); the rule for a name this crate asks
+/// ([`owner_name`]) refuses a hyphen-led label at any position, and stays stricter there. The
+/// escaped text of a name that is none (`a\$b.example`) must not become the host of a service
 /// principal. The lookup still counts as answered, so no `qualify_shortname` suffix is added to
 /// the host (`sn2princ.c:123`).
+///
+/// The text is the labels as they are, joined by dots, with the root dot of a fully qualified
+/// name: the resolver's escaped text would write a label-initial hyphen as `\-`.
 fn host_text(name: &rr::Name) -> Option<String> {
-    let host_label = |label: &[u8]| {
-        label.first().is_some_and(|first| *first != b'-')
+    let host_label = |(index, label): (usize, &[u8])| {
+        !label.is_empty()
+            && (index > 0 || label.first() != Some(&b'-'))
             && label
                 .iter()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     };
-    (!name.is_root() && name.iter().all(host_label)).then(|| name.to_ascii())
+    if name.is_root() || !name.iter().enumerate().all(host_label) {
+        return None;
+    }
+    let labels: Vec<String> = name
+        .iter()
+        .map(|label| label.iter().map(|byte| char::from(*byte)).collect())
+        .collect();
+    let mut text = labels.join(".");
+    if name.is_fqdn() {
+        text.push('.');
+    }
+    Some(text)
 }
 
 /// The PTR names of `records`, in the order of the records.
@@ -681,7 +702,7 @@ mod tests {
     use crate::{client::transport::Tokio, config::Config};
 
     /// FU-DSC-P44: a name is a host name only when every label is a letter, digit, hyphen or
-    /// underscore string that does not start with a hyphen, and the root is none.
+    /// underscore string, the first label does not start with a hyphen, and the root is none.
     #[test]
     fn only_a_name_of_host_name_labels_gives_text() -> Result<(), Box<dyn Error>> {
         for (label, text) in [
@@ -708,11 +729,44 @@ mod tests {
         ] {
             let name = Name::from_labels([label, b"example"])?;
             assert_eq!(host_text(&name).as_deref(), text, "{label:?}");
-            // The same label ending the name is judged alike.
+            // The same label ending the name is judged alike, except that a hyphen at the start
+            // of a label after the first is no refusal (`res_hnok` of `glibc` refuses the first
+            // label only).
             let last = Name::from_labels([b"host".as_slice(), label])?;
-            assert_eq!(host_text(&last).is_some(), text.is_some(), "last {label:?}");
+            assert_eq!(
+                host_text(&last).is_some(),
+                text.is_some() || label == b"-lead",
+                "last {label:?}"
+            );
         }
         assert_eq!(host_text(&Name::root()), None);
+        Ok(())
+    }
+
+    /// FU-DSC-P64: a label that starts with a hyphen is refused in the first label only.
+    ///
+    /// `res_hnok` of `glibc` refuses a name whose FIRST label starts with a hyphen, to avoid a
+    /// confusion with a program option (`binary_leading_dash`, `res-name-checking.c`), and no other
+    /// label: a CNAME target or a PTR name such as `a.-x.example` is a host name there.
+    #[test]
+    fn a_hyphen_at_the_start_of_a_label_is_refused_in_the_first_label_only()
+    -> Result<(), Box<dyn Error>> {
+        for (labels, text) in [
+            (
+                vec![b"a".as_slice(), b"-x", b"example"],
+                Some("a.-x.example."),
+            ),
+            (vec![b"a", b"-", b"example"], Some("a.-.example.")),
+            (vec![b"a", b"--x", b"-y"], Some("a.--x.-y.")),
+            (vec![b"-x", b"example"], None),
+            (vec![b"-", b"example"], None),
+            (vec![b"--x", b"a", b"-y"], None),
+            (vec![b"-"], None),
+            (vec![b"x-", b"-y"], Some("x-.-y.")),
+        ] {
+            let name = Name::from_labels(labels.clone())?;
+            assert_eq!(host_text(&name).as_deref(), text, "{labels:?}");
+        }
         Ok(())
     }
 

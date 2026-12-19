@@ -403,6 +403,44 @@ async fn a_cname_or_ptr_name_that_is_no_host_name_keeps_the_host() -> Result<(),
     Ok(())
 }
 
+/// FU-DSC-P64: a CNAME target and a PTR name whose second label starts with a hyphen are host
+/// names, as for `glibc`; one whose first label does is none.
+///
+/// `res_hnok` of `glibc` refuses a leading hyphen in the first label only, so `getaddrinfo` gives
+/// `a.-x.example` as the canonical name and `getnameinfo` names the address by it (measured on
+/// `glibc` 2.43 with a stub server in a private namespace).
+#[tokio::test]
+async fn a_hyphen_led_label_after_the_first_is_a_host_name_in_a_cname_or_ptr_answer()
+-> Result<(), TestError> {
+    for (labels, expected) in [
+        (
+            vec![b"a".as_slice(), b"-x", b"example"],
+            Some("a.-x.example"),
+        ),
+        (vec![b"a", b"-", b"example"], Some("a.-.example")),
+        (vec![b"-x", b"example"], None),
+    ] {
+        let bad = Name::from_labels(labels)?;
+        for rdns in ["false", "true"] {
+            let dns = zone_named(&bad, &bad).await?;
+            let host = policy(&format!("rdns = {rdns}"))?
+                .expand(&via(&dns)?, "short", true)
+                .await?;
+            assert_eq!(host, expected.unwrap_or("short"), "{bad} rdns = {rdns}");
+        }
+        let dns = zone_named(&name("real.example.com.")?, &bad).await?;
+        let host = policy("rdns = true")?
+            .expand(&via(&dns)?, "short", true)
+            .await?;
+        assert_eq!(
+            host,
+            expected.unwrap_or("real.example.com"),
+            "{bad} reverse"
+        );
+    }
+    Ok(())
+}
+
 /// FU-DSC-P45: an answered lookup is not qualified by `qualify_shortname`.
 ///
 /// MIT qualifies a one-label name only when `getaddrinfo` gave no name
