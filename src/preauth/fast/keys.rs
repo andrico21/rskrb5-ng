@@ -68,7 +68,9 @@ pub(crate) fn seal(
 /// Decrypt and authenticate `encrypted` in `key` for `usage`.
 ///
 /// # Errors
-/// Returns [`Error::Malformed`] for another enctype, and the cipher errors.
+/// Returns [`Error::Malformed`] for another enctype, the refusals of [`etype`]
+/// ([`Error::UnsupportedEtype`] and the policy refusal as [`Error::Crypto`]), and the
+/// cipher errors.
 pub(crate) fn open(
     key: &EncryptionKey,
     usage: u32,
@@ -104,7 +106,8 @@ pub(crate) fn checksum(key: &EncryptionKey, usage: u32, data: &[u8]) -> Result<C
 /// (as the A7 rule demands of the enc-pa-rep checksum) and match.
 ///
 /// # Errors
-/// Returns [`Error::ChecksumType`] for another type, `mismatch` when it fails and [`Error::Crypto`]
+/// Returns [`Error::UnsupportedEtype`] for an enctype with no implementation,
+/// [`Error::ChecksumType`] for another type, `mismatch` when it fails and [`Error::Crypto`]
 /// for an enctype or checksum type that the policy rejects.
 pub(crate) fn verify(
     (key, usage): (&EncryptionKey, u32),
