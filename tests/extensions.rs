@@ -977,12 +977,12 @@ mod tests {
             let mut selecting = Registry::new();
             selecting.register(selector(
                 "bound",
-                Some(Selection::Principal(wanted.clone())),
+                Some(Selection::Principal(Box::new(wanted.clone()))),
             ))?;
             let selected = selecting.select_cache(&config, &server, &caches);
             assert_eq!(
                 selected.ok(),
-                ok.then_some(Selection::Principal(wanted)),
+                ok.then_some(Selection::Principal(Box::new(wanted))),
                 "{components} components"
             );
         }
