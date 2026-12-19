@@ -161,7 +161,7 @@ pub enum ArmorSource {
     /// An existing TGT of the request realm's TGS.
     Ticket(Box<AsRepSession>),
     /// An armor credential cache.
-    Cache(ArmorCache),
+    Cache(Box<ArmorCache>),
     /// An anonymous-armor provider.
     Anonymous(Box<dyn AnonymousArmor>),
 }
