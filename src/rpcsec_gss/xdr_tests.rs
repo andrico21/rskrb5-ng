@@ -1,8 +1,13 @@
-//! Erasure of the blocks an [`super::Encoder`] outgrows.
+//! Erasure of the blocks an [`super::Encoder`] outgrows, and the bound of the count of a
+//! [`super::Decoder`].
 
 use core::error::Error;
 
+#[cfg(feature = "tokio")]
+use super::Decoder;
 use super::Encoder;
+#[cfg(feature = "tokio")]
+use crate::error::Rpc;
 #[cfg(feature = "tokio")]
 use crate::staging::tests::joins;
 use crate::staging::tests::outgrown;
@@ -222,5 +227,45 @@ fn nullstring_joins_its_text_and_nul_in_one_exact_block() -> Result<(), Box<dyn 
     drop(joins());
     drop(Encoder::new().nullstring("text", None, 8)?);
     assert!(joins().is_empty(), "an absent string joins nothing");
+    Ok(())
+}
+
+/// A count is refused when the bytes that remain cannot hold its elements, and when it is above the
+/// caller's bound, before anything is reserved for it.
+///
+/// Each row is a count, the bytes that follow it, and the result for elements of at least eight
+/// bytes and a bound of ten: the last byte that makes the elements fit is the boundary.
+#[cfg(feature = "tokio")]
+#[test]
+fn a_count_is_bounded_by_the_bytes_its_elements_need() -> Result<(), Box<dyn Error>> {
+    for (count, remaining, accepted) in [
+        (3_u32, 24_usize, true),
+        (3, 23, false),
+        (3, 25, true),
+        (10, 80, true),
+        (10, 79, false),
+        (0, 0, true),
+    ] {
+        let mut bytes = count.to_be_bytes().to_vec();
+        bytes.resize(4 + remaining, 0);
+        let result = Decoder::new(&bytes).count("elements", 10, 8);
+        match (accepted, result) {
+            (true, Ok(found)) => assert_eq!(found, usize::try_from(count)?),
+            (false, Err(Rpc::Malformed(_))) => {}
+            (_, other) => {
+                return Err(format!("count {count} remaining {remaining}: {other:?}").into());
+            }
+        }
+    }
+    let mut bytes = 11_u32.to_be_bytes().to_vec();
+    bytes.resize(4 + 88, 0);
+    assert!(matches!(
+        Decoder::new(&bytes).count("elements", 10, 8),
+        Err(Rpc::TooLarge {
+            field: "elements",
+            maximum: 10,
+            actual: 11
+        })
+    ));
     Ok(())
 }

@@ -3,13 +3,25 @@
 //! A reservation that is missing, short or long, or an encoded length that is wrong,
 //! lets a write outgrow the block, and the growth copies the key bytes written so
 //! far into an allocation that is freed unerased.
+//!
+//! The list of credentials a reply carries reserves no more than its payload can hold.
 
-use core::error::Error;
+use core::{cell::Cell, error::Error};
 
 use zeroize::Zeroizing;
 
-use super::{Request, Residual, calls};
+use super::{Opcode, Reply, Request, Residual, calls, decode};
 use crate::ccache::{CCache, Credential, CredentialTimes, EncryptionKey, HostAddress, Principal};
+
+std::thread_local! {
+    /// Largest credential-list capacity reserved on this test thread.
+    static LARGEST: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Record the capacity of the credential vector that was just allocated.
+pub(super) fn record(capacity: usize) {
+    LARGEST.with(|largest| largest.set(largest.get().max(capacity)));
+}
 
 /// A principal of `realm` with the given name components.
 fn principal(realm: &str, components: &[&str]) -> Principal {
@@ -118,5 +130,37 @@ fn a_frame_is_one_exact_block() -> Result<(), Box<dyn Error>> {
     let name = Residual::new("0:1").ok_or("a bad residual")?;
     let call = calls::store(&name, &credential(1, 32, 24))?;
     assert_frame_exact(&call.request().frame()?);
+    Ok(())
+}
+
+/// The credential list of `reply` is refused, and the capacity it reserved for the list was
+/// `reserved`.
+fn assert_reserved(reply: &Reply, reserved: usize, what: &str) {
+    LARGEST.with(|largest| largest.set(0));
+    assert!(decode::credentials(reply).is_err(), "{what}");
+    assert_eq!(LARGEST.with(Cell::get), reserved, "{what}");
+}
+
+/// A credential list reserves one entry for each four bytes of payload after its count, and
+/// nothing when the count is larger than that: a peer's count never sizes the block by itself.
+///
+/// Each row is the count, the bytes after the count, and the capacity reserved. The entries are
+/// zero bytes, so the list is refused after the reservation, which is all that is observed.
+#[test]
+fn a_credential_list_reserves_no_more_than_the_payload_can_hold() -> Result<(), Box<dyn Error>> {
+    for (count, tail, reserved) in [
+        (2_u32, 8_usize, 2_usize),
+        (2, 9, 2),
+        (2, 7, 0),
+        (3, 10, 0),
+        (3, 12, 3),
+        (u32::MAX, 10, 0),
+    ] {
+        let mut body = vec![0_u8; 4];
+        body.extend_from_slice(&count.to_be_bytes());
+        body.resize(body.len().saturating_add(tail), 0);
+        let reply = Reply::from_frame(Opcode::GetCredList, 0, Zeroizing::new(body))?;
+        assert_reserved(&reply, reserved, &format!("count {count} tail {tail}"));
+    }
     Ok(())
 }

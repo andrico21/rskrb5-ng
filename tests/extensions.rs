@@ -191,6 +191,11 @@ mod tests {
                 "{id}: {failure}"
             );
         }
+        let mut accepted = Registry::new();
+        let widest = "x".repeat(64);
+        for id in [widest.as_str(), "a_b", "a.b", "a-b", "0Z9"] {
+            accepted.register(selector(id, Some(Selection::NoHandle)))?;
+        }
         let mut full = Registry::new();
         for index in 0_i32..32_i32 {
             full.register(selector(&format!("s{index}"), Some(Selection::NoHandle)))?;
@@ -594,6 +599,11 @@ mod tests {
                 1,
                 vec!["a\nb".to_owned()],
             ))),
+            Some(Selection::Principal(Principal::new(
+                "R",
+                1,
+                vec!["ok".to_owned(), "a\nb".to_owned()],
+            ))),
         ] {
             let mut registry = Registry::new();
             registry.register(selector("bad", answer))?;
@@ -865,6 +875,17 @@ mod tests {
             (Some(vec![String::new()]), false),
             (Some(vec!["A\u{7}B".to_owned()]), false),
             (Some(vec!["a\u{85}b".to_owned()]), false),
+            (Some(vec!["a\u{7f}b".to_owned()]), false),
+            (Some(vec!["a\0b".to_owned()]), false),
+            (Some(vec!["a\u{1f}b".to_owned()]), false),
+            (Some(vec!["a\u{80}b".to_owned()]), false),
+            (Some(vec!["a\u{9f}b".to_owned()]), false),
+            (Some(vec!["a b".to_owned()]), true),
+            (Some(vec!["a\u{a0}b".to_owned()]), true),
+            (Some(vec!["a".repeat(1024)]), true),
+            (Some(vec!["a".repeat(1025)]), false),
+            (Some(vec!["\u{e9}".repeat(512)]), true),
+            (Some(vec!["\u{e9}".repeat(513)]), false),
             (Some(vec!["R".to_owned(); 32]), true),
             (Some(vec!["R".to_owned(); 33]), false),
         ] {
@@ -899,7 +920,14 @@ mod tests {
             Some(vec![ServerAddress::new("kdc.example.org", 88)]),
             "address accepted"
         );
-        for host in ["", "kdc example.org", "kdc/example.org"] {
+        for host in [
+            "",
+            "kdc example.org",
+            "kdc/example.org",
+            "kdc\u{a0}x",
+            "kdc\u{2003}x",
+            "kdc\u{3000}x",
+        ] {
             let mut refused = Registry::new();
             refused.register(Extension::ServerLocator(Arc::new(Locator(vec![
                 ServerAddress::new(host, 88),
@@ -924,6 +952,29 @@ mod tests {
             ),
             "path in local name refused"
         );
+        Ok(())
+    }
+
+    /// A principal a selector names has at most `MAX_NAMES` components: 32 are selected, 33 refused.
+    #[test]
+    fn selector_principal_components_are_bounded() -> Result<(), Box<dyn Error>> {
+        let config = Config::parse("")?;
+        let caches = [cache("alice", "EXAMPLE.ORG")];
+        let server = web("www.example.org", "EXAMPLE.ORG");
+        for (components, ok) in [(32_usize, true), (33, false)] {
+            let wanted = Principal::new("R", 1, vec!["c".to_owned(); components]);
+            let mut selecting = Registry::new();
+            selecting.register(selector(
+                "bound",
+                Some(Selection::Principal(wanted.clone())),
+            ))?;
+            let selected = selecting.select_cache(&config, &server, &caches);
+            assert_eq!(
+                selected.ok(),
+                ok.then_some(Selection::Principal(wanted)),
+                "{components} components"
+            );
+        }
         Ok(())
     }
 
@@ -1012,6 +1063,15 @@ mod tests {
                 "{id}: {failure}"
             );
         }
+        let mut widest = Registry::new();
+        widest.register(Extension::GssMechanism(Arc::new(Mechanism(
+            "wide",
+            vec![0x01; 64],
+        ))))?;
+        assert!(
+            widest.gss_mechanism(&[0x01_u8; 64]).is_some(),
+            "an identifier of 64 bytes is accepted"
+        );
         Ok(())
     }
 
