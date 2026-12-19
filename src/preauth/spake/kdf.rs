@@ -86,7 +86,9 @@ pub(super) fn update(params: &Params, thash: Option<&[u8]>, parts: &[&[u8]]) -> 
 /// # Errors
 /// Returns the enctype, `random-to-key` and `KRB-FX-CF2` errors, and
 /// [`Crypto::PrfOutputTooLong`] when the 255 values of the counter, one hash block each, do not
-/// give the seed (no registered group has a hash short enough).
+/// give the seed (only a hash that returns less than one byte per block on average can reach
+/// this, because a seed is at most 32 bytes: the registered groups give 32 to 64 bytes and a seed
+/// needs one block).
 pub(super) fn derive(input: &Derivation<'_>, number: u32) -> Result<EncryptionKey, Error> {
     let etype = etype(input.key)?;
     let seed_len = prf::seed_len(etype);
@@ -100,8 +102,7 @@ pub(super) fn derive(input: &Derivation<'_>, number: u32) -> Result<EncryptionKe
     ));
     #[cfg(test)]
     capacity_observer_tests::observe("spake seed", &seed);
-    let mut counter = 1_u8;
-    while seed.len() < seed_len {
+    for counter in 1..=u8::MAX {
         let block = Zeroizing::new((input.params.hash)(&[
             b"SPAKEkey",
             &group,
@@ -116,12 +117,15 @@ pub(super) fn derive(input: &Derivation<'_>, number: u32) -> Result<EncryptionKe
         seed.extend_from_slice(&block);
         #[cfg(test)]
         capacity_observer_tests::observe("spake seed", &seed);
-        counter = counter.checked_add(1).ok_or_else(|| {
-            Error::Crypto(Crypto::PrfOutputTooLong {
-                maximum: usize::from(u8::MAX).saturating_mul(input.params.hash_len),
-                requested: seed_len,
-            })
-        })?;
+        if seed.len() >= seed_len {
+            break;
+        }
+    }
+    if seed.len() < seed_len {
+        return Err(Error::Crypto(Crypto::PrfOutputTooLong {
+            maximum: usize::from(u8::MAX).saturating_mul(input.params.hash_len),
+            requested: seed_len,
+        }));
     }
     seed.truncate(seed_len);
     let intermediate = prf::random_to_key(etype, &seed)?;

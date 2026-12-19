@@ -5,20 +5,22 @@
 //! lookup of the address to the forward lookup; `qualify_shortname` gives the
 //! domain suffix of a one-label name that no lookup answered.
 
-use alloc::sync::Arc;
-use core::{net::IpAddr, str::FromStr as _};
+use core::{
+    net::{IpAddr, Ipv6Addr},
+    str::FromStr as _,
+};
 use std::{
     fs::File,
     io::{self, Read as _},
     path::Path,
 };
 
-use hickory_resolver::{Hosts, TokioResolver, proto::rr};
+use hickory_resolver::{TokioResolver, config::ResolveHosts, proto::rr};
 
 use crate::{
     client::transport::Tokio,
     config::{Config, hostname::Canonicalization},
-    discovery::records::{dns_resolver, owner_name},
+    discovery::records::{dns_resolver_with_hosts, owner_name},
     error::Client as Error,
     iana::error_code::KDC_ERR_S_PRINCIPAL_UNKNOWN,
 };
@@ -78,6 +80,20 @@ fn ptr_names(records: &[rr::Record]) -> impl Iterator<Item = &rr::Name> {
     })
 }
 
+/// The resolver of `expand`: it reads no hosts file, the table of [`HostsTable::from_system`] is
+/// the only source of the file.
+///
+/// The builder of the resolver reads and parses the whole system hosts file with no bound unless
+/// it is told to use none, so a resolver that is given another table afterwards would still read
+/// the file, and the bound of [`MAX_HOSTS_BYTES`] would protect nothing.
+///
+/// # Errors
+///
+/// Returns [`Error::DnsResolverConfig`] when the resolver cannot be built.
+fn expand_resolver(transport: &Tokio) -> Result<TokioResolver, Error> {
+    dns_resolver_with_hosts(transport.dns_server(), ResolveHosts::Never)
+}
+
 /// The most bytes of the system hosts file that are read: 16 MiB.
 const MAX_HOSTS_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -131,20 +147,24 @@ struct HostsTable {
 }
 
 impl HostsTable {
-    /// The table of `text`, read by the syntax of `Hosts::read_hosts_conf` of `hickory-resolver`
-    /// 0.26.3: a byte-order mark at the start is dropped, a line ends at its first `#`, its words
-    /// are separated by white space, the first is an IP address (`IpAddr` syntax) and the others
-    /// are names, lower-cased. A line without an address or without a name is ignored.
+    /// The table of `text`, read as the `files` source of `getaddrinfo` in `glibc` reads a hosts
+    /// file: its bytes by the classes of the C locale, not its text by those of Unicode. A
+    /// byte-order mark at the start is dropped, a line ends at its first NUL or `#`, its words are
+    /// separated by [`is_hosts_space`], the first is an IP address (`IpAddr` syntax) and the others
+    /// are names, lower-cased by ASCII only (the Kelvin sign is no `k`). A line without an address
+    /// or without a name is ignored.
     fn parse(text: &str) -> Self {
         let lines = text
             .strip_prefix('\u{feff}')
             .unwrap_or(text)
             .lines()
             .filter_map(|line| {
-                let code = line.split_once('#').map_or(line, |(code, _comment)| code);
-                let mut words = code.split_whitespace();
+                let code = line
+                    .split_once(['\0', '#'])
+                    .map_or(line, |(code, _ignored)| code);
+                let mut words = code.split(is_hosts_space).filter(|word| !word.is_empty());
                 let address = IpAddr::from_str(words.next()?).ok()?;
-                let names: Vec<String> = words.map(str::to_lowercase).collect();
+                let names: Vec<String> = words.map(str::to_ascii_lowercase).collect();
                 (!names.is_empty()).then_some(HostsLine { address, names })
             })
             .collect();
@@ -154,12 +174,14 @@ impl HostsTable {
     /// The table of a hosts file as its read gave it.
     ///
     /// A file that cannot be read, is not UTF-8 or is larger than [`MAX_HOSTS_BYTES`] is an empty
-    /// table, and no error: every lookup then goes to DNS. `hickory-resolver` does the same for its
-    /// own table (`Hosts::from_system().unwrap_or_default()`), and a byte that is not UTF-8, as in
-    /// a Latin-1 comment, is enough. The cap is this crate's: `hickory-resolver` reads the whole
-    /// file without a bound, and the largest block list that `StevenBlack/hosts` publishes as a
-    /// hosts file is 5.0 MB (2026-12-16), so 16 MiB only stops a path that is no hosts file (a
-    /// device, a runaway file) from filling memory.
+    /// table, and no error: every lookup then goes to DNS. `hickory-resolver` does the same for the
+    /// table it reads itself (`Hosts::from_system().unwrap_or_default()`) when the file cannot be
+    /// read or is not UTF-8, and a byte that is not UTF-8, as in a Latin-1 comment, is enough. The
+    /// cap is this crate's: `hickory-resolver` reads the whole file without a bound, and the
+    /// largest block list that `StevenBlack/hosts` publishes as a hosts file is 5.0 MB
+    /// (2026-12-16), so 16 MiB only stops a path that is no hosts file (a device, a runaway
+    /// file) from filling memory. The resolver of `expand` reads no hosts file ([`expand_resolver`]),
+    /// so this is the one read of the file in a call.
     fn from_read(read: io::Result<Vec<u8>>) -> Self {
         read.ok()
             .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -184,17 +206,34 @@ impl HostsTable {
     }
 
     /// The first line that lists `address`: the line that names the address.
+    ///
+    /// An IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) and the IPv4 address that it maps are one
+    /// address, as `getnameinfo` of `glibc` reads them: a line that lists either names both. An
+    /// IPv4-compatible address (`::10.0.0.1`) is an address of its own.
     fn hosts_name(&self, address: IpAddr) -> Option<&HostsLine> {
-        self.lines.iter().find(|line| line.address == address)
+        let canonical = address.to_canonical();
+        self.lines
+            .iter()
+            .find(|line| line.address.to_canonical() == canonical)
     }
 
     /// The first line that lists `host` among its names: the line that gives the host its address
-    /// and its name. `host` is compared by its lower-case text, as `glibc` compares the text, so
-    /// a host written with its root dot (`kdc.`) does not find the entry `kdc`.
+    /// and its name. `host` is compared by its ASCII lower-case text, as `glibc` compares the text,
+    /// so a host written with its root dot (`kdc.`) does not find the entry `kdc`.
     fn hosts_address(&self, host: &str) -> Option<&HostsLine> {
-        let text = host.to_lowercase();
+        let text = host.to_ascii_lowercase();
         self.lines.iter().find(|line| line.names.contains(&text))
     }
+}
+
+/// Whether `character` separates the words of a hosts-file line.
+///
+/// `glibc` splits a line by the white space of the C locale (`isspace`): a space, a tab, a vertical
+/// tab, a form feed or a carriage return. The characters that Unicode calls white space (no-break
+/// space, U+0085, U+2028, U+3000) are none, and `char::is_ascii_whitespace` is no stand-in: it
+/// leaves out the vertical tab.
+const fn is_hosts_space(character: char) -> bool {
+    matches!(character, ' ' | '\t'..='\r')
 }
 
 /// Every byte of `source` up to `bound`.
@@ -221,7 +260,9 @@ fn read_bounded(source: impl io::Read, bound: u64) -> io::Result<Vec<u8>> {
 ///
 /// An address that `hosts` lists is named by the first name of the first line that lists it, as
 /// `getnameinfo` of `glibc` names it; any other address by the resolver, with the first record of
-/// the server's answer. The name chosen decides: a name that is no host name gives none, and no
+/// the server's answer. `glibc` reads an IPv4-mapped IPv6 address as the IPv4 address it maps, so
+/// the resolver is asked for that address (`in-addr.arpa`, not `ip6.arpa`), and it names `::` by
+/// nothing: no line, no question. The name chosen decides: a name that is no host name gives none, and no
 /// other name is taken, as `getnameinfo` of `glibc` does for a DNS answer. For a hosts-table name
 /// `glibc` gives the first name of the line whatever it is (`10.0.0.13 *.wild.example plain`
 /// gives `*.wild.example`), so this refusal is stricter.
@@ -230,10 +271,13 @@ fn read_bounded(source: impl io::Read, bound: u64) -> io::Result<Vec<u8>> {
 ///
 /// cancel-safe: a DNS lookup changes no state.
 async fn reverse_name(resolver: &TokioResolver, hosts: &HostsTable, ip: IpAddr) -> Option<String> {
+    if ip == IpAddr::V6(Ipv6Addr::UNSPECIFIED) {
+        return None;
+    }
     if let Some(line) = hosts.hosts_name(ip) {
         return line.name();
     }
-    let reverse = resolver.reverse_lookup(ip).await.ok()?;
+    let reverse = resolver.reverse_lookup(ip.to_canonical()).await.ok()?;
     ptr_names(reverse.answers()).next().and_then(host_text)
 }
 
@@ -355,35 +399,49 @@ impl CanonicalizationPolicy {
     /// relaxed rule, is never looked up.
     ///
     /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
-    /// does. This crate reads it once per call and keeps its lines in file order. A host that it
-    /// lists is named by the first name of the first line that lists it and, with `rdns`, by the
-    /// first name of the first line that lists the address of that line; an address that it lists
-    /// is named, with `rdns`, by the first name of the first line that lists the address, not by a
-    /// PTR question; and no DNS question is sent for either. A first name that is no host name
-    /// leaves the host as it is. Any other address is named by the first PTR record of the DNS
-    /// answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names on the stock hosts
-    /// files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes, WSL and cloud-init
-    /// and on the file of the Gentoo handbook, and compare a host written with its root dot
-    /// (`kdc.`) as text, so that it finds no entry, as here. The names differ where
+    /// does. This crate reads it once per call, by the byte classes of `glibc`, and keeps its lines
+    /// in file order: a line ends at its first NUL or `#`, words are split by the white space of
+    /// the C locale only (a space, a tab, a vertical tab, a form feed and a carriage return, not a
+    /// no-break space or U+3000), and names are folded to lower case by ASCII only (the Kelvin sign
+    /// is no `k`). A host that it lists is named by the first name of the first line that lists it
+    /// and, with `rdns`, by the first name of the first line that lists the address of that line;
+    /// an address that it lists is named, with `rdns`, by the first name of the first line that
+    /// lists the address, not by a PTR question; and no DNS question is sent for either. An
+    /// IPv4-mapped IPv6 address and the IPv4 address that it maps are one address, in the file and
+    /// in the question (a mapped address that the file does not list is asked as the IPv4 address,
+    /// `in-addr.arpa`, never `ip6.arpa`), and an IPv4-compatible address (`::10.0.0.4`) is an
+    /// address of its own; `::` is named by nothing: no line and no question. A first name that is
+    /// no host name leaves the host as it is. Any other address is named by the first PTR record of
+    /// the DNS answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names for an
+    /// address on the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker,
+    /// Kubernetes, WSL and cloud-init and on the file of the Gentoo handbook, and for a host on all
+    /// of them except the cloud-init SUSE template, which lists `localhost` under `127.0.0.1` and
+    /// `::1`; and they compare a host written with its root dot (`kdc.`) as text, so that it finds
+    /// no entry, as here. The names differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
-    ///   `glibc` sorts the addresses (RFC 6724) and takes the first (`::1` before `127.0.0.1` on
-    ///   the host measured), which with `rdns` can name the host by another line;
+    ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
+    ///   the host measured, which with `rdns` can name the host by another line;
     /// - the first line of the file starts with a byte-order mark: this reads it, `glibc` does not;
     /// - a host name is purely numeric (`456`): `glibc` reads it as an address;
     /// - the first name of a line is no host name (`10.0.0.13 *.wild.example plain`): `glibc` gives
     ///   it, this leaves the host as it is;
-    /// - a line lists an address without a name: `glibc` names the address by the empty name (with
-    ///   `rdns`), this ignores the line;
-    /// - a name holds non-ASCII text: it is named in its `xn--` form;
+    /// - a line lists an address without a name: `glibc` names the address by the empty name with
+    ///   `rdns`, this ignores the line;
+    /// - a name holds non-ASCII text: it is named as the resolver's name type maps it, in its
+    ///   `xn--` form or in ASCII where the mapping gives ASCII, as for the Kelvin sign U+212A,
+    ///   which gives `k`, where `glibc` gives the bytes;
     /// - the host forms no DNS name (for example a label that starts with a hyphen): it is never
     ///   looked up, so the file is not consulted for it;
     /// - the host is `localhost.` and `rdns` is set: the resolver answers it itself and the table
     ///   names its address, where `glibc` finds no answer;
-    /// - the file cannot be read, is not UTF-8 (a Latin-1 comment is enough, and `glibc` reads such
-    ///   a file) or is larger than 16 MiB: it is an empty table, as it is for the resolver's own
-    ///   table, every lookup goes to DNS, and a loopback address is named by the resolver's own
+    /// - the file cannot be read, is not UTF-8 or is larger than 16 MiB: this takes an empty table
+    ///   (a Latin-1 comment is enough to make a file not UTF-8, and `glibc` reads such a file),
+    ///   every lookup goes to DNS, and a loopback address is named by the resolver's own
     ///   `localhost` zone.
+    ///
+    /// The resolver of the other lookups of this crate (SRV and KDC targets) reads the file without
+    /// a bound and takes an empty table only when it cannot read it or it is not UTF-8.
     ///
     /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
     /// answered: a lookup that failed, or one never made (a name that is too long or forms
@@ -439,11 +497,10 @@ impl CanonicalizationPolicy {
         host: &str,
         hosts: &HostsTable,
     ) -> Result<String, Error> {
-        let mut resolver = dns_resolver(transport.dns_server())?;
         // The table is the only hosts source: the resolver's own copy of the file would answer a
         // host that the table does not list (a host written with its root dot) and name it by the
         // address that the table lists.
-        resolver.set_hosts(Arc::new(Hosts::default()));
+        let resolver = expand_resolver(transport)?;
         let mut canonical = host.to_owned();
         let mut address = host.parse::<IpAddr>().ok();
         // MIT qualifies a one-label name only when `getaddrinfo` gave no answer
@@ -594,8 +651,8 @@ mod tests {
     #[cfg(windows)]
     use super::SYSTEM_HOSTS;
     use super::{
-        CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, host_text, read_bounded,
-        reverse_name,
+        CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts,
+        expand_resolver, host_text, read_bounded, reverse_name,
     };
     use crate::{client::transport::Tokio, config::Config, discovery::records::dns_resolver};
 
@@ -652,7 +709,7 @@ mod tests {
     #[test]
     fn a_hosts_file_is_read_line_by_line_in_the_syntax_of_the_resolvers_table()
     -> Result<(), Box<dyn Error>> {
-        let rows: [(&str, Vec<HostsLine>); 15] = [
+        let rows: [(&str, Vec<HostsLine>); 25] = [
             ("10.0.0.1 a\n", vec![line("10.0.0.1", &["a"])?]),
             ("10.0.0.1 a", vec![line("10.0.0.1", &["a"])?]),
             ("\u{feff}10.0.0.1 a\n", vec![line("10.0.0.1", &["a"])?]),
@@ -706,9 +763,87 @@ mod tests {
                 vec![line("10.0.0.1", &["a", "a", "b", "a"])?],
             ),
             ("", Vec::new()),
+            // FU-DSC-P58: no-break space is no separator, as it is none for `glibc`.
+            ("10.0.0.1\u{a0}kdc\n", Vec::new()),
+            (
+                "10.0.0.2 a\u{a0}b\n",
+                vec![line("10.0.0.2", &["a\u{a0}b"])?],
+            ),
+            // A line is a C string: it ends at its first NUL, whatever follows.
+            ("10.0.0.3 a\0b\n", vec![line("10.0.0.3", &["a"])?]),
+            (
+                "10.0.0.4 a\u{0}10.0.0.5 b\n10.0.0.6 c\n",
+                vec![line("10.0.0.4", &["a"])?, line("10.0.0.6", &["c"])?],
+            ),
+            ("10.0.0.7\0 a\n\u{0}10.0.0.8 b\n", Vec::new()),
+            // Vertical tab and form feed separate words as the C locale says, a carriage return too.
+            (
+                "10.0.0.9\u{b}a\u{c}b\rc\n",
+                vec![line("10.0.0.9", &["a", "b", "c"])?],
+            ),
+            // Names are folded by ASCII only: the Kelvin sign is no `k`, and `\u{c9}` is no `\u{e9}`.
+            (
+                "10.0.0.10 \u{212a}DC KDC CAF\u{c9}\n",
+                vec![line("10.0.0.10", &["\u{212a}dc", "kdc", "caf\u{c9}"])?],
+            ),
+            // The hash ends a line after a NUL-free word as before, and a NUL ends it before a hash.
+            (
+                "10.0.0.11 a\0 # b\n10.0.0.12 c#d\n",
+                vec![line("10.0.0.11", &["a"])?, line("10.0.0.12", &["c"])?],
+            ),
+            // Every other white space of Unicode keeps the word whole (see the test of the classes).
+            (
+                "10.0.0.13 a\u{2028}b\u{3000}c\u{85}d \u{1680}\n",
+                vec![line(
+                    "10.0.0.13",
+                    &["a\u{2028}b\u{3000}c\u{85}d", "\u{1680}"],
+                )?],
+            ),
+            ("\u{85}10.0.0.14 a\n", Vec::new()),
         ];
         for (text, lines) in rows {
             assert_eq!(HostsTable::parse(text), HostsTable { lines }, "{text:?}");
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P58: the words of a line are separated by the white space of the C locale, and by no
+    /// other character.
+    ///
+    /// `glibc` reads the bytes of a line with `isspace`: a space, a tab, a vertical tab, a form
+    /// feed or a carriage return (the line feed ends the line). This crate reads text, so a
+    /// character that Rust calls white space (no-break space, U+0085, U+2028, U+3000 ...) must not
+    /// split a word, whatever the character is. The grid runs every ASCII character and every
+    /// Unicode white space between an address and a name, and inside a name.
+    #[test]
+    fn a_hosts_file_splits_its_words_by_the_ascii_white_space_of_the_c_locale_only()
+    -> Result<(), Box<dyn Error>> {
+        let characters = ('\0'..='\u{7f}')
+            .chain(('\u{80}'..=char::MAX).filter(|character| character.is_whitespace()))
+            .chain(['\u{200b}', '\u{feff}']);
+        for character in characters {
+            let separates = matches!(character, ' ' | '\t' | '\u{b}' | '\u{c}' | '\r');
+            let between = HostsTable::parse(&format!("10.0.0.1{character}kdc\n"));
+            let listed = if separates {
+                vec![line("10.0.0.1", &["kdc"])?]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(
+                between,
+                HostsTable { lines: listed },
+                "{character:?} between"
+            );
+            let inside = HostsTable::parse(&format!("10.0.0.2 a{character}b\n"));
+            let named = if separates {
+                vec![line("10.0.0.2", &["a", "b"])?]
+            } else if matches!(character, '\0' | '#' | '\n') {
+                vec![line("10.0.0.2", &["a"])?]
+            } else {
+                let word = format!("a{character}b").to_ascii_lowercase();
+                vec![line("10.0.0.2", &[word.as_str()])?]
+            };
+            assert_eq!(inside, HostsTable { lines: named }, "{character:?} inside");
         }
         Ok(())
     }
@@ -733,7 +868,15 @@ mod tests {
              fd00::2 w4 w4.v6.example.com\n\
              10.0.0.1 again\n\
              10.0.0.5 Mixed.Example LAST\n\
-             10.0.0.6 other LAST\n",
+             10.0.0.6 other LAST\n\
+             10.0.0.9 \u{212a}elvin\n\
+             ::ffff:10.0.0.20 mapped\n\
+             10.0.0.21 plain\n\
+             ::10.0.0.22 compat\n\
+             10.0.0.23 first\n\
+             ::ffff:10.0.0.23 second\n\
+             ::ffff:10.0.0.24 second24\n\
+             10.0.0.24 first24\n",
         );
         let found = |line: Option<&HostsLine>| {
             line.map(|found| (found.address.to_string(), found.names.first().cloned()))
@@ -753,6 +896,10 @@ mod tests {
             ("mixed.example", Some(("10.0.0.5", "mixed.example"))),
             ("MIXED.EXAMPLE", Some(("10.0.0.5", "mixed.example"))),
             ("last", Some(("10.0.0.5", "mixed.example"))),
+            // The fold is ASCII only: the Kelvin sign names no `kdc`, nor a `kdc` the Kelvin sign.
+            ("\u{212a}dc", None),
+            ("kelvin", None),
+            ("\u{212a}ELVIN", Some(("10.0.0.9", "\u{212a}elvin"))),
             ("kdc.", None),
             ("alpha.example.com.", None),
             ("alpha", None),
@@ -771,7 +918,24 @@ mod tests {
             ("fd00::2", Some(("fd00::2", "w4"))),
             ("10.0.0.6", Some(("10.0.0.6", "other"))),
             ("10.0.0.7", None),
-            ("::ffff:10.0.0.1", None),
+            // FU-DSC-P59: `glibc` reads an IPv4-mapped IPv6 address and the IPv4 address that it
+            // maps as one address, in both directions and in the order of the file, and reads an
+            // IPv4-compatible address (`::10.0.0.22`) as an address of its own.
+            ("::ffff:10.0.0.1", Some(("10.0.0.1", "kdc"))),
+            ("::ffff:a00:1", Some(("10.0.0.1", "kdc"))),
+            ("::ffff:10.0.0.7", None),
+            ("10.0.0.20", Some(("::ffff:10.0.0.20", "mapped"))),
+            ("::ffff:10.0.0.20", Some(("::ffff:10.0.0.20", "mapped"))),
+            ("::ffff:a00:14", Some(("::ffff:10.0.0.20", "mapped"))),
+            ("::ffff:10.0.0.21", Some(("10.0.0.21", "plain"))),
+            ("::10.0.0.21", None),
+            ("10.0.0.22", None),
+            ("::10.0.0.22", Some(("::a00:16", "compat"))),
+            ("::a00:16", Some(("::a00:16", "compat"))),
+            ("10.0.0.23", Some(("10.0.0.23", "first"))),
+            ("::ffff:10.0.0.23", Some(("10.0.0.23", "first"))),
+            ("10.0.0.24", Some(("::ffff:10.0.0.24", "second24"))),
+            ("::ffff:10.0.0.24", Some(("::ffff:10.0.0.24", "second24"))),
         ] {
             assert_eq!(
                 found(table.hosts_name(query.parse()?)),
@@ -1229,6 +1393,38 @@ mod tests {
         Ok(())
     }
 
+    /// FU-TST-P62: the read of the system hosts file is bounded by [`MAX_HOSTS_BYTES`], not by
+    /// another number: a file of exactly that size is read and one byte more is an empty table.
+    ///
+    /// The test above calls `read_bounded` with the constant itself, so it cannot see the bound
+    /// that `from_path` hands it. Both files here go through the real read of the system file
+    /// (the path injected on this thread), start with a line that lists `bigmarker` and are
+    /// padded with a comment; a bound of half the size or of `u64::MAX` fails one of the two.
+    #[test]
+    fn a_system_file_at_the_bound_is_read_and_one_byte_over_is_an_empty_table()
+    -> Result<(), Box<dyn Error>> {
+        let table_of = |bytes: &[u8]| -> io::Result<HostsTable> {
+            let _file = SystemFile::with(bytes)?;
+            Ok(HostsTable::from_system())
+        };
+        let mut bytes = b"10.9.8.7 bigmarker\n".to_vec();
+        bytes.resize(usize::try_from(MAX_HOSTS_BYTES)?, b'#');
+        assert_eq!(
+            table_of(&bytes)?,
+            HostsTable {
+                lines: vec![line("10.9.8.7", &["bigmarker"])?]
+            },
+            "a file of the bound"
+        );
+        bytes.push(b'#');
+        assert_eq!(
+            table_of(&bytes)?,
+            HostsTable::default(),
+            "a file of the bound plus one byte"
+        );
+        Ok(())
+    }
+
     /// The path that `Hosts::from_system` of `hickory-resolver` 0.26.3 reads (`hosts_path`).
     fn resolver_hosts_path() -> PathBuf {
         #[cfg(unix)]
@@ -1313,23 +1509,29 @@ mod tests {
         Ok(())
     }
 
-    /// FU-TST-P60: a system hosts file that cannot be read is an empty table for the real
-    /// `expand`, and the question IS asked.
+    /// FU-TST-P60 and FU-TST-P61: a system hosts file that cannot be read is an empty table for
+    /// the real `expand`, and the question IS asked.
     ///
     /// A path that does not exist, a directory (the read fails after the open on Unix), a file
     /// with a byte that is not UTF-8 and a file with a UTF-16 byte-order mark each leave the
     /// host `kdc` unlisted, so DNS is asked, finds nothing and `qualify_shortname` qualifies the
     /// host. A mutant that panics on the failed read, or returns its error, fails here.
+    ///
+    /// The stand-in of each case is made in its own iteration: a stand-in replaces the one before
+    /// it on the thread, and the drop of any of them clears it, so four stand-ins made before the
+    /// loop would leave the machine's file to the first three cases.
     #[tokio::test]
     async fn expand_over_an_unreadable_system_hosts_file_asks_dns() -> Result<(), Box<dyn Error>> {
+        const LATIN1: &[u8] = b"127.0.0.1 localhost\n# caf\xe9\n10.0.0.30 kdc\n";
+        const UTF16: &[u8] = b"\xff\xfe1\x000\x00.\x000\x00 \x00k\x00d\x00c\x00\n\x00";
         let missing = env::temp_dir().join(format!("rskrb5-hosts-missing-{}", process::id()));
-        let unreadable = [
-            SystemFile::at(missing),
-            SystemFile::at(env::temp_dir()),
-            SystemFile::with(b"127.0.0.1 localhost\n# caf\xe9\n10.0.0.30 kdc\n")?,
-            SystemFile::with(b"\xff\xfe1\x000\x00.\x000\x00 \x00k\x00d\x00c\x00\n\x00")?,
-        ];
-        for file in unreadable {
+        for index in 0_u8..4_u8 {
+            let file = match index {
+                0 => SystemFile::at(missing.clone()),
+                1 => SystemFile::at(env::temp_dir()),
+                2 => SystemFile::with(LATIN1)?,
+                _ => SystemFile::with(UTF16)?,
+            };
             let dns = Refusing::start().await?;
             let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
             let policy = policy("rdns = false\nqualify_shortname = corp.example")?;
@@ -1343,6 +1545,117 @@ mod tests {
                 dns.questions() > 0,
                 "{:?}: no question was asked",
                 file.path
+            );
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P57: the resolver of `expand` reads no hosts file.
+    ///
+    /// The resolver builder reads and parses the whole system hosts file, with no bound, unless
+    /// its options say `Never`: `expand` reads the file itself, bounded, and no second read of
+    /// it, whose table `expand` would drop, may happen. Both ways to build the resolver (the
+    /// system's and one with an explicit server) are checked.
+    #[test]
+    fn the_resolver_of_expand_reads_no_hosts_file() -> Result<(), Box<dyn Error>> {
+        for transport in [
+            Tokio::new(),
+            Tokio::new().with_dns_server("127.0.0.1:5300")?,
+        ] {
+            assert_eq!(
+                expand_resolver(&transport)?.options().use_hosts_file,
+                ResolveHosts::Never,
+                "{:?}",
+                transport.dns_server()
+            );
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P59: a mapped address and the address it maps are one address for `expand`, and `::`
+    /// is named by nothing.
+    ///
+    /// `getnameinfo` of `glibc` reads `::ffff:10.0.0.1` as `10.0.0.1` (it names it by the file and
+    /// asks `in-addr.arpa`), names an IPv4-compatible address (`::10.0.0.4`) as an address of its
+    /// own, and refuses `::` without a hosts line and without a question, where `0.0.0.0` is an
+    /// address like any other (measured on `glibc` 2.43 in a private namespace, 24 special
+    /// addresses). The listed names are the answers of the table: no question is sent.
+    #[tokio::test]
+    async fn a_mapped_address_is_the_address_it_maps_and_the_unspecified_address_has_no_name()
+    -> Result<(), Box<dyn Error>> {
+        for (lines, host, rdns, expected, asks) in [
+            // The address a host is given as, in the other family spelling.
+            ("10.0.0.1 plain\n", "::ffff:10.0.0.1", true, "plain", false),
+            (
+                "10.0.0.1 plain\n",
+                "::ffff:10.0.0.1",
+                false,
+                "::ffff:10.0.0.1",
+                false,
+            ),
+            (
+                "::ffff:10.0.0.2 mapped\n",
+                "10.0.0.2",
+                true,
+                "mapped",
+                false,
+            ),
+            (
+                "::ffff:10.0.0.2 mapped\n",
+                "::ffff:a00:2",
+                true,
+                "mapped",
+                false,
+            ),
+            // A host listed under a mapped address, named by the first line of either spelling.
+            ("::ffff:10.0.0.3 fwd\n", "fwd", true, "fwd", false),
+            ("::ffff:10.0.0.3 fwd\n", "fwd", false, "fwd", false),
+            (
+                "10.0.0.5 first\n::ffff:10.0.0.5 second\n",
+                "second",
+                false,
+                "second",
+                false,
+            ),
+            (
+                "10.0.0.5 first\n::ffff:10.0.0.5 second\n",
+                "second",
+                true,
+                "first",
+                false,
+            ),
+            (
+                "::ffff:10.0.0.6 second\n10.0.0.6 first\n",
+                "first",
+                false,
+                "first",
+                false,
+            ),
+            (
+                "::ffff:10.0.0.6 second\n10.0.0.6 first\n",
+                "first",
+                true,
+                "second",
+                false,
+            ),
+            // An IPv4-compatible address is not the IPv4 address: the question is asked.
+            ("::10.0.0.4 compat\n", "10.0.0.4", true, "10.0.0.4", true),
+            ("::10.0.0.4 compat\n", "::10.0.0.4", true, "compat", false),
+            // `::` is named by nothing, `0.0.0.0` by the file or by DNS.
+            (":: kdc\n", "::", true, "::", false),
+            (":: kdc\n", "kdc", true, "kdc", false),
+            ("::ffff:0.0.0.0 zero\n", "::", true, "::", false),
+            ("0.0.0.0 kdc4\n", "0.0.0.0", true, "kdc4", false),
+            ("::ffff:0.0.0.0 zero\n", "0.0.0.0", true, "zero", false),
+            ("", "0.0.0.0", true, "0.0.0.0", true),
+            ("", "::", true, "::", false),
+        ] {
+            let (name, questions) =
+                expand_counting(&HostsTable::parse(lines), &format!("rdns = {rdns}"), host).await?;
+            assert_eq!(
+                (name.as_str(), questions > 0),
+                (expected, asks),
+                "{lines:?} {host} rdns = {rdns}"
             );
         }
         Ok(())

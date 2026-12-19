@@ -2,9 +2,9 @@
 //! recorded private scalar `y`; the SHA-1 vector exercises only the always
 //! compiled key derivation.
 
-use core::error::Error;
 #[cfg(feature = "spake")]
 use core::iter;
+use core::{cell::RefCell, error::Error};
 
 use sha1::{Digest, Sha1};
 
@@ -629,6 +629,79 @@ fn a_counter_overflow_reports_bytes_not_blocks() -> Result<(), Box<dyn Error>> {
             (maximum, requested),
             (255 * hash_len, prf::seed_len(etype)),
             "hash of {hash_len} bytes"
+        );
+    }
+    Ok(())
+}
+
+thread_local! {
+    /// The counter values the hash of the test below was asked for, in order.
+    static ASKED: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The 255th value of the counter is usable: a seed that its block completes is not refused, and
+/// no block is asked for after the one that completes it.
+///
+/// RFC 9588 section 7 allows the single-byte counter its values 1 to 255, and MIT's `derive_key`
+/// computes `nblocks` blocks with no check after the last one. A hash that gives nothing until
+/// the counter reaches `COUNTER`, and a whole seed then, derives a key at the last values of the
+/// counter; the true overflow (a hash that never fills the seed) is the test above.
+#[test]
+fn the_last_value_of_the_counter_completes_the_seed() -> Result<(), Box<dyn Error>> {
+    /// The seed length of the AES-256 key of the vector, in bytes.
+    const SEED: usize = 32;
+
+    fn full_block_at<const COUNTER: u8>(parts: &[&[u8]]) -> Vec<u8> {
+        let asked = parts.last().and_then(|part| part.first()).copied();
+        ASKED.with_borrow_mut(|values| values.extend(asked));
+        if asked == Some(COUNTER) {
+            vec![0; SEED]
+        } else {
+            Vec::new()
+        }
+    }
+    let vector = VECTORS
+        .iter()
+        .find(|vector| vector.group == -1_i32)
+        .ok_or("no SHA-1 vector")?;
+    let key = EncryptionKey::new(vector.etype, bytes(vector.key)?);
+    let etype = KerberosEtype::from_etype_id(vector.etype).ok_or("unknown etype")?;
+    assert_eq!(prf::seed_len(etype), SEED, "the seed of the vector");
+    let (wbytes, result, thash, body) = (
+        bytes(vector.wbytes)?,
+        bytes(vector.shared)?,
+        bytes(vector.thash_final)?,
+        bytes(vector.body)?,
+    );
+    let hashes: [(u8, kdf::Hash); 3] = [
+        (1, full_block_at::<1>),
+        (254, full_block_at::<254>),
+        (255, full_block_at::<255>),
+    ];
+    for (counter, hash) in hashes {
+        let derivation = Derivation {
+            params: Params {
+                hash_len: SEED,
+                hash,
+                ..sha1_params()
+            },
+            key: &key,
+            wbytes: &wbytes,
+            result: &result,
+            thash: &thash,
+            body: &body,
+        };
+        ASKED.with_borrow_mut(Vec::clear);
+        let derived = kdf::derive(&derivation, 0);
+        assert!(
+            derived.is_ok(),
+            "a seed completed at counter {counter} was refused: {derived:?}"
+        );
+        let asked = ASKED.with_borrow(Clone::clone);
+        assert_eq!(
+            asked,
+            (1..=counter).collect::<Vec<_>>(),
+            "the blocks asked for when the seed is complete at counter {counter}"
         );
     }
     Ok(())

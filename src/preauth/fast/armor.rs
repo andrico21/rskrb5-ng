@@ -155,7 +155,8 @@ fn establish(
 /// The armor authenticator: the client, the current time and the subkey.
 ///
 /// # Errors
-/// Returns [`Error::Codec`] for an unrepresentable name or time.
+/// Returns [`Error::Codec`] for an unrepresentable name or a clock before the epoch and
+/// [`Error::Malformed`] for a time out of range.
 fn authenticator(
     client: &Principal,
     subkey: &EncryptionKey,

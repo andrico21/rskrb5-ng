@@ -11,6 +11,8 @@
 use rskrb5_ng::ccache::Credential;
 
 use crate::Secret;
+#[cfg(test)]
+use crate::capacity_observer_tests;
 
 /// Parsing of the response buffers.
 pub(crate) mod parse;
@@ -216,8 +218,14 @@ pub(crate) fn submit(krb_cred: &[u8], key_type: i32, key: &[u8]) -> Option<Secre
     request
         .out
         .reserve_exact(krb_cred.len().checked_add(key.len())?);
+    #[cfg(test)]
+    capacity_observer_tests::observe("lsa submit", &request.out);
     request.out.extend_from_slice(krb_cred);
+    #[cfg(test)]
+    capacity_observer_tests::observe("lsa submit", &request.out);
     request.out.extend_from_slice(key);
+    #[cfg(test)]
+    capacity_observer_tests::observe("lsa submit", &request.out);
     Some(Secret::from(request.out))
 }
 
@@ -233,6 +241,13 @@ mod tests {
         CacheInfo, POINTER, PURGE_EX_SIZE, PURGE_SIZE, RETRIEVE_SIZE, purge, purge_all,
         query_cache, retrieve, submit,
     };
+    use crate::capacity_observer_tests::{assert_never_reallocated, capacities, forget};
+
+    /// The size of `KERB_SUBMIT_TKT_REQUEST` in the SDK, which precedes the KRB-CRED and the key.
+    const SUBMIT_HEADER: usize = 36;
+    /// The KRB-CRED and key lengths of the staging test: empty, one byte, and the sizes either
+    /// side of a power of two that a doubling growth would round differently.
+    const STAGED_SIZES: [usize; 5] = [0, 1, 16, 17, 255];
 
     /// The fixed sizes equal the SDK's `sizeof` values.
     #[test]
@@ -297,6 +312,45 @@ mod tests {
         );
         assert_eq!(submit.get(36..38), Some(&[0x76, 0][..]));
         assert_eq!(submit.len(), 36 + 2 + 32);
+        Ok(())
+    }
+
+    /// The request holds the KRB-CRED and the key in one block of the final size: the room is
+    /// made before either is copied, so no write frees a block that holds a prefix of them.
+    ///
+    /// Every write is observed (`crate::capacity_observer_tests`): a block that grew once to the
+    /// final capacity ends where a block sized once ends, and a short reservation shows only in
+    /// the capacity the reservation left.
+    #[test]
+    fn submit_is_staged_in_one_block() -> Result<(), &'static str> {
+        for cred_length in STAGED_SIZES {
+            for key_length in STAGED_SIZES {
+                // Given a KRB-CRED and a key of these lengths.
+                let krb_cred = vec![0x76_u8; cred_length];
+                let key = vec![0x5A_u8; key_length];
+                let case = format!("KRB-CRED {cred_length}, key {key_length}");
+                let total = SUBMIT_HEADER
+                    .saturating_add(cred_length)
+                    .saturating_add(key_length);
+                // When the request is staged.
+                forget();
+                let request = submit(&krb_cred, 18, &key).ok_or("submit")?;
+                // Then the block never left the capacity of one block of the final size, with
+                // one observation after the reservation and one after each write.
+                assert_never_reallocated("lsa submit", &case, total);
+                assert_eq!(
+                    capacities("lsa submit").len(),
+                    3,
+                    "the reservation and both writes are observed ({case})"
+                );
+                assert_eq!(request.len(), total, "the request length ({case})");
+                assert_eq!(
+                    request.get(SUBMIT_HEADER..),
+                    Some([krb_cred, key].concat().as_slice()),
+                    "the KRB-CRED, then the key ({case})"
+                );
+            }
+        }
         Ok(())
     }
 }

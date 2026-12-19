@@ -101,7 +101,8 @@ fn to_key(kind: KerberosEtype, etype: i32, seed: &[u8]) -> Result<EncryptionKey,
 /// `Z`, concatenated to the seed length.
 ///
 /// # Errors
-/// Returns [`Error::UnsupportedAlgorithm`] for an unimplemented enctype.
+/// Returns [`Error::UnsupportedAlgorithm`] for an unimplemented enctype and the random-to-key
+/// errors.
 pub(super) fn octetstring2key(secret: &[u8], etype: i32) -> Result<EncryptionKey, Error> {
     let (kind, length) = etype_of(etype)?;
     let mut seed = Zeroizing::new(Vec::with_capacity(length.saturating_add(20)));
@@ -171,7 +172,8 @@ where
 /// chosen hash, then random-to-key.
 ///
 /// # Errors
-/// Returns the encoding and key errors, and [`Error::Malformed`] when the counter overflows.
+/// Returns [`Error::UnsupportedAlgorithm`] for an unimplemented enctype, the encoding and key
+/// errors, and [`Error::Malformed`] when the counter overflows.
 pub(super) fn derive(kdf: Kdf, inputs: &Inputs<'_>) -> Result<EncryptionKey, Error> {
     let (kind, length) = etype_of(inputs.etype)?;
     let supp = PkinitSuppPubInfo {

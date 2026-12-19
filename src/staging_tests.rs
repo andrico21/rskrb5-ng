@@ -2,8 +2,9 @@
 //!
 //! The tests of `room`, `try_room`, `concat`, `read`, `read_file` and `presize`, and of the load
 //! sites that stage through them (`Keytab::load`, `CCache::load`, the locked read), are here with
-//! the `pipe::Fed` helper and the erasure assertion that the pkinit key-read tests share. The test
-//! of an allocator refusal is in `staging_refusal_tests.rs`.
+//! the `pipe::Fed` helper and the erasure assertion that the pkinit key-read tests share. The tests
+//! of an allocator refusal (the error of `read`, the abort of `room`) are in
+//! `staging_refusal_tests.rs`.
 
 #[cfg(feature = "spnego")]
 use core::mem;

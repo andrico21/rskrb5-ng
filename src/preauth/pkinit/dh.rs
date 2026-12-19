@@ -84,7 +84,8 @@ fn spki(oid: ObjectIdentifier, parameters: Any, key: &[u8]) -> Result<Vec<u8>, E
 /// dropped) and the DER `SubjectPublicKeyInfo` of its public half.
 ///
 /// # Errors
-/// Returns [`Error::Random`] and the encoding errors.
+/// Returns [`Error::Random`], the encoding errors and [`Error::Malformed`] when no draw gives a
+/// valid scalar.
 pub(super) fn generate(group: DhGroup) -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), Error> {
     let modp_bytes =
         |secret: Zeroizing<U2048>| Zeroizing::new(secret.to_be_bytes().as_ref().to_vec());
@@ -106,7 +107,8 @@ pub(super) fn generate(group: DhGroup) -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), 
 /// group size.
 ///
 /// # Errors
-/// Returns [`Error::PublicValue`] for an invalid public value.
+/// Returns [`Error::PublicValue`] for an invalid public value and [`Error::Malformed`] for an
+/// unusable private value.
 pub(super) fn agree(
     group: DhGroup,
     secret: &[u8],
@@ -218,7 +220,8 @@ fn strip(bytes: &[u8]) -> &[u8] {
 /// `theirs^x mod p` after checking `2 <= theirs <= p - 2` and `theirs^q = 1`.
 ///
 /// # Errors
-/// Returns [`Error::PublicValue`].
+/// Returns [`Error::PublicValue`], and [`Error::Malformed`] for a private value longer than the
+/// group or an even prime.
 fn modp_agree<const LIMBS: usize>(
     prime: &[u8],
     secret_bytes: &[u8],
@@ -299,7 +302,8 @@ where
 /// The x-coordinate of `secret * theirs` for a valid, non-identity SEC1 point.
 ///
 /// # Errors
-/// Returns [`Error::PublicValue`].
+/// Returns [`Error::PublicValue`], and [`Error::Malformed`] for a private value of the wrong
+/// length or one that is not a scalar.
 fn curve_agree<C>(secret_bytes: &[u8], theirs: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error>
 where
     C: CurveArithmetic,

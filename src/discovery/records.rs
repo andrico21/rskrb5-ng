@@ -4,7 +4,7 @@ use core::net::IpAddr;
 
 use hickory_resolver::{
     TokioResolver,
-    config::{ConnectionConfig, NameServerConfig, ResolverConfig},
+    config::{ConnectionConfig, NameServerConfig, ResolveHosts, ResolverConfig},
     net::runtime,
     proto::{
         ProtoError,
@@ -24,6 +24,21 @@ const URI_TYPE: u16 = 256;
 /// Returns [`Error::DnsResolverConfig`] when the override is invalid or the
 /// resolver cannot be built.
 pub(crate) fn dns_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolver, Error> {
+    dns_resolver_with_hosts(server, ResolveHosts::Auto)
+}
+
+/// [`dns_resolver`] with `use_hosts_file` as the use of the system hosts file.
+///
+/// The builder reads and parses the whole file, with no bound, unless `use_hosts_file` is
+/// [`ResolveHosts::Never`].
+///
+/// # Errors
+///
+/// The errors of [`dns_resolver`].
+pub(crate) fn dns_resolver_with_hosts(
+    server: Option<(IpAddr, u16)>,
+    use_hosts_file: ResolveHosts,
+) -> Result<TokioResolver, Error> {
     if let Some((ip, port)) = server {
         let mut udp = ConnectionConfig::udp();
         udp.port = port;
@@ -33,16 +48,18 @@ pub(crate) fn dns_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolve
         let mut config = ResolverConfig::default();
         config.name_servers = vec![NameServerConfig::new(ip, true, vec![udp, tcp])];
 
-        return TokioResolver::builder_with_config(
-            config,
-            runtime::TokioRuntimeProvider::default(),
-        )
-        .build()
-        .map_err(|source| Error::DnsResolverConfig(source.to_string()));
+        let mut builder =
+            TokioResolver::builder_with_config(config, runtime::TokioRuntimeProvider::default());
+        builder.options_mut().use_hosts_file = use_hosts_file;
+        return builder
+            .build()
+            .map_err(|source| Error::DnsResolverConfig(source.to_string()));
     }
 
-    TokioResolver::builder_tokio()
-        .map_err(|source| Error::DnsResolverConfig(source.to_string()))?
+    let mut builder = TokioResolver::builder_tokio()
+        .map_err(|source| Error::DnsResolverConfig(source.to_string()))?;
+    builder.options_mut().use_hosts_file = use_hosts_file;
+    builder
         .build()
         .map_err(|source| Error::DnsResolverConfig(source.to_string()))
 }
@@ -93,9 +110,19 @@ pub(crate) fn lookup_name(
 /// holds a backslash (a host, realm or site name never has one), one that forms a name without a
 /// label, which is no host, realm or site name (the root and the empty name), and one that forms
 /// a label that holds a dot or starts with a star (`*.example`, `a.*.example`, a lone `*`, or the
-/// ideographic full stop U+3002, which the IDNA mapping turns into a dot inside the label;
-/// `getaddrinfo`, which MIT calls, forms no such name and sends no question). The caller keeps a
-/// refused name unasked.
+/// ideographic full stop U+3002, which the IDNA mapping turns into a dot inside the label). The
+/// caller keeps a refused name unasked.
+///
+/// For a URI or SRV target host MIT calls `getaddrinfo(host, port, ...)`
+/// (`src/lib/krb5/os/sendto_kdc.c:845-858`), which sends no question for a name with such a
+/// label. A lone `*` is the one that differs: glibc reads it as no host name and, with the port,
+/// answers the loopback addresses (again with no question), so MIT connects to loopback where
+/// this crate refuses the name. For a realm, a site and the host of a TXT realm lookup MIT calls
+/// `res_nsearch` (`src/lib/krb5/os/dnsglue.c:93,161`), which asks these names too, so there
+/// the refusal is this crate's stricter rule. So is the refusal of a label that starts with a
+/// hyphen after the first label, of a backslash before a letter, a hyphen or an underscore, and
+/// of the root dot, all of which `getaddrinfo` asks (an EXECUTOR decision: security beats
+/// leniency).
 ///
 /// A text without a backslash that ends in the root dot forms a fully qualified name, so a
 /// caller that appends the dot needs no check of its own.
@@ -298,14 +325,14 @@ mod tests {
         all
     }
 
-    /// FU-DSC-P52: only a backslash or a name without a label changes what the rule forms.
+    /// FU-DSC-P52, FU-DSC-P55: three kinds of text change what the rule forms.
     ///
-    /// A text that holds a backslash forms no owner name, a name without a label is none, and
-    /// every other text forms the name that the resolver's relaxed rule forms (or none), as
-    /// written and with the root dot appended.
+    /// A text that holds a backslash, a name without a label and a name with a label that starts
+    /// with a star or holds a dot byte form no owner name; every other text forms the name that
+    /// the resolver's relaxed rule forms (or none), as written and with the root dot appended.
     #[test]
-    fn only_a_backslash_or_the_root_changes_what_the_relaxed_rule_forms() -> Result<(), ProtoError>
-    {
+    fn a_backslash_a_missing_label_a_star_or_a_dotted_label_is_refused_and_nothing_else_changes()
+    -> Result<(), ProtoError> {
         // A host name that no rule of the list touches is still formed.
         assert_eq!(
             owner_name("kdc.example.com.")?.to_ascii(),

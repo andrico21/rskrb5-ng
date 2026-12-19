@@ -245,7 +245,8 @@ impl Exchange {
     /// Wrap one request, choosing the armor on the first.
     ///
     /// # Errors
-    /// Returns the armor's failure.
+    /// Returns [`Error::TooManyRounds`] past the round bound, [`Error::Codec`] for a request that
+    /// is not an AS-REQ, and the armor's failure.
     fn wrap(&mut self, request: &ArmorRequest<'_>) -> Result<Zeroizing<Vec<u8>>, Error> {
         if self.rounds >= MAX_ROUNDS {
             return Err(Error::TooManyRounds { limit: MAX_ROUNDS });
