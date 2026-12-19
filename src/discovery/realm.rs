@@ -9,7 +9,7 @@ use crate::{
     config::Config,
     discovery::{
         locate::EndpointRole,
-        records::{txt_realm, txt_resolver},
+        records::{MAX_HOST_BYTES, txt_realm, txt_resolver},
     },
     error::Client as Error,
     extensions::{Interface, RealmQuery, Registry, order},
@@ -34,9 +34,6 @@ enum Module<'name> {
     /// A built-in module, by name.
     Builtin(&'static str),
 }
-
-/// The longest host name mapped: a DNS name.
-const MAX_HOST_BYTES: usize = 253;
 
 /// Maps host names to Kerberos realms.
 ///

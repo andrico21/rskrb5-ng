@@ -20,7 +20,7 @@ use hickory_resolver::{TokioResolver, config::ResolveHosts, proto::rr};
 use crate::{
     client::transport::Tokio,
     config::{Config, hostname::Canonicalization},
-    discovery::records::{dns_resolver_with_hosts, owner_name},
+    discovery::records::{MAX_HOST_BYTES, dns_resolver_with_hosts, owner_name},
     error::Client as Error,
     iana::error_code::KDC_ERR_S_PRINCIPAL_UNKNOWN,
 };
@@ -46,9 +46,6 @@ where
         self(requested, candidate)
     }
 }
-
-/// The longest host name canonicalized: a DNS name.
-const MAX_HOST_BYTES: usize = 253;
 
 /// The text of `name` when it is a host name.
 ///
@@ -440,8 +437,8 @@ impl CanonicalizationPolicy {
     /// `rdns` the name of a reverse lookup of the first address replaces that. A
     /// lookup that fails leaves the name as it was (MIT ignores every lookup
     /// failure here, `sn2princ.c:107-128`), and so does an answer whose name is no host
-    /// name. A name longer than a DNS name, or one that forms no DNS name even by the
-    /// relaxed rule, is never looked up.
+    /// name. A name longer than a DNS name (253 characters, the root dot not counted), or one
+    /// that forms no DNS name even by the relaxed rule, is never looked up.
     ///
     /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
     /// does. This crate reads it once per call, by the byte classes of `glibc`, and keeps its lines
@@ -520,7 +517,7 @@ impl CanonicalizationPolicy {
         host: &str,
         use_dns: bool,
     ) -> Result<String, Error> {
-        if !use_dns || host.len() > MAX_HOST_BYTES {
+        if !use_dns || host.strip_suffix('.').unwrap_or(host).len() > MAX_HOST_BYTES {
             return Ok(self.expand_without_dns(host));
         }
         self.expand_with_hosts(transport, host, &HostsTable::from_system())

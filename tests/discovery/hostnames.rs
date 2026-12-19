@@ -225,6 +225,52 @@ async fn every_low_word_but_one_is_unmapped_and_the_unspecified_address_asks_not
     Ok(())
 }
 
+/// A host name of `labels` labels of the given lengths, joined by dots (no root dot).
+fn host_of(lengths: &[usize]) -> String {
+    lengths
+        .iter()
+        .map(|length| "b".repeat(*length))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// FU-DSC-P65: a host is looked up when its text, without a root dot, is at most 253 characters.
+///
+/// A DNS name of 255 wire bytes holds 253 characters, and `getaddrinfo` of `glibc` asks the
+/// 253-character question whether or not the text ends in the root dot (measured on `glibc` 2.43
+/// with a stub server in a private namespace: 250 to 253 characters, with and without the dot, are
+/// asked; 254 characters without the dot and a 254-character name with it are not). The host of
+/// `realm.rs` is bounded the same way.
+#[tokio::test]
+async fn a_host_of_the_longest_dns_name_is_looked_up_with_or_without_its_root_dot()
+-> Result<(), TestError> {
+    let longest = host_of(&[63, 63, 63, 61]);
+    let one_over = host_of(&[63, 63, 63, 62]);
+    assert_eq!((longest.len(), one_over.len()), (253, 254));
+    for (host, asked) in [
+        (longest.clone(), true),
+        (format!("{longest}."), true),
+        (one_over.clone(), false),
+        (format!("{one_over}."), false),
+    ] {
+        let dns = Dns::start([]).await?;
+        let canonical = policy("rdns = false")?
+            .expand(&via(&dns)?, &host, true)
+            .await?;
+        let questions = dns.questions()?;
+        assert_eq!(!questions.is_empty(), asked, "{} bytes", host.len());
+        assert!(
+            questions
+                .iter()
+                .all(|question| question.ends_with(&format!(" {longest}."))),
+            "{} bytes: {questions:?}",
+            host.len()
+        );
+        assert_eq!(canonical.len(), host.trim_end_matches('.').len());
+    }
+    Ok(())
+}
+
 /// A lookup that fails leaves the name as it was, and a name longer than a DNS name is
 /// not looked up at all.
 #[tokio::test]
