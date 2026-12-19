@@ -654,7 +654,7 @@ mod tests {
         CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts,
         expand_resolver, host_text, read_bounded, reverse_name,
     };
-    use crate::{client::transport::Tokio, config::Config, discovery::records::dns_resolver};
+    use crate::{client::transport::Tokio, config::Config};
 
     /// FU-DSC-P44: a name is a host name only when every label is a letter, digit, hyphen or
     /// underscore string that does not start with a hyphen, and the root is none.
@@ -1268,7 +1268,7 @@ mod tests {
                 );
             }
         }
-        let resolver = dns_resolver(None)?;
+        let resolver = expand_resolver(&Tokio::new())?;
         let table =
             HostsTable::parse("10.9.9.7 *.wild.example plain\n10.9.9.6 plain2 *.wild2.example\n");
         assert_eq!(
