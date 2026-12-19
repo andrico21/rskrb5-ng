@@ -266,9 +266,10 @@ fn read_bounded(source: impl io::Read, bound: u64) -> io::Result<Vec<u8>> {
 ///
 /// An address that `hosts` lists is named by the first name of the first line that lists it, as
 /// `getnameinfo` of `glibc` names it; any other address by the resolver, with the first record of
-/// the server's answer. `glibc` reads an IPv4-mapped IPv6 address as the IPv4 address it maps, so
-/// the resolver is asked for that address (`in-addr.arpa`, not `ip6.arpa`), and it names `::` by
-/// nothing: no line, no question. The name chosen decides: a name that is no host name gives none, and no
+/// the server's answer. `glibc` reads an IPv4-mapped IPv6 address and an IPv4-compatible one
+/// (`::10.0.0.4`, not `::1`) as the IPv4 address they hold, so the resolver is asked for that
+/// address (`in-addr.arpa`, not `ip6.arpa`: [`asked_address`]), and it names `::` by nothing: no
+/// line, no question. The name chosen decides: a name that is no host name gives none, and no
 /// other name is taken, as `getnameinfo` of `glibc` does for a DNS answer. For a hosts-table name
 /// `glibc` gives the first name of the line whatever it is (`10.0.0.13 *.wild.example plain`
 /// gives `*.wild.example`), so this refusal is stricter.
@@ -283,8 +284,23 @@ async fn reverse_name(resolver: &TokioResolver, hosts: &HostsTable, ip: IpAddr) 
     if let Some(line) = hosts.hosts_name(ip) {
         return line.name();
     }
-    let reverse = resolver.reverse_lookup(ip.to_canonical()).await.ok()?;
+    let reverse = resolver.reverse_lookup(asked_address(ip)).await.ok()?;
     ptr_names(reverse.answers()).next().and_then(host_text)
+}
+
+/// The address that the PTR question of `ip` is asked for: the IPv4 address of a mapped address
+/// and of a compatible one, any other address as it is.
+///
+/// `_nss_dns_gethostbyaddr2_r` of `glibc` (`dns-host.c:488-526`) unmaps `::ffff:a.b.c.d` and
+/// `::a.b.c.d` before the question and asks `in-addr.arpa`, except for `::0.0.0.1`, which is
+/// `::1` and stays `ip6.arpa`. `Ipv6Addr::to_ipv4` reads both forms (and gives `0.0.0.1` for
+/// `::1`, which is kept out here). `::` is refused before any question ([`reverse_name`]).
+fn asked_address(ip: IpAddr) -> IpAddr {
+    let canonical = ip.to_canonical();
+    match canonical {
+        IpAddr::V6(v6) if v6 != Ipv6Addr::LOCALHOST => v6.to_ipv4().map_or(canonical, IpAddr::V4),
+        IpAddr::V4(_) | IpAddr::V6(_) => canonical,
+    }
 }
 
 /// The answer of the forward lookup of a host.
@@ -658,7 +674,7 @@ mod tests {
     use super::SYSTEM_HOSTS;
     use super::{
         CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts,
-        expand_resolver, host_text, read_bounded, reverse_name,
+        asked_address, expand_resolver, host_text, read_bounded, reverse_name,
     };
     use crate::{client::transport::Tokio, config::Config};
 
@@ -1582,10 +1598,12 @@ mod tests {
     /// is named by nothing.
     ///
     /// `getnameinfo` of `glibc` reads `::ffff:10.0.0.1` as `10.0.0.1` (it names it by the file and
-    /// asks `in-addr.arpa`), names an IPv4-compatible address (`::10.0.0.4`) as an address of its
-    /// own, and refuses `::` without a hosts line and without a question, where `0.0.0.0` is an
-    /// address like any other (measured on `glibc` 2.43 in a private namespace, 24 special
-    /// addresses). The listed names are the answers of the table: no question is sent.
+    /// asks `in-addr.arpa`), reads an IPv4-compatible address (`::10.0.0.4`) as an address of its
+    /// own in the file, so that a line for it does not name `10.0.0.4` (the question for it is
+    /// that of `10.0.0.4`: FU-DSC-P62), and refuses `::` without a hosts line and without a
+    /// question, where `0.0.0.0` is an address like any other (measured on `glibc` 2.43 in a
+    /// private namespace, 24 special addresses). The listed names are the answers of the table: no
+    /// question is sent.
     #[tokio::test]
     async fn a_mapped_address_is_the_address_it_maps_and_the_unspecified_address_has_no_name()
     -> Result<(), Box<dyn Error>> {
@@ -1771,6 +1789,43 @@ mod tests {
         }
     }
 
+    /// The address that `glibc` asks the PTR question for when it is given `address`
+    /// (`_nss_dns_gethostbyaddr2_r` of `dns-host.c`), over the bytes.
+    ///
+    /// An IPv6 address whose first twelve bytes are `0:0:0:0:0:ffff` (mapped) or all zero
+    /// (compatible) is unmapped to the IPv4 address of its last four bytes, except `::0.0.0.1`
+    /// (which is `::1`); `::` never reaches the question (`gethstbyad_r.c` refuses it first).
+    fn glibc_asked(address: IpAddr) -> Result<IpAddr, Box<dyn Error>> {
+        let IpAddr::V6(v6) = address else {
+            return Ok(address);
+        };
+        let octets = v6.octets();
+        let (prefix, word) = octets.split_at(12);
+        let mapped = prefix == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
+        let compatible = prefix == [0_u8; 12] && word != [0, 0, 0, 1];
+        Ok(if mapped || compatible {
+            IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(word)?))
+        } else {
+            address
+        })
+    }
+
+    /// FU-DSC-P62: the PTR question is asked for the address that `glibc` asks it for, over every
+    /// address of the grid.
+    ///
+    /// A mapped address and a compatible one (`::10.0.0.1`, `::a00:1`, `::0.0.0.2`) are asked as
+    /// the IPv4 address they hold (`in-addr.arpa`); `::1`, in either spelling, and every other
+    /// IPv6 address are asked as they are (`ip6.arpa`). `::` is left out: no question is asked for it.
+    #[test]
+    fn the_ptr_question_is_asked_for_the_address_that_glibc_asks_it_for()
+    -> Result<(), Box<dyn Error>> {
+        for spelling in SPELLINGS.into_iter().filter(|spelling| *spelling != "::") {
+            let address: IpAddr = spelling.parse()?;
+            assert_eq!(asked_address(address), glibc_asked(address)?, "{spelling}");
+        }
+        Ok(())
+    }
+
     /// FU-DSC-P61: a hosts line names an address exactly when `glibc` reads the line as that
     /// address for the family of the query, over every pair of the grid.
     ///
@@ -1819,7 +1874,7 @@ mod tests {
     #[tokio::test]
     async fn an_empty_table_names_loopback_by_the_resolvers_own_zone() -> Result<(), Box<dyn Error>>
     {
-        for literal in ["127.0.0.1", "::1"] {
+        for literal in ["127.0.0.1", "::1", "::0.0.0.1"] {
             for _ in 0_u8..32_u8 {
                 assert_eq!(
                     expand_counting(&HostsTable::default(), "rdns = true", literal).await?,
