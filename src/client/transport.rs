@@ -135,7 +135,7 @@ use crate::{
     discovery::{
         locate::{EndpointRole, ServerLocator},
         realm::HostRealmResolver,
-        records::{dns_resolver, lookup_name, owner_name},
+        records::{locate_resolver, lookup_name, owner_name},
     },
     error::Config as ConfigError,
     extensions::Registry,
@@ -2571,7 +2571,7 @@ impl Tokio {
         protocol: KdcProtocol,
         site: Option<&str>,
     ) -> Result<Vec<KdcEndpoint>, Error> {
-        let resolver = dns_resolver(self.dns_server)?;
+        let resolver = locate_resolver(self.dns_server)?;
         let Some(answer) = self
             .srv_answer(&resolver, (service, site), realm, protocol)
             .await?

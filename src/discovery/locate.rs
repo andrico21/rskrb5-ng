@@ -314,7 +314,7 @@ pub(crate) async fn uri_servers(
     if !config.libdefaults.dns_uri_lookup.is_enabled() {
         return Ok(Vec::new());
     }
-    let resolver = records::dns_resolver(transport.dns_server())?;
+    let resolver = records::locate_resolver(transport.dns_server())?;
     let found = records::uri_records(
         &resolver,
         (role.service(), sitename(config, realm), realm),
