@@ -103,10 +103,10 @@ pub(crate) fn request(
 /// Returns [`Error::Unavailable`] without the leaf, [`Error::TooLarge`] for a reply over
 /// [`MAX_MESSAGE_BYTES`](super::MAX_MESSAGE_BYTES), [`Error::Malformed`] for a reply that is no
 /// DER PA-PK-AS-REP, carries a server DH nonce or holds a signed content that is no DER
-/// KDCDHKeyInfo, [`Error::Policy`] for the removed RSA key-transport reply,
+/// `KDCDHKeyInfo`, [`Error::Policy`] for the removed RSA key-transport reply,
 /// [`Error::NonceMismatch`], [`Error::UnsupportedAlgorithm`] for an unknown KDF or an
 /// unimplemented enctype, [`Error::PublicValue`] for an invalid key-agreement public value, the
-/// CMS errors ([`Error::Malformed`] for a SignedData that does not decode, [`Error::TooMany`],
+/// CMS errors ([`Error::Malformed`] for a `SignedData` that does not decode, [`Error::TooMany`],
 /// [`Error::Signature`]), the certificate errors ([`Error::Certificate`], [`Error::Revoked`],
 /// [`Error::RevocationUnknown`], [`Error::KdcName`] and [`Error::KeyPurpose`]) and
 /// [`Error::Crypto`] for a key derivation that fails.
