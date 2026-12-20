@@ -298,8 +298,9 @@ impl<'config> ServerLocator<'config> {
 ///
 /// # Errors
 ///
-/// Returns the DNS errors of the generic URI name and the errors of resolving
-/// its targets.
+/// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built (only with
+/// `dns_uri_lookup`), [`Error::DnsSrvLookup`] for the lookup of the generic URI name, and the
+/// errors of resolving its targets.
 ///
 /// # Cancel safety
 ///

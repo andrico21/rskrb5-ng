@@ -84,8 +84,12 @@ pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioReso
 ///
 /// # Errors
 ///
-/// Returns [`Error::DnsResolverConfig`] when the override is invalid or the
-/// resolver cannot be built.
+/// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built
+/// (`/etc/resolv.conf` is missing, lists no nameserver or has a `search` entry that the name rule
+/// refuses). With an explicit `server` it never fails: the resolver is built from the address and
+/// port (`ResolverBuilder::build` of `hickory-resolver` 0.26.3 has a fallible step only with its
+/// `__tls` feature, which this crate does not enable), and a value that is no address is refused
+/// earlier, by [`crate::client::transport::Tokio::with_dns_server`].
 pub(crate) fn dns_resolver_with_hosts(
     server: Option<(IpAddr, u16)>,
     use_hosts_file: ResolveHosts,
@@ -309,7 +313,8 @@ async fn uri_at(
 /// # Errors
 ///
 /// Returns [`Error::DnsSrvLookup`] when the generic lookup fails for another
-/// reason than finding no record.
+/// reason than finding no record, or when the generic name forms no DNS name
+/// ([`owner_name`]; no question is sent).
 ///
 /// # Cancel safety
 ///
