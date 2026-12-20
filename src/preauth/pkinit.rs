@@ -272,12 +272,15 @@ impl Identity {
     ///
     /// Returns [`Error::Unavailable`](crate::error::Pkinit::Unavailable)
     /// without the leaf, [`Error::Malformed`](crate::error::Pkinit::Malformed)
-    /// for text that is no PEM or a certificate block that is no DER certificate,
-    /// [`Error::TooLarge`](crate::error::Pkinit::TooLarge) for a block over
+    /// for text that is not UTF-8, a block with no END line or that does not decode as PEM, or a
+    /// certificate block that is no DER certificate,
+    /// [`Error::TooLarge`](crate::error::Pkinit::TooLarge) for a certificate or key block over
     /// [`MAX_CERTIFICATE_BYTES`], [`Error::TooMany`](crate::error::Pkinit::TooMany)
-    /// for more than [`MAX_CERTIFICATES`] certificates, and
-    /// [`Error::Identity`](crate::error::Pkinit::Identity) for an empty chain or a
-    /// key that is missing, unsupported or does not match the certificate.
+    /// for more than [`MAX_CERTIFICATES`] certificate blocks or more than one key block, and
+    /// [`Error::Identity`](crate::error::Pkinit::Identity) for a certificate text with no
+    /// certificate block, for a chain of more than [`MAX_CHAIN_LENGTH`] certificates, and for a
+    /// key text with no `PRIVATE KEY` or `EC PRIVATE KEY` block, a key that is no P-256 or P-384
+    /// key, or a key that does not match the first certificate.
     #[inline]
     pub fn from_pem(certificate: &[u8], key: &[u8]) -> Result<Self, Error> {
         let certificates = ops::pem_certificates(certificate, MAX_CERTIFICATES)?;
