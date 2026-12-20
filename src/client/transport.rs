@@ -652,21 +652,28 @@ impl Tokio {
     /// dropping it would query a different link-local peer. The port is ASCII
     /// digits only, the rule of [`KdcEndpoint::configured`] too.
     ///
-    /// The server is used only for DNS discovery: configured host names and the
-    /// host names of explicit addresses are looked up by the system in either
-    /// mode. The mode decides when the target names of DNS SRV records are
+    /// The server is used for DNS discovery and for the lookups of host-name canonicalization
+    /// ([`CanonicalizationPolicy`](crate::discovery::hostname::CanonicalizationPolicy)); configured
+    /// host names and the host names of explicit addresses are resolved by the system in either
+    /// mode. With the system resolver (the default) discovery and canonicalization ask the system's
+    /// name servers. The mode decides when the target names of DNS SRV records are
     /// resolved. With an explicit server, discovery also resolves each target
-    /// name with it (the system hosts file is read first, and an IP literal
-    /// target is kept as it is) and the endpoints carry the addresses found: a
-    /// target that does not resolve gives no endpoint, and the discovery errors
+    /// name with it (an IP literal target is kept as it is) and the endpoints carry the addresses
+    /// found: a target that does not resolve gives no endpoint, and the discovery errors
     /// documented for a record set none of whose targets resolves arise only in
-    /// this mode. With the system resolver (the default),
+    /// this mode. With the system resolver,
     /// discovery keeps the target names as endpoint hosts, and each name is
     /// looked up like any host name when its endpoint is contacted: a name that
     /// does not resolve then fails that endpoint before anything is sent to it,
     /// the call goes on to the next endpoint as it does after any failure before
     /// a request is sent, and [`Error::KdcEndpointFailures`] lists it as that
     /// endpoint's entry when it reports that pass.
+    ///
+    /// With an explicit server the resolver of the discovery of servers reads the system hosts file
+    /// first, whole and WITHOUT a size bound (a 5.5 MB block list costs about 300 MB of memory and,
+    /// in a release build, about 0.7 s per resolver build); with the system resolver it reads no
+    /// file; on Windows the explicit-server resolver reads no hosts file. Host-name canonicalization
+    /// reads the file with either, up to 16 MiB.
     ///
     /// # Errors
     ///

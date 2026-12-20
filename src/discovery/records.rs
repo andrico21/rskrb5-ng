@@ -17,8 +17,12 @@ use crate::{client::transport::KdcProtocol, discovery::uri, error::Client as Err
 /// The DNS record type code of URI records (RFC 7553); the resolver has no typed form.
 const URI_TYPE: u16 = 256;
 
-/// The longest host name looked up, without its root dot: a DNS name of 255 wire bytes holds 253
-/// characters, and the text of a host that ends in the root dot is one byte longer.
+/// The most bytes of text of a host that is looked up, without its root dot.
+///
+/// A DNS name of 255 wire bytes holds 253 bytes of ASCII text, and the text of a host that ends in
+/// the root dot is one byte longer. The bytes are those of the UTF-8 text of the host, not its
+/// characters and not the wire bytes of its DNS name after IDNA: a host of 95 CJK characters is 275
+/// bytes of text, and is not looked up although its DNS name is shorter than 255 wire bytes.
 pub(crate) const MAX_HOST_BYTES: usize = 253;
 
 /// The resolver of a TXT lookup: it reads no hosts file.
@@ -76,13 +80,16 @@ pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioReso
 /// `expand`, which reads the file itself, bounded. The read that [`locate_resolver`] keeps with
 /// an explicit server (on Unix; on Windows it reads none) is a decision, not an oversight: the
 /// target addresses of the records are looked up through the resolver, and the file answers
-/// before DNS, as `getaddrinfo` does. The read is unbounded; whether to take it over with the
-/// bounded table of `expand` is left to the owner.
+/// before DNS, as `getaddrinfo` does. The read is unbounded by decision of the owner (2026-12-20).
 ///
 /// # Errors
 ///
-/// Returns [`Error::DnsResolverConfig`] when the override is invalid or the
-/// resolver cannot be built.
+/// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built
+/// (`/etc/resolv.conf` is missing, lists no nameserver or has a `search` entry that the name rule
+/// refuses). With an explicit `server` it never fails: the resolver is built from the address and
+/// port (`ResolverBuilder::build` of `hickory-resolver` 0.26.3 has a fallible step only with its
+/// `__tls` feature, which this crate does not enable), and a value that is no address is refused
+/// earlier, by [`crate::client::transport::Tokio::with_dns_server`].
 pub(crate) fn dns_resolver_with_hosts(
     server: Option<(IpAddr, u16)>,
     use_hosts_file: ResolveHosts,
@@ -121,8 +128,10 @@ pub(crate) fn dns_resolver_with_hosts(
 /// call site, not the builder, decides it; the helper tests of [`txt_resolver`] and
 /// [`locate_resolver`] pin the helpers and cannot see which one a site uses. The record is made
 /// when the resolver is asked for, before the build, so a failing build is recorded too.
-/// `libtest` runs the tests of one binary on one thread under `--test-threads=1`: a test that
-/// reads the record clears it first ([`built::take`]) and asserts the whole of it.
+/// The record is per thread, and `libtest` gives every test its own thread (measured with the
+/// toolchain 1.100.0, `--test-threads=1` included), so no test sees what another left; a test that
+/// reads the record still clears it first ([`built::take`]) and asserts the whole of it, as a cheap
+/// guard.
 #[cfg(test)]
 pub(crate) mod built {
     use core::cell::RefCell;
@@ -304,7 +313,8 @@ async fn uri_at(
 /// # Errors
 ///
 /// Returns [`Error::DnsSrvLookup`] when the generic lookup fails for another
-/// reason than finding no record.
+/// reason than finding no record, or when the generic name forms no DNS name
+/// ([`owner_name`]; no question is sent).
 ///
 /// # Cancel safety
 ///
