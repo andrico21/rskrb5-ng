@@ -63,9 +63,10 @@ where
 /// from being read as a program option (`binary_leading_dash` of `res-name-checking.c`), so a
 /// label after the first may start with one (`a.-x.example`); the rule for a name this crate asks
 /// ([`owner_name`]) refuses a hyphen-led label at any position, and stays stricter there. `glibc`
-/// accepts the root and gives the empty name for it, which this refuses. The escaped text of a
-/// name that is none (`a\$b.example`) must not become the host of a service principal. The lookup
-/// still counts as answered, so no `qualify_shortname` suffix is added to the host
+/// accepts the root and gives the root name `.` for it, which MIT's trailing-dot removal turns
+/// into the empty name (`sn2princ.c:139-143` of `krb5-1.22.2-final`); this refuses it. The escaped
+/// text of a name that is none (`a\$b.example`) must not become the host of a service principal.
+/// The lookup still counts as answered, so no `qualify_shortname` suffix is added to the host
 /// (`sn2princ.c:123`).
 ///
 /// The text is the labels as they are, joined by dots, with the root dot of a fully qualified
@@ -577,7 +578,8 @@ impl CanonicalizationPolicy {
     ///   which gives `k`, where `glibc` gives the bytes;
     /// - the host forms no DNS name (for example a label that starts with a hyphen): it is never
     ///   looked up, so the file is not consulted for it;
-    /// - a CNAME target or a PTR name is the root: `glibc` gives the empty name, this leaves the
+    /// - a CNAME target or a PTR name is the root: `glibc` gives the root name `.`, which MIT's
+    ///   trailing-dot removal turns into the empty name (`sn2princ.c:139-143`), and this leaves the
     ///   host or the address as it is;
     /// - a loopback address that the file does not list (127/8, `::1`, and the mapped and
     ///   compatible forms of a 127/8 address) or a host that is `localhost` or below `.localhost`
