@@ -50,10 +50,11 @@ where
 /// The text of `name` when it is a host name.
 ///
 /// No label holds a byte other than a letter, a digit, a hyphen or an underscore, the first label
-/// does not start with a hyphen, and the name is not the root. A `Name` has no empty label
-/// (`Label::from_raw_bytes` of `hickory-proto` 0.26.3 refuses an empty slice and every `Name`
-/// constructor goes through it, and the wire decoder reads a zero length byte as the end of the
-/// name), so no check for one is made.
+/// does not start with a hyphen, and the name is not the root. A hosts-table name must also have
+/// no label that starts with a hyphen: it is read by the rule that forms the names this crate
+/// asks ([`owner_name`]). A `Name` has no empty label (`Label::from_raw_bytes` of `hickory-proto`
+/// 0.26.3 refuses an empty slice and every `Name` constructor goes through it, and the wire
+/// decoder reads a zero length byte as the end of the name), so no check for one is made.
 ///
 /// MIT takes the canonical name that `getaddrinfo` and `getnameinfo` give
 /// (`src/lib/krb5/os/sn2princ.c:103-118`), and `glibc` gives none for a DNS answer whose name is
@@ -153,7 +154,10 @@ impl HostsLine {
     /// first name that is no host name gives none, and no later name is taken in its place: the
     /// line names nothing, as a DNS answer whose name is refused does (see [`host_text`]). The
     /// text becomes a DNS name by the crate's one rule for a name from text ([`owner_name`]), which
-    /// refuses a backslash: the name parser would read `a\b` as the escape that makes `ab`.
+    /// refuses a backslash: the name parser would read `a\b` as the escape that makes `ab`. A
+    /// hosts-table name must also have no label that starts with a hyphen: it is read by the rule
+    /// that forms the names this crate asks, which refuses it in every label (`ab.-cd.ef`), where a
+    /// DNS answer is refused for the first label only.
     fn name(&self) -> Option<String> {
         host_text(&owner_name(self.names.first()?).ok()?)
     }
@@ -543,19 +547,20 @@ impl CanonicalizationPolicy {
     /// the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is none. A
     /// name is a host name when no label is empty or holds a byte other than a letter, a digit, a
     /// hyphen or an underscore, and the first label does not start with a hyphen: `glibc` refuses
-    /// the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. Any other
-    /// address is named by the first PTR record of the DNS answer. `getaddrinfo` and `getnameinfo`
-    /// of `glibc` give the same names for a listed address on the stock hosts files of Debian,
-    /// Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes, WSL and cloud-init and on the file
-    /// of the Gentoo handbook, and for a listed host on all of them except the cloud-init SUSE
-    /// template, which lists `localhost` under `127.0.0.1` and `::1`; and they compare a host
-    /// written with its root dot (`kdc.`) as text, so that it finds no entry, as here. A host of
-    /// more than 253 bytes of text (the root dot not counted) is never looked up, and a host of 253
-    /// bytes written with its root dot is, as for `glibc`; the bytes are those of the UTF-8 text,
-    /// not the characters of the host and not the wire bytes of its DNS name after IDNA, so a host
-    /// of 95 CJK characters (275 bytes of text, a DNS name of 215 wire bytes) is never looked up,
-    /// and a non-ASCII host of at most 253 bytes is looked up in its `xn--` form, for which `glibc`
-    /// sends no question. The names differ where
+    /// the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
+    /// hosts-table name must also have no label that starts with a hyphen: it is read by the rule
+    /// that forms the names this crate asks. Any other address is named by the first PTR record of
+    /// the DNS answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed
+    /// address on the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker,
+    /// Kubernetes, WSL and cloud-init and on the file of the Gentoo handbook, and for a listed host
+    /// on all of them except the cloud-init SUSE template, which lists `localhost` under
+    /// `127.0.0.1` and `::1`; and they compare a host written with its root dot (`kdc.`) as text,
+    /// so that it finds no entry, as here. A host of more than 253 bytes of text (the root dot not
+    /// counted) is never looked up, and a host of 253 bytes written with its root dot is, as for
+    /// `glibc`; the bytes are those of the UTF-8 text, not the characters of the host and not the
+    /// wire bytes of its DNS name after IDNA, so a host of 95 CJK characters (275 bytes of text, a
+    /// DNS name of 215 wire bytes) is never looked up, and a non-ASCII host of at most 253 bytes is
+    /// looked up in its `xn--` form, for which `glibc` sends no question. The names differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
     ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
