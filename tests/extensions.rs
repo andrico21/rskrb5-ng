@@ -615,6 +615,26 @@ mod tests {
                 1,
                 vec!["ok".to_owned(), "a\nb".to_owned()],
             )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "R",
+                1,
+                vec!["a\nb".to_owned(), "ok".to_owned()],
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "a\nb",
+                1,
+                vec!["ok".to_owned()],
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "R".repeat(1025),
+                1,
+                vec!["ok".to_owned()],
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "R",
+                1,
+                vec!["ok".to_owned(), "c".repeat(1025)],
+            )))),
         ] {
             let mut registry = Registry::new();
             registry.register(selector("bad", answer))?;
@@ -876,7 +896,7 @@ mod tests {
         Ok(())
     }
 
-    /// Host-realm, local-authorization, locator and mechanism outputs are validated.
+    /// Host-realm outputs are validated: a name is bounded and holds no control character.
     #[test]
     fn provider_outputs_are_validated() -> Result<(), Box<dyn Error>> {
         let config = Config::parse("")?;
@@ -893,6 +913,7 @@ mod tests {
             (Some(vec!["a\u{9f}b".to_owned()]), false),
             (Some(vec!["a b".to_owned()]), true),
             (Some(vec!["a\u{a0}b".to_owned()]), true),
+            (Some(vec!["a~\u{a1}b".to_owned()]), true),
             (Some(vec!["a".repeat(1024)]), true),
             (Some(vec!["a".repeat(1025)]), false),
             (Some(vec!["\u{e9}".repeat(512)]), true),
@@ -916,53 +937,97 @@ mod tests {
                 .any(|event| event.starts_with("Refused"));
             assert_eq!(refused, !ok, "refusal reported: {answer:?}");
         }
-        let mut zero_port = Registry::new();
-        zero_port.register(Extension::ServerLocator(Arc::new(Locator(vec![
-            ServerAddress::new("kdc.example.org", 0),
-        ]))))?;
+        Ok(())
+    }
+
+    /// A locator's addresses are validated: the port, and the host as a valid name that holds no
+    /// white space and no path separator.
+    #[test]
+    fn locator_outputs_are_validated() -> Result<(), Box<dyn Error>> {
         let request = LocateRequest::new("R", LocateService::Kdc, LocateTransport::Tcp);
-        assert!(zero_port.locate(&request).is_err(), "port zero refused");
-        let mut locators = Registry::new();
-        locators.register(Extension::ServerLocator(Arc::new(Locator(vec![
-            ServerAddress::new("kdc.example.org", 88),
-        ]))))?;
-        assert_eq!(
-            locators.locate(&request)?,
-            Some(vec![ServerAddress::new("kdc.example.org", 88)]),
-            "address accepted"
-        );
-        for host in [
-            "",
-            "kdc example.org",
-            "kdc/example.org",
-            "kdc\u{a0}x",
-            "kdc\u{2003}x",
-            "kdc\u{3000}x",
+        let widest = "k".repeat(1024);
+        let too_long = "k".repeat(1025);
+        let accents = "\u{e9}".repeat(512);
+        let too_many_accents = "\u{e9}".repeat(513);
+        for (host, port, ok) in [
+            ("kdc.example.org", 88, true),
+            ("k", 88, true),
+            (widest.as_str(), 88, true),
+            (accents.as_str(), 88, true),
+            (too_many_accents.as_str(), 88, false),
+            ("kdc.example.org", 0, false),
+            ("", 88, false),
+            ("kdc example.org", 88, false),
+            ("kdc/example.org", 88, false),
+            ("kdc\u{a0}x", 88, false),
+            ("kdc\u{2003}x", 88, false),
+            ("kdc\u{3000}x", 88, false),
+            ("kdc\0x", 88, false),
+            ("kdc\u{7f}x", 88, false),
+            ("kdc\u{7}x", 88, false),
+            (too_long.as_str(), 88, false),
         ] {
-            let mut refused = Registry::new();
-            refused.register(Extension::ServerLocator(Arc::new(Locator(vec![
-                ServerAddress::new(host, 88),
+            let mut registry = Registry::new();
+            registry.register(Extension::ServerLocator(Arc::new(Locator(vec![
+                ServerAddress::new(host, port),
             ]))))?;
-            assert!(refused.locate(&request).is_err(), "host {host:?} refused");
+            let located = registry.locate(&request);
+            if ok {
+                assert_eq!(
+                    located?,
+                    Some(vec![ServerAddress::new(host, port)]),
+                    "host {host:?} accepted"
+                );
+            } else {
+                assert!(located.is_err(), "host {host:?} port {port} refused");
+            }
         }
-        let mut mapper = Registry::new();
-        mapper.register(Extension::LocalAuth(Arc::new(Local {
-            id: "map",
-            decision: Decision::Pass,
-            name: Some("../root".to_owned()),
-        })))?;
+        Ok(())
+    }
+
+    /// A local name a mapper returns is a valid name that holds no path separator.
+    #[test]
+    fn local_name_outputs_are_validated() -> Result<(), Box<dyn Error>> {
+        let config = Config::parse("")?;
         let principal = Principal::new("R", 1, vec!["bob".to_owned()]);
-        assert!(
-            matches!(
-                mapper.local_name(&config, &principal),
-                Err(Failure::MalformedOutput {
-                    interface: _,
-                    id: _,
-                    reason: _
-                })
-            ),
-            "path in local name refused"
-        );
+        let widest = "a".repeat(1024);
+        let too_long = "a".repeat(1025);
+        let too_many_accents = "\u{e9}".repeat(513);
+        for (name, ok) in [
+            ("bob", true),
+            ("a b", true),
+            ("a", true),
+            (widest.as_str(), true),
+            (too_many_accents.as_str(), false),
+            ("../root", false),
+            ("", false),
+            ("a\0b", false),
+            ("a\u{7f}b", false),
+            (too_long.as_str(), false),
+        ] {
+            let mut registry = Registry::new();
+            registry.register(Extension::LocalAuth(Arc::new(Local {
+                id: "map",
+                decision: Decision::Pass,
+                name: Some(name.to_owned()),
+            })))?;
+            let answer = registry.local_name(&config, &principal);
+            if ok {
+                assert_eq!(answer?, Some(name.to_owned()), "name {name:?} accepted");
+            } else {
+                assert!(
+                    matches!(
+                        answer,
+                        Err(Failure::MalformedOutput {
+                            interface: _,
+                            id: _,
+                            reason: _
+                        })
+                    ),
+                    "name {name:?} refused"
+                );
+            }
+        }
         Ok(())
     }
 
