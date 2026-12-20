@@ -1,9 +1,8 @@
 //! Capacity and skew contract regression tests.
 
 use core::cell::Cell;
-use std::panic::catch_unwind;
 
-use super::{Arc, Duration, Error, ReplayCache, ReplayKey, SystemTime};
+use super::{Duration, Error, ReplayCache, ReplayKey, SystemTime};
 use crate::service::Principal;
 
 std::thread_local! {
@@ -15,6 +14,10 @@ std::thread_local! {
 #[test]
 #[cfg(debug_assertions)]
 fn orphan_trips_pairing_invariant() -> Result<(), Error> {
+    use std::panic::catch_unwind;
+
+    use super::Arc;
+
     // Given a cache holding one correctly paired admission.
     let skew = Duration::from_secs(300);
     let mut cache = ReplayCache::with_limits(skew, 8);
