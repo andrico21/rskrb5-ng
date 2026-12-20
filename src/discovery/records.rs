@@ -470,7 +470,9 @@ mod tests {
     /// The URI and SRV questions never consult the table. The targets are looked up with
     /// `lookup_ip`, which does, only when a server is named: with the system resolver the
     /// targets are kept as endpoint hosts (`srv_targets::resolve`), so no address lookup can
-    /// happen through the resolver and no file is read.
+    /// happen through the resolver and no file is read. Windows reads none with either way to
+    /// name the server: see the test below.
+    #[cfg(unix)]
     #[test]
     fn the_resolver_of_the_discovery_of_servers_reads_the_hosts_file_only_to_resolve_targets()
     -> Result<(), Box<dyn Error>> {
@@ -481,6 +483,28 @@ mod tests {
             assert_eq!(
                 locate_resolver(server)?.options().use_hosts_file,
                 expected,
+                "{server:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P66: on Windows the resolver of the discovery of servers reads no hosts file, with
+    /// either way to name the DNS server.
+    ///
+    /// The resolver builder of `hickory-resolver` 0.26.3 reads the machine's hosts file for
+    /// `Auto` and `Always`, and on Windows takes its path from the `SystemRoot` variable by an
+    /// `expect`, which panics where the variable is unset (`hosts.rs:229-235`, called at
+    /// `resolver.rs:565-567` before `unwrap_or_default` could make an empty table). `Never`
+    /// builds the empty table and reads nothing.
+    #[cfg(windows)]
+    #[test]
+    fn the_resolver_of_the_discovery_of_servers_reads_no_hosts_file_on_windows()
+    -> Result<(), Box<dyn Error>> {
+        for server in SERVERS {
+            assert_eq!(
+                locate_resolver(server)?.options().use_hosts_file,
+                ResolveHosts::Never,
                 "{server:?}"
             );
         }

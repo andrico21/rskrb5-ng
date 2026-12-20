@@ -60,6 +60,16 @@ mod dns_literal_tests;
 mod encts_tests;
 /// Trace events of the transport.
 mod events;
+/// The discovery with an explicit DNS server in a process without `SystemRoot` (Windows).
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "transport/tests/no_system_root.rs"]
+mod no_system_root_tests;
 /// MIT-shaped password transport for `KdcProtocol::Auto`.
 mod password_auto;
 /// Single-delivery password mutation transport.
