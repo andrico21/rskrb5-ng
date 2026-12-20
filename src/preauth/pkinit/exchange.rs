@@ -99,8 +99,8 @@ pub(crate) fn request(
 /// `pending`; the ephemeral key is consumed.
 ///
 /// # Errors
-/// Returns [`Error::Unexpected`] before a request, and the CMS,
-/// certificate, key-agreement and KDF errors.
+/// Returns [`Error::Unavailable`] without the leaf, and the CMS, certificate,
+/// key-agreement and KDF errors.
 pub(crate) fn reply_key(
     exchange: &Exchange,
     (group, ephemeral, nonce): Pending,

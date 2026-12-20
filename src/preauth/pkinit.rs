@@ -271,9 +271,13 @@ impl Identity {
     /// # Errors
     ///
     /// Returns [`Error::Unavailable`](crate::error::Pkinit::Unavailable)
-    /// without the leaf, and [`Error::Identity`](crate::error::Pkinit::Identity)
-    /// for unreadable PEM, an unsupported key or a key that does not match
-    /// the certificate.
+    /// without the leaf, [`Error::Malformed`](crate::error::Pkinit::Malformed)
+    /// for text that is no PEM or a certificate block that is no DER certificate,
+    /// [`Error::TooLarge`](crate::error::Pkinit::TooLarge) for a block over
+    /// [`MAX_CERTIFICATE_BYTES`], [`Error::TooMany`](crate::error::Pkinit::TooMany)
+    /// for more than [`MAX_CERTIFICATES`] certificates, and
+    /// [`Error::Identity`](crate::error::Pkinit::Identity) for an empty chain or a
+    /// key that is missing, unsupported or does not match the certificate.
     #[inline]
     pub fn from_pem(certificate: &[u8], key: &[u8]) -> Result<Self, Error> {
         let certificates = ops::pem_certificates(certificate, MAX_CERTIFICATES)?;
@@ -498,7 +502,9 @@ impl KdcTrust {
     ///
     /// Returns [`Error::Unavailable`](crate::error::Pkinit::Unavailable)
     /// without the leaf, [`Error::Malformed`](crate::error::Pkinit::Malformed)
-    /// for unreadable PEM and [`Error::TooMany`](crate::error::Pkinit::TooMany)
+    /// for unreadable PEM or a block that is no DER certificate,
+    /// [`Error::TooLarge`](crate::error::Pkinit::TooLarge) for a block over
+    /// [`MAX_CERTIFICATE_BYTES`] and [`Error::TooMany`](crate::error::Pkinit::TooMany)
     /// for more certificates.
     #[inline]
     pub fn from_pem(anchors: &[u8]) -> Result<Self, Error> {
@@ -512,7 +518,12 @@ impl KdcTrust {
     ///
     /// Returns [`Error::NoAnchors`](crate::error::Pkinit::NoAnchors) when no
     /// anchor is configured, [`Error::Io`](crate::error::Pkinit::Io) for an
-    /// unreadable location and the PEM errors of [`KdcTrust::from_pem`].
+    /// unreadable location,
+    /// [`Error::UnsupportedLocation`](crate::error::Pkinit::UnsupportedLocation)
+    /// for an `ENV:` reference that is unset or names a location that is neither
+    /// `FILE:` nor `DIR:`, [`Error::TooLarge`](crate::error::Pkinit::TooLarge) for
+    /// a file past 1 MiB or a PEM block over [`MAX_CERTIFICATE_BYTES`], and the
+    /// other PEM errors of [`KdcTrust::from_pem`].
     /// # Ambient input
     ///
     /// An `ENV:` location reads the variable an ENV: location names, through

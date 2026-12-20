@@ -82,7 +82,7 @@ pub fn select_cache(
         Selection::Cache(index) if index < handles.len() => {
             Selected::Cache(handles.swap_remove(index))
         }
-        Selection::Principal(principal) => Selected::Principal(principal),
+        Selection::Principal(principal) => Selected::Principal(*principal),
         Selection::Cache(_) | Selection::NoHandle => Selected::NotFound,
     })
 }

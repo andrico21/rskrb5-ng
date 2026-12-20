@@ -9,7 +9,7 @@ use crate::{
     config::Config,
     discovery::{
         locate::EndpointRole,
-        records::{dns_resolver, txt_realm},
+        records::{MAX_HOST_BYTES, txt_realm, txt_resolver},
     },
     error::Client as Error,
     extensions::{Interface, RealmQuery, Registry, order},
@@ -34,9 +34,6 @@ enum Module<'name> {
     /// A built-in module, by name.
     Builtin(&'static str),
 }
-
-/// The longest host name mapped: a DNS name.
-const MAX_HOST_BYTES: usize = 253;
 
 /// Maps host names to Kerberos realms.
 ///
@@ -245,7 +242,7 @@ impl<'config> HostRealmResolver<'config> {
         {
             return Ok(Some(realm));
         }
-        let resolver = dns_resolver(self.transport.dns_server())?;
+        let resolver = txt_resolver(self.transport.dns_server())?;
         txt_realm(&resolver, "_kerberos", "").await
     }
 
@@ -308,7 +305,7 @@ impl<'config> HostRealmResolver<'config> {
         if !self.config.libdefaults.dns_lookup_realm.is_enabled() || is_numeric_address(host) {
             return Ok(None);
         }
-        let resolver = dns_resolver(self.transport.dns_server())?;
+        let resolver = txt_resolver(self.transport.dns_server())?;
         let mut name = host;
         loop {
             let query = format!("_kerberos.{name}.");

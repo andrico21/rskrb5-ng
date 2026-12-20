@@ -2220,18 +2220,26 @@ Further behaviour changes of this release:
   and a host whose canonical name is looked up: no question is sent for such a
   name, a realm that forms none fails the discovery with `DnsSrvLookup`, and a
   site that forms none falls back to the realm name. MIT's `getaddrinfo` sends
-  no question for a URI target host of that shape either, and answers a lone
-  `*` with the loopback addresses, which this crate refuses; for a realm, a
-  site and a host whose TXT realm is looked up MIT asks the name
-  (`res_nsearch`), and `getaddrinfo` asks a label that starts with a hyphen
-  after the first label, a backslash before a letter, a hyphen or an
-  underscore, and the root dot, so the rule is stricter than MIT in those
-  cases. A failing resolver (SERVFAIL, refusal, timeout) aborts the discovery
-  of the role. An SRV target is not read that way: it is looked up under the
-  name its record carries (FU-DSC-P37), so a target with a control character in
-  a label is asked and skipped only when the server has no address data for it,
-  and a failing resolver aborts the discovery for it as for any other target.
-  (FU-DSC-P34, FU-DSC-P52, FU-DSC-P55, FU-DSC-P56, FU-DOC-P92).
+  no question for a URI target host of that shape either (nor for a first label
+  that starts with a hyphen), but the rule is stricter than MIT for five kinds
+  of target host that glibc asks or answers: a lone `*` (answered with the
+  loopback addresses), a label that starts with a hyphen after the first label,
+  a backslash before a letter, an underscore, or a hyphen that does not start
+  the first label, the three-digit decimal escape of a digit, a letter, an
+  underscore or a hyphen (`a\065b.example` is asked as `aAb.example`; 64 of the
+  256 values), and the root dot. For a realm, a site and a host whose TXT realm
+  is looked up MIT asks (`res_nsearch`) every name except one with an empty
+  label, a label over 63 bytes, a name over 253 bytes or a malformed escape, so
+  every other refusal of the rule is stricter than MIT there too: a label that
+  starts with a star or a hyphen, a backslash that forms an escape, a control
+  character, white space, ASCII punctuation, a colon, and non-ASCII text that
+  IDNA refuses or maps to a dot. A failing resolver (SERVFAIL, refusal,
+  timeout) aborts the discovery of the role. An SRV target is not read that
+  way: it is looked up under the name its record carries (FU-DSC-P37), so a
+  target with a control character in a label is asked and skipped only when the
+  server has no address data for it, and a failing resolver aborts the
+  discovery for it as for any other target. (FU-DSC-P34, FU-DSC-P52,
+  FU-DSC-P55, FU-DSC-P56, FU-DOC-P92, FU-DOC-P101, FU-DOC-P102, FU-DOC-P107).
 - A URI target host, a realm, a site, a host whose TXT realm is looked up and a
   host whose canonical name is looked up that hold a backslash form no DNS
   name: no question is sent for them. (FU-DSC-P46, FU-DSC-P48, FU-DSC-P53).
@@ -2254,34 +2262,45 @@ Further behaviour changes of this release:
   (the name that the address records of the host carry and, with `rdns`, the
   PTR name of its first address) or from the system hosts file only when it is
   a host name: every label holds letters, digits, hyphens and underscores and
-  none starts with a hyphen. A CNAME, PTR or hosts-table name that is no host
-  name leaves the host as it is, where MIT takes the name that `getaddrinfo`
-  and `getnameinfo` give: `glibc` gives the passed-in name for such a CNAME
-  target, fails `getnameinfo` for such a PTR name and returns a hosts-table
-  name whatever it is, so only the hosts-table refusal is stricter than MIT.
-  The first PTR record of a DNS answer decides the reverse name. The system
-  hosts file answers before DNS is asked, as the `files` source of
-  `getaddrinfo` does. This crate reads it once per call, by the byte classes of
-  `glibc`, and keeps its lines in file order: a line ends at its first NUL or
-  `#`, words are split by the white space of the C locale only (a space, a tab,
-  a vertical tab, a form feed and a carriage return, not a no-break space or
-  U+3000), and names are folded to lower case by ASCII only (the Kelvin sign is
-  no `k`). A host that it lists is named by the first name of the first line
-  that lists it and, with `rdns`, by the first name of the first line that
-  lists the address of that line; an address that it lists is named, with
-  `rdns`, by the first name of the first line that lists the address, not by a
-  PTR question; and no DNS question is sent for either. An IPv4-mapped IPv6
-  address and the IPv4 address that it maps are one address, in the file and in
-  the question (a mapped address that the file does not list is asked as the
-  IPv4 address, `in-addr.arpa`, never `ip6.arpa`), and an IPv4-compatible
-  address (`::10.0.0.4`) is an address of its own; `::` is named by nothing: no
-  line and no question. A first name that is no host name leaves the host as it
-  is. Any other address is named by the first PTR record of the DNS answer.
-  `getaddrinfo` and `getnameinfo` of `glibc` give the same names for an address
-  on the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE,
-  Docker, Kubernetes, WSL and cloud-init and on the file of the Gentoo
-  handbook, and for a host on all of them except the cloud-init SUSE template,
-  which lists `localhost` under `127.0.0.1` and `::1`; and they compare a host
+  the first label does not start with a hyphen. A CNAME, PTR or hosts-table
+  name that is no host name leaves the host as it is, where MIT takes the name
+  that `getaddrinfo` and `getnameinfo` give: `glibc` gives the passed-in name
+  for such a CNAME target, fails `getnameinfo` for such a PTR name, returns a
+  hosts-table name whatever it is and gives the empty name for a CNAME target
+  or a PTR name that is the root, so the refusal is stricter than MIT for a
+  hosts-table name and for the root. The first PTR record of a DNS answer
+  decides the reverse name. The system hosts file answers before DNS is asked,
+  as the `files` source of `getaddrinfo` does. This crate reads it once per
+  call, by the byte classes of `glibc`, and keeps its lines in file order: a
+  line ends at its first NUL or `#`, words are split by the white space of the
+  C locale only (a space, a tab, a vertical tab, a form feed and a carriage
+  return, not a no-break space or U+3000), and names are folded to lower case
+  by ASCII only (the Kelvin sign is no `k`). A host that it lists is named by
+  the first name of the first line that lists it and, with `rdns`, by the first
+  name of the first line that lists the address of that line; an address that
+  it lists is named, with `rdns`, by the first name of the first line that
+  lists the address, not by a PTR question; and no DNS question is sent for
+  either. An IPv4-mapped IPv6 address and the IPv4 address that it maps are one
+  address in the file, and for an IPv4 address a `::1` line (in any spelling of
+  `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
+  query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a
+  `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is
+  an address of its own in the file. The PTR question for an address that the
+  file does not list is asked for the IPv4 address of a mapped address and of
+  an IPv4-compatible one other than `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`:
+  `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it; `::` is named by
+  nothing: no line and no question. A first name that is no host name leaves
+  the host as it is, and so does a CNAME target or a PTR name of a DNS answer
+  that is none. A name is a host name when no label is empty or holds a byte
+  other than a letter, a digit, a hyphen or an underscore, and the first label
+  does not start with a hyphen: `glibc` refuses the same DNS names
+  (`res_hnok`), and it gives a hosts-table name whatever it is. Any other
+  address is named by the first PTR record of the DNS answer. `getaddrinfo` and
+  `getnameinfo` of `glibc` give the same names for a listed address on the
+  stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker,
+  Kubernetes, WSL and cloud-init and on the file of the Gentoo handbook, and
+  for a listed host on all of them except the cloud-init SUSE template, which
+  lists `localhost` under `127.0.0.1` and `::1`; and they compare a host
   written with its root dot (`kdc.`) as text, so that it finds no entry, as
   here. The names differ where the file lists a host under several addresses:
   this takes the first line of the file, `glibc` sorts the addresses by RFC
@@ -2289,25 +2308,36 @@ Further behaviour changes of this release:
   which with `rdns` can name the host by another line; the first line of the
   file starts with a byte-order mark: this reads it, `glibc` does not; a host
   name is purely numeric (`456`): `glibc` reads it as an address; the first
-  name of a line is no host name (`10.0.0.13 *.wild.example plain`): `glibc`
-  gives it, this leaves the host as it is; a line lists an address without a
-  name: `glibc` names the address by the empty name with `rdns`, this ignores
-  the line; a name holds non-ASCII text: it is named as the resolver's name
-  type maps it, in its `xn--` form or in ASCII where the mapping gives ASCII,
-  as for the Kelvin sign U+212A, which gives `k`, where `glibc` gives the
-  bytes; the host forms no DNS name (for example a label that starts with a
-  hyphen): it is never looked up, so the file is not consulted for it; the host
-  is `localhost.` and `rdns` is set: the resolver answers it itself and the
-  table names its address, where `glibc` finds no answer; and the file cannot
-  be read, is not UTF-8 or is larger than 16 MiB: this takes an empty table (a
-  Latin-1 comment is enough to make a file not UTF-8, and `glibc` reads such a
-  file), every lookup goes to DNS, and a loopback address is named by the
-  resolver's own `localhost` zone. The resolver of the other lookups of this
-  crate (SRV and KDC targets) reads the file without a bound and takes an empty
-  table only when it cannot read it or it is not UTF-8. A one-label host gets
-  the `qualify_shortname` suffix only when no lookup answered for it: a host
-  that the hosts file lists, an answer whose name is refused and an IP literal
-  are answers and are not qualified, as in MIT. An IP literal is what
+  name of a line is no host name (`10.0.0.13 *.wild.example plain`, a first
+  name that holds a backslash, a first name with a label that starts with a
+  hyphen): `glibc` gives its bytes, this leaves the host as it is; a line lists
+  an address without a name: `glibc` names the address by the empty name with
+  `rdns`, this ignores the line; a name holds non-ASCII text: it is named as
+  the resolver's name type maps it, in its `xn--` form or in ASCII where the
+  mapping gives ASCII, as for the Kelvin sign U+212A, which gives `k`, where
+  `glibc` gives the bytes; the host forms no DNS name (for example a label that
+  starts with a hyphen): it is never looked up, so the file is not consulted
+  for it; a CNAME target or a PTR name is the root: `glibc` gives the empty
+  name, this leaves the host or the address as it is; a loopback address that
+  the file does not list (127/8, `::1`, and the mapped and compatible forms of
+  a 127/8 address) or a host that is `localhost` or below `.localhost` and is
+  not listed (`localhost.`, `foo.localhost`) is looked up with `rdns`: the
+  resolver's own special-use zones (RFC 6761) answer it with no question,
+  whatever the file says: the address is named `localhost` (`127.0.0.2`) and
+  the host by the file's name for `::1`, the first address of the zone's answer
+  (`localhost` on the stock files), where `glibc` keeps the address or the host
+  or asks DNS; and the file cannot be read, is not UTF-8 or is larger than 16
+  MiB: this takes an empty table (a Latin-1 comment is enough to make a file
+  not UTF-8, and `glibc` reads such a file), and every lookup goes to DNS. The
+  resolver of the discovery of servers (URI and SRV records) reads the file
+  too, without a bound, and takes an empty table when it cannot read it or it
+  is not UTF-8, but only with an explicit DNS server
+  (`Tokio::with_dns_server`), where it looks the targets of the records up
+  through it; no other lookup of this crate reads it (a TXT lookup of a realm,
+  discovery with the system resolver). A one-label host gets the
+  `qualify_shortname` suffix only when no lookup answered for it: a host that
+  the hosts file lists, an answer whose name is refused and an IP literal are
+  answers and are not qualified, as in MIT. An IP literal is what
   `std::net::IpAddr` parses. The numeric forms that `inet_aton` also accepts
   (`2130706433`, `0x7f000001`, `127.1`) are looked up as names, and an IPv6
   literal with a zone (`fe80::1%eth0`) forms no DNS name and is not looked up.
@@ -2315,7 +2345,9 @@ Further behaviour changes of this release:
   does not get the reverse name of its address, where MIT's `getaddrinfo`
   answers the numeric forms, and a zone literal whose interface exists
   (`fe80::1%lo`), as numeric. (FU-DSC-P44, FU-DSC-P45, FU-DSC-P49, FU-DSC-P50,
-  FU-DSC-P54, FU-DSC-P57, FU-DSC-P58, FU-DSC-P59, FU-DOC-P87).
+  FU-DSC-P54, FU-DSC-P57, FU-DSC-P58, FU-DSC-P59, FU-DOC-P87, FU-DSC-P60,
+  FU-DSC-P61, FU-DSC-P62, FU-DSC-P63, FU-DSC-P64, FU-DSC-P65, FU-DOC-P98,
+  FU-DOC-P99, FU-DOC-P100).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).

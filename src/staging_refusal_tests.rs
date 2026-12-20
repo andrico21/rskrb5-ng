@@ -2,8 +2,9 @@
 //!
 //! Each child is this test binary run again, so the file reads the environment and the path of
 //! the running binary: it is a test-only file for the ambient-read guard. Both tests run their
-//! child through `sh` (`ulimit -v` for the refusal, `ulimit -c 0` for the abort). The limit of the
-//! refusal and a core file in the working directory are Linux's, so no other target compiles it.
+//! child through `sh` with the core limit at 0 (`ulimit -c 0`), the refusal also under an
+//! address-space limit (`ulimit -v`). The limit of the refusal and a core file in the working
+//! directory are Linux's, so no other target compiles it.
 //! The abort child also runs in a directory of its own, where it writes a marker before it aborts,
 //! and the test fails unless the marker is the only entry there afterwards: the core limit is the
 //! child's and the directory is the witness. A core pattern that names a pipe handler, say, writes
@@ -64,7 +65,7 @@ fn a_growth_the_allocator_refuses_is_an_error_not_an_abort() -> Result<(), Box<d
         let output = Command::new("sh")
             .args([
                 "-c",
-                &format!("ulimit -v {limit} || exit 3; exec \"$0\" \"$@\""),
+                &format!("ulimit -c 0 || exit 3; ulimit -v {limit} || exit 3; exec \"$0\" \"$@\""),
             ])
             .arg(env::current_exe()?)
             .args([TEST, "--exact", "--nocapture", "--test-threads=1"])

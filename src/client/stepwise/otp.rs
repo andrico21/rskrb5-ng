@@ -132,7 +132,8 @@ pub(super) fn offer(
 /// Send the `PA-OTP-REQUEST` that answers `pending` with the caller's answer.
 ///
 /// # Errors
-/// Returns the answer's refusals ([`Challenge::request`]), the policy's refusal
+/// Returns [`Error::UnexpectedStepInput`] for an answer that is no OTP answer or an exchange with
+/// no OTP policy, the answer's refusals ([`Challenge::request`]), the policy's refusal
 /// of the armor key as a reply key and the request-building errors.
 pub(super) fn answer(
     engine: &mut InitCreds<'_>,

@@ -1,6 +1,6 @@
 //! DNS password-service fallback.
 
-use super::{Config, Error, KdcEndpoint, KdcProtocol, Tokio, dns_resolver, srv_targets};
+use super::{Config, Error, KdcEndpoint, KdcProtocol, Tokio, locate_resolver, srv_targets};
 use crate::discovery::locate::{EndpointRole, sitename, uri_servers};
 
 /// The `_kpasswd` servers of one protocol: DNS URI records, then SRV records.
@@ -32,7 +32,7 @@ pub(super) async fn discover(
     if !found.is_empty() {
         return Ok(Some(found));
     }
-    let resolver = dns_resolver(transport.dns_server)?;
+    let resolver = locate_resolver(transport.dns_server)?;
     let site = sitename(config, realm);
     if let Some(answer) = transport
         .srv_answer(&resolver, ("_kpasswd", site), realm, protocol)
@@ -96,7 +96,7 @@ pub(super) async fn discover_auto(
     if !found.is_empty() {
         return Ok(Some(found));
     }
-    let resolver = dns_resolver(transport.dns_server)?;
+    let resolver = locate_resolver(transport.dns_server)?;
     let site = sitename(config, realm);
     let mut endpoints = Vec::new();
     let mut published = false;

@@ -63,23 +63,26 @@ fn assert_exact_block(length: usize, capacity: usize, what: &str) {
 ///
 /// It is so in a version 1 and a version 2 keytab, for none, one and three entries: a term of
 /// its reservation that is one too long leaves a spare, never written capacity, and the pin of
-/// the body above cannot see it.
+/// the body above cannot see it. The entries of one keytab differ in shape, taken in rotation from
+/// three, so that a reservation computed from the first, the widest or the last entry times the
+/// count is not the sum of the bodies and leaves a block of another capacity.
 #[test]
 fn the_outer_block_is_exactly_the_bytes_it_writes() -> Result<(), Error> {
+    let shapes = [
+        ("R", &["u"][..], 1_usize),
+        ("EXAMPLE.COM", &["host", "server.example.com"], 16),
+        ("EXAMPLE.COM", &["a", "b", "c"], 32),
+    ];
     for version in [2_u8, 1] {
         for count in [0_usize, 1, 3] {
-            for (realm, components, key) in [
-                ("R", &["u"][..], 1_usize),
-                ("EXAMPLE.COM", &["host", "server.example.com"], 16),
-                ("EXAMPLE.COM", &["a", "b", "c"], 32),
-            ] {
+            for rotation in 0..shapes.len() {
                 let (mut keytab, name_type) = if version == 1 {
                     // A version 1 keytab stores no name type: a nonzero one is refused.
                     (Keytab::parse(&[5, 1])?, 0_i32)
                 } else {
                     (Keytab::new(), 1_i32)
                 };
-                for _entry in 0..count {
+                for &(realm, components, key) in shapes.iter().cycle().skip(rotation).take(count) {
                     keytab.entries_mut().push(Entry::new(
                         Principal::new(realm, name_type, components.iter().copied()),
                         1,
@@ -92,7 +95,7 @@ fn the_outer_block_is_exactly_the_bytes_it_writes() -> Result<(), Error> {
                 assert_exact_block(
                     bytes.len(),
                     bytes.capacity(),
-                    &format!("v{version} {count} x {realm} {components:?} key {key}"),
+                    &format!("v{version} {count} entries rotated by {rotation}"),
                 );
             }
         }

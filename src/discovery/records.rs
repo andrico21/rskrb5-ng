@@ -17,24 +17,63 @@ use crate::{client::transport::KdcProtocol, discovery::uri, error::Client as Err
 /// The DNS record type code of URI records (RFC 7553); the resolver has no typed form.
 const URI_TYPE: u16 = 256;
 
-/// Build the DNS resolver using the explicitly selected server, if any.
+/// The longest host name looked up, without its root dot: a DNS name of 255 wire bytes holds 253
+/// characters, and the text of a host that ends in the root dot is one byte longer.
+pub(crate) const MAX_HOST_BYTES: usize = 253;
+
+/// The resolver of a TXT lookup: it reads no hosts file.
+///
+/// The table of the system hosts file answers address and PTR questions only (`hosts.rs`
+/// `lookup_static_host` of `hickory-resolver` 0.26.3), never a TXT question, so no answer of this
+/// resolver can come from it, and the whole file that its builder would read and parse is read
+/// for nothing. Both realm lookups (`dns_default_realm`, `txt_for_host`) build it.
+///
+/// # Errors
+///
+/// The errors of [`dns_resolver_with_hosts`].
+pub(crate) fn txt_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolver, Error> {
+    dns_resolver_with_hosts(server, ResolveHosts::Never)
+}
+
+/// The resolver of the discovery of servers (URI and SRV records and the targets they name): it
+/// reads the system hosts file only with an explicit DNS server.
+///
+/// The URI and SRV questions never consult the table. The targets are resolved through the
+/// resolver (`lookup_ip`, which does consult it) only with an explicit server
+/// (`srv_targets::resolve` is given `dns_server.is_some()`): with the system resolver the
+/// targets are kept as endpoint hosts and looked up when contacted, so no address lookup can
+/// happen through this resolver and no file is read. With an explicit server the file is read
+/// first, as [`crate::client::transport::Tokio::with_dns_server`] documents.
+///
+/// # Errors
+///
+/// The errors of [`dns_resolver_with_hosts`].
+pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolver, Error> {
+    let use_hosts_file = if server.is_some() {
+        ResolveHosts::Auto
+    } else {
+        ResolveHosts::Never
+    };
+    dns_resolver_with_hosts(server, use_hosts_file)
+}
+
+/// Build the DNS resolver using the explicitly selected server, if any, with `use_hosts_file` as
+/// the use of the system hosts file.
+///
+/// The builder reads and parses the whole file, with no bound, unless `use_hosts_file` is
+/// [`ResolveHosts::Never`]: a block list of 5.5 MB costs about 300 MB of memory and, in a debug
+/// build, over three seconds per build (measured in a private namespace). Every resolver of this
+/// crate says what it needs: [`txt_resolver`], [`locate_resolver`] and the resolver of
+/// `expand`, which reads the file itself, bounded. The read that [`locate_resolver`] keeps with
+/// an explicit server is a decision, not an oversight: the target addresses of the records are
+/// looked up through the resolver, and the file answers before DNS, as `getaddrinfo` does. The
+/// read is unbounded; whether to take it over with the bounded table of `expand` is left to the
+/// owner.
 ///
 /// # Errors
 ///
 /// Returns [`Error::DnsResolverConfig`] when the override is invalid or the
 /// resolver cannot be built.
-pub(crate) fn dns_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolver, Error> {
-    dns_resolver_with_hosts(server, ResolveHosts::Auto)
-}
-
-/// [`dns_resolver`] with `use_hosts_file` as the use of the system hosts file.
-///
-/// The builder reads and parses the whole file, with no bound, unless `use_hosts_file` is
-/// [`ResolveHosts::Never`].
-///
-/// # Errors
-///
-/// The errors of [`dns_resolver`].
 pub(crate) fn dns_resolver_with_hosts(
     server: Option<(IpAddr, u16)>,
     use_hosts_file: ResolveHosts,
@@ -115,14 +154,22 @@ pub(crate) fn lookup_name(
 ///
 /// For a URI or SRV target host MIT calls `getaddrinfo(host, port, ...)`
 /// (`src/lib/krb5/os/sendto_kdc.c:845-858`), which sends no question for a name with such a
-/// label. A lone `*` is the one that differs: glibc reads it as no host name and, with the port,
-/// answers the loopback addresses (again with no question), so MIT connects to loopback where
-/// this crate refuses the name. For a realm, a site and the host of a TXT realm lookup MIT calls
-/// `res_nsearch` (`src/lib/krb5/os/dnsglue.c:93,161`), which asks these names too, so there
-/// the refusal is this crate's stricter rule. So is the refusal of a label that starts with a
-/// hyphen after the first label, of a backslash before a letter, a hyphen or an underscore, and
-/// of the root dot, all of which `getaddrinfo` asks (an EXECUTOR decision: security beats
-/// leniency).
+/// label, or for a first label that starts with a hyphen. A lone `*` is the one that differs:
+/// glibc reads it as no host name and, with the port, answers the loopback addresses (again
+/// with no question), so MIT connects to loopback where this crate refuses the name. The rule
+/// is also stricter than `getaddrinfo` for four kinds of name that glibc asks (an EXECUTOR
+/// decision: security beats leniency): a label that starts with a hyphen after the first
+/// label, a backslash before a letter, an underscore, or a hyphen that does not start the
+/// first label (`a\b.example` is asked as `ab.example`), the three-digit decimal escape of a
+/// digit, a letter, an underscore or a hyphen (`a\065b.example` is asked as `aAb.example`:
+/// glibc asks 64 of the 256 values, 63 at the start of the first label, where the hyphen is not
+/// asked), and the root dot. For a realm, a site and the host of a TXT realm lookup MIT calls
+/// `res_nsearch` (`src/lib/krb5/os/dnsglue.c:93,161`), which asks every name except one with an
+/// empty label, a label over 63 bytes, a name over 253 bytes or a malformed escape (`\1`,
+/// `\12`), so there every other refusal of the rule is this crate's stricter rule too: a
+/// backslash that forms an escape, a control character, white space, ASCII punctuation, a
+/// colon, a label that starts with a star or a hyphen (and so a lone `*`), and non-ASCII text
+/// that IDNA refuses or maps to a dot.
 ///
 /// A text without a backslash that ends in the root dot forms a fully qualified name, so a
 /// caller that appends the dot needs no check of its own.
@@ -297,9 +344,17 @@ pub(crate) async fn txt_realm(
 )]
 #[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
 mod tests {
-    use hickory_resolver::proto::{ProtoError, rr::Name};
+    use core::{
+        error::Error,
+        net::{IpAddr, Ipv4Addr},
+    };
 
-    use super::owner_name;
+    use hickory_resolver::{
+        config::ResolveHosts,
+        proto::{ProtoError, rr::Name},
+    };
+
+    use super::{locate_resolver, owner_name, txt_resolver};
 
     /// The characters the generated texts are made of.
     ///
@@ -383,6 +438,51 @@ mod tests {
                     "{rooted:?}"
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// The two ways to name a DNS server: the system's and an explicit one.
+    const SERVERS: [Option<(IpAddr, u16)>; 2] =
+        [None, Some((IpAddr::V4(Ipv4Addr::LOCALHOST), 5300))];
+
+    /// FU-DSC-P60: the resolver of a TXT lookup reads no hosts file.
+    ///
+    /// The builder of the resolver reads and parses the whole system hosts file, with no bound,
+    /// unless its options say `Never`, and the table answers address and PTR questions only: a
+    /// TXT question never consults it. Both realm lookups (`dns_default_realm`, `txt_for_host`)
+    /// build this resolver, with either way to name the server.
+    #[test]
+    fn the_resolver_of_a_txt_lookup_reads_no_hosts_file() -> Result<(), Box<dyn Error>> {
+        for server in SERVERS {
+            assert_eq!(
+                txt_resolver(server)?.options().use_hosts_file,
+                ResolveHosts::Never,
+                "{server:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P60: the resolver of the discovery of servers reads the hosts file only where it
+    /// resolves the targets of the records, which is with an explicit DNS server.
+    ///
+    /// The URI and SRV questions never consult the table. The targets are looked up with
+    /// `lookup_ip`, which does, only when a server is named: with the system resolver the
+    /// targets are kept as endpoint hosts (`srv_targets::resolve`), so no address lookup can
+    /// happen through the resolver and no file is read.
+    #[test]
+    fn the_resolver_of_the_discovery_of_servers_reads_the_hosts_file_only_to_resolve_targets()
+    -> Result<(), Box<dyn Error>> {
+        for (server, expected) in SERVERS
+            .into_iter()
+            .zip([ResolveHosts::Never, ResolveHosts::Auto])
+        {
+            assert_eq!(
+                locate_resolver(server)?.options().use_hosts_file,
+                expected,
+                "{server:?}"
+            );
         }
         Ok(())
     }

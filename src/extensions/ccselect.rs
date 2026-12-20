@@ -124,7 +124,10 @@ pub(super) fn k5identity(
         .caches
         .iter()
         .position(|cache| same_principal(&cache.principal, &principal))
-        .map_or(Selection::Principal(principal), Selection::Cache))
+        .map_or_else(
+            || Selection::Principal(Box::new(principal)),
+            Selection::Cache,
+        ))
 }
 
 /// Read at most one byte more than the bound, so an oversized file is detected

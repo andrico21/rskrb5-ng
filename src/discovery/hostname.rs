@@ -6,7 +6,7 @@
 //! domain suffix of a one-label name that no lookup answered.
 
 use core::{
-    net::{IpAddr, Ipv6Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     str::FromStr as _,
 };
 use std::{
@@ -20,7 +20,7 @@ use hickory_resolver::{TokioResolver, config::ResolveHosts, proto::rr};
 use crate::{
     client::transport::Tokio,
     config::{Config, hostname::Canonicalization},
-    discovery::records::{dns_resolver_with_hosts, owner_name},
+    discovery::records::{MAX_HOST_BYTES, dns_resolver_with_hosts, owner_name},
     error::Client as Error,
     iana::error_code::KDC_ERR_S_PRINCIPAL_UNKNOWN,
 };
@@ -47,26 +47,45 @@ where
     }
 }
 
-/// The longest host name canonicalized: a DNS name.
-const MAX_HOST_BYTES: usize = 253;
-
-/// The text of `name` when it is a host name: no label is empty, starts with a hyphen or holds a
-/// byte other than a letter, a digit, a hyphen or an underscore, and it is not the root.
+/// The text of `name` when it is a host name.
+///
+/// No label is empty or holds a byte other than a letter, a digit, a hyphen or an underscore, the
+/// first label does not start with a hyphen, and the name is not the root.
 ///
 /// MIT takes the canonical name that `getaddrinfo` and `getnameinfo` give
 /// (`src/lib/krb5/os/sn2princ.c:103-118`), and `glibc` gives none for a DNS answer whose name is
 /// no host name (for a hosts-table name it gives the name whatever it is: see [`reverse_name`]).
-/// The escaped text of such a name (`a\$b.example`) must not become the host of a service
-/// principal. The lookup still counts as answered, so no `qualify_shortname` suffix is added to
-/// the host (`sn2princ.c:123`).
+/// Its check (`res_hnok`) refuses a hyphen at the start of the first label only, to keep the name
+/// from being read as a program option (`binary_leading_dash` of `res-name-checking.c`), so a
+/// label after the first may start with one (`a.-x.example`); the rule for a name this crate asks
+/// ([`owner_name`]) refuses a hyphen-led label at any position, and stays stricter there. `glibc`
+/// accepts the root and gives the empty name for it, which this refuses. The escaped text of a
+/// name that is none (`a\$b.example`) must not become the host of a service principal. The lookup
+/// still counts as answered, so no `qualify_shortname` suffix is added to the host
+/// (`sn2princ.c:123`).
+///
+/// The text is the labels as they are, joined by dots, with the root dot of a fully qualified
+/// name: the resolver's escaped text would write a label-initial hyphen as `\-`.
 fn host_text(name: &rr::Name) -> Option<String> {
-    let host_label = |label: &[u8]| {
-        label.first().is_some_and(|first| *first != b'-')
+    let host_label = |(index, label): (usize, &[u8])| {
+        !label.is_empty()
+            && (index > 0 || label.first() != Some(&b'-'))
             && label
                 .iter()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     };
-    (!name.is_root() && name.iter().all(host_label)).then(|| name.to_ascii())
+    if name.is_root() || !name.iter().enumerate().all(host_label) {
+        return None;
+    }
+    let labels: Vec<String> = name
+        .iter()
+        .map(|label| label.iter().map(|byte| char::from(*byte)).collect())
+        .collect();
+    let mut text = labels.join(".");
+    if name.is_fqdn() {
+        text.push('.');
+    }
+    Some(text)
 }
 
 /// The PTR names of `records`, in the order of the records.
@@ -128,11 +147,13 @@ struct HostsLine {
 impl HostsLine {
     /// The name that the line gives its address and its names: the first, when it is a host name.
     ///
-    /// `getaddrinfo` and `getnameinfo` of `glibc` take the first name of the line. A first name
-    /// that is no host name gives none, and no later name is taken in its place: the line names
-    /// nothing, as a DNS answer whose name is refused does (see [`host_text`]).
+    /// `getaddrinfo` and `getnameinfo` of `glibc` take the first name of the line, as its bytes. A
+    /// first name that is no host name gives none, and no later name is taken in its place: the
+    /// line names nothing, as a DNS answer whose name is refused does (see [`host_text`]). The
+    /// text becomes a DNS name by the crate's one rule for a name from text ([`owner_name`]), which
+    /// refuses a backslash: the name parser would read `a\b` as the escape that makes `ab`.
     fn name(&self) -> Option<String> {
-        host_text(&rr::Name::from_str(self.names.first()?).ok()?)
+        host_text(&owner_name(self.names.first()?).ok()?)
     }
 }
 
@@ -207,14 +228,20 @@ impl HostsTable {
 
     /// The first line that lists `address`: the line that names the address.
     ///
-    /// An IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) and the IPv4 address that it maps are one
-    /// address, as `getnameinfo` of `glibc` reads them: a line that lists either names both. An
-    /// IPv4-compatible address (`::10.0.0.1`) is an address of its own.
+    /// `glibc` reads the address of a line for the family of the query (`files-hosts.c`,
+    /// `parse_line`), so an IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) and the IPv4 address that
+    /// it maps are one address: a line that lists either names both. For a query that is an IPv4
+    /// address a `::1` line is also the line of `127.0.0.1`, in any spelling of `::1`; the rule is
+    /// one way, so a mapped query (`::ffff:127.0.0.1`) and `::1` itself are IPv6 queries that a
+    /// `::1` line and a `127.0.0.1` line, respectively, do not name. An IPv4-compatible address
+    /// (`::10.0.0.1`) is an address of its own in the file.
     fn hosts_name(&self, address: IpAddr) -> Option<&HostsLine> {
         let canonical = address.to_canonical();
-        self.lines
-            .iter()
-            .find(|line| line.address.to_canonical() == canonical)
+        let loopback = address == IpAddr::V4(Ipv4Addr::LOCALHOST);
+        self.lines.iter().find(|line| {
+            line.address.to_canonical() == canonical
+                || (loopback && line.address == IpAddr::V6(Ipv6Addr::LOCALHOST))
+        })
     }
 
     /// The first line that lists `host` among its names: the line that gives the host its address
@@ -260,9 +287,10 @@ fn read_bounded(source: impl io::Read, bound: u64) -> io::Result<Vec<u8>> {
 ///
 /// An address that `hosts` lists is named by the first name of the first line that lists it, as
 /// `getnameinfo` of `glibc` names it; any other address by the resolver, with the first record of
-/// the server's answer. `glibc` reads an IPv4-mapped IPv6 address as the IPv4 address it maps, so
-/// the resolver is asked for that address (`in-addr.arpa`, not `ip6.arpa`), and it names `::` by
-/// nothing: no line, no question. The name chosen decides: a name that is no host name gives none, and no
+/// the server's answer. `glibc` reads an IPv4-mapped IPv6 address and an IPv4-compatible one
+/// (`::10.0.0.4`, not `::1`) as the IPv4 address they hold, so the resolver is asked for that
+/// address (`in-addr.arpa`, not `ip6.arpa`: [`asked_address`]), and it names `::` by nothing: no
+/// line, no question. The name chosen decides: a name that is no host name gives none, and no
 /// other name is taken, as `getnameinfo` of `glibc` does for a DNS answer. For a hosts-table name
 /// `glibc` gives the first name of the line whatever it is (`10.0.0.13 *.wild.example plain`
 /// gives `*.wild.example`), so this refusal is stricter.
@@ -277,8 +305,23 @@ async fn reverse_name(resolver: &TokioResolver, hosts: &HostsTable, ip: IpAddr) 
     if let Some(line) = hosts.hosts_name(ip) {
         return line.name();
     }
-    let reverse = resolver.reverse_lookup(ip.to_canonical()).await.ok()?;
+    let reverse = resolver.reverse_lookup(asked_address(ip)).await.ok()?;
     ptr_names(reverse.answers()).next().and_then(host_text)
+}
+
+/// The address that the PTR question of `ip` is asked for: the IPv4 address of a mapped address
+/// and of a compatible one, any other address as it is.
+///
+/// `_nss_dns_gethostbyaddr2_r` of `glibc` (`dns-host.c:488-526`) unmaps `::ffff:a.b.c.d` and
+/// `::a.b.c.d` before the question and asks `in-addr.arpa`, except for `::0.0.0.1`, which is
+/// `::1` and stays `ip6.arpa`. `Ipv6Addr::to_ipv4` reads both forms (and gives `0.0.0.1` for
+/// `::1`, which is kept out here). `::` is refused before any question ([`reverse_name`]).
+fn asked_address(ip: IpAddr) -> IpAddr {
+    let canonical = ip.to_canonical();
+    match canonical {
+        IpAddr::V6(v6) if v6 != Ipv6Addr::LOCALHOST => v6.to_ipv4().map_or(canonical, IpAddr::V4),
+        IpAddr::V4(_) | IpAddr::V6(_) => canonical,
+    }
 }
 
 /// The answer of the forward lookup of a host.
@@ -395,8 +438,8 @@ impl CanonicalizationPolicy {
     /// `rdns` the name of a reverse lookup of the first address replaces that. A
     /// lookup that fails leaves the name as it was (MIT ignores every lookup
     /// failure here, `sn2princ.c:107-128`), and so does an answer whose name is no host
-    /// name. A name longer than a DNS name, or one that forms no DNS name even by the
-    /// relaxed rule, is never looked up.
+    /// name. A name longer than a DNS name (253 characters, the root dot not counted), or one
+    /// that forms no DNS name even by the relaxed rule, is never looked up.
     ///
     /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
     /// does. This crate reads it once per call, by the byte classes of `glibc`, and keeps its lines
@@ -407,25 +450,34 @@ impl CanonicalizationPolicy {
     /// and, with `rdns`, by the first name of the first line that lists the address of that line;
     /// an address that it lists is named, with `rdns`, by the first name of the first line that
     /// lists the address, not by a PTR question; and no DNS question is sent for either. An
-    /// IPv4-mapped IPv6 address and the IPv4 address that it maps are one address, in the file and
-    /// in the question (a mapped address that the file does not list is asked as the IPv4 address,
-    /// `in-addr.arpa`, never `ip6.arpa`), and an IPv4-compatible address (`::10.0.0.4`) is an
-    /// address of its own; `::` is named by nothing: no line and no question. A first name that is
-    /// no host name leaves the host as it is. Any other address is named by the first PTR record of
-    /// the DNS answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names for an
-    /// address on the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker,
-    /// Kubernetes, WSL and cloud-init and on the file of the Gentoo handbook, and for a host on all
-    /// of them except the cloud-init SUSE template, which lists `localhost` under `127.0.0.1` and
-    /// `::1`; and they compare a host written with its root dot (`kdc.`) as text, so that it finds
-    /// no entry, as here. The names differ where
+    /// IPv4-mapped IPv6 address and the IPv4 address that it maps are one address in the file, and
+    /// for an IPv4 address a `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as
+    /// `glibc` reads a line for the family of the query; the rule is one way, so a `127.0.0.1` line
+    /// does not list `::1`, nor a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address
+    /// (`::10.0.0.4`) is an address of its own in the file. The PTR question for an address that
+    /// the file does not list is asked for the IPv4 address of a mapped address and of an
+    /// IPv4-compatible one other than `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never
+    /// `ip6.arpa`), as `glibc` asks it; `::` is named by nothing: no line and no question. A first
+    /// name that is no host name leaves the host as it is, and so does a CNAME target or a PTR name
+    /// of a DNS answer that is none. A name is a host name when no label is empty or holds a byte
+    /// other than a letter, a digit, a hyphen or an underscore, and the first label does not start
+    /// with a hyphen: `glibc` refuses the same DNS names (`res_hnok`), and it gives a hosts-table
+    /// name whatever it is. Any other address is named by the first PTR record of the DNS answer.
+    /// `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed address on the
+    /// stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes, WSL
+    /// and cloud-init and on the file of the Gentoo handbook, and for a listed host on all of them
+    /// except the cloud-init SUSE template, which lists `localhost` under `127.0.0.1` and `::1`;
+    /// and they compare a host written with its root dot (`kdc.`) as text, so that it finds no
+    /// entry, as here. The names differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
     ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
     ///   the host measured, which with `rdns` can name the host by another line;
     /// - the first line of the file starts with a byte-order mark: this reads it, `glibc` does not;
     /// - a host name is purely numeric (`456`): `glibc` reads it as an address;
-    /// - the first name of a line is no host name (`10.0.0.13 *.wild.example plain`): `glibc` gives
-    ///   it, this leaves the host as it is;
+    /// - the first name of a line is no host name (`10.0.0.13 *.wild.example plain`, a first name
+    ///   that holds a backslash, a first name with a label that starts with a hyphen): `glibc`
+    ///   gives its bytes, this leaves the host as it is;
     /// - a line lists an address without a name: `glibc` names the address by the empty name with
     ///   `rdns`, this ignores the line;
     /// - a name holds non-ASCII text: it is named as the resolver's name type maps it, in its
@@ -433,15 +485,24 @@ impl CanonicalizationPolicy {
     ///   which gives `k`, where `glibc` gives the bytes;
     /// - the host forms no DNS name (for example a label that starts with a hyphen): it is never
     ///   looked up, so the file is not consulted for it;
-    /// - the host is `localhost.` and `rdns` is set: the resolver answers it itself and the table
-    ///   names its address, where `glibc` finds no answer;
+    /// - a CNAME target or a PTR name is the root: `glibc` gives the empty name, this leaves the
+    ///   host or the address as it is;
+    /// - a loopback address that the file does not list (127/8, `::1`, and the mapped and
+    ///   compatible forms of a 127/8 address) or a host that is `localhost` or below `.localhost`
+    ///   and is not listed (`localhost.`, `foo.localhost`) is looked up with `rdns`: the resolver's
+    ///   own special-use zones (RFC 6761) answer it with no question, whatever the file says: the
+    ///   address is named `localhost` (`127.0.0.2`) and the host by the file's name for `::1`, the
+    ///   first address of the zone's answer (`localhost` on the stock files), where `glibc` keeps
+    ///   the address or the host or asks DNS;
     /// - the file cannot be read, is not UTF-8 or is larger than 16 MiB: this takes an empty table
-    ///   (a Latin-1 comment is enough to make a file not UTF-8, and `glibc` reads such a file),
-    ///   every lookup goes to DNS, and a loopback address is named by the resolver's own
-    ///   `localhost` zone.
+    ///   (a Latin-1 comment is enough to make a file not UTF-8, and `glibc` reads such a file), and
+    ///   every lookup goes to DNS.
     ///
-    /// The resolver of the other lookups of this crate (SRV and KDC targets) reads the file without
-    /// a bound and takes an empty table only when it cannot read it or it is not UTF-8.
+    /// The resolver of the discovery of servers (URI and SRV records) reads the file too, without a
+    /// bound, and takes an empty table when it cannot read it or it is not UTF-8, but only with an
+    /// explicit DNS server (`Tokio::with_dns_server`), where it looks the targets of the records up
+    /// through it; no other lookup of this crate reads it (a TXT lookup of a realm, discovery with
+    /// the system resolver).
     ///
     /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
     /// answered: a lookup that failed, or one never made (a name that is too long or forms
@@ -475,7 +536,7 @@ impl CanonicalizationPolicy {
         host: &str,
         use_dns: bool,
     ) -> Result<String, Error> {
-        if !use_dns || host.len() > MAX_HOST_BYTES {
+        if !use_dns || host.strip_suffix('.').unwrap_or(host).len() > MAX_HOST_BYTES {
             return Ok(self.expand_without_dns(host));
         }
         self.expand_with_hosts(transport, host, &HostsTable::from_system())
@@ -639,7 +700,7 @@ mod tests {
     use core::{
         cell::RefCell,
         error::Error,
-        net::{Ipv4Addr, SocketAddr},
+        net::{IpAddr, Ipv4Addr, SocketAddr},
         sync::atomic::{AtomicUsize, Ordering},
         time::Duration,
     };
@@ -652,12 +713,12 @@ mod tests {
     use super::SYSTEM_HOSTS;
     use super::{
         CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts,
-        expand_resolver, host_text, read_bounded, reverse_name,
+        asked_address, expand_resolver, host_text, read_bounded, reverse_name,
     };
-    use crate::{client::transport::Tokio, config::Config, discovery::records::dns_resolver};
+    use crate::{client::transport::Tokio, config::Config};
 
     /// FU-DSC-P44: a name is a host name only when every label is a letter, digit, hyphen or
-    /// underscore string that does not start with a hyphen, and the root is none.
+    /// underscore string, the first label does not start with a hyphen, and the root is none.
     #[test]
     fn only_a_name_of_host_name_labels_gives_text() -> Result<(), Box<dyn Error>> {
         for (label, text) in [
@@ -684,11 +745,44 @@ mod tests {
         ] {
             let name = Name::from_labels([label, b"example"])?;
             assert_eq!(host_text(&name).as_deref(), text, "{label:?}");
-            // The same label ending the name is judged alike.
+            // The same label ending the name is judged alike, except that a hyphen at the start
+            // of a label after the first is no refusal (`res_hnok` of `glibc` refuses the first
+            // label only).
             let last = Name::from_labels([b"host".as_slice(), label])?;
-            assert_eq!(host_text(&last).is_some(), text.is_some(), "last {label:?}");
+            assert_eq!(
+                host_text(&last).is_some(),
+                text.is_some() || label == b"-lead",
+                "last {label:?}"
+            );
         }
         assert_eq!(host_text(&Name::root()), None);
+        Ok(())
+    }
+
+    /// FU-DSC-P64: a label that starts with a hyphen is refused in the first label only.
+    ///
+    /// `res_hnok` of `glibc` refuses a name whose FIRST label starts with a hyphen, to avoid a
+    /// confusion with a program option (`binary_leading_dash`, `res-name-checking.c`), and no other
+    /// label: a CNAME target or a PTR name such as `a.-x.example` is a host name there.
+    #[test]
+    fn a_hyphen_at_the_start_of_a_label_is_refused_in_the_first_label_only()
+    -> Result<(), Box<dyn Error>> {
+        for (labels, text) in [
+            (
+                vec![b"a".as_slice(), b"-x", b"example"],
+                Some("a.-x.example."),
+            ),
+            (vec![b"a", b"-", b"example"], Some("a.-.example.")),
+            (vec![b"a", b"--x", b"-y"], Some("a.--x.-y.")),
+            (vec![b"-x", b"example"], None),
+            (vec![b"-", b"example"], None),
+            (vec![b"--x", b"a", b"-y"], None),
+            (vec![b"-"], None),
+            (vec![b"x-", b"-y"], Some("x-.-y.")),
+        ] {
+            let name = Name::from_labels(labels.clone())?;
+            assert_eq!(host_text(&name).as_deref(), text, "{labels:?}");
+        }
         Ok(())
     }
 
@@ -700,14 +794,16 @@ mod tests {
         })
     }
 
-    /// FU-DSC-P54: the syntax of a hosts file is that of `Hosts::read_hosts_conf` of the resolver.
+    /// FU-DSC-P54 and FU-DOC-P99: a hosts file is read line by line in the syntax of the `files`
+    /// source of `getaddrinfo` in `glibc`.
     ///
-    /// A byte-order mark is dropped at the start of the file only, a line ends at its FIRST `#`,
-    /// white space separates the words, names are lower-cased, and a line that has no IP address
-    /// (`IpAddr` syntax: no zone, no `inet_aton` form) or no name is ignored. A purely numeric
-    /// name stays a name (`glibc` reads it as an address). The lines keep the order of the file.
+    /// A byte-order mark is dropped at the start of the file only, a line ends at its FIRST `#` or
+    /// NUL, the words of a line are separated by the white space of the C locale and by no other
+    /// character, names are lower-cased by ASCII only, and a line that has no IP address (`IpAddr`
+    /// syntax: no zone, no `inet_aton` form) or no name is ignored. A purely numeric name stays a
+    /// name (`glibc` reads it as an address). The lines keep the order of the file.
     #[test]
-    fn a_hosts_file_is_read_line_by_line_in_the_syntax_of_the_resolvers_table()
+    fn a_hosts_file_is_read_line_by_line_in_the_syntax_of_glibcs_files_source()
     -> Result<(), Box<dyn Error>> {
         let rows: [(&str, Vec<HostsLine>); 25] = [
             ("10.0.0.1 a\n", vec![line("10.0.0.1", &["a"])?]),
@@ -1268,7 +1364,7 @@ mod tests {
                 );
             }
         }
-        let resolver = dns_resolver(None)?;
+        let resolver = expand_resolver(&Tokio::new())?;
         let table =
             HostsTable::parse("10.9.9.7 *.wild.example plain\n10.9.9.6 plain2 *.wild2.example\n");
         assert_eq!(
@@ -1576,10 +1672,12 @@ mod tests {
     /// is named by nothing.
     ///
     /// `getnameinfo` of `glibc` reads `::ffff:10.0.0.1` as `10.0.0.1` (it names it by the file and
-    /// asks `in-addr.arpa`), names an IPv4-compatible address (`::10.0.0.4`) as an address of its
-    /// own, and refuses `::` without a hosts line and without a question, where `0.0.0.0` is an
-    /// address like any other (measured on `glibc` 2.43 in a private namespace, 24 special
-    /// addresses). The listed names are the answers of the table: no question is sent.
+    /// asks `in-addr.arpa`), reads an IPv4-compatible address (`::10.0.0.4`) as an address of its
+    /// own in the file, so that a line for it does not name `10.0.0.4` (the question for it is
+    /// that of `10.0.0.4`: FU-DSC-P62), and refuses `::` without a hosts line and without a
+    /// question, where `0.0.0.0` is an address like any other (measured on `glibc` 2.43 in a
+    /// private namespace, 24 special addresses). The listed names are the answers of the table: no
+    /// question is sent.
     #[tokio::test]
     async fn a_mapped_address_is_the_address_it_maps_and_the_unspecified_address_has_no_name()
     -> Result<(), Box<dyn Error>> {
@@ -1661,6 +1759,207 @@ mod tests {
         Ok(())
     }
 
+    /// FU-DSC-P61: for a query that is an IPv4 address `glibc` reads a `::1` line as `127.0.0.1`,
+    /// in any spelling of `::1` and in file order, and for no other query.
+    ///
+    /// `parse_line` of `files-hosts.c` reads the IPv6 word of a line with `inet_pton(AF_INET6)`
+    /// when the query is `AF_INET`: a mapped address gives the IPv4 address it maps, `::1` gives
+    /// `htonl(INADDR_LOOPBACK)` and any other address no line. A mapped query and `::1` are IPv6
+    /// queries, so the rule is one way: a `::1` line does not name `::ffff:127.0.0.1` (the
+    /// resolver's own zone names it), and a `127.0.0.1` line does not name `::1`.
+    #[tokio::test]
+    async fn a_loopback_line_of_ipv6_names_127_0_0_1_for_an_ipv4_query_only()
+    -> Result<(), Box<dyn Error>> {
+        for (lines, host, expected) in [
+            ("::1 only6\n", "127.0.0.1", "only6"),
+            ("::1 first\n127.0.0.1 second\n", "127.0.0.1", "first"),
+            ("::1 first\n127.0.0.1 second\n", "second", "first"),
+            ("0::1 first\n127.0.0.1 second\n", "127.0.0.1", "first"),
+            (
+                "0000:0000:0000:0000:0000:0000:0000:0001 first\n127.0.0.1 second\n",
+                "127.0.0.1",
+                "first",
+            ),
+            ("::0.0.0.1 first\n127.0.0.1 second\n", "second", "first"),
+            ("127.0.0.1 second\n::1 first\n", "127.0.0.1", "second"),
+            ("::1 only6\n", "::ffff:127.0.0.1", "localhost"),
+            ("127.0.0.1 only4\n", "::1", "localhost"),
+            ("127.0.0.1 only4\n::1 only6\n", "::1", "only6"),
+        ] {
+            let (name, questions) =
+                expand_counting(&HostsTable::parse(lines), "rdns = true", host).await?;
+            assert_eq!(
+                (name.as_str(), questions),
+                (expected, 0),
+                "{lines:?} {host}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The address spellings of the grid: IPv4, IPv6, mapped, compatible, loopback and the
+    /// unspecified address, each in the spellings `inet_pton` reads.
+    const SPELLINGS: [&str; 30] = [
+        "0.0.0.0",
+        "127.0.0.1",
+        "127.0.0.2",
+        "10.0.0.1",
+        "255.255.255.255",
+        "::",
+        "::1",
+        "::2",
+        "::ffff:10.0.0.1",
+        "::ffff:a00:1",
+        "::ffff:0.0.0.0",
+        "::ffff:127.0.0.1",
+        "::ffff:7f00:1",
+        "::ffff:127.0.0.2",
+        "::10.0.0.1",
+        "::a00:1",
+        "::0.0.0.1",
+        "::0.0.0.2",
+        "::127.0.0.1",
+        "::7f00:1",
+        "64:ff9b::a00:1",
+        "::ffff:0:10.0.0.1",
+        "fe80::1",
+        "FE80::1",
+        "2001:db8::1",
+        "::FFFF:10.0.0.1",
+        "0:0:0:0:0:ffff:10.0.0.1",
+        "0::1",
+        "0000:0000:0000:0000:0000:0000:0000:0001",
+        "1::",
+    ];
+
+    /// Whether `glibc` reads a hosts line that lists `file` as the address `query`.
+    ///
+    /// `parse_line` of `files-hosts.c` reads the address of a line for the family of the query
+    /// (`hostbyaddr` compares the bytes): for an IPv4 query an IPv4 word is itself, an IPv6 word
+    /// is the IPv4 address that it maps when it is mapped, `127.0.0.1` when it is `::1`, and
+    /// no address otherwise; for an IPv6 query an IPv6 word is itself and an IPv4 word is the
+    /// address that it maps (`AI_V4MAPPED`). Written over the bytes, not over the crate's rule.
+    fn glibc_lists(file: IpAddr, query: IpAddr) -> bool {
+        const MAPPED: [u8; 12] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
+        match (query, file) {
+            (IpAddr::V4(wanted), IpAddr::V4(listed)) => wanted.octets() == listed.octets(),
+            (IpAddr::V4(wanted), IpAddr::V6(listed)) => {
+                let octets = listed.octets();
+                let (prefix, word) = octets.split_at(12);
+                if prefix == MAPPED {
+                    word == wanted.octets()
+                } else if octets == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] {
+                    wanted.octets() == [127, 0, 0, 1]
+                } else {
+                    false
+                }
+            }
+            (IpAddr::V6(wanted), IpAddr::V4(listed)) => {
+                let octets = wanted.octets();
+                let (prefix, word) = octets.split_at(12);
+                prefix == MAPPED && word == listed.octets()
+            }
+            (IpAddr::V6(wanted), IpAddr::V6(listed)) => wanted.octets() == listed.octets(),
+        }
+    }
+
+    /// The address that `glibc` asks the PTR question for when it is given `address`
+    /// (`_nss_dns_gethostbyaddr2_r` of `dns-host.c`), over the bytes.
+    ///
+    /// An IPv6 address whose first twelve bytes are `0:0:0:0:0:ffff` (mapped) or all zero
+    /// (compatible) is unmapped to the IPv4 address of its last four bytes, except `::0.0.0.1`
+    /// (which is `::1`); `::` never reaches the question (`gethstbyad_r.c` refuses it first).
+    fn glibc_asked(address: IpAddr) -> Result<IpAddr, Box<dyn Error>> {
+        let IpAddr::V6(v6) = address else {
+            return Ok(address);
+        };
+        let octets = v6.octets();
+        let (prefix, word) = octets.split_at(12);
+        let mapped = prefix == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff];
+        let compatible = prefix == [0_u8; 12] && word != [0, 0, 0, 1];
+        Ok(if mapped || compatible {
+            IpAddr::V4(Ipv4Addr::from(<[u8; 4]>::try_from(word)?))
+        } else {
+            address
+        })
+    }
+
+    /// FU-DSC-P62: the PTR question is asked for the address that `glibc` asks it for, over every
+    /// address of the grid.
+    ///
+    /// A mapped address and a compatible one (`::10.0.0.1`, `::a00:1`, `::0.0.0.2`) are asked as
+    /// the IPv4 address they hold (`in-addr.arpa`); `::1`, in either spelling, and every other
+    /// IPv6 address are asked as they are (`ip6.arpa`). `::` is left out: no question is asked for it.
+    #[test]
+    fn the_ptr_question_is_asked_for_the_address_that_glibc_asks_it_for()
+    -> Result<(), Box<dyn Error>> {
+        for spelling in SPELLINGS.into_iter().filter(|spelling| *spelling != "::") {
+            let address: IpAddr = spelling.parse()?;
+            assert_eq!(asked_address(address), glibc_asked(address)?, "{spelling}");
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P61: a hosts line names an address exactly when `glibc` reads the line as that
+    /// address for the family of the query, over every pair of the grid.
+    ///
+    /// The query is an IPv4 address or an IPv6 address as the code received it: a mapped
+    /// address is an IPv6 query, so a `::1` line does not name `::ffff:127.0.0.1`, and a
+    /// `127.0.0.1` line does not name `::1`.
+    #[test]
+    fn a_hosts_line_names_an_address_as_glibc_reads_the_line_for_the_family_of_the_query()
+    -> Result<(), Box<dyn Error>> {
+        for file in SPELLINGS {
+            let table = HostsTable::parse(&format!("{file} name\n"));
+            for query in SPELLINGS {
+                assert_eq!(
+                    table.hosts_name(query.parse()?).is_some(),
+                    glibc_lists(file.parse()?, query.parse()?),
+                    "file {file} query {query}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P63: a first name that holds a backslash is no host name, at any position of the
+    /// backslash, and the host is kept as it is.
+    ///
+    /// `glibc` gives the raw bytes of the name. The resolver's name parser reads `\c` as an escape
+    /// and `\DDD` as a decimal byte, so `a\b` would become `ab`, `\a` would become `a` and
+    /// `kdc\` would become `kdc`: a name that is not in the file would name the service. The
+    /// crate's one rule for a name from text refuses every backslash ([`owner_name`]).
+    #[tokio::test]
+    async fn a_first_name_that_holds_a_backslash_is_no_host_name() -> Result<(), Box<dyn Error>> {
+        let mut kept_wrongly = Vec::new();
+        for (lines, host, rdns) in [
+            ("10.0.0.5 a\\b other\n", "10.0.0.5", true),
+            ("10.0.0.19 \\a other\n", "10.0.0.19", true),
+            ("10.0.0.20 a\\ other\n", "10.0.0.20", true),
+            ("10.0.0.21 kdc\\\n", "10.0.0.21", true),
+            ("10.0.0.22 \\ other\n", "10.0.0.22", true),
+            ("10.0.0.23 a\\\\b\n", "10.0.0.23", true),
+            ("10.0.0.24 a\\.b\n", "10.0.0.24", true),
+            ("10.0.0.25 a\\046b\n", "10.0.0.25", true),
+            ("10.0.0.26 a\\098\n", "10.0.0.26", true),
+            ("10.0.0.27 a\\1\n", "10.0.0.27", true),
+            ("10.0.0.28 kdc\\ kdc\n", "kdc", false),
+            ("10.0.0.29 kdc\\ kdc\n", "kdc", true),
+        ] {
+            let name = expand_over(lines, &format!("rdns = {rdns}"), host).await?;
+            if name != host {
+                kept_wrongly.push((lines, host, rdns, name));
+            }
+        }
+        assert_eq!(kept_wrongly, Vec::new());
+        // A later name that holds a backslash does not matter: the line is named by its first.
+        assert_eq!(
+            expand_over("10.0.0.30 ok a\\b\n", "rdns = true", "10.0.0.30").await?,
+            "ok"
+        );
+        Ok(())
+    }
+
     /// FU-DSC-P54: a host that forms no DNS name is never looked up, so the table is not consulted
     /// for it, and no question is sent.
     #[tokio::test]
@@ -1687,7 +1986,7 @@ mod tests {
     #[tokio::test]
     async fn an_empty_table_names_loopback_by_the_resolvers_own_zone() -> Result<(), Box<dyn Error>>
     {
-        for literal in ["127.0.0.1", "::1"] {
+        for literal in ["127.0.0.1", "::1", "::0.0.0.1"] {
             for _ in 0_u8..32_u8 {
                 assert_eq!(
                     expand_counting(&HostsTable::default(), "rdns = true", literal).await?,

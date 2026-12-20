@@ -434,7 +434,7 @@ pub enum Selection {
     Cache(usize),
     /// The server needs this client principal, but no candidate holds it
     /// (MIT `KRB5_CC_NOTFOUND` with a principal).
-    Principal(Principal),
+    Principal(Box<Principal>),
     /// The selector has no opinion (MIT `KRB5_PLUGIN_NO_HANDLE`).
     NoHandle,
 }

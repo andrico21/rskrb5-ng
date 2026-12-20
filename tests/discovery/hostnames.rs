@@ -146,6 +146,131 @@ async fn a_mapped_literal_is_named_by_the_reverse_lookup_of_the_address_it_maps(
     Ok(())
 }
 
+/// FU-DSC-P62: an IPv4-compatible IPv6 literal is named by the PTR record of the IPv4 address it
+/// embeds.
+///
+/// `_nss_dns_gethostbyaddr2_r` of `glibc` unmaps `::192.0.2.7` as it unmaps `::ffff:192.0.2.7`
+/// before the PTR question and asks `in-addr.arpa` for it, never `ip6.arpa` (measured on `glibc`
+/// 2.43 with a stub server in a private namespace), so the answer that names the compatible
+/// literal is the one for the IPv4 address, in either spelling of the literal.
+#[tokio::test]
+async fn a_compatible_literal_is_named_by_the_reverse_lookup_of_the_address_it_embeds()
+-> Result<(), TestError> {
+    for literal in ["::192.0.2.7", "::c000:207"] {
+        let dns = zone().await?;
+        let reverse = policy("rdns = true")?
+            .expand(&via(&dns)?, literal, true)
+            .await?;
+        assert_eq!(reverse, "ptr.example.com", "{literal}");
+        let questions = dns.questions()?;
+        assert!(
+            !questions.is_empty()
+                && questions
+                    .iter()
+                    .all(|question| question == "PTR 7.2.0.192.in-addr.arpa."),
+            "{literal}: {questions:?}"
+        );
+    }
+    Ok(())
+}
+
+/// FU-DSC-P62: every low word but 1 is unmapped, a mapped address whose low word is 1 included, and
+/// `::` asks nothing.
+///
+/// `glibc` unmaps `::a.b.c.d` when its low 32 bits are other than 0.0.0.1 (`dns-host.c`, `tunnelled`
+/// and `v6local`: `::0.0.0.1` is `::1`, which the unit test of `asked_address` covers, because the
+/// machine's hosts file may list `::1`).
+#[tokio::test]
+async fn every_low_word_but_one_is_unmapped_and_the_unspecified_address_asks_nothing()
+-> Result<(), TestError> {
+    let dns = Dns::start([
+        (
+            "2.0.0.0.in-addr.arpa.",
+            RecordType::PTR,
+            Reply::Records(vec![ptr("two.example.com.")?]),
+        ),
+        (
+            "1.0.0.0.in-addr.arpa.",
+            RecordType::PTR,
+            Reply::Records(vec![ptr("one.example.com.")?]),
+        ),
+    ])
+    .await?;
+    for (literal, expected, question) in [
+        (
+            "::0.0.0.2",
+            "two.example.com",
+            Some("PTR 2.0.0.0.in-addr.arpa."),
+        ),
+        ("::2", "two.example.com", Some("PTR 2.0.0.0.in-addr.arpa.")),
+        (
+            "::ffff:0.0.0.1",
+            "one.example.com",
+            Some("PTR 1.0.0.0.in-addr.arpa."),
+        ),
+        ("::", "::", None),
+    ] {
+        let before = dns.questions()?.len();
+        let named = policy("rdns = true")?
+            .expand(&via(&dns)?, literal, true)
+            .await?;
+        let asked = dns.questions()?.split_off(before);
+        assert_eq!(named, expected, "{literal}");
+        assert_eq!(
+            asked.iter().map(String::as_str).collect::<Vec<_>>(),
+            question.into_iter().collect::<Vec<_>>(),
+            "{literal}"
+        );
+    }
+    Ok(())
+}
+
+/// A host name of `labels` labels of the given lengths, joined by dots (no root dot).
+fn host_of(lengths: &[usize]) -> String {
+    lengths
+        .iter()
+        .map(|length| "b".repeat(*length))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// FU-DSC-P65: a host is looked up when its text, without a root dot, is at most 253 characters.
+///
+/// A DNS name of 255 wire bytes holds 253 characters, and `getaddrinfo` of `glibc` asks the
+/// 253-character question whether or not the text ends in the root dot (measured on `glibc` 2.43
+/// with a stub server in a private namespace: 250 to 253 characters, with and without the dot, are
+/// asked; 254 characters without the dot and a 254-character name with it are not). The host of
+/// `realm.rs` is bounded the same way.
+#[tokio::test]
+async fn a_host_of_the_longest_dns_name_is_looked_up_with_or_without_its_root_dot()
+-> Result<(), TestError> {
+    let longest = host_of(&[63, 63, 63, 61]);
+    let one_over = host_of(&[63, 63, 63, 62]);
+    assert_eq!((longest.len(), one_over.len()), (253, 254));
+    for (host, asked) in [
+        (longest.clone(), true),
+        (format!("{longest}."), true),
+        (one_over.clone(), false),
+        (format!("{one_over}."), false),
+    ] {
+        let dns = Dns::start([]).await?;
+        let canonical = policy("rdns = false")?
+            .expand(&via(&dns)?, &host, true)
+            .await?;
+        let questions = dns.questions()?;
+        assert_eq!(!questions.is_empty(), asked, "{} bytes", host.len());
+        assert!(
+            questions
+                .iter()
+                .all(|question| question.ends_with(&format!(" {longest}."))),
+            "{} bytes: {questions:?}",
+            host.len()
+        );
+        assert_eq!(canonical.len(), host.trim_end_matches('.').len());
+    }
+    Ok(())
+}
+
 /// A lookup that fails leaves the name as it was, and a name longer than a DNS name is
 /// not looked up at all.
 #[tokio::test]
@@ -320,6 +445,44 @@ async fn a_cname_or_ptr_name_that_is_no_host_name_keeps_the_host() -> Result<(),
             .expand(&via(&dns)?, "short", true)
             .await?;
         assert_eq!(host, "real.example.com", "{bad} reverse");
+    }
+    Ok(())
+}
+
+/// FU-DSC-P64: a CNAME target and a PTR name whose second label starts with a hyphen are host
+/// names, as for `glibc`; one whose first label does is none.
+///
+/// `res_hnok` of `glibc` refuses a leading hyphen in the first label only, so `getaddrinfo` gives
+/// `a.-x.example` as the canonical name and `getnameinfo` names the address by it (measured on
+/// `glibc` 2.43 with a stub server in a private namespace).
+#[tokio::test]
+async fn a_hyphen_led_label_after_the_first_is_a_host_name_in_a_cname_or_ptr_answer()
+-> Result<(), TestError> {
+    for (labels, expected) in [
+        (
+            vec![b"a".as_slice(), b"-x", b"example"],
+            Some("a.-x.example"),
+        ),
+        (vec![b"a", b"-", b"example"], Some("a.-.example")),
+        (vec![b"-x", b"example"], None),
+    ] {
+        let bad = Name::from_labels(labels)?;
+        for rdns in ["false", "true"] {
+            let dns = zone_named(&bad, &bad).await?;
+            let host = policy(&format!("rdns = {rdns}"))?
+                .expand(&via(&dns)?, "short", true)
+                .await?;
+            assert_eq!(host, expected.unwrap_or("short"), "{bad} rdns = {rdns}");
+        }
+        let dns = zone_named(&name("real.example.com.")?, &bad).await?;
+        let host = policy("rdns = true")?
+            .expand(&via(&dns)?, "short", true)
+            .await?;
+        assert_eq!(
+            host,
+            expected.unwrap_or("real.example.com"),
+            "{bad} reverse"
+        );
     }
     Ok(())
 }
