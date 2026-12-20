@@ -314,7 +314,7 @@ pub(crate) async fn uri_servers(
     if !config.libdefaults.dns_uri_lookup.is_enabled() {
         return Ok(Vec::new());
     }
-    let resolver = records::locate_resolver(transport.dns_server())?;
+    let (resolver, resolve_targets) = transport.discovery_resolver()?;
     let found = records::uri_records(
         &resolver,
         (role.service(), sitename(config, realm), realm),
@@ -322,13 +322,7 @@ pub(crate) async fn uri_servers(
     )
     .await?;
     let targets = uri_targets(&found, role, protocol);
-    resolve_uri_targets(
-        &resolver,
-        (realm, protocol),
-        targets,
-        transport.dns_server().is_some(),
-    )
-    .await
+    resolve_uri_targets(&resolver, (realm, protocol), targets, resolve_targets).await
 }
 
 /// The endpoints a set of URI record targets names for `role`.

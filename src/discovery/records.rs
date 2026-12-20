@@ -87,6 +87,8 @@ pub(crate) fn dns_resolver_with_hosts(
     server: Option<(IpAddr, u16)>,
     use_hosts_file: ResolveHosts,
 ) -> Result<TokioResolver, Error> {
+    #[cfg(test)]
+    built::record(server.is_some(), use_hosts_file);
     if let Some((ip, port)) = server {
         let mut udp = ConnectionConfig::udp();
         udp.port = port;
@@ -110,6 +112,37 @@ pub(crate) fn dns_resolver_with_hosts(
     builder
         .build()
         .map_err(|source| Error::DnsResolverConfig(source.to_string()))
+}
+
+/// The resolvers that this thread asked for, in the order asked, as `(explicit server, hosts
+/// file use)`, for the tests that pin which resolver a call site builds.
+///
+/// A resolver builder of this crate takes its choice of the hosts file from its caller, so the
+/// call site, not the builder, decides it; the helper tests of [`txt_resolver`] and
+/// [`locate_resolver`] pin the helpers and cannot see which one a site uses. The record is made
+/// when the resolver is asked for, before the build, so a failing build is recorded too.
+/// `libtest` runs the tests of one binary on one thread under `--test-threads=1`: a test that
+/// reads the record clears it first ([`built::take`]) and asserts the whole of it.
+#[cfg(test)]
+pub(crate) mod built {
+    use core::cell::RefCell;
+
+    use hickory_resolver::config::ResolveHosts;
+
+    std::thread_local! {
+        /// The resolvers asked for on this thread since the last [`take`].
+        static ASKED: RefCell<Vec<(bool, ResolveHosts)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Record one resolver.
+    pub(super) fn record(explicit_server: bool, use_hosts_file: ResolveHosts) {
+        ASKED.with(|asked| asked.borrow_mut().push((explicit_server, use_hosts_file)));
+    }
+
+    /// The resolvers asked for on this thread since the last call, which are then forgotten.
+    pub(crate) fn take() -> Vec<(bool, ResolveHosts)> {
+        ASKED.with(RefCell::take)
+    }
 }
 
 /// The label `<service>.[<protocol>.][<site>._sites.]<realm>.`, as MIT's

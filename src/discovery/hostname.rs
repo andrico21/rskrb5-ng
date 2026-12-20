@@ -1587,13 +1587,17 @@ mod tests {
         Ok(())
     }
 
-    /// FU-TST-P62: the read of the system hosts file is bounded by [`MAX_HOSTS_BYTES`], not by
-    /// another number: a file of exactly that size is read and one byte more is an empty table.
+    /// FU-TST-P62 and FU-TST-P73: the read of the system hosts file is bounded by 16 MiB, not by
+    /// another number: a file of exactly 16,777,216 (`0x0100_0000`) bytes is read and one byte
+    /// more is an empty table.
     ///
     /// The test above calls `read_bounded` with the constant itself, so it cannot see the bound
-    /// that `from_path` hands it. Both files here go through the real read of the system file
-    /// (the path injected on this thread), start with a line that lists `bigmarker` and are
-    /// padded with a comment; a bound of half the size or of `u64::MAX` fails one of the two.
+    /// that `from_path` hands it, and neither could this test if it sized its files by the
+    /// constant: the size is the literal that the rustdoc, the CHANGELOG and the register name.
+    /// Both files here go through the real read of the system file (the path injected on this
+    /// thread), start with a line that lists `bigmarker` and are padded with a comment; a bound
+    /// of half the size (8 MiB), of twice the size (32 MiB) or of `u64::MAX` fails one of the
+    /// two.
     #[test]
     fn a_system_file_at_the_bound_is_read_and_one_byte_over_is_an_empty_table()
     -> Result<(), Box<dyn Error>> {
@@ -1602,7 +1606,7 @@ mod tests {
             Ok(HostsTable::from_system())
         };
         let mut bytes = b"10.9.8.7 bigmarker\n".to_vec();
-        bytes.resize(usize::try_from(MAX_HOSTS_BYTES)?, b'#');
+        bytes.resize(0x0100_0000, b'#');
         assert_eq!(
             table_of(&bytes)?,
             HostsTable {

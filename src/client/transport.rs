@@ -108,6 +108,16 @@ mod proxy_tests;
 mod realm_auto;
 /// The caller's extension registry.
 mod registered;
+/// The resolver that each discovery call site builds.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "transport/tests/resolver_choice.rs"]
+mod resolver_choice_tests;
 /// Ordered SRV target address resolution.
 pub(crate) mod srv_targets;
 /// Bounded UDP socket primitives.
@@ -568,6 +578,23 @@ impl Tokio {
     /// The explicit DNS server of [`Self::with_dns_server`], if any.
     pub(crate) const fn dns_server(&self) -> Option<(IpAddr, u16)> {
         self.dns_server
+    }
+
+    /// The resolver of the discovery of servers, and whether the targets of the records it
+    /// finds are resolved through it.
+    ///
+    /// The one place that derives both from the DNS server of [`Self::with_dns_server`], so that
+    /// no site pairs the resolver of one choice with the flag of the other: with an explicit
+    /// server the targets are resolved through the resolver ([`locate_resolver`] then reads the
+    /// hosts file where it can), with the system resolver they are kept as endpoint hosts and
+    /// looked up when contacted. The URI lookup, the SRV lookup and the two lookups of the
+    /// password service take the pair from here.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`locate_resolver`].
+    pub(crate) fn discovery_resolver(&self) -> Result<(TokioResolver, bool), Error> {
+        Ok((locate_resolver(self.dns_server)?, self.dns_server.is_some()))
     }
 
     /// A host-to-realm resolver over `config` that asks DNS through this transport.
@@ -2581,7 +2608,7 @@ impl Tokio {
         protocol: KdcProtocol,
         site: Option<&str>,
     ) -> Result<Vec<KdcEndpoint>, Error> {
-        let resolver = locate_resolver(self.dns_server)?;
+        let (resolver, resolve_targets) = self.discovery_resolver()?;
         let Some(answer) = self
             .srv_answer(&resolver, (service, site), realm, protocol)
             .await?
@@ -2598,15 +2625,9 @@ impl Tokio {
                 realm: realm.to_owned(),
             });
         }
-        srv_targets::resolve(
-            &resolver,
-            realm,
-            protocol,
-            answer.records,
-            self.dns_server.is_some(),
-        )
-        .await?
-        .endpoints_or_failures(realm, protocol)
+        srv_targets::resolve(&resolver, realm, protocol, answer.records, resolve_targets)
+            .await?
+            .endpoints_or_failures(realm, protocol)
     }
 
     /// Look up one SRV name and order its non-root records as
