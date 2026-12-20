@@ -1443,7 +1443,18 @@ mod tests {
         #[test]
         fn mechanism_bounds_and_types() -> Result<(), Box<dyn Error>> {
             let mut registry = Registry::new();
-            for types in [&[14_i32][..], &[15_i32], &[], &[133_i32, 133_i32]] {
+            for types in [
+                &[14_i32][..],
+                &[15_i32],
+                &[],
+                &[133_i32, 133_i32],
+                &[133_i32, 14_i32],
+                &[14_i32, 133_i32],
+                &[133_i32, 15_i32],
+                &[133_i32, 134_i32, 133_i32],
+                &[133_i32, 134_i32, 134_i32],
+                &[133_i32, 134_i32, 135_i32, 134_i32],
+            ] {
                 let failure = registry
                     .register(mechanism("draft9", types, Vec::new()))
                     .err()
