@@ -1128,6 +1128,15 @@ mod tests {
                 vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02],
             ),
             ("spnego", vec![0x2b, 0x06, 0x01, 0x05, 0x05, 0x02]),
+            (
+                "msalias",
+                vec![0x2a, 0x86, 0x48, 0x82, 0xf7, 0x12, 0x01, 0x02, 0x02],
+            ),
+            ("iakerb", vec![0x2b, 0x06, 0x01, 0x05, 0x02, 0x05]),
+            (
+                "negoex",
+                vec![0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x02, 0x1e],
+            ),
             ("again", own.to_vec()),
             ("empty", Vec::new()),
             ("padded", vec![0x2b, 0x80, 0x01]),
@@ -1160,6 +1169,14 @@ mod tests {
             widest.gss_mechanism(&[0x01_u8; 64]).is_some(),
             "an identifier of 64 bytes is accepted"
         );
+        let mut shortest = Registry::new();
+        for (id, oid) in [("one", vec![0x2b_u8]), ("seven", vec![0x2b, 0x7f])] {
+            shortest.register(Extension::GssMechanism(Arc::new(Mechanism(
+                id,
+                oid.clone(),
+            ))))?;
+            assert!(shortest.gss_mechanism(&oid).is_some(), "{id} accepted");
+        }
         Ok(())
     }
 
