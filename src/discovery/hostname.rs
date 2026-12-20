@@ -586,8 +586,9 @@ impl CanonicalizationPolicy {
     ///   and is not listed (`localhost.`, `foo.localhost`) is looked up with `rdns`: the resolver's
     ///   own special-use zones (RFC 6761) answer it with no question, whatever the file says: the
     ///   address is named `localhost` (`127.0.0.2`) and the host by the file's name for `::1`, the
-    ///   first address of the zone's answer (`localhost` on the stock files), where `glibc` keeps
-    ///   the address or the host or asks DNS;
+    ///   first address of the zone's answer (`localhost` on the Debian file, `ip6-localhost` on the
+    ///   Ubuntu and WSL files, the host's own name on a cloud-init file whose `::1` line starts
+    ///   with it), where `glibc` keeps the address or the host or asks DNS;
     /// - the file cannot be read, is not UTF-8 or is larger than 16 MiB: this takes an empty table
     ///   (a Latin-1 comment is enough to make a file not UTF-8, and `glibc` reads such a file), and
     ///   every lookup goes to DNS.
@@ -2243,6 +2244,54 @@ mod tests {
                     "{literal}"
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// FU-DOC-P121 and FU-DOC-P123: the special-use zones answer `localhost` and a loopback address.
+    ///
+    /// The resolver's own zones answer a loopback address and a host that is `localhost` or below
+    /// `.localhost`, and the table names the answer by the first name of its `::1` line.
+    /// With `rdns` an unlisted loopback address (127/8, and the compatible form of one) is named
+    /// `localhost`, and `localhost.` and `foo.localhost` are named by the file's name for `::1`, the
+    /// first address of the zone's answer, so that name is `localhost` on the Debian file,
+    /// `ip6-localhost` on the Ubuntu and WSL files and the host's own name on a cloud-init file that
+    /// starts its `::1` line with it, where `glibc` gives `localhost` for the host and keeps
+    /// `foo.localhost` and the address. No question is sent. The clause describes the zones of
+    /// `hickory-resolver`, so this pin turns red when an update or the order of the sources changes
+    /// them (it passes on the code that wrote the clause).
+    #[tokio::test]
+    async fn the_special_use_zones_name_localhost_by_the_file_for_ipv6()
+    -> Result<(), Box<dyn Error>> {
+        const DEBIAN: &str = "127.0.0.1\tlocalhost\n127.0.1.1\tdebhost\n\
+                              ::1\tlocalhost ip6-localhost ip6-loopback\n";
+        const UBUNTU: &str = "127.0.0.1 localhost\n127.0.1.1 myhost\n\
+                              ::1     ip6-localhost ip6-loopback\n";
+        const CLOUD_INIT: &str = "127.0.0.1 localhost\n::1 myhost.example.com myhost\n";
+        const SIX: &str = "127.0.0.1 tux\n::1 six\n";
+        // No `::1` line: the resolver's own zone names `::1`, not the machine's file.
+        const NO_SIX: &str = "127.0.0.1 tux\n";
+        for (file, rdns, host, expected) in [
+            (NO_SIX, true, "localhost.", "localhost"),
+            (NO_SIX, true, "foo.localhost", "localhost"),
+            (SIX, true, "127.0.0.2", "localhost"),
+            (SIX, true, "::127.0.0.2", "localhost"),
+            (SIX, true, "localhost.", "six"),
+            (SIX, true, "foo.localhost", "six"),
+            (SIX, false, "foo.localhost", "foo.localhost"),
+            (DEBIAN, true, "localhost.", "localhost"),
+            (DEBIAN, true, "foo.localhost", "localhost"),
+            (UBUNTU, true, "localhost.", "ip6-localhost"),
+            (UBUNTU, true, "foo.localhost", "ip6-localhost"),
+            (UBUNTU, true, "127.0.0.2", "localhost"),
+            (CLOUD_INIT, true, "localhost.", "myhost.example.com"),
+        ] {
+            let settings = format!("rdns = {rdns}");
+            assert_eq!(
+                expand_counting(|| HostsTable::parse(file), &settings, host).await?,
+                (expected.to_owned(), 0),
+                "{file:?} {settings} {host}"
+            );
         }
         Ok(())
     }
