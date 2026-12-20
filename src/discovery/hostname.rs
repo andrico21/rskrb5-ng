@@ -564,9 +564,10 @@ impl CanonicalizationPolicy {
     /// so that it finds no entry, as here. A host of more than 253 bytes of text (the root dot not
     /// counted) is never looked up, and a host of 253 bytes written with its root dot is, as for
     /// `glibc`; the bytes are those of the UTF-8 text, not the characters of the host and not the
-    /// wire bytes of its DNS name after IDNA, so a host of 95 CJK characters (275 bytes of text, a
-    /// DNS name of 215 wire bytes) is never looked up, and a non-ASCII host of at most 253 bytes is
-    /// looked up in its `xn--` form, for which `glibc` sends no question. The names differ where
+    /// wire bytes of its DNS name after IDNA, so a host of 95 CJK characters (275 bytes of text) is
+    /// never looked up even when its DNS name is under 255 wire bytes (215 for the one measured),
+    /// and a non-ASCII host of at most 253 bytes is looked up in its `xn--` form, for which `glibc`
+    /// sends no question. The names differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
     ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
