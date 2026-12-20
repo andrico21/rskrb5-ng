@@ -36,20 +36,29 @@ pub(crate) fn txt_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolve
 }
 
 /// The resolver of the discovery of servers (URI and SRV records and the targets they name): it
-/// reads the system hosts file only with an explicit DNS server.
+/// reads the system hosts file only with an explicit DNS server, and not on Windows.
 ///
 /// The URI and SRV questions never consult the table. The targets are resolved through the
 /// resolver (`lookup_ip`, which does consult it) only with an explicit server
 /// (`srv_targets::resolve` is given `dns_server.is_some()`): with the system resolver the
 /// targets are kept as endpoint hosts and looked up when contacted, so no address lookup can
 /// happen through this resolver and no file is read. With an explicit server the file is read
-/// first, as [`crate::client::transport::Tokio::with_dns_server`] documents.
+/// first, as [`crate::client::transport::Tokio::with_dns_server`] documents, except on Windows,
+/// where the targets are resolved by DNS alone: the builder of `hickory-resolver` takes the path
+/// of the file there from the `SystemRoot` variable and panics without it.
 ///
 /// # Errors
 ///
 /// The errors of [`dns_resolver_with_hosts`].
 pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolver, Error> {
-    let use_hosts_file = if server.is_some() {
+    // `ResolveHosts::Auto` makes `ResolverBuilder::build` read the machine's hosts file
+    // (`resolver.rs:565-567` of `hickory-resolver` 0.26.3), and on Windows the path comes from
+    // `std::env::var_os("SystemRoot").expect(..)` (`hosts.rs:229-235`): a process whose
+    // environment has no `SystemRoot` panics in the build, before `unwrap_or_default` could turn
+    // an error into an empty table. `Never` builds the empty table and reads nothing. The crate
+    // does not read the variable itself (the ambient-read gate), nor read the file with its own
+    // reader here.
+    let use_hosts_file = if server.is_some() && !cfg!(windows) {
         ResolveHosts::Auto
     } else {
         ResolveHosts::Never
@@ -65,10 +74,10 @@ pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioReso
 /// build, over three seconds per build (measured in a private namespace). Every resolver of this
 /// crate says what it needs: [`txt_resolver`], [`locate_resolver`] and the resolver of
 /// `expand`, which reads the file itself, bounded. The read that [`locate_resolver`] keeps with
-/// an explicit server is a decision, not an oversight: the target addresses of the records are
-/// looked up through the resolver, and the file answers before DNS, as `getaddrinfo` does. The
-/// read is unbounded; whether to take it over with the bounded table of `expand` is left to the
-/// owner.
+/// an explicit server (on Unix; on Windows it reads none) is a decision, not an oversight: the
+/// target addresses of the records are looked up through the resolver, and the file answers
+/// before DNS, as `getaddrinfo` does. The read is unbounded; whether to take it over with the
+/// bounded table of `expand` is left to the owner.
 ///
 /// # Errors
 ///

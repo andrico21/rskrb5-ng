@@ -582,8 +582,8 @@ impl CanonicalizationPolicy {
     /// The resolver of the discovery of servers (URI and SRV records) reads the file too, without a
     /// bound, and takes an empty table when it cannot read it or it is not UTF-8, but only with an
     /// explicit DNS server (`Tokio::with_dns_server`), where it looks the targets of the records up
-    /// through it; no other lookup of this crate reads it (a TXT lookup of a realm, discovery with
-    /// the system resolver).
+    /// through it, and not on Windows, where it reads none; no other lookup of this crate reads it
+    /// (a TXT lookup of a realm, discovery with the system resolver).
     ///
     /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
     /// answered: a lookup that failed, or one never made (a name that is too long or forms
