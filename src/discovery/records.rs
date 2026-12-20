@@ -17,8 +17,12 @@ use crate::{client::transport::KdcProtocol, discovery::uri, error::Client as Err
 /// The DNS record type code of URI records (RFC 7553); the resolver has no typed form.
 const URI_TYPE: u16 = 256;
 
-/// The longest host name looked up, without its root dot: a DNS name of 255 wire bytes holds 253
-/// characters, and the text of a host that ends in the root dot is one byte longer.
+/// The most bytes of text of a host that is looked up, without its root dot.
+///
+/// A DNS name of 255 wire bytes holds 253 bytes of ASCII text, and the text of a host that ends in
+/// the root dot is one byte longer. The bytes are those of the UTF-8 text of the host, not its
+/// characters and not the wire bytes of its DNS name after IDNA: a host of 95 CJK characters is 275
+/// bytes of text, and is not looked up although its DNS name is shorter than 255 wire bytes.
 pub(crate) const MAX_HOST_BYTES: usize = 253;
 
 /// The resolver of a TXT lookup: it reads no hosts file.

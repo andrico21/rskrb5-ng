@@ -234,24 +234,66 @@ fn host_of(lengths: &[usize]) -> String {
         .join(".")
 }
 
-/// FU-DSC-P65: a host is looked up when its text, without a root dot, is at most 253 characters.
+/// A host name of labels of the given numbers of copies of the ideograph U+6F22, which is three
+/// bytes of UTF-8 and a few wire bytes after IDNA, joined by dots (no root dot).
+fn wide_host_of(counts: &[usize]) -> String {
+    counts
+        .iter()
+        .map(|count| "\u{6f22}".repeat(*count))
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// The question that asks for `host`: its DNS name after IDNA, written fully qualified.
+fn question_name(host: &str) -> Result<String, TestError> {
+    Ok(format!(
+        "{}.",
+        Name::from_str_relaxed(host)?
+            .to_ascii()
+            .trim_end_matches('.')
+    ))
+}
+
+/// FU-DSC-P65 and FU-DOC-P119: a host is looked up when its text, without a root dot, is at most
+/// 253 bytes.
 ///
-/// A DNS name of 255 wire bytes holds 253 characters, and `getaddrinfo` of `glibc` asks the
-/// 253-character question whether or not the text ends in the root dot (measured on `glibc` 2.43
-/// with a stub server in a private namespace: 250 to 253 characters, with and without the dot, are
-/// asked; 254 characters without the dot and a 254-character name with it are not). The host of
-/// `realm.rs` is bounded the same way.
+/// The bytes are those of the UTF-8 text of the host, not its characters and not the wire bytes of
+/// its DNS name after IDNA. A DNS name of 255 wire bytes holds 253 bytes of ASCII text, and
+/// `getaddrinfo` of `glibc` asks the 253-byte question whether or not the text ends in the root
+/// dot (measured on `glibc` 2.43 with a stub server in a private namespace: 250 to 253 bytes,
+/// with and without the dot, are asked; 254 bytes without the dot and a 254-byte name with it are
+/// not). A non-ASCII host decides the bound: one of 254 bytes of text whose DNS name is under 255
+/// wire bytes is a valid name and is not looked up, and the guard is the only thing that refuses
+/// it (the resolver's name rule accepts it, where it refuses an ASCII host over the bound). The
+/// host of `realm.rs` is bounded the same way.
 #[tokio::test]
 async fn a_host_of_the_longest_dns_name_is_looked_up_with_or_without_its_root_dot()
 -> Result<(), TestError> {
     let longest = host_of(&[63, 63, 63, 61]);
     let one_over = host_of(&[63, 63, 63, 62]);
     assert_eq!((longest.len(), one_over.len()), (253, 254));
-    for (host, asked) in [
-        (longest.clone(), true),
-        (format!("{longest}."), true),
-        (one_over.clone(), false),
-        (format!("{one_over}."), false),
+    // 83 ideographs and 4 dots are 253 bytes; one more byte is a label that ends in an `a`.
+    let wide_longest = wide_host_of(&[17, 17, 17, 16, 16]);
+    let wide_one_over = format!("{wide_longest}a");
+    assert_eq!((wide_longest.len(), wide_one_over.len()), (253, 254));
+    let wide_question = question_name(&wide_longest)?;
+    for host in [&wide_longest, &wide_one_over] {
+        // The question is the name and its root dot: its wire form is one byte longer.
+        let wire_bytes = question_name(host)?.len() + 1;
+        assert!(
+            wire_bytes <= 255,
+            "a valid DNS name: {wire_bytes} wire bytes"
+        );
+    }
+    for (host, asked, question) in [
+        (longest.clone(), true, format!("{longest}.")),
+        (format!("{longest}."), true, format!("{longest}.")),
+        (one_over.clone(), false, format!("{longest}.")),
+        (format!("{one_over}."), false, format!("{longest}.")),
+        (wide_longest.clone(), true, wide_question.clone()),
+        (format!("{wide_longest}."), true, wide_question.clone()),
+        (wide_one_over.clone(), false, wide_question.clone()),
+        (format!("{wide_one_over}."), false, wide_question),
     ] {
         let dns = Dns::start([]).await?;
         let canonical = policy("rdns = false")?
@@ -262,7 +304,7 @@ async fn a_host_of_the_longest_dns_name_is_looked_up_with_or_without_its_root_do
         assert!(
             questions
                 .iter()
-                .all(|question| question.ends_with(&format!(" {longest}."))),
+                .all(|asked_question| asked_question.ends_with(&format!(" {question}"))),
             "{} bytes: {questions:?}",
             host.len()
         );
@@ -271,7 +313,7 @@ async fn a_host_of_the_longest_dns_name_is_looked_up_with_or_without_its_root_do
     Ok(())
 }
 
-/// A lookup that fails leaves the name as it was, and a name longer than a DNS name is
+/// A lookup that fails leaves the name as it was, and a name of more than 253 bytes is
 /// not looked up at all.
 #[tokio::test]
 async fn a_failed_lookup_keeps_the_name() -> Result<(), TestError> {

@@ -519,38 +519,43 @@ impl CanonicalizationPolicy {
     /// `rdns` the name of a reverse lookup of the first address replaces that. A
     /// lookup that fails leaves the name as it was (MIT ignores every lookup
     /// failure here, `sn2princ.c:107-128`), and so does an answer whose name is no host
-    /// name. A name longer than a DNS name (253 characters, the root dot not counted), or one
-    /// that forms no DNS name even by the relaxed rule, is never looked up.
+    /// name.
     ///
     /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
     /// does. This crate reads it at most once per call, by the first lookup that consults it (an IP
     /// literal that `rdns` does not look up and a name that forms no DNS name read nothing), by the
-    /// byte classes of `glibc`, and keeps its lines in file order: a line ends at its first NUL or `#`, words are split by the white space of
-    /// the C locale only (a space, a tab, a vertical tab, a form feed and a carriage return, not a
-    /// no-break space or U+3000), and names are folded to lower case by ASCII only (the Kelvin sign
-    /// is no `k`). A host that it lists is named by the first name of the first line that lists it
-    /// and, with `rdns`, by the first name of the first line that lists the address of that line;
-    /// an address that it lists is named, with `rdns`, by the first name of the first line that
-    /// lists the address, not by a PTR question; and no DNS question is sent for either. An
-    /// IPv4-mapped IPv6 address and the IPv4 address that it maps are one address in the file, and
-    /// for an IPv4 address a `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as
-    /// `glibc` reads a line for the family of the query; the rule is one way, so a `127.0.0.1` line
-    /// does not list `::1`, nor a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address
-    /// (`::10.0.0.4`) is an address of its own in the file. The PTR question for an address that
-    /// the file does not list is asked for the IPv4 address of a mapped address and of an
-    /// IPv4-compatible one other than `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never
-    /// `ip6.arpa`), as `glibc` asks it; `::` is named by nothing: no line and no question. A first
-    /// name that is no host name leaves the host as it is, and so does a CNAME target or a PTR name
-    /// of a DNS answer that is none. A name is a host name when no label is empty or holds a byte
-    /// other than a letter, a digit, a hyphen or an underscore, and the first label does not start
-    /// with a hyphen: `glibc` refuses the same DNS names (`res_hnok`), and it gives a hosts-table
-    /// name whatever it is. Any other address is named by the first PTR record of the DNS answer.
-    /// `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed address on the
-    /// stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes, WSL
-    /// and cloud-init and on the file of the Gentoo handbook, and for a listed host on all of them
-    /// except the cloud-init SUSE template, which lists `localhost` under `127.0.0.1` and `::1`;
-    /// and they compare a host written with its root dot (`kdc.`) as text, so that it finds no
-    /// entry, as here. The names differ where
+    /// byte classes of `glibc`, and keeps its lines in file order: a line ends at its first NUL or
+    /// `#`, words are split by the white space of the C locale only (a space, a tab, a vertical
+    /// tab, a form feed and a carriage return, not a no-break space or U+3000), and names are
+    /// folded to lower case by ASCII only (the Kelvin sign is no `k`). A host that it lists is
+    /// named by the first name of the first line that lists it and, with `rdns`, by the first name
+    /// of the first line that lists the address of that line; an address that it lists is named,
+    /// with `rdns`, by the first name of the first line that lists the address, not by a PTR
+    /// question; and no DNS question is sent for either. An IPv4-mapped IPv6 address and the IPv4
+    /// address that it maps are one address in the file, and for an IPv4 address a `::1` line (in
+    /// any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
+    /// query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
+    /// `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of its own in
+    /// the file. The PTR question for an address that the file does not list is asked for the IPv4
+    /// address of a mapped address and of an IPv4-compatible one other than `::1`
+    /// (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it;
+    /// `::` is named by nothing: no line and no question. A first name that is no host name leaves
+    /// the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is none. A
+    /// name is a host name when no label is empty or holds a byte other than a letter, a digit, a
+    /// hyphen or an underscore, and the first label does not start with a hyphen: `glibc` refuses
+    /// the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. Any other
+    /// address is named by the first PTR record of the DNS answer. `getaddrinfo` and `getnameinfo`
+    /// of `glibc` give the same names for a listed address on the stock hosts files of Debian,
+    /// Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes, WSL and cloud-init and on the file
+    /// of the Gentoo handbook, and for a listed host on all of them except the cloud-init SUSE
+    /// template, which lists `localhost` under `127.0.0.1` and `::1`; and they compare a host
+    /// written with its root dot (`kdc.`) as text, so that it finds no entry, as here. A host of
+    /// more than 253 bytes of text (the root dot not counted) is never looked up, and a host of 253
+    /// bytes written with its root dot is, as for `glibc`; the bytes are those of the UTF-8 text,
+    /// not the characters of the host and not the wire bytes of its DNS name after IDNA, so a host
+    /// of 95 CJK characters (275 bytes of text, a DNS name of 215 wire bytes) is never looked up,
+    /// and a non-ASCII host of at most 253 bytes is looked up in its `xn--` form, for which `glibc`
+    /// sends no question. The names differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
     ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
