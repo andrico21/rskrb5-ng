@@ -448,8 +448,12 @@ fn initial_as_rep(
 /// ETYPE-INFO2 (MIT `fast.c:569-592` strengthens it).
 ///
 /// # Errors
-/// Returns [`Error::UnexpectedStepInput`] for a reply that is no AS-REP, and the enctype,
-/// policy, keytab and derivation errors.
+/// Returns [`Error::UnexpectedStepInput`] for a reply that is no AS-REP, [`Error::Crypto`] for an
+/// enctype the policy refuses as a reply key and for string-to-key parameters the derivation
+/// refuses, [`Error::EnctypeNotRequested`] for an enctype the request did not offer,
+/// [`Error::Keytab`] for a keytab without a matching key, [`Error::Decode`] for an AS-REP or an
+/// ETYPE-INFO2 or ETYPE-INFO entry that does not decode, and [`Error::InvalidString`] for a salt
+/// that is not UTF-8.
 fn initial_reply_key(
     engine: &InitCreds<'_>,
     request: &BuiltAsReq,
@@ -984,7 +988,10 @@ fn encrypted_challenge(
 /// reply key must have been strengthened (RFC 6113 section 5.4.6).
 ///
 /// # Errors
-/// Returns [`Error::Armor`] with [`Fast::ChallengeReply`] otherwise.
+/// Returns [`Error::Armor`] with [`Fast::ChallengeReply`] for a KDC challenge that is missing,
+/// repeated or does not decrypt and for a missing strengthen key, with [`Fast::Codec`] for one
+/// that does not decode, and with the key errors of [`EncryptedChallenge::new`] for an armor or
+/// reply key of an unimplemented enctype.
 fn verify_kdc_challenge(
     engine: &InitCreds<'_>,
     request: &BuiltAsReq,
