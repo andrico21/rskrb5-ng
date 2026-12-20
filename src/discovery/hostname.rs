@@ -49,8 +49,11 @@ where
 
 /// The text of `name` when it is a host name.
 ///
-/// No label is empty or holds a byte other than a letter, a digit, a hyphen or an underscore, the
-/// first label does not start with a hyphen, and the name is not the root.
+/// No label holds a byte other than a letter, a digit, a hyphen or an underscore, the first label
+/// does not start with a hyphen, and the name is not the root. A `Name` has no empty label
+/// (`Label::from_raw_bytes` of `hickory-proto` 0.26.3 refuses an empty slice and every `Name`
+/// constructor goes through it, and the wire decoder reads a zero length byte as the end of the
+/// name), so no check for one is made.
 ///
 /// MIT takes the canonical name that `getaddrinfo` and `getnameinfo` give
 /// (`src/lib/krb5/os/sn2princ.c:103-118`), and `glibc` gives none for a DNS answer whose name is
@@ -68,8 +71,7 @@ where
 /// name: the resolver's escaped text would write a label-initial hyphen as `\-`.
 fn host_text(name: &rr::Name) -> Option<String> {
     let host_label = |(index, label): (usize, &[u8])| {
-        !label.is_empty()
-            && (index > 0 || label.first() != Some(&b'-'))
+        (index > 0 || label.first() != Some(&b'-'))
             && label
                 .iter()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
@@ -386,10 +388,9 @@ where
 /// `::1` and stays `ip6.arpa`. `Ipv6Addr::to_ipv4` reads both forms (and gives `0.0.0.1` for
 /// `::1`, which is kept out here). `::` is refused before any question ([`reverse_name`]).
 fn asked_address(ip: IpAddr) -> IpAddr {
-    let canonical = ip.to_canonical();
-    match canonical {
-        IpAddr::V6(v6) if v6 != Ipv6Addr::LOCALHOST => v6.to_ipv4().map_or(canonical, IpAddr::V4),
-        IpAddr::V4(_) | IpAddr::V6(_) => canonical,
+    match ip {
+        IpAddr::V6(v6) if v6 != Ipv6Addr::LOCALHOST => v6.to_ipv4().map_or(ip, IpAddr::V4),
+        IpAddr::V4(_) | IpAddr::V6(_) => ip,
     }
 }
 
