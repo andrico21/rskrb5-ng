@@ -129,6 +129,24 @@ mod tests {
         )
     }
 
+    /// Whether `failure` refuses the output of the provider `provider` of `interface`.
+    fn refuses_output(failure: &Failure, interface: Interface, provider: &str) -> bool {
+        matches!(
+            failure,
+            Failure::MalformedOutput { interface: found, id, reason: _ }
+                if *found == interface && id == provider
+        )
+    }
+
+    /// Whether `failure` refuses the registration of the provider `provider` of `interface`.
+    fn refuses_registration(failure: &Failure, interface: Interface, provider: &str) -> bool {
+        matches!(
+            failure,
+            Failure::InvalidRegistration { interface: found, id, reason: _ }
+                if *found == interface && id == provider
+        )
+    }
+
     /// Providers keep their registration order; the built-ins use MIT's order.
     #[test]
     fn registration_order_is_deterministic() -> Result<(), Box<dyn Error>> {
@@ -182,11 +200,9 @@ mod tests {
                 .ok_or("invalid id accepted")?;
             assert!(
                 matches!(
-                    failure,
-                    Failure::InvalidId {
-                        interface: _,
-                        id: _
-                    }
+                    &failure,
+                    Failure::InvalidId { interface: Interface::CacheSelector, id: refused }
+                        if refused == id
                 ),
                 "{id}: {failure}"
             );
@@ -655,14 +671,7 @@ mod tests {
                 .err()
                 .ok_or("malformed output accepted")?;
             assert!(
-                matches!(
-                    failure,
-                    Failure::MalformedOutput {
-                        interface: _,
-                        id: _,
-                        reason: _
-                    }
-                ),
+                refuses_output(&failure, Interface::CacheSelector, "bad"),
                 "{failure}"
             );
         }
@@ -941,6 +950,17 @@ mod tests {
             registry.register(Extension::HostRealm(Arc::new(Realms(answer.clone()))))?;
             let result = registry.realms(&config, &RealmQuery::Host("h.example.org"));
             assert_eq!(result.is_ok(), ok, "{answer:?}");
+            if let Err(failure) = &result {
+                let too_many = matches!(
+                    failure,
+                    Failure::OutputTooLarge { interface: Interface::HostRealm, id, limit: 32 }
+                        if id == "fixed"
+                );
+                assert!(
+                    too_many || refuses_output(failure, Interface::HostRealm, "fixed"),
+                    "{answer:?}: {failure}"
+                );
+            }
             let refused = recorder
                 .events
                 .lock()
@@ -991,7 +1011,11 @@ mod tests {
                     "host {host:?} accepted"
                 );
             } else {
-                assert!(located.is_err(), "host {host:?} port {port} refused");
+                let failure = located.err().ok_or("address accepted")?;
+                assert!(
+                    refuses_output(&failure, Interface::ServerLocator, "fixed"),
+                    "host {host:?} port {port}: {failure}"
+                );
             }
         }
         Ok(())
@@ -1027,16 +1051,10 @@ mod tests {
             if ok {
                 assert_eq!(answer?, Some(name.to_owned()), "name {name:?} accepted");
             } else {
+                let failure = answer.err().ok_or("name accepted")?;
                 assert!(
-                    matches!(
-                        answer,
-                        Err(Failure::MalformedOutput {
-                            interface: _,
-                            id: _,
-                            reason: _
-                        })
-                    ),
-                    "name {name:?} refused"
+                    refuses_output(&failure, Interface::LocalAuth, "map"),
+                    "name {name:?}: {failure}"
                 );
             }
         }
@@ -1149,17 +1167,24 @@ mod tests {
                 .err()
                 .ok_or("mechanism accepted")?;
             assert!(
-                matches!(
-                    failure,
-                    Failure::InvalidRegistration {
-                        interface: _,
-                        id: _,
-                        reason: _
-                    }
-                ),
+                refuses_registration(&failure, Interface::GssMechanism, id),
                 "{id}: {failure}"
             );
         }
+        let failure = Registry::new()
+            .register(Extension::GssMechanism(Arc::new(Mechanism(
+                "a b",
+                vec![0x2b],
+            ))))
+            .err()
+            .ok_or("mechanism id accepted")?;
+        assert!(
+            matches!(
+                &failure,
+                Failure::InvalidId { interface: Interface::GssMechanism, id } if id == "a b"
+            ),
+            "{failure}"
+        );
         let mut widest = Registry::new();
         widest.register(Extension::GssMechanism(Arc::new(Mechanism(
             "wide",
@@ -1338,7 +1363,7 @@ mod tests {
             },
         };
 
-        use super::{Arc, Recorder};
+        use super::{Arc, Recorder, refuses_registration};
 
         /// A mechanism whose rounds answer with `answer(round, calls)`.
         struct Mechanism {
@@ -1489,14 +1514,7 @@ mod tests {
                     .err()
                     .ok_or("bad PA types registered")?;
                 assert!(
-                    matches!(
-                        failure,
-                        Failure::InvalidRegistration {
-                            interface: _,
-                            id: _,
-                            reason: _
-                        }
-                    ),
+                    refuses_registration(&failure, Interface::ClientPreauth, "draft9"),
                     "{types:?}: {failure}"
                 );
             }
