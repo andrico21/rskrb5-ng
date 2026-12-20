@@ -80,8 +80,7 @@ pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioReso
 /// `expand`, which reads the file itself, bounded. The read that [`locate_resolver`] keeps with
 /// an explicit server (on Unix; on Windows it reads none) is a decision, not an oversight: the
 /// target addresses of the records are looked up through the resolver, and the file answers
-/// before DNS, as `getaddrinfo` does. The read is unbounded; whether to take it over with the
-/// bounded table of `expand` is left to the owner.
+/// before DNS, as `getaddrinfo` does. The read is unbounded by decision of the owner (2026-12-20).
 ///
 /// # Errors
 ///
@@ -125,8 +124,10 @@ pub(crate) fn dns_resolver_with_hosts(
 /// call site, not the builder, decides it; the helper tests of [`txt_resolver`] and
 /// [`locate_resolver`] pin the helpers and cannot see which one a site uses. The record is made
 /// when the resolver is asked for, before the build, so a failing build is recorded too.
-/// `libtest` runs the tests of one binary on one thread under `--test-threads=1`: a test that
-/// reads the record clears it first ([`built::take`]) and asserts the whole of it.
+/// The record is per thread, and `libtest` gives every test its own thread (measured with the
+/// toolchain 1.100.0, `--test-threads=1` included), so no test sees what another left; a test that
+/// reads the record still clears it first ([`built::take`]) and asserts the whole of it, as a cheap
+/// guard.
 #[cfg(test)]
 pub(crate) mod built {
     use core::cell::RefCell;

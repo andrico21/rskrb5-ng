@@ -15,8 +15,9 @@
 //! choke point of the four discovery sites: the other entry points would reach the machine's
 //! name server.
 //!
-//! `libtest` runs the tests of a binary on one thread under `--test-threads=1`: every test clears
-//! the record first and asserts the whole of it, so none passes on what an earlier test left.
+//! The record is per thread and `libtest` gives every test its own thread (measured with the
+//! toolchain 1.100.0, `--test-threads=1` included): every test still clears the record first and
+//! asserts the whole of it, as a cheap guard, so none passes on what an earlier test left.
 
 use core::{
     error::Error,
