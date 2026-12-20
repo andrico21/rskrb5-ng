@@ -536,7 +536,12 @@ impl CanonicalizationPolicy {
     /// named by the first name of the first line that lists it and, with `rdns`, by the first name
     /// of the first line that lists the address of that line; an address that it lists is named,
     /// with `rdns`, by the first name of the first line that lists the address, not by a PTR
-    /// question; and no DNS question is sent for either. An IPv4-mapped IPv6 address and the IPv4
+    /// question; and no DNS question is sent for either. The resolver is made when the first
+    /// question is about to be sent, so a call that sends none builds none and cannot fail for want
+    /// of one: where `/etc/resolv.conf` is missing or lists no nameserver, a host that the file
+    /// lists, an address that it lists, an IP literal that `rdns` does not look up (and `::`, which
+    /// is named by nothing) and a name that forms no DNS name are still answered, and a lookup that
+    /// needs DNS ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4
     /// address that it maps are one address in the file, and for an IPv4 address a `::1` line (in
     /// any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
     /// query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
@@ -591,8 +596,13 @@ impl CanonicalizationPolicy {
     ///   with it), where `glibc` keeps the address or the host or asks DNS;
     /// - the file cannot be read, is not UTF-8 or is larger than 16 MiB: this takes an empty table
     ///   (a Latin-1 comment is enough to make a file not UTF-8, and `glibc` reads such a file), and
-    ///   every lookup goes to DNS.
+    ///   every lookup goes to DNS;
+    /// - the order of the sources is fixed, the file and then DNS: `getaddrinfo` takes it from
+    ///   `/etc/nsswitch.conf` (`hosts: dns` ignores the file), and `host.conf` and `HOSTALIASES`
+    ///   are not read.
     ///
+    /// The DNS questions of this function go to the explicit DNS server of its transport
+    /// (`Tokio::with_dns_server`) when one is set, and to the system's name servers when it is not.
     /// The resolver of the discovery of servers (URI and SRV records) reads the file too, without a
     /// bound, and takes an empty table when it cannot read it or it is not UTF-8, but only with an
     /// explicit DNS server (`Tokio::with_dns_server`), where it looks the targets of the records up
