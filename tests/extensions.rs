@@ -175,7 +175,7 @@ mod tests {
         );
         registry.register(selector("Realm", Some(Selection::NoHandle)))?;
         let long = "x".repeat(65);
-        for id in ["", "a:b", "a b", "a/b", "a=b", long.as_str()] {
+        for id in ["", "a:b", "a b", "a/b", "a=b", "a\u{e9}b", long.as_str()] {
             let failure = registry
                 .register(selector(id, Some(Selection::NoHandle)))
                 .err()
@@ -195,6 +195,18 @@ mod tests {
         let widest = "x".repeat(64);
         for id in [widest.as_str(), "a_b", "a.b", "a-b", "0Z9"] {
             accepted.register(selector(id, Some(Selection::NoHandle)))?;
+        }
+        // Every ASCII byte in the middle of an id: exactly the documented class is accepted.
+        let class = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-";
+        for byte in 0_u8..=0x7f_u8 {
+            let probe = format!("a{}b", char::from(byte));
+            assert_eq!(
+                Registry::new()
+                    .register(selector(&probe, Some(Selection::NoHandle)))
+                    .is_ok(),
+                class.contains(char::from(byte)),
+                "byte {byte:#04x}"
+            );
         }
         let mut full = Registry::new();
         for index in 0_i32..32_i32 {
