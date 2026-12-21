@@ -185,6 +185,17 @@ mod tests {
             .collect()
     }
 
+    /// The events one consulted provider that declines leaves: `Consulted`, then `Declined`.
+    fn consulted_declined(interface: Interface, id: &str) -> Vec<String> {
+        [
+            Event::Consulted { interface, id },
+            Event::Declined { interface, id },
+        ]
+        .iter()
+        .map(|event| format!("{event:?}"))
+        .collect()
+    }
+
     /// How a driver treats one output of a provider.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Verdict {
@@ -1469,6 +1480,27 @@ mod tests {
             ),
             "{failure}"
         );
+        let mut several = Registry::new();
+        let taken = [vec![0x2b_u8, 0x01], vec![0x2b, 0x02], vec![0x2b, 0x03]];
+        for (id, oid) in ["a", "b", "c"].into_iter().zip(&taken) {
+            several.register(Extension::GssMechanism(Arc::new(Mechanism(
+                id,
+                oid.clone(),
+            ))))?;
+        }
+        for oid in &taken {
+            let failure = several
+                .register(Extension::GssMechanism(Arc::new(Mechanism(
+                    "again",
+                    oid.clone(),
+                ))))
+                .err()
+                .ok_or("taken identifier accepted")?;
+            assert!(
+                refuses_registration(&failure, Interface::GssMechanism, "again"),
+                "{oid:?}: {failure}"
+            );
+        }
         let mut widest = Registry::new();
         widest.register(Extension::GssMechanism(Arc::new(Mechanism(
             "wide",
@@ -1513,6 +1545,107 @@ mod tests {
                 assert!(shortest.gss_mechanism(oid).is_some(), "{id} accepted");
             }
         }
+        Ok(())
+    }
+
+    /// A provider that has no answer is reported as declined, and a denial is a chosen outcome.
+    #[test]
+    fn declined_and_denied_outcomes_are_reported() -> Result<(), Box<dyn Error>> {
+        let config = Config::parse("")?;
+        let principal = Principal::new("R", 1, vec!["bob".to_owned()]);
+        let request = LocateRequest::new("R", LocateService::Kdc, LocateTransport::Tcp);
+        let caches = [cache("alice", "EXAMPLE.ORG")];
+        let server = web("www.example.org", "EXAMPLE.ORG");
+        let (mut registry, recorder) = observed()?;
+        registry.register(Extension::HostRealm(Blank::numbered("blank", 0)))?;
+        registry.register(Extension::ServerLocator(Blank::numbered("blank", 0)))?;
+        registry.register(Extension::LocalAuth(Blank::numbered("blank", 0)))?;
+        registry.register(Extension::CacheSelector(Blank::numbered("blank", 0)))?;
+        assert_eq!(
+            registry.realms(&config, &RealmQuery::Host("h.example.org"))?,
+            None,
+            "realms"
+        );
+        assert_eq!(registry.locate(&request)?, None, "locate");
+        assert_eq!(registry.local_name(&config, &principal)?, None, "local name");
+        assert!(
+            !registry.authorize_local(&config, &principal, "bob"),
+            "a pass allows nothing"
+        );
+        assert_eq!(
+            registry.select_cache(&config, &server, &caches)?,
+            Selection::NoHandle,
+            "selection"
+        );
+        let expected: Vec<String> = [
+            Interface::HostRealm,
+            Interface::ServerLocator,
+            Interface::LocalAuth,
+            Interface::LocalAuth,
+            Interface::CacheSelector,
+        ]
+        .into_iter()
+        .flat_map(|interface| consulted_declined(interface, "blank"))
+        .collect();
+        assert_eq!(recorded(&recorder)?, expected, "declined events");
+        let (mut denying, recorder) = observed()?;
+        denying.register(Extension::LocalAuth(Arc::new(Local {
+            id: "deny",
+            decision: Decision::Deny,
+            name: None,
+        })))?;
+        assert!(
+            !denying.authorize_local(&config, &principal, "bob"),
+            "a denial denies"
+        );
+        assert_eq!(
+            recorded(&recorder)?,
+            consulted_then(Interface::LocalAuth, "deny", None),
+            "a denial is chosen"
+        );
+        Ok(())
+    }
+
+    /// The first provider with an answer ends the consultation: the ones behind it are not asked.
+    #[test]
+    fn first_answer_ends_the_consultation() -> Result<(), Box<dyn Error>> {
+        let config = Config::parse("")?;
+        let principal = Principal::new("R", 1, vec!["bob".to_owned()]);
+        let request = LocateRequest::new("R", LocateService::Kdc, LocateTransport::Tcp);
+        let (mut registry, recorder) = observed()?;
+        let answer = vec![ServerAddress::new("kdc.example.org", 88)];
+        registry.register(Extension::HostRealm(Arc::new(Realms(Some(vec![
+            "FIRST.ORG".to_owned(),
+        ])))))?;
+        registry.register(Extension::HostRealm(Arc::new(FailingRealms)))?;
+        registry.register(Extension::ServerLocator(Arc::new(Locator(answer.clone()))))?;
+        registry.register(Extension::ServerLocator(Arc::new(FailingLocator)))?;
+        registry.register(Extension::LocalAuth(Arc::new(Local {
+            id: "map",
+            decision: Decision::Pass,
+            name: Some("bob".to_owned()),
+        })))?;
+        registry.register(Extension::LocalAuth(Arc::new(Failing)))?;
+        assert_eq!(
+            registry.realms(&config, &RealmQuery::Host("h.example.org"))?,
+            Some(vec!["FIRST.ORG".to_owned()]),
+            "realms"
+        );
+        assert_eq!(registry.locate(&request)?, Some(answer), "locate");
+        assert_eq!(
+            registry.local_name(&config, &principal)?,
+            Some("bob".to_owned()),
+            "local name"
+        );
+        let expected: Vec<String> = [
+            (Interface::HostRealm, "fixed"),
+            (Interface::ServerLocator, "fixed"),
+            (Interface::LocalAuth, "map"),
+        ]
+        .into_iter()
+        .flat_map(|(interface, id)| consulted_then(interface, id, None))
+        .collect();
+        assert_eq!(recorded(&recorder)?, expected, "only the first was asked");
         Ok(())
     }
 
@@ -1811,19 +1944,23 @@ mod tests {
                 "{interface} {id:?}: {failure}"
             );
         }
-        registry.register(make("taken", 1))?;
-        let failure = registry
-            .register(make("taken", 2))
-            .err()
-            .ok_or("duplicate accepted")?;
-        assert!(
-            matches!(
-                &failure,
-                Failure::DuplicateId { interface: found, id }
-                    if *found == interface && id == "taken"
-            ),
-            "{interface}: {failure}"
-        );
+        for (index, id) in ["first", "middle", "last"].into_iter().enumerate() {
+            registry.register(make(id, u8::try_from(index)?.saturating_add(1)))?;
+        }
+        for id in ["last", "first", "middle"] {
+            let failure = registry
+                .register(make(id, 9))
+                .err()
+                .ok_or("duplicate accepted")?;
+            assert!(
+                matches!(
+                    &failure,
+                    Failure::DuplicateId { interface: found, id: refused }
+                        if *found == interface && refused == id
+                ),
+                "{interface} {id}: {failure}"
+            );
+        }
         let mut full = Registry::new();
         for index in 0_u8..32 {
             full.register(make(&format!("p{index}"), index))?;
@@ -2062,13 +2199,18 @@ mod tests {
                     "{etype}: {source}"
                 );
             }
-            let mut registry = Registry::new();
+            let (mut registry, recorder) = observed()?;
             registry.register(mechanism("aes", &[2_i32], vec![(2_i32, timestamp(18)?)]))?;
             let mut session = registry.preauth_session(&config, &policy);
             assert_eq!(
                 session.respond(2, &[], b"body")?.map(|data| data.len()),
                 Some(1),
                 "permitted enctype admitted"
+            );
+            assert_eq!(
+                recorded(&recorder)?,
+                consulted_then(Interface::ClientPreauth, "aes", None),
+                "an admitted answer is chosen"
             );
             Ok(())
         }
