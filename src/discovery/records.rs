@@ -21,8 +21,9 @@ const URI_TYPE: u16 = 256;
 ///
 /// A DNS name of 255 wire bytes holds 253 bytes of ASCII text, and the text of a host that ends in
 /// the root dot is one byte longer. The bytes are those of the UTF-8 text of the host, not its
-/// characters and not the wire bytes of its DNS name after IDNA: a host of 95 CJK characters is 275
-/// bytes of text, and is not looked up although its DNS name is shorter than 255 wire bytes.
+/// characters and not the wire bytes of its DNS name after IDNA: a host of 95 characters (90 CJK
+/// characters and 5 dots) is 275 bytes of text, and is not looked up although its DNS name is
+/// shorter than 255 wire bytes (215 for the host measured).
 pub(crate) const MAX_HOST_BYTES: usize = 253;
 
 /// The resolver of a TXT lookup: it reads no hosts file.
