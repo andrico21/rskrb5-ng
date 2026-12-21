@@ -12,7 +12,7 @@ mod tests {
     extern crate alloc;
 
     use alloc::sync::Arc;
-    use core::error::Error;
+    use core::{error::Error, fmt::Debug, iter};
     use std::{env, fs, process, sync::Mutex};
 
     use rskrb5_ng::{
@@ -228,7 +228,7 @@ mod tests {
         row: &str,
     ) -> Result<(), Box<dyn Error>>
     where
-        T: PartialEq + core::fmt::Debug,
+        T: PartialEq + Debug,
     {
         match (verdict, result) {
             (Verdict::Accepted, Ok(value)) => assert_eq!(&value, accepted, "{row}"),
@@ -291,7 +291,10 @@ mod tests {
         assert_eq!(spaces().len(), 19, "White_Space without the controls");
         let tried = probes();
         assert!(
-            controls().iter().chain(&spaces()).all(|ch| tried.contains(ch)),
+            controls()
+                .iter()
+                .chain(&spaces())
+                .all(|ch| tried.contains(ch)),
             "the grids try every control and white-space character"
         );
     }
@@ -1002,7 +1005,7 @@ mod tests {
         }
         let fitting = "#".repeat(MAX_INCLUDE_BYTES);
         let (mut at_bound, _) = with_profile(Some(&fitting))?;
-        let recorder = watch(&mut at_bound)?;
+        let bound_recorder = watch(&mut at_bound)?;
         assert!(
             at_bound
                 .parse_config("module site:r\n", ParseMode::Compatible)
@@ -1010,13 +1013,13 @@ mod tests {
             "a profile at the bound is accepted"
         );
         assert_eq!(
-            recorded(&recorder)?,
+            recorded(&bound_recorder)?,
             consulted_then(Interface::ProfileProvider, "site", None),
             "a profile at the bound is chosen"
         );
         let huge = "#".repeat(MAX_INCLUDE_BYTES.saturating_add(1));
         let (mut registry, _) = with_profile(Some(&huge))?;
-        let recorder = watch(&mut registry)?;
+        let huge_recorder = watch(&mut registry)?;
         let failure = registry
             .parse_config("module site:r\n", ParseMode::Compatible)
             .err()
@@ -1033,12 +1036,12 @@ mod tests {
             "{failure}"
         );
         assert_eq!(
-            recorded(&recorder)?,
+            recorded(&huge_recorder)?,
             consulted_then(Interface::ProfileProvider, "site", Some(Refusal::TooLarge)),
             "an oversized profile is reported as too large"
         );
         let (mut failing, _) = with_profile(None)?;
-        let recorder = watch(&mut failing)?;
+        let failing_recorder = watch(&mut failing)?;
         let provider_failure = failing
             .parse_config("module site:r\n", ParseMode::Compatible)
             .err()
@@ -1055,7 +1058,7 @@ mod tests {
             "{provider_failure}"
         );
         assert_eq!(
-            recorded(&recorder)?,
+            recorded(&failing_recorder)?,
             consulted_then(Interface::ProfileProvider, "site", Some(Refusal::Failed)),
             "a failing provider is reported as failed"
         );
@@ -1255,10 +1258,7 @@ mod tests {
         }
         let (mut registry, recorder) = observed()?;
         registry.register(Extension::ServerLocator(Arc::new(FailingLocator)))?;
-        let failure = registry
-            .locate(&request)
-            .err()
-            .ok_or("failure ignored")?;
+        let failure = registry.locate(&request).err().ok_or("failure ignored")?;
         assert!(
             matches!(
                 &failure,
@@ -1432,23 +1432,7 @@ mod tests {
             own.to_vec(),
         ))))?;
         assert!(registry.gss_mechanism(&own).is_some(), "lookup by OID");
-        let reserved = [
-            (
-                "krb5",
-                vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02],
-            ),
-            ("spnego", vec![0x2b, 0x06, 0x01, 0x05, 0x05, 0x02]),
-            (
-                "msalias",
-                vec![0x2a, 0x86, 0x48, 0x82, 0xf7, 0x12, 0x01, 0x02, 0x02],
-            ),
-            ("iakerb", vec![0x2b, 0x06, 0x01, 0x05, 0x02, 0x05]),
-            (
-                "negoex",
-                vec![0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x02, 0x1e],
-            ),
-        ];
-        for (id, oid) in reserved.iter().cloned().chain([
+        for (id, oid) in reserved_mechanisms().into_iter().chain([
             ("again", own.to_vec()),
             ("empty", Vec::new()),
             ("lead", vec![0x80, 0x01]),
@@ -1489,7 +1473,7 @@ mod tests {
             ))))?;
         }
         for oid in &taken {
-            let failure = several
+            let refusal = several
                 .register(Extension::GssMechanism(Arc::new(Mechanism(
                     "again",
                     oid.clone(),
@@ -1497,8 +1481,8 @@ mod tests {
                 .err()
                 .ok_or("taken identifier accepted")?;
             assert!(
-                refuses_registration(&failure, Interface::GssMechanism, "again"),
-                "{oid:?}: {failure}"
+                refuses_registration(&refusal, Interface::GssMechanism, "again"),
+                "{oid:?}: {refusal}"
             );
         }
         let mut widest = Registry::new();
@@ -1510,15 +1494,21 @@ mod tests {
             widest.gss_mechanism(&[0x01_u8; 64]).is_some(),
             "an identifier of 64 bytes is accepted"
         );
+        Ok(())
+    }
+
+    /// Identifiers that nest are different identifiers: a zero arc, a child of a built-in
+    /// identifier and a prefix of a taken one register, in either order.
+    #[test]
+    fn gss_mechanism_identifiers_may_nest() -> Result<(), Box<dyn Error>> {
         // A zero arc is valid minimal DER, and an identifier that extends a reserved one is a
         // different identifier: MIT's user-to-user mechanism 1.2.840.113554.1.2.2.3 is the child
         // of the Kerberos one. Only the exact built-in identifiers are reserved.
-        let children = reserved.iter().map(|(name, oid)| {
-            let mut child = oid.clone();
-            child.push(0x03);
-            (*name, child)
+        let children = reserved_mechanisms().into_iter().map(|(name, mut oid)| {
+            oid.push(0x03);
+            (name, oid)
         });
-        for (id, oid) in [("zero", vec![0x2b_u8, 0x00])].into_iter().chain(children) {
+        for (id, oid) in iter::once(("zero", vec![0x2b_u8, 0x00])).chain(children) {
             let mut fresh = Registry::new();
             fresh.register(Extension::GssMechanism(Arc::new(Mechanism(
                 id,
@@ -1530,14 +1520,14 @@ mod tests {
         let one = vec![0x2b_u8];
         let seven = vec![0x2b_u8, 0x7f];
         let deep = vec![0x2b_u8, 0x06, 0x01];
-        for (first, second) in [
-            (("one", &one), ("seven", &seven)),
-            (("seven", &seven), ("one", &one)),
-            (("one", &one), ("deep", &deep)),
-            (("deep", &deep), ("one", &one)),
+        for pair in [
+            [("one", &one), ("seven", &seven)],
+            [("seven", &seven), ("one", &one)],
+            [("one", &one), ("deep", &deep)],
+            [("deep", &deep), ("one", &one)],
         ] {
             let mut shortest = Registry::new();
-            for (id, oid) in [first, second] {
+            for (id, oid) in pair {
                 shortest.register(Extension::GssMechanism(Arc::new(Mechanism(
                     id,
                     oid.clone(),
@@ -1567,7 +1557,11 @@ mod tests {
             "realms"
         );
         assert_eq!(registry.locate(&request)?, None, "locate");
-        assert_eq!(registry.local_name(&config, &principal)?, None, "local name");
+        assert_eq!(
+            registry.local_name(&config, &principal)?,
+            None,
+            "local name"
+        );
         assert!(
             !registry.authorize_local(&config, &principal, "bob"),
             "a pass allows nothing"
@@ -1588,7 +1582,7 @@ mod tests {
         .flat_map(|interface| consulted_declined(interface, "blank"))
         .collect();
         assert_eq!(recorded(&recorder)?, expected, "declined events");
-        let (mut denying, recorder) = observed()?;
+        let (mut denying, denial_events) = observed()?;
         denying.register(Extension::LocalAuth(Arc::new(Local {
             id: "deny",
             decision: Decision::Deny,
@@ -1599,7 +1593,7 @@ mod tests {
             "a denial denies"
         );
         assert_eq!(
-            recorded(&recorder)?,
+            recorded(&denial_events)?,
             consulted_then(Interface::LocalAuth, "deny", None),
             "a denial is chosen"
         );
@@ -1806,6 +1800,9 @@ mod tests {
         }
     }
 
+    /// Builds a registration from an id and an index that makes its identifier and prefix unique.
+    type Maker = fn(&str, u8) -> Extension;
+
     /// A provider of any interface that answers nothing, under a chosen id.
     struct Blank {
         /// Its id.
@@ -1921,9 +1918,11 @@ mod tests {
         }
     }
 
-    /// The registration refusals of `interface` name it: `InvalidId` and `DuplicateId` carry the
-    /// interface and the id, `TooManyProviders` the interface and the bound of 32. `make` builds
-    /// a registration from an id and an index that makes its identifier and prefix unique.
+    /// The registration refusals of `interface` name it.
+    ///
+    /// `InvalidId` and `DuplicateId` carry the interface and the id, `TooManyProviders` the
+    /// interface and the bound of 32. `make` builds a registration from an id and an index that
+    /// makes its identifier and prefix unique.
     fn registration_names_the_interface(
         interface: Interface,
         make: &dyn Fn(&str, u8) -> Extension,
@@ -1983,7 +1982,7 @@ mod tests {
     /// but the preauthentication one (in its own module).
     #[test]
     fn registration_errors_name_the_interface() -> Result<(), Box<dyn Error>> {
-        let makers: [(Interface, fn(&str, u8) -> Extension); 8] = [
+        let makers: [(Interface, Maker); 8] = [
             (Interface::CacheSelector, |id, index| {
                 Extension::CacheSelector(Blank::numbered(id, index))
             }),
@@ -2013,6 +2012,26 @@ mod tests {
             registration_names_the_interface(interface, &make)?;
         }
         Ok(())
+    }
+
+    /// The object identifiers of the built-in mechanisms, by name.
+    fn reserved_mechanisms() -> [(&'static str, Vec<u8>); 5] {
+        [
+            (
+                "krb5",
+                vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02],
+            ),
+            ("spnego", vec![0x2b, 0x06, 0x01, 0x05, 0x05, 0x02]),
+            (
+                "msalias",
+                vec![0x2a, 0x86, 0x48, 0x82, 0xf7, 0x12, 0x01, 0x02, 0x02],
+            ),
+            ("iakerb", vec![0x2b, 0x06, 0x01, 0x05, 0x02, 0x05]),
+            (
+                "negoex",
+                vec![0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x02, 0x1e],
+            ),
+        ]
     }
 
     /// A mechanism with a fixed object identifier.
@@ -2388,7 +2407,12 @@ mod tests {
             let (mut watched, recorder) = observed()?;
             watched.register(mechanism("cookie", &[150_i32], Vec::new()))?;
             let mut failing = watched.preauth_session(&config, &policy);
-            drop(failing.respond(150, &[], b"").err().ok_or("failure ignored")?);
+            drop(
+                failing
+                    .respond(150, &[], b"")
+                    .err()
+                    .ok_or("failure ignored")?,
+            );
             assert_eq!(
                 recorded(&recorder)?,
                 consulted_then(Interface::ClientPreauth, "cookie", Some(Refusal::Failed)),
