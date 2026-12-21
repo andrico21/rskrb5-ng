@@ -77,7 +77,9 @@ impl fmt::Debug for ReplyInput<'_> {
 /// # Errors
 /// Returns [`Error::Unavailable`] without the leaf, [`Error::Provider`] for a failure of the
 /// identity provider or of the signer, and [`Error::Random`] and [`Error::Malformed`] for a key
-/// generation or an encoding that fails.
+/// generation or an encoding that fails. [`Error::Malformed`] is also returned for an identity
+/// certificate that is no canonical DER X.509 certificate: the identity constructors check the
+/// length and the size of the chain only.
 pub(crate) fn request(
     exchange: &Exchange,
     input: &RequestInput<'_>,

@@ -66,7 +66,7 @@ pub(super) fn software_signer(
 /// The DER PA-PK-AS-REQ for `input` and the ephemeral key it proposes.
 ///
 /// # Errors
-/// Returns the key-agreement, encoding and signing errors.
+/// Returns the errors of `exchange::request`, which lists each cause.
 pub(super) fn request(
     identity: Option<&Identity>,
     group: DhGroup,
