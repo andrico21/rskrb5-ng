@@ -563,7 +563,8 @@ impl CanonicalizationPolicy {
     /// of the Tokio runtime that polls the call, so a large file does not stall the other tasks of
     /// the worker. A call that is polled outside a Tokio runtime can be answered only from the
     /// table (a listed host, an IP literal that `rdns` does not look up, `::`), and reads the file
-    /// on the polling thread.
+    /// on the polling thread; a lookup that has use for the resolver panics there, as the resolver
+    /// needs the reactor of a runtime.
     ///
     /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
     /// does. This crate reads it at most once per call, by the first lookup that consults it (an IP
