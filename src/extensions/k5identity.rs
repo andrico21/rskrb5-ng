@@ -73,7 +73,8 @@ fn constraint(name: &[u8], pattern: &[u8], server: &Principal) -> bool {
 /// `/` separates components, the first unescaped `@` starts the realm, and
 /// `\n`, `\t`, `\b`, `\0` and `\<char>` are escapes. A missing realm takes the
 /// default realm; without one the line does not match. A principal with an
-/// empty realm, a control character or too many components never matches.
+/// empty realm or component, a control character, a realm or component over
+/// `MAX_NAME_BYTES` bytes or more than `MAX_NAMES` components never matches.
 fn parse_principal(field: &[u8], default_realm: Option<&str>) -> Option<Principal> {
     let mut components: Vec<Vec<u8>> = vec![Vec::new()];
     let mut realm: Option<Vec<u8>> = None;

@@ -171,7 +171,17 @@ mod tests {
             user("a/b@c", "R"),
             "escaped separators"
         );
-        for line in ["bob@R@S\n", "bob@R/x\n", "bob@\n", "bob\\\n", "bob\\n@R\n"] {
+        for line in [
+            "bob@R@S\n",
+            "bob@R/x\n",
+            "bob@\n",
+            "bob\\\n",
+            "bob\\n@R\n",
+            "bob/@R\n",
+            "/bob@R\n",
+            "a//b@R\n",
+            "@R\n",
+        ] {
             assert_eq!(choose(line.as_bytes(), &web, Some("D")), None, "{line}");
         }
         Ok(())

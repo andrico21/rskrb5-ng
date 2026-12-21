@@ -12,7 +12,7 @@ mod tests {
     extern crate alloc;
 
     use alloc::sync::Arc;
-    use core::error::Error;
+    use core::{error::Error, fmt::Debug, iter};
     use std::{env, fs, process, sync::Mutex};
 
     use rskrb5_ng::{
@@ -23,8 +23,8 @@ mod tests {
             CacheCandidate, CacheSelector, Decision, Event, Extension, GssMechanism, HostRealm,
             HostnameSelector, Interface, K5Identity, LibraryObserver, LocalAuth, LocateRequest,
             LocateService, LocateTransport, Priority, ProfileProvider, ProviderError, RealmQuery,
-            RealmSelector, Registry, Selection, SelectionRequest, ServerAddress, ServerLocator,
-            StoreProvider,
+            RealmSelector, Refusal, Registry, Selection, SelectionRequest, ServerAddress,
+            ServerLocator, StoreProvider,
         },
         keytab::stores::{KeyStore, KeytabType},
     };
@@ -147,6 +147,161 @@ mod tests {
         )
     }
 
+    /// A registry that holds a fresh recorder as its observer.
+    fn observed() -> Result<(Registry, Arc<Recorder>), Box<dyn Error>> {
+        let mut registry = Registry::new();
+        let recorder = watch(&mut registry)?;
+        Ok((registry, recorder))
+    }
+
+    /// Register a fresh recorder as an observer of `registry`.
+    fn watch(registry: &mut Registry) -> Result<Arc<Recorder>, Box<dyn Error>> {
+        let recorder = Arc::new(Recorder::default());
+        registry.register(Extension::LibraryObserver(Arc::<Recorder>::clone(
+            &recorder,
+        )))?;
+        Ok(recorder)
+    }
+
+    /// The events `recorder` holds so far, rendered.
+    fn recorded(recorder: &Recorder) -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(recorder
+            .events
+            .lock()
+            .map_err(|_poisoned| "poisoned")?
+            .clone())
+    }
+
+    /// The events one consulted provider leaves: `Consulted`, then `Chosen` or the refusal.
+    fn consulted_then(interface: Interface, id: &str, refusal: Option<Refusal>) -> Vec<String> {
+        let last = refusal.map_or(Event::Chosen { interface, id }, |reason| Event::Refused {
+            interface,
+            id,
+            reason,
+        });
+        [Event::Consulted { interface, id }, last]
+            .iter()
+            .map(|event| format!("{event:?}"))
+            .collect()
+    }
+
+    /// The events one consulted provider that declines leaves: `Consulted`, then `Declined`.
+    fn consulted_declined(interface: Interface, id: &str) -> Vec<String> {
+        [
+            Event::Consulted { interface, id },
+            Event::Declined { interface, id },
+        ]
+        .iter()
+        .map(|event| format!("{event:?}"))
+        .collect()
+    }
+
+    /// How a driver treats one output of a provider.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Verdict {
+        /// The output is chosen unchanged.
+        Accepted,
+        /// The output is refused as malformed.
+        Malformed,
+        /// The output is refused as over its bound.
+        TooLarge,
+    }
+
+    impl Verdict {
+        /// The refusal the observers see; `None` when the output is chosen.
+        fn refusal(self) -> Option<Refusal> {
+            match self {
+                Self::Accepted => None,
+                Self::Malformed => Some(Refusal::Malformed),
+                Self::TooLarge => Some(Refusal::TooLarge),
+            }
+        }
+    }
+
+    /// Check `result` against `verdict` for the provider `provider` of `interface`: the output
+    /// itself when accepted, otherwise exactly the refusal the verdict names.
+    fn check_verdict<T>(
+        result: Result<T, Failure>,
+        verdict: Verdict,
+        accepted: &T,
+        (interface, provider): (Interface, &str),
+        row: &str,
+    ) -> Result<(), Box<dyn Error>>
+    where
+        T: PartialEq + Debug,
+    {
+        match (verdict, result) {
+            (Verdict::Accepted, Ok(value)) => assert_eq!(&value, accepted, "{row}"),
+            (Verdict::Accepted, Err(failure)) => {
+                return Err(format!("{row} refused: {failure}").into());
+            }
+            (Verdict::Malformed, Err(failure)) => assert!(
+                refuses_output(&failure, interface, provider),
+                "{row}: {failure}"
+            ),
+            (Verdict::TooLarge, Err(failure)) => assert!(
+                matches!(
+                    &failure,
+                    Failure::OutputTooLarge { interface: found, id, limit: 32 }
+                        if *found == interface && id == provider
+                ),
+                "{row}: {failure}"
+            ),
+            (Verdict::Malformed | Verdict::TooLarge, Ok(value)) => {
+                return Err(format!("{row} accepted: {value:?}").into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Every Unicode control character (general category `Cc`), found by program.
+    fn controls() -> Vec<char> {
+        (0_u32..=0x0010_ffff)
+            .filter_map(char::from_u32)
+            .filter(|ch| ch.is_control())
+            .collect()
+    }
+
+    /// Every `White_Space` character that is not a control character, found by program.
+    fn spaces() -> Vec<char> {
+        (0_u32..=0x0010_ffff)
+            .filter_map(char::from_u32)
+            .filter(|ch| ch.is_whitespace() && !ch.is_control())
+            .collect()
+    }
+
+    /// The characters the grids try: Latin-1, every white-space character and three characters of
+    /// the higher planes.
+    fn probes() -> Vec<char> {
+        let mut chars: Vec<char> = (0_u8..=0xff_u8).map(char::from).collect();
+        chars.extend(spaces().into_iter().filter(|ch| u32::from(*ch) > 0xff));
+        chars.extend(['\u{4e2d}', '\u{1f600}', '\u{10ffff}']);
+        chars
+    }
+
+    /// `ch` as the first, a middle and the last character of a three-character text.
+    fn at_each_position(ch: char) -> [String; 3] {
+        [format!("{ch}ab"), format!("a{ch}b"), format!("ab{ch}")]
+    }
+
+    /// The control and white-space characters the probes leave out.
+    fn untried() -> Vec<char> {
+        let tried = probes();
+        controls()
+            .into_iter()
+            .chain(spaces())
+            .filter(|ch| !tried.contains(ch))
+            .collect()
+    }
+
+    /// The classes the grids below walk are the ones the validators name.
+    #[test]
+    fn character_classes_are_complete() {
+        assert_eq!(controls().len(), 65, "C0, DEL and C1");
+        assert_eq!(spaces().len(), 19, "White_Space without the controls");
+        assert_eq!(untried(), Vec::<char>::new(), "the grids try every one");
+    }
+
     /// Providers keep their registration order; the built-ins use MIT's order.
     #[test]
     fn registration_order_is_deterministic() -> Result<(), Box<dyn Error>> {
@@ -177,6 +332,13 @@ mod tests {
             "no identity file"
         );
         Ok(())
+    }
+
+    /// Whether a cache selector with the id `id` registers.
+    fn id_registers(id: &str) -> bool {
+        Registry::new()
+            .register(selector(id, Some(Selection::NoHandle)))
+            .is_ok()
     }
 
     /// A repeated id is refused per interface; ids are validated and bounded.
@@ -212,17 +374,16 @@ mod tests {
         for id in [widest.as_str(), "a_b", "a.b", "a-b", "0Z9"] {
             accepted.register(selector(id, Some(Selection::NoHandle)))?;
         }
-        // Every ASCII byte in the middle of an id: exactly the documented class is accepted.
+        // Every probe character at the first, a middle and the last position of an id: exactly the
+        // documented class is accepted (`.x`, `x.`, `-x`, `x-`, `_x` and `x_` among it).
         let class = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-";
-        for byte in 0_u8..=0x7f_u8 {
-            let probe = format!("a{}b", char::from(byte));
-            assert_eq!(
-                Registry::new()
-                    .register(selector(&probe, Some(Selection::NoHandle)))
-                    .is_ok(),
-                class.contains(char::from(byte)),
-                "byte {byte:#04x}"
-            );
+        for ch in probes() {
+            for probe in at_each_position(ch) {
+                assert_eq!(id_registers(&probe), class.contains(ch), "{probe:?}");
+            }
+        }
+        for id in [".", "..", "-", "_", "-.", "_-", "a.", "a-", "a_"] {
+            assert!(id_registers(id), "{id:?} is in the class");
         }
         let mut full = Registry::new();
         for index in 0_i32..32_i32 {
@@ -636,6 +797,21 @@ mod tests {
             Some(Selection::Principal(Box::new(Principal::new(
                 "R",
                 1,
+                vec![String::new()],
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "R",
+                1,
+                vec!["ok".to_owned(), String::new()],
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "R",
+                1,
+                vec![String::new(), "ok".to_owned()],
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "R",
+                1,
                 vec!["a\nb".to_owned()],
             )))),
             Some(Selection::Principal(Box::new(Principal::new(
@@ -664,8 +840,8 @@ mod tests {
                 vec!["ok".to_owned(), "c".repeat(1025)],
             )))),
         ] {
-            let mut registry = Registry::new();
-            registry.register(selector("bad", answer))?;
+            let (mut registry, recorder) = observed()?;
+            registry.register(selector("bad", answer.clone()))?;
             let failure = registry
                 .select_cache(&config, &server, &caches)
                 .err()
@@ -674,8 +850,13 @@ mod tests {
                 refuses_output(&failure, Interface::CacheSelector, "bad"),
                 "{failure}"
             );
+            assert_eq!(
+                recorded(&recorder)?,
+                consulted_then(Interface::CacheSelector, "bad", Some(Refusal::Malformed)),
+                "events: {answer:?}"
+            );
         }
-        let mut registry = Registry::new();
+        let (mut registry, recorder) = observed()?;
         registry.register(selector("broken", None))?;
         registry.register(selector("later", Some(Selection::Cache(0))))?;
         let failure = registry
@@ -684,14 +865,16 @@ mod tests {
             .ok_or("failure ignored")?;
         assert!(
             matches!(
-                failure,
-                Failure::CallFailed {
-                    interface: _,
-                    id: _,
-                    source: _
-                }
+                &failure,
+                Failure::CallFailed { interface: Interface::CacheSelector, id, source: _ }
+                    if id == "broken"
             ),
             "{failure}"
+        );
+        assert_eq!(
+            recorded(&recorder)?,
+            consulted_then(Interface::CacheSelector, "broken", Some(Refusal::Failed)),
+            "the failing selector stops the selection"
         );
         Ok(())
     }
@@ -807,7 +990,8 @@ mod tests {
                 "unknown module",
             ),
         ] {
-            let (registry, _) = with_profile(Some(text))?;
+            let (mut registry, _) = with_profile(Some(text))?;
+            let recorder = watch(&mut registry)?;
             let failure = registry
                 .parse_config("module site:r\n", ParseMode::Compatible)
                 .err()
@@ -816,17 +1000,29 @@ mod tests {
                 matches!(failure, Failure::Config(_)),
                 "{rejected}: {failure}"
             );
+            assert_eq!(
+                recorded(&recorder)?,
+                consulted_then(Interface::ProfileProvider, "site", Some(Refusal::Malformed)),
+                "{rejected}: a refused profile is reported as malformed"
+            );
         }
         let fitting = "#".repeat(MAX_INCLUDE_BYTES);
-        let (at_bound, _) = with_profile(Some(&fitting))?;
+        let (mut at_bound, _) = with_profile(Some(&fitting))?;
+        let bound_recorder = watch(&mut at_bound)?;
         assert!(
             at_bound
                 .parse_config("module site:r\n", ParseMode::Compatible)
                 .is_ok(),
             "a profile at the bound is accepted"
         );
+        assert_eq!(
+            recorded(&bound_recorder)?,
+            consulted_then(Interface::ProfileProvider, "site", None),
+            "a profile at the bound is chosen"
+        );
         let huge = "#".repeat(MAX_INCLUDE_BYTES.saturating_add(1));
-        let (registry, _) = with_profile(Some(&huge))?;
+        let (mut registry, _) = with_profile(Some(&huge))?;
+        let huge_recorder = watch(&mut registry)?;
         let failure = registry
             .parse_config("module site:r\n", ParseMode::Compatible)
             .err()
@@ -842,7 +1038,13 @@ mod tests {
             ),
             "{failure}"
         );
-        let (failing, _) = with_profile(None)?;
+        assert_eq!(
+            recorded(&huge_recorder)?,
+            consulted_then(Interface::ProfileProvider, "site", Some(Refusal::TooLarge)),
+            "an oversized profile is reported as too large"
+        );
+        let (mut failing, _) = with_profile(None)?;
+        let failing_recorder = watch(&mut failing)?;
         let provider_failure = failing
             .parse_config("module site:r\n", ParseMode::Compatible)
             .err()
@@ -857,6 +1059,11 @@ mod tests {
                 }
             ),
             "{provider_failure}"
+        );
+        assert_eq!(
+            recorded(&failing_recorder)?,
+            consulted_then(Interface::ProfileProvider, "site", Some(Refusal::Failed)),
+            "a failing provider is reported as failed"
         );
         let any: Any = Any::Extensions(provider_failure);
         assert!(any.to_string().starts_with("extension error"), "{any}");
@@ -917,107 +1124,157 @@ mod tests {
         Ok(())
     }
 
-    /// Host-realm outputs are validated: a name is bounded and holds no control character.
+    /// Host-realm outputs are validated: a name is bounded and holds no control character, a
+    /// list is bounded, and one bad entry refuses the whole list.
     #[test]
     fn provider_outputs_are_validated() -> Result<(), Box<dyn Error>> {
         let config = Config::parse("")?;
-        for (answer, ok) in [
-            (Some(vec!["EXAMPLE.ORG".to_owned()]), true),
-            (Some(Vec::new()), false),
-            (Some(vec![String::new()]), false),
-            (Some(vec!["A\u{7}B".to_owned()]), false),
-            (Some(vec!["a\u{85}b".to_owned()]), false),
-            (Some(vec!["a\u{7f}b".to_owned()]), false),
-            (Some(vec!["a\0b".to_owned()]), false),
-            (Some(vec!["a\u{1f}b".to_owned()]), false),
-            (Some(vec!["a\u{80}b".to_owned()]), false),
-            (Some(vec!["a\u{9f}b".to_owned()]), false),
-            (Some(vec!["a b".to_owned()]), true),
-            (Some(vec!["a\u{a0}b".to_owned()]), true),
-            (Some(vec!["a~\u{a1}b".to_owned()]), true),
-            (Some(vec!["a".repeat(1024)]), true),
-            (Some(vec!["a".repeat(1025)]), false),
-            (Some(vec!["\u{e9}".repeat(512)]), true),
-            (Some(vec!["\u{e9}".repeat(513)]), false),
-            (Some(vec!["R".to_owned(); 32]), true),
-            (Some(vec!["R".to_owned(); 33]), false),
-        ] {
-            let recorder = Arc::new(Recorder::default());
-            let mut registry = Registry::new();
-            registry.register(Extension::LibraryObserver(Arc::<Recorder>::clone(
-                &recorder,
-            )))?;
-            registry.register(Extension::HostRealm(Arc::new(Realms(answer.clone()))))?;
-            let result = registry.realms(&config, &RealmQuery::Host("h.example.org"));
-            assert_eq!(result.is_ok(), ok, "{answer:?}");
-            if let Err(failure) = &result {
-                let too_many = matches!(
-                    failure,
-                    Failure::OutputTooLarge { interface: Interface::HostRealm, id, limit: 32 }
-                        if id == "fixed"
-                );
-                assert!(
-                    too_many || refuses_output(failure, Interface::HostRealm, "fixed"),
-                    "{answer:?}: {failure}"
-                );
-            }
-            let refused = recorder
-                .events
-                .lock()
-                .map_err(|_poisoned| "poisoned")?
-                .iter()
-                .any(|event| event.starts_with("Refused"));
-            assert_eq!(refused, !ok, "refusal reported: {answer:?}");
+        let mut rows = vec![
+            (vec!["EXAMPLE.ORG".to_owned()], Verdict::Accepted),
+            (Vec::new(), Verdict::Malformed),
+            (vec![String::new()], Verdict::Malformed),
+            (vec!["a".repeat(1024)], Verdict::Accepted),
+            (vec!["a".repeat(1025)], Verdict::Malformed),
+            (vec!["\u{e9}".repeat(512)], Verdict::Accepted),
+            (vec!["\u{e9}".repeat(513)], Verdict::Malformed),
+            (vec!["R".to_owned(); 32], Verdict::Accepted),
+            (vec!["R".to_owned(); 33], Verdict::TooLarge),
+            (
+                vec!["R".to_owned(), "a\u{7}b".to_owned()],
+                Verdict::Malformed,
+            ),
+            (
+                vec!["a\u{7}b".to_owned(), "R".to_owned()],
+                Verdict::Malformed,
+            ),
+        ];
+        // Every control character is refused, every other character is kept, at each position.
+        for ch in probes() {
+            let verdict = if ch.is_control() {
+                Verdict::Malformed
+            } else {
+                Verdict::Accepted
+            };
+            rows.extend(at_each_position(ch).map(|realm| (vec![realm], verdict)));
         }
+        for (answer, verdict) in rows {
+            let (mut registry, recorder) = observed()?;
+            registry.register(Extension::HostRealm(Arc::new(Realms(Some(answer.clone())))))?;
+            let result = registry.realms(&config, &RealmQuery::Host("h.example.org"));
+            check_verdict(
+                result,
+                verdict,
+                &Some(answer.clone()),
+                (Interface::HostRealm, "fixed"),
+                &format!("{answer:?}"),
+            )?;
+            assert_eq!(
+                recorded(&recorder)?,
+                consulted_then(Interface::HostRealm, "fixed", verdict.refusal()),
+                "events: {answer:?}"
+            );
+        }
+        let (mut registry, recorder) = observed()?;
+        registry.register(Extension::HostRealm(Arc::new(FailingRealms)))?;
+        let failure = registry
+            .realms(&config, &RealmQuery::Host("h.example.org"))
+            .err()
+            .ok_or("failure ignored")?;
+        assert!(
+            matches!(
+                &failure,
+                Failure::CallFailed { interface: Interface::HostRealm, id, source: _ }
+                    if id == "failing"
+            ),
+            "{failure}"
+        );
+        assert_eq!(
+            recorded(&recorder)?,
+            consulted_then(Interface::HostRealm, "failing", Some(Refusal::Failed)),
+            "a failing mapper is reported as failed"
+        );
         Ok(())
     }
 
     /// A locator's addresses are validated: the port, and the host as a valid name that holds no
-    /// white space and no path separator.
+    /// white space and no path separator; the list is bounded and one bad address refuses it.
     #[test]
     fn locator_outputs_are_validated() -> Result<(), Box<dyn Error>> {
         let request = LocateRequest::new("R", LocateService::Kdc, LocateTransport::Tcp);
-        let widest = "k".repeat(1024);
-        let too_long = "k".repeat(1025);
-        let accents = "\u{e9}".repeat(512);
-        let too_many_accents = "\u{e9}".repeat(513);
-        for (host, port, ok) in [
-            ("kdc.example.org", 88, true),
-            ("k", 88, true),
-            (widest.as_str(), 88, true),
-            (accents.as_str(), 88, true),
-            (too_many_accents.as_str(), 88, false),
-            ("kdc.example.org", 0, false),
-            ("", 88, false),
-            ("kdc example.org", 88, false),
-            ("kdc/example.org", 88, false),
-            ("kdc\u{a0}x", 88, false),
-            ("kdc\u{2003}x", 88, false),
-            ("kdc\u{3000}x", 88, false),
-            ("kdc\0x", 88, false),
-            ("kdc\u{7f}x", 88, false),
-            ("kdc\u{7}x", 88, false),
-            (too_long.as_str(), 88, false),
+        let single = |host: String, port: u16| vec![ServerAddress::new(host, port)];
+        let good = ServerAddress::new("kdc.example.org", 88);
+        let mut rows = vec![
+            (single("kdc.example.org".to_owned(), 88), Verdict::Accepted),
+            (single("kdc.example.org".to_owned(), 1), Verdict::Accepted),
+            (
+                single("kdc.example.org".to_owned(), u16::MAX),
+                Verdict::Accepted,
+            ),
+            (single("k".to_owned(), 88), Verdict::Accepted),
+            (single("k".repeat(1024), 88), Verdict::Accepted),
+            (single("\u{e9}".repeat(512), 88), Verdict::Accepted),
+            (single("\u{e9}".repeat(513), 88), Verdict::Malformed),
+            (single("kdc.example.org".to_owned(), 0), Verdict::Malformed),
+            (single(String::new(), 88), Verdict::Malformed),
+            (single("k".repeat(1025), 88), Verdict::Malformed),
+            (Vec::new(), Verdict::Malformed),
+            (vec![good.clone(); 32], Verdict::Accepted),
+            (vec![good.clone(); 33], Verdict::TooLarge),
+        ];
+        for bad in [
+            ServerAddress::new("a\u{7}b", 88),
+            ServerAddress::new("a b", 88),
+            ServerAddress::new("a/b", 88),
+            ServerAddress::new("kdc.example.org", 0),
         ] {
-            let mut registry = Registry::new();
-            registry.register(Extension::ServerLocator(Arc::new(Locator(vec![
-                ServerAddress::new(host, port),
-            ]))))?;
-            let located = registry.locate(&request);
-            if ok {
-                assert_eq!(
-                    located?,
-                    Some(vec![ServerAddress::new(host, port)]),
-                    "host {host:?} accepted"
-                );
-            } else {
-                let failure = located.err().ok_or("address accepted")?;
-                assert!(
-                    refuses_output(&failure, Interface::ServerLocator, "fixed"),
-                    "host {host:?} port {port}: {failure}"
-                );
-            }
+            rows.push((vec![good.clone(), bad.clone()], Verdict::Malformed));
+            rows.push((vec![bad, good.clone()], Verdict::Malformed));
         }
+        // Every control and white-space character and the path separator is refused, every other
+        // character is kept, at each position.
+        for ch in probes() {
+            let verdict = if ch.is_control() || ch.is_whitespace() || ch == '/' {
+                Verdict::Malformed
+            } else {
+                Verdict::Accepted
+            };
+            rows.extend(at_each_position(ch).map(|host| (single(host, 88), verdict)));
+        }
+        for (addresses, verdict) in rows {
+            let (mut registry, recorder) = observed()?;
+            registry.register(Extension::ServerLocator(Arc::new(Locator(
+                addresses.clone(),
+            ))))?;
+            let located = registry.locate(&request);
+            check_verdict(
+                located,
+                verdict,
+                &Some(addresses.clone()),
+                (Interface::ServerLocator, "fixed"),
+                &format!("{addresses:?}"),
+            )?;
+            assert_eq!(
+                recorded(&recorder)?,
+                consulted_then(Interface::ServerLocator, "fixed", verdict.refusal()),
+                "events: {addresses:?}"
+            );
+        }
+        let (mut registry, recorder) = observed()?;
+        registry.register(Extension::ServerLocator(Arc::new(FailingLocator)))?;
+        let failure = registry.locate(&request).err().ok_or("failure ignored")?;
+        assert!(
+            matches!(
+                &failure,
+                Failure::CallFailed { interface: Interface::ServerLocator, id, source: _ }
+                    if id == "failing"
+            ),
+            "{failure}"
+        );
+        assert_eq!(
+            recorded(&recorder)?,
+            consulted_then(Interface::ServerLocator, "failing", Some(Refusal::Failed)),
+            "a failing locator is reported as failed"
+        );
         Ok(())
     }
 
@@ -1026,38 +1283,65 @@ mod tests {
     fn local_name_outputs_are_validated() -> Result<(), Box<dyn Error>> {
         let config = Config::parse("")?;
         let principal = Principal::new("R", 1, vec!["bob".to_owned()]);
-        let widest = "a".repeat(1024);
-        let too_long = "a".repeat(1025);
-        let too_many_accents = "\u{e9}".repeat(513);
-        for (name, ok) in [
-            ("bob", true),
-            ("a b", true),
-            ("a", true),
-            (widest.as_str(), true),
-            (too_many_accents.as_str(), false),
-            ("../root", false),
-            ("", false),
-            ("a\0b", false),
-            ("a\u{7f}b", false),
-            (too_long.as_str(), false),
-        ] {
-            let mut registry = Registry::new();
+        let mut rows = vec![
+            ("bob".to_owned(), Verdict::Accepted),
+            ("a".to_owned(), Verdict::Accepted),
+            ("a".repeat(1024), Verdict::Accepted),
+            ("\u{e9}".repeat(513), Verdict::Malformed),
+            ("../root".to_owned(), Verdict::Malformed),
+            (String::new(), Verdict::Malformed),
+            ("a".repeat(1025), Verdict::Malformed),
+        ];
+        // Every control character and the path separator is refused, every other character
+        // (white space included) is kept, at each position.
+        for ch in probes() {
+            let verdict = if ch.is_control() || ch == '/' {
+                Verdict::Malformed
+            } else {
+                Verdict::Accepted
+            };
+            rows.extend(at_each_position(ch).map(|name| (name, verdict)));
+        }
+        for (name, verdict) in rows {
+            let (mut registry, recorder) = observed()?;
             registry.register(Extension::LocalAuth(Arc::new(Local {
                 id: "map",
                 decision: Decision::Pass,
-                name: Some(name.to_owned()),
+                name: Some(name.clone()),
             })))?;
             let answer = registry.local_name(&config, &principal);
-            if ok {
-                assert_eq!(answer?, Some(name.to_owned()), "name {name:?} accepted");
-            } else {
-                let failure = answer.err().ok_or("name accepted")?;
-                assert!(
-                    refuses_output(&failure, Interface::LocalAuth, "map"),
-                    "name {name:?}: {failure}"
-                );
-            }
+            check_verdict(
+                answer,
+                verdict,
+                &Some(name.clone()),
+                (Interface::LocalAuth, "map"),
+                &format!("name {name:?}"),
+            )?;
+            assert_eq!(
+                recorded(&recorder)?,
+                consulted_then(Interface::LocalAuth, "map", verdict.refusal()),
+                "events: name {name:?}"
+            );
         }
+        let (mut registry, recorder) = observed()?;
+        registry.register(Extension::LocalAuth(Arc::new(Failing)))?;
+        let failure = registry
+            .local_name(&config, &principal)
+            .err()
+            .ok_or("failure ignored")?;
+        assert!(
+            matches!(
+                &failure,
+                Failure::CallFailed { interface: Interface::LocalAuth, id, source: _ }
+                    if id == "failing"
+            ),
+            "{failure}"
+        );
+        assert_eq!(
+            recorded(&recorder)?,
+            consulted_then(Interface::LocalAuth, "failing", Some(Refusal::Failed)),
+            "a failing mapper is reported as failed"
+        );
         Ok(())
     }
 
@@ -1111,7 +1395,7 @@ mod tests {
                 "{decisions:?}"
             );
         }
-        let mut registry = Registry::new();
+        let (mut registry, recorder) = observed()?;
         registry.register(Extension::LocalAuth(Arc::new(Local {
             id: "allow",
             decision: Decision::Allow,
@@ -1121,6 +1405,17 @@ mod tests {
         assert!(
             !registry.authorize_local(&config, &principal, "bob"),
             "failure denies"
+        );
+        let mut expected = consulted_then(Interface::LocalAuth, "allow", None);
+        expected.extend(consulted_then(
+            Interface::LocalAuth,
+            "failing",
+            Some(Refusal::Failed),
+        ));
+        assert_eq!(
+            recorded(&recorder)?,
+            expected,
+            "the failure is reported as failed"
         );
         let disabled = Config::parse("[plugins]\n localauth = {\n disable = failing\n }\n")?;
         assert!(
@@ -1140,28 +1435,15 @@ mod tests {
             own.to_vec(),
         ))))?;
         assert!(registry.gss_mechanism(&own).is_some(), "lookup by OID");
-        for (id, oid) in [
-            (
-                "krb5",
-                vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02],
-            ),
-            ("spnego", vec![0x2b, 0x06, 0x01, 0x05, 0x05, 0x02]),
-            (
-                "msalias",
-                vec![0x2a, 0x86, 0x48, 0x82, 0xf7, 0x12, 0x01, 0x02, 0x02],
-            ),
-            ("iakerb", vec![0x2b, 0x06, 0x01, 0x05, 0x02, 0x05]),
-            (
-                "negoex",
-                vec![0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x02, 0x1e],
-            ),
+        for (id, oid) in reserved_mechanisms().into_iter().chain([
             ("again", own.to_vec()),
             ("empty", Vec::new()),
+            ("lead", vec![0x80, 0x01]),
             ("padded", vec![0x2b, 0x80, 0x01]),
             ("open", vec![0x2b, 0x86]),
             ("unterminated", vec![0x2b, 0x81, 0x80]),
             ("long", vec![0x01; 65]),
-        ] {
+        ]) {
             let failure = registry
                 .register(Extension::GssMechanism(Arc::new(Mechanism(id, oid))))
                 .err()
@@ -1185,6 +1467,27 @@ mod tests {
             ),
             "{failure}"
         );
+        let mut several = Registry::new();
+        let taken = [vec![0x2b_u8, 0x01], vec![0x2b, 0x02], vec![0x2b, 0x03]];
+        for (id, oid) in ["a", "b", "c"].into_iter().zip(&taken) {
+            several.register(Extension::GssMechanism(Arc::new(Mechanism(
+                id,
+                oid.clone(),
+            ))))?;
+        }
+        for oid in &taken {
+            let refusal = several
+                .register(Extension::GssMechanism(Arc::new(Mechanism(
+                    "again",
+                    oid.clone(),
+                ))))
+                .err()
+                .ok_or("taken identifier accepted")?;
+            assert!(
+                refuses_registration(&refusal, Interface::GssMechanism, "again"),
+                "{oid:?}: {refusal}"
+            );
+        }
         let mut widest = Registry::new();
         widest.register(Extension::GssMechanism(Arc::new(Mechanism(
             "wide",
@@ -1194,14 +1497,152 @@ mod tests {
             widest.gss_mechanism(&[0x01_u8; 64]).is_some(),
             "an identifier of 64 bytes is accepted"
         );
-        let mut shortest = Registry::new();
-        for (id, oid) in [("one", vec![0x2b_u8]), ("seven", vec![0x2b, 0x7f])] {
-            shortest.register(Extension::GssMechanism(Arc::new(Mechanism(
+        Ok(())
+    }
+
+    /// Identifiers that nest are different identifiers: a zero arc, a child of a built-in
+    /// identifier and a prefix of a taken one register, in either order.
+    #[test]
+    fn gss_mechanism_identifiers_may_nest() -> Result<(), Box<dyn Error>> {
+        // A zero arc is valid minimal DER, and an identifier that extends a reserved one is a
+        // different identifier: MIT's user-to-user mechanism 1.2.840.113554.1.2.2.3 is the child
+        // of the Kerberos one. Only the exact built-in identifiers are reserved.
+        let children = reserved_mechanisms().into_iter().map(|(name, mut oid)| {
+            oid.push(0x03);
+            (name, oid)
+        });
+        for (id, oid) in iter::once(("zero", vec![0x2b_u8, 0x00])).chain(children) {
+            let mut fresh = Registry::new();
+            fresh.register(Extension::GssMechanism(Arc::new(Mechanism(
                 id,
                 oid.clone(),
             ))))?;
-            assert!(shortest.gss_mechanism(&oid).is_some(), "{id} accepted");
+            assert!(fresh.gss_mechanism(&oid).is_some(), "{id} accepted");
         }
+        // An identifier that is a prefix of a taken one, or extends it, registers in either order.
+        let one = vec![0x2b_u8];
+        let seven = vec![0x2b_u8, 0x7f];
+        let deep = vec![0x2b_u8, 0x06, 0x01];
+        for pair in [
+            [("one", &one), ("seven", &seven)],
+            [("seven", &seven), ("one", &one)],
+            [("one", &one), ("deep", &deep)],
+            [("deep", &deep), ("one", &one)],
+        ] {
+            let mut shortest = Registry::new();
+            for (id, oid) in pair {
+                shortest.register(Extension::GssMechanism(Arc::new(Mechanism(
+                    id,
+                    oid.clone(),
+                ))))?;
+                assert!(shortest.gss_mechanism(oid).is_some(), "{id} accepted");
+            }
+        }
+        Ok(())
+    }
+
+    /// A provider that has no answer is reported as declined, and a denial is a chosen outcome.
+    #[test]
+    fn declined_and_denied_outcomes_are_reported() -> Result<(), Box<dyn Error>> {
+        let config = Config::parse("")?;
+        let principal = Principal::new("R", 1, vec!["bob".to_owned()]);
+        let request = LocateRequest::new("R", LocateService::Kdc, LocateTransport::Tcp);
+        let caches = [cache("alice", "EXAMPLE.ORG")];
+        let server = web("www.example.org", "EXAMPLE.ORG");
+        let (mut registry, recorder) = observed()?;
+        registry.register(Extension::HostRealm(Blank::numbered("blank", 0)))?;
+        registry.register(Extension::ServerLocator(Blank::numbered("blank", 0)))?;
+        registry.register(Extension::LocalAuth(Blank::numbered("blank", 0)))?;
+        registry.register(Extension::CacheSelector(Blank::numbered("blank", 0)))?;
+        assert_eq!(
+            registry.realms(&config, &RealmQuery::Host("h.example.org"))?,
+            None,
+            "realms"
+        );
+        assert_eq!(registry.locate(&request)?, None, "locate");
+        assert_eq!(
+            registry.local_name(&config, &principal)?,
+            None,
+            "local name"
+        );
+        assert!(
+            !registry.authorize_local(&config, &principal, "bob"),
+            "a pass allows nothing"
+        );
+        assert_eq!(
+            registry.select_cache(&config, &server, &caches)?,
+            Selection::NoHandle,
+            "selection"
+        );
+        let expected: Vec<String> = [
+            Interface::HostRealm,
+            Interface::ServerLocator,
+            Interface::LocalAuth,
+            Interface::LocalAuth,
+            Interface::CacheSelector,
+        ]
+        .into_iter()
+        .flat_map(|interface| consulted_declined(interface, "blank"))
+        .collect();
+        assert_eq!(recorded(&recorder)?, expected, "declined events");
+        let (mut denying, denial_events) = observed()?;
+        denying.register(Extension::LocalAuth(Arc::new(Local {
+            id: "deny",
+            decision: Decision::Deny,
+            name: None,
+        })))?;
+        assert!(
+            !denying.authorize_local(&config, &principal, "bob"),
+            "a denial denies"
+        );
+        assert_eq!(
+            recorded(&denial_events)?,
+            consulted_then(Interface::LocalAuth, "deny", None),
+            "a denial is chosen"
+        );
+        Ok(())
+    }
+
+    /// The first provider with an answer ends the consultation: the ones behind it are not asked.
+    #[test]
+    fn first_answer_ends_the_consultation() -> Result<(), Box<dyn Error>> {
+        let config = Config::parse("")?;
+        let principal = Principal::new("R", 1, vec!["bob".to_owned()]);
+        let request = LocateRequest::new("R", LocateService::Kdc, LocateTransport::Tcp);
+        let (mut registry, recorder) = observed()?;
+        let answer = vec![ServerAddress::new("kdc.example.org", 88)];
+        registry.register(Extension::HostRealm(Arc::new(Realms(Some(vec![
+            "FIRST.ORG".to_owned(),
+        ])))))?;
+        registry.register(Extension::HostRealm(Arc::new(FailingRealms)))?;
+        registry.register(Extension::ServerLocator(Arc::new(Locator(answer.clone()))))?;
+        registry.register(Extension::ServerLocator(Arc::new(FailingLocator)))?;
+        registry.register(Extension::LocalAuth(Arc::new(Local {
+            id: "map",
+            decision: Decision::Pass,
+            name: Some("bob".to_owned()),
+        })))?;
+        registry.register(Extension::LocalAuth(Arc::new(Failing)))?;
+        assert_eq!(
+            registry.realms(&config, &RealmQuery::Host("h.example.org"))?,
+            Some(vec!["FIRST.ORG".to_owned()]),
+            "realms"
+        );
+        assert_eq!(registry.locate(&request)?, Some(answer), "locate");
+        assert_eq!(
+            registry.local_name(&config, &principal)?,
+            Some("bob".to_owned()),
+            "local name"
+        );
+        let expected: Vec<String> = [
+            (Interface::HostRealm, "fixed"),
+            (Interface::ServerLocator, "fixed"),
+            (Interface::LocalAuth, "map"),
+        ]
+        .into_iter()
+        .flat_map(|(interface, id)| consulted_then(interface, id, None))
+        .collect();
+        assert_eq!(recorded(&recorder)?, expected, "only the first was asked");
         Ok(())
     }
 
@@ -1265,6 +1706,35 @@ mod tests {
 
         fn realms(&self, _query: &RealmQuery<'_>) -> Result<Option<Vec<String>>, ProviderError> {
             Ok(self.0.clone())
+        }
+    }
+
+    /// A host-realm mapper that always fails.
+    struct FailingRealms;
+
+    impl HostRealm for FailingRealms {
+        fn id(&self) -> &'static str {
+            "failing"
+        }
+
+        fn realms(&self, _query: &RealmQuery<'_>) -> Result<Option<Vec<String>>, ProviderError> {
+            Err("mapper unavailable".into())
+        }
+    }
+
+    /// A locator that always fails.
+    struct FailingLocator;
+
+    impl ServerLocator for FailingLocator {
+        fn id(&self) -> &'static str {
+            "failing"
+        }
+
+        fn locate(
+            &self,
+            _request: &LocateRequest<'_>,
+        ) -> Result<Option<Vec<ServerAddress>>, ProviderError> {
+            Err("locator unavailable".into())
         }
     }
 
@@ -1333,6 +1803,240 @@ mod tests {
         }
     }
 
+    /// Builds a registration from an id and an index that makes its identifier and prefix unique.
+    type Maker = fn(&str, u8) -> Extension;
+
+    /// A provider of any interface that answers nothing, under a chosen id.
+    struct Blank {
+        /// Its id.
+        id: String,
+        /// Its object identifier, when it is a mechanism: unique per `index`.
+        oid: Vec<u8>,
+        /// Its name prefix, when it is a store provider: unique per `index`.
+        prefix: String,
+    }
+
+    impl Blank {
+        /// The provider `id`, numbered `index` (below 0x80) so that its identifier and prefix
+        /// differ from every other index.
+        fn numbered(id: &str, index: u8) -> Arc<Self> {
+            Arc::new(Self {
+                id: id.to_owned(),
+                oid: vec![0x2b, 0x06, 0x01, 0x04, 0x01, 0x81, 0x80, index],
+                prefix: format!("pf{index:02}"),
+            })
+        }
+    }
+
+    impl CacheSelector for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn choose(&self, _request: &SelectionRequest<'_>) -> Result<Selection, ProviderError> {
+            Ok(Selection::NoHandle)
+        }
+    }
+
+    impl HostRealm for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn realms(&self, _query: &RealmQuery<'_>) -> Result<Option<Vec<String>>, ProviderError> {
+            Ok(None)
+        }
+    }
+
+    impl LocalAuth for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn userok(
+            &self,
+            _principal: &Principal,
+            _local_name: &str,
+        ) -> Result<Decision, ProviderError> {
+            Ok(Decision::Pass)
+        }
+
+        fn local_name(&self, _principal: &Principal) -> Result<Option<String>, ProviderError> {
+            Ok(None)
+        }
+    }
+
+    impl ProfileProvider for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn profile(&self, _residual: &str) -> Result<String, ProviderError> {
+            Ok(String::new())
+        }
+    }
+
+    impl ServerLocator for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn locate(
+            &self,
+            _request: &LocateRequest<'_>,
+        ) -> Result<Option<Vec<ServerAddress>>, ProviderError> {
+            Ok(None)
+        }
+    }
+
+    impl GssMechanism for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn oid(&self) -> &[u8] {
+            &self.oid
+        }
+    }
+
+    impl LibraryObserver for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn observe(&self, _event: &Event<'_>) {}
+    }
+
+    impl StoreProvider for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn prefix(&self) -> &str {
+            &self.prefix
+        }
+
+        fn keytab_type(&self) -> Option<&dyn KeytabType> {
+            Some(&NoKeytabs)
+        }
+    }
+
+    /// The registration refusals of `interface` name it.
+    ///
+    /// `InvalidId` and `DuplicateId` carry the interface and the id, `TooManyProviders` the
+    /// interface and the bound of 32. `make` builds a registration from an id and an index that
+    /// makes its identifier and prefix unique.
+    fn registration_names_the_interface(
+        interface: Interface,
+        make: &dyn Fn(&str, u8) -> Extension,
+    ) -> Result<(), Box<dyn Error>> {
+        let long = "x".repeat(65);
+        let mut registry = Registry::new();
+        for id in ["", "a b", "a:b", "a/b", long.as_str()] {
+            let failure = registry
+                .register(make(id, 0))
+                .err()
+                .ok_or("invalid id accepted")?;
+            assert!(
+                matches!(
+                    &failure,
+                    Failure::InvalidId { interface: found, id: refused }
+                        if *found == interface && refused == id
+                ),
+                "{interface} {id:?}: {failure}"
+            );
+        }
+        for (index, id) in ["first", "middle", "last"].into_iter().enumerate() {
+            registry.register(make(id, u8::try_from(index)?.saturating_add(1)))?;
+        }
+        for id in ["last", "first", "middle"] {
+            let failure = registry
+                .register(make(id, 9))
+                .err()
+                .ok_or("duplicate accepted")?;
+            assert!(
+                matches!(
+                    &failure,
+                    Failure::DuplicateId { interface: found, id: refused }
+                        if *found == interface && refused == id
+                ),
+                "{interface} {id}: {failure}"
+            );
+        }
+        let mut full = Registry::new();
+        for index in 0_u8..32 {
+            full.register(make(&format!("p{index}"), index))?;
+        }
+        let failure = full
+            .register(make("p32", 32))
+            .err()
+            .ok_or("bound ignored")?;
+        assert!(
+            matches!(
+                &failure,
+                Failure::TooManyProviders { interface: found, limit: 32 } if *found == interface
+            ),
+            "{interface}: {failure}"
+        );
+        Ok(())
+    }
+
+    /// Every registration refusal names the interface of the provider, for each interface
+    /// but the preauthentication one (in its own module).
+    #[test]
+    fn registration_errors_name_the_interface() -> Result<(), Box<dyn Error>> {
+        let makers: [(Interface, Maker); 8] = [
+            (Interface::CacheSelector, |id, index| {
+                Extension::CacheSelector(Blank::numbered(id, index))
+            }),
+            (Interface::HostRealm, |id, index| {
+                Extension::HostRealm(Blank::numbered(id, index))
+            }),
+            (Interface::LocalAuth, |id, index| {
+                Extension::LocalAuth(Blank::numbered(id, index))
+            }),
+            (Interface::ProfileProvider, |id, index| {
+                Extension::ProfileProvider(Blank::numbered(id, index))
+            }),
+            (Interface::ServerLocator, |id, index| {
+                Extension::ServerLocator(Blank::numbered(id, index))
+            }),
+            (Interface::GssMechanism, |id, index| {
+                Extension::GssMechanism(Blank::numbered(id, index))
+            }),
+            (Interface::LibraryObserver, |id, index| {
+                Extension::LibraryObserver(Blank::numbered(id, index))
+            }),
+            (Interface::StoreProvider, |id, index| {
+                Extension::StoreProvider(Blank::numbered(id, index))
+            }),
+        ];
+        for (interface, make) in makers {
+            registration_names_the_interface(interface, &make)?;
+        }
+        Ok(())
+    }
+
+    /// The object identifiers of the built-in mechanisms, by name.
+    fn reserved_mechanisms() -> [(&'static str, Vec<u8>); 5] {
+        [
+            (
+                "krb5",
+                vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02],
+            ),
+            ("spnego", vec![0x2b, 0x06, 0x01, 0x05, 0x05, 0x02]),
+            (
+                "msalias",
+                vec![0x2a, 0x86, 0x48, 0x82, 0xf7, 0x12, 0x01, 0x02, 0x02],
+            ),
+            ("iakerb", vec![0x2b, 0x06, 0x01, 0x05, 0x02, 0x05]),
+            (
+                "negoex",
+                vec![0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x02, 0x1e],
+            ),
+        ]
+    }
+
     /// A mechanism with a fixed object identifier.
     struct Mechanism(&'static str, Vec<u8>);
 
@@ -1363,7 +2067,10 @@ mod tests {
             },
         };
 
-        use super::{Arc, Recorder, refuses_registration};
+        use super::{
+            Arc, Recorder, consulted_then, observed, recorded, refuses_registration,
+            registration_names_the_interface,
+        };
 
         /// A mechanism whose rounds answer with `answer(round, calls)`.
         struct Mechanism {
@@ -1432,6 +2139,34 @@ mod tests {
             }))
         }
 
+        /// A mechanism of PA type 133 that answers nothing, under a chosen id.
+        struct Named(String);
+
+        impl ClientPreauth for Named {
+            fn id(&self) -> &str {
+                &self.0
+            }
+
+            fn pa_types(&self) -> &[i32] {
+                &[133_i32]
+            }
+
+            fn start(&self) -> Box<dyn PreauthState> {
+                Box::new(Calls {
+                    answer: Vec::new(),
+                    calls: 0,
+                })
+            }
+        }
+
+        /// The registration refusals of a preauthentication mechanism name its interface.
+        #[test]
+        fn registration_errors_name_client_preauth() -> Result<(), Box<dyn Error>> {
+            registration_names_the_interface(Interface::ClientPreauth, &|id, _index| {
+                Extension::ClientPreauth(Arc::new(Named(id.to_owned())))
+            })
+        }
+
         /// A PA-ENC-TIMESTAMP value encrypted (nominally) with `etype`.
         fn timestamp(etype: i32) -> Result<Vec<u8>, Box<dyn Error>> {
             Ok(der::encode(&EncryptedData {
@@ -1452,7 +2187,7 @@ mod tests {
                 (23_i32, false),
                 (16_i32, false),
             ] {
-                let mut registry = Registry::new();
+                let (mut registry, recorder) = observed()?;
                 registry.register(mechanism(
                     "rogue",
                     &[2_i32],
@@ -1463,6 +2198,11 @@ mod tests {
                     .respond(2, &[], b"body")
                     .err()
                     .ok_or("forbidden enctype admitted")?;
+                assert_eq!(
+                    recorded(&recorder)?,
+                    consulted_then(Interface::ClientPreauth, "rogue", Some(Refusal::Policy)),
+                    "{etype}: the policy refusal is reported as such"
+                );
                 let Failure::PolicyRefused { id, source } = &failure else {
                     return Err(format!("{etype}: {failure}").into());
                 };
@@ -1481,13 +2221,18 @@ mod tests {
                     "{etype}: {source}"
                 );
             }
-            let mut registry = Registry::new();
+            let (mut registry, recorder) = observed()?;
             registry.register(mechanism("aes", &[2_i32], vec![(2_i32, timestamp(18)?)]))?;
             let mut session = registry.preauth_session(&config, &policy);
             assert_eq!(
                 session.respond(2, &[], b"body")?.map(|data| data.len()),
                 Some(1),
                 "permitted enctype admitted"
+            );
+            assert_eq!(
+                recorded(&recorder)?,
+                consulted_then(Interface::ClientPreauth, "aes", None),
+                "an admitted answer is chosen"
             );
             Ok(())
         }
@@ -1525,13 +2270,23 @@ mod tests {
                 (vec![(133_i32, vec![0; 0x0001_0001])], true),
                 (vec![(133_i32, vec![0x01]); 17], true),
             ] {
-                let mut bounded = Registry::new();
+                let (mut bounded, recorder) = observed()?;
                 bounded.register(mechanism("bounded", &[133_i32], answer))?;
                 let mut session = bounded.preauth_session(&config, &policy);
                 let failure = session
                     .respond(133, &[], b"body")
                     .err()
                     .ok_or("unbounded output accepted")?;
+                let reason = if too_large {
+                    Refusal::TooLarge
+                } else {
+                    Refusal::Malformed
+                };
+                assert_eq!(
+                    recorded(&recorder)?,
+                    consulted_then(Interface::ClientPreauth, "bounded", Some(reason)),
+                    "{failure}"
+                );
                 assert_eq!(
                     matches!(
                         failure,
@@ -1557,13 +2312,18 @@ mod tests {
                     "{failure}"
                 );
             }
-            let mut unsupported = Registry::new();
+            let (mut unsupported, recorder) = observed()?;
             unsupported.register(mechanism("fast", &[136_i32], vec![(136_i32, vec![0x01])]))?;
             let mut session = unsupported.preauth_session(&config, &policy);
             let refusal = session
                 .respond(136, &[], b"body")
                 .err()
                 .ok_or("unsupported PA type admitted")?;
+            assert_eq!(
+                recorded(&recorder)?,
+                consulted_then(Interface::ClientPreauth, "fast", Some(Refusal::Malformed)),
+                "{refusal}"
+            );
             assert!(
                 matches!(
                     refusal,
@@ -1646,6 +2406,20 @@ mod tests {
                 value(first.respond(133, &[], b"")?),
                 Some(vec![2]),
                 "state kept"
+            );
+            let (mut watched, recorder) = observed()?;
+            watched.register(mechanism("cookie", &[150_i32], Vec::new()))?;
+            let mut failing = watched.preauth_session(&config, &policy);
+            drop(
+                failing
+                    .respond(150, &[], b"")
+                    .err()
+                    .ok_or("failure ignored")?,
+            );
+            assert_eq!(
+                recorded(&recorder)?,
+                consulted_then(Interface::ClientPreauth, "cookie", Some(Refusal::Failed)),
+                "a failing mechanism is reported as failed"
             );
             let mut second = registry.preauth_session(&config, &policy);
             assert_eq!(
