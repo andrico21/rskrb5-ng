@@ -153,11 +153,7 @@ pub(super) fn outgoing(value: &[u8]) -> Result<(), Error> {
 /// The reply key of the KDC's PA-PK-AS-REP.
 ///
 /// # Errors
-/// Returns [`Error::TooLarge`] for an oversized reply, [`Error::Malformed`] for a reply that is
-/// not a DER `PA-PK-AS-REP`, one that carries a server DH nonce or one whose key info is not DER,
-/// [`Error::Policy`] for the removed RSA key-transport reply, [`Error::NonceMismatch`],
-/// [`Error::UnsupportedAlgorithm`] for an unknown KDF, and the CMS, certificate, identity,
-/// key-agreement and KDF errors.
+/// Returns the errors of `exchange::reply_key`, which lists each cause.
 pub(super) fn reply(
     (group, ephemeral): (DhGroup, &[u8]),
     nonce: u32,
