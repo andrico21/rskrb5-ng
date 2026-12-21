@@ -21,9 +21,10 @@ pub(crate) fn observe(label: &'static str, block: &Vec<u8>) {
     CAPACITIES.with_borrow_mut(|seen| seen.push((label, block.capacity())));
 }
 
-/// Forget what was recorded so far: call it before the function under test, so that an earlier
-/// call on this thread in the same test leaves nothing behind (`libtest` gives every test its
-/// own thread, so another test cannot).
+/// Forget what was recorded so far: call it before the function under test.
+///
+/// An earlier call on this thread in the same test then leaves nothing behind (`libtest` gives
+/// every test its own thread, so another test cannot).
 pub(crate) fn forget() {
     drop(CAPACITIES.with_borrow_mut(mem::take));
 }

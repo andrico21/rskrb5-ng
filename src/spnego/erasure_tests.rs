@@ -274,8 +274,7 @@ thread_local! {
     /// Drop events scoped to this test thread, never mixed with another operation.
     static EVENTS: RefCell<Vec<(&'static str, usize, bool)>> = const { RefCell::new(Vec::new()) };
     /// Erasures made by the destructors of tokens, kept apart so that a token dropped by one
-    /// operation of this test does not add an event to the list that another operation of this
-    /// test asserts.
+    /// operation of this test does not add an event to another operation's list.
     static DROPS: RefCell<Vec<(&'static str, usize, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
