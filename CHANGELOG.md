@@ -2278,18 +2278,22 @@ Further behaviour changes of this release:
   first NUL or `#`, words are split by the white space of the C locale only (a
   space, a tab, a vertical tab, a form feed and a carriage return, not a
   no-break space or U+3000), and names are folded to lower case by ASCII only
-  (the Kelvin sign is no `k`). A host that it lists is named by the first name
-  of the first line that lists it and, with `rdns`, by the first name of the
-  first line that lists the address of that line; an address that it lists is
-  named, with `rdns`, by the first name of the first line that lists the
-  address, not by a PTR question; and no DNS question is sent for either. The
-  resolver is made by the first lookup that has use for it, so a call that has
-  no use for the resolver builds none and cannot fail for want of one: where
-  `/etc/resolv.conf` is missing or lists no nameserver, a host that the file
-  lists, an address that it lists, an IP literal that `rdns` does not look up
-  (and `::`, which is named by nothing) and a name that forms no DNS name are
-  still answered, and a lookup that has use for the resolver, whether DNS or
-  the resolver's own zones (below) answer it, ends with
+  (the Kelvin sign is no `k`). The read of the file (at most 16 MiB) and its
+  parse run on the blocking pool of the Tokio runtime that polls the call, so a
+  large file does not stall the other tasks of the worker; a call polled
+  outside a Tokio runtime reads it on the polling thread, and a read that the
+  pool does not complete is an empty table. A host that it lists is named by
+  the first name of the first line that lists it and, with `rdns`, by the first
+  name of the first line that lists the address of that line; an address that
+  it lists is named, with `rdns`, by the first name of the first line that
+  lists the address, not by a PTR question; and no DNS question is sent for
+  either. The resolver is made by the first lookup that has use for it, so a
+  call that has no use for the resolver builds none and cannot fail for want of
+  one: where `/etc/resolv.conf` is missing or lists no nameserver, a host that
+  the file lists, an address that it lists, an IP literal that `rdns` does not
+  look up (and `::`, which is named by nothing) and a name that forms no DNS
+  name are still answered, and a lookup that has use for the resolver, whether
+  DNS or the resolver's own zones (below) answer it, ends with
   `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4 address
   that it maps are one address in the file, and for an IPv4 address a `::1`
   line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a
@@ -2387,7 +2391,7 @@ Further behaviour changes of this release:
   FU-DOC-P114, FU-DOC-P115, FU-DOC-P116, FU-DOC-P117, FU-DOC-P118, FU-DOC-P119,
   FU-DOC-P120, FU-DOC-P121, FU-DOC-P122, FU-DOC-P123, FU-DOC-P124, FU-DOC-P125,
   FU-DOC-P126, FU-DOC-P127, FU-TST-P84, FU-DOC-P128, FU-DOC-P129, FU-DOC-P130,
-  FU-DOC-P131).
+  FU-DOC-P131, FU-DSC-P70).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).

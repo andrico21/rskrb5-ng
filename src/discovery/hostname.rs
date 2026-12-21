@@ -559,42 +559,38 @@ impl CanonicalizationPolicy {
     /// failure here, `sn2princ.c:107-128`), and so does an answer whose name is no host
     /// name.
     ///
-    /// The read of the system hosts file (at most 16 MiB) and its parse run on the blocking pool
-    /// of the Tokio runtime that polls the call, so a large file does not stall the other tasks of
-    /// the worker. A call that is polled outside a Tokio runtime can be answered only from the
-    /// table (a listed host, an IP literal that `rdns` does not look up, `::`), and reads the file
-    /// on the polling thread; a lookup that has use for the resolver panics there, as the resolver
-    /// needs the reactor of a runtime.
-    ///
     /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
     /// does. This crate reads it at most once per call, by the first lookup that consults it (an IP
     /// literal that `rdns` does not look up and a name that forms no DNS name read nothing), by the
     /// byte classes of `glibc`, and keeps its lines in file order: a line ends at its first NUL or
     /// `#`, words are split by the white space of the C locale only (a space, a tab, a vertical
     /// tab, a form feed and a carriage return, not a no-break space or U+3000), and names are
-    /// folded to lower case by ASCII only (the Kelvin sign is no `k`). A host that it lists is
-    /// named by the first name of the first line that lists it and, with `rdns`, by the first name
-    /// of the first line that lists the address of that line; an address that it lists is named,
-    /// with `rdns`, by the first name of the first line that lists the address, not by a PTR
-    /// question; and no DNS question is sent for either. The resolver is made by the first lookup
-    /// that has use for it, so a call that has no use for the resolver builds none and cannot fail
-    /// for want of one: where `/etc/resolv.conf` is missing or lists no nameserver, a host that the
-    /// file lists, an address that it lists, an IP literal that `rdns` does not look up (and `::`,
-    /// which is named by nothing) and a name that forms no DNS name are still answered, and a
-    /// lookup that has use for the resolver, whether DNS or the resolver's own zones (below) answer
-    /// it, ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4 address
-    /// that it maps are one address in the file, and for an IPv4 address a `::1` line (in any
-    /// spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
-    /// query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
-    /// `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of its own in
-    /// the file. The PTR question for an address that the file does not list is asked for the IPv4
-    /// address of a mapped address and of an IPv4-compatible one other than `::1`
-    /// (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it;
-    /// `::` is named by nothing: no line and no question. A first name that is no host name leaves
-    /// the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is none. A
-    /// name is a host name when no label is empty or holds a byte other than a letter, a digit, a
-    /// hyphen or an underscore, and the first label does not start with a hyphen: `glibc` refuses
-    /// the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
+    /// folded to lower case by ASCII only (the Kelvin sign is no `k`). The read of the file (at
+    /// most 16 MiB) and its parse run on the blocking pool of the Tokio runtime that polls the
+    /// call, so a large file does not stall the other tasks of the worker; a call polled outside a
+    /// Tokio runtime reads it on the polling thread, and a read that the pool does not complete is
+    /// an empty table. A host that it lists is named by the first name of the first line that lists
+    /// it and, with `rdns`, by the first name of the first line that lists the address of that
+    /// line; an address that it lists is named, with `rdns`, by the first name of the first line
+    /// that lists the address, not by a PTR question; and no DNS question is sent for either. The
+    /// resolver is made by the first lookup that has use for it, so a call that has no use for the
+    /// resolver builds none and cannot fail for want of one: where `/etc/resolv.conf` is missing or
+    /// lists no nameserver, a host that the file lists, an address that it lists, an IP literal
+    /// that `rdns` does not look up (and `::`, which is named by nothing) and a name that forms no
+    /// DNS name are still answered, and a lookup that has use for the resolver, whether DNS or the
+    /// resolver's own zones (below) answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped
+    /// IPv6 address and the IPv4 address that it maps are one address in the file, and for an IPv4
+    /// address a `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a
+    /// line for the family of the query; the rule is one way, so a `127.0.0.1` line does not list
+    /// `::1`, nor a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an
+    /// address of its own in the file. The PTR question for an address that the file does not list
+    /// is asked for the IPv4 address of a mapped address and of an IPv4-compatible one other than
+    /// `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks
+    /// it; `::` is named by nothing: no line and no question. A first name that is no host name
+    /// leaves the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is
+    /// none. A name is a host name when no label is empty or holds a byte other than a letter, a
+    /// digit, a hyphen or an underscore, and the first label does not start with a hyphen: `glibc`
+    /// refuses the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
     /// hosts-table name must also have no label that starts with a hyphen: it is read by the rule
     /// that forms the names this crate asks. Any other address is named by the first PTR record of
     /// the DNS answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed
@@ -669,6 +665,13 @@ impl CanonicalizationPolicy {
     /// one-label one may be qualified and a numeric form does not get the reverse name of its
     /// address, where MIT's `getaddrinfo` answers the numeric forms, and a zone literal whose
     /// interface exists (`fe80::1%lo`), as numeric.
+    ///
+    /// A call that is polled outside a Tokio runtime is answered on its first poll when the table
+    /// or the resolver's own zones answer it (a listed host, an IP literal that `rdns` does not
+    /// look up, `::`, a name that forms no DNS name, an unlisted loopback address, `localhost.`).
+    /// A lookup that has to send a DNS question panics there with `there is no reactor running,
+    /// must be called from the context of a Tokio 1.x runtime`, raised by the UDP socket of the
+    /// resolver, with the system resolver and with an explicit DNS server alike.
     ///
     /// # Security
     ///
