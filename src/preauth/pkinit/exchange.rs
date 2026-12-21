@@ -77,7 +77,9 @@ impl fmt::Debug for ReplyInput<'_> {
 /// # Errors
 /// Returns [`Error::Unavailable`] without the leaf, [`Error::Provider`] for a failure of the
 /// identity provider or of the signer, and [`Error::Random`] and [`Error::Malformed`] for a key
-/// generation or an encoding that fails.
+/// generation or an encoding that fails. [`Error::Malformed`] is also returned for an identity
+/// certificate that is no canonical DER X.509 certificate: the identity constructors check the
+/// length and the size of the chain only.
 pub(crate) fn request(
     exchange: &Exchange,
     input: &RequestInput<'_>,
@@ -101,15 +103,23 @@ pub(crate) fn request(
 ///
 /// # Errors
 /// Returns [`Error::Unavailable`] without the leaf, [`Error::TooLarge`] for a reply over
-/// [`MAX_MESSAGE_BYTES`](super::MAX_MESSAGE_BYTES), [`Error::Malformed`] for a reply that is no
-/// DER PA-PK-AS-REP, carries a server DH nonce or holds a signed content that is no DER
-/// `KDCDHKeyInfo`, [`Error::Policy`] for the removed RSA key-transport reply,
-/// [`Error::NonceMismatch`], [`Error::UnsupportedAlgorithm`] for an unknown KDF or an
-/// unimplemented enctype, [`Error::PublicValue`] for an invalid key-agreement public value, the
-/// CMS errors ([`Error::Malformed`] for a `SignedData` that does not decode, [`Error::TooMany`],
-/// [`Error::Signature`]), the certificate errors ([`Error::Certificate`], [`Error::Revoked`],
-/// [`Error::RevocationUnknown`], [`Error::KdcName`] and [`Error::KeyPurpose`]) and
-/// [`Error::Crypto`] for a key derivation that fails.
+/// [`MAX_MESSAGE_BYTES`](super::MAX_MESSAGE_BYTES), [`Error::Policy`] for the removed RSA
+/// key-transport reply, [`Error::NonceMismatch`] for a nonce that is not the request's and
+/// [`Error::PublicValue`] for an invalid key-agreement public value.
+///
+/// [`Error::Malformed`] is returned for a reply that is no DER PA-PK-AS-REP or carries a server DH
+/// nonce, for a signed content that is no DER `KDCDHKeyInfo`, for a `SignedData` that does not
+/// decode or breaks a rule of its verification (another content type, no signer or more than one,
+/// no signed attributes, signature and digest algorithms that disagree), for a trust anchor or
+/// intermediate that is no canonical DER certificate and for a trust CRL that is no DER CRL.
+/// [`Error::UnsupportedAlgorithm`] is returned for a signature or digest algorithm of the signer
+/// that the scheme does not use, for an unknown KDF and for an unimplemented enctype.
+/// [`Error::TooMany`] is returned for more than [`MAX_CERTIFICATES`](super::MAX_CERTIFICATES)
+/// certificates in the signed set and for more than 1,024 configured anchors or intermediates, and
+/// [`Error::Signature`] for a content whose digest differs from the signed one or a signature that
+/// does not verify. The certificate errors ([`Error::Certificate`], [`Error::Revoked`],
+/// [`Error::RevocationUnknown`], [`Error::KdcName`] and [`Error::KeyPurpose`]) refuse the KDC's
+/// certificate.
 pub(crate) fn reply_key(
     exchange: &Exchange,
     (group, ephemeral, nonce): Pending,
@@ -132,8 +142,9 @@ pub(crate) fn reply_key(
 /// # Errors
 /// Returns [`Error::Anonymous`] for a reply without PA-PKINIT-KX, a PA-PKINIT-KX that is not in
 /// the reply key's enctype, does not decrypt or holds no key, and a session key that is not the
-/// key exchange; [`Error::UnsupportedAlgorithm`] for a reply key of no implemented enctype and
-/// [`Error::Crypto`] for a single-DES reply key.
+/// key exchange; [`Error::UnsupportedAlgorithm`] for a reply key or a key of the PA-PKINIT-KX of
+/// no implemented enctype and [`Error::Crypto`] for a single-DES key (either) and for a key of the
+/// PA-PKINIT-KX whose length does not fit its enctype.
 pub(crate) fn verify_anonymous(
     kx: Option<&[u8]>,
     reply_key: &EncryptionKey,
