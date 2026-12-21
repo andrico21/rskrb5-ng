@@ -83,7 +83,7 @@ pub const MAX_PADATA_OUTPUTS: usize = 16;
 pub const MAX_PADATA_BYTES: usize = 0x0001_0000;
 /// Largest realm, principal component, local name or host name, in bytes.
 pub const MAX_NAME_BYTES: usize = 1024;
-/// Most realms, principal components or server addresses in one output.
+/// Most realms, principal components, server addresses or registered PA types in one list.
 pub const MAX_NAMES: usize = 32;
 /// Largest `.k5identity` file the built-in selector reads, in bytes.
 pub const MAX_K5IDENTITY_BYTES: usize = 0x0001_0000;
@@ -212,7 +212,9 @@ impl fmt::Debug for Extension {
 pub trait ClientPreauth: Send + Sync {
     /// Unique id within the interface, matched by `[plugins] clpreauth`.
     fn id(&self) -> &str;
-    /// The PA types this mechanism answers; a D2-rejected type cannot be registered.
+    /// The PA types this mechanism answers: at least one and at most
+    /// [`MAX_NAMES`], none listed twice and none D2-rejected, or the
+    /// mechanism cannot be registered.
     fn pa_types(&self) -> &[i32];
     /// Fresh per-exchange state, created on the mechanism's first round of a session.
     fn start(&self) -> Box<dyn PreauthState>;
@@ -927,11 +929,12 @@ impl Registry {
     /// uses a byte outside `[A-Za-z0-9_.-]`; `DuplicateId` for an id the
     /// interface already has (exact match); `TooManyProviders` beyond
     /// [`MAX_EXTENSIONS`]; `InvalidRegistration` for a preauthentication
-    /// mechanism without PA types or with a D2-rejected one, a GSS mechanism
-    /// with a malformed, reserved or taken object identifier, or a store
-    /// provider with a malformed prefix, with neither a cache nor a keytab
-    /// type, or whose cache type names another prefix; `PrefixTaken` for a
-    /// store prefix that is built in or registered already (any letter case).
+    /// mechanism without PA types, with more than [`MAX_NAMES`] of them, with
+    /// a type listed twice or with a D2-rejected one, a GSS mechanism with a
+    /// malformed, reserved or taken object identifier, or a store provider
+    /// with a malformed prefix, with neither a cache nor a keytab type, or
+    /// whose cache type names another prefix; `PrefixTaken` for a store
+    /// prefix that is built in or registered already (any letter case).
     #[inline]
     pub fn register(&mut self, extension: Extension) -> Result<(), Error> {
         order::register(self, extension)
