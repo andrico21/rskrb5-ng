@@ -671,7 +671,7 @@ impl Tokio {
     ///
     /// With an explicit server the resolver of the discovery of servers reads the system hosts file
     /// first, whole and WITHOUT a size bound (a 5.5 MB block list costs about 300 MB of memory and,
-    /// in a release build, about 0.7 s per resolver build); with the system resolver it reads no
+    /// in a release build, about 1 s per resolver build); with the system resolver it reads no
     /// hosts file; on Windows the explicit-server resolver reads no hosts file. Host-name
     /// canonicalization reads the file with either, up to 16 MiB.
     ///

@@ -220,7 +220,7 @@ impl HostsTable {
     /// The read of the system hosts file, as a closure that any thread may run.
     ///
     /// The closure opens the file, reads at most [`MAX_HOSTS_BYTES`] of it and parses it, which
-    /// takes about 0.2 s for a file of the bound (a release build): [`Sources::hosts`] runs it on
+    /// takes about 0.25 s for a file of the bound (a release build): [`Sources::hosts`] runs it on
     /// the blocking pool of the runtime.
     ///
     /// The tests of `expand` read a file of their own, which a test injects on its thread: the
@@ -340,7 +340,7 @@ where
     /// The hosts table, read by the first call.
     ///
     /// The read and the parse run on the blocking pool of the Tokio runtime that polls the call
-    /// (`RUST_GUIDELINES.md` section 5): a file of the bound (16 MiB) takes about 0.2 s, which
+    /// (`RUST_GUIDELINES.md` section 5): a file of the bound (16 MiB) takes about 0.25 s, which
     /// would stall every other task of the worker. A call polled with no runtime, which can still
     /// be answered by the table alone, reads on the polling thread. A read that the pool does not
     /// complete (its task panicked or was cancelled by a shutdown of the runtime) is an empty
@@ -1975,10 +1975,10 @@ mod tests {
     /// FU-DSC-P70 (C30-U4-02): the hosts table is read off the thread that polls the call.
     ///
     /// The read opens the file and parses up to 16 MiB: on the polling thread it stalls every other
-    /// task of the worker (about 0.1 s for 5 MiB and 0.2 s for 16 MiB, measured in a release build
-    /// with a ticker task on the same current-thread runtime). The closure of the table records
-    /// the thread that runs it; the test thread of a current-thread runtime polls the call, so a
-    /// closure that ran inline would record the test thread.
+    /// task of the worker (about 0.08 s for 5 MiB and 0.25 s for 16 MiB, the wall time of one call
+    /// measured in a release build). The closure of the table records the thread that runs it; the
+    /// test thread of a current-thread runtime polls the call, so a closure that ran inline would
+    /// record the test thread.
     #[tokio::test]
     async fn the_hosts_table_is_read_off_the_thread_that_polls_the_call()
     -> Result<(), Box<dyn Error>> {
