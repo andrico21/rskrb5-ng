@@ -1862,6 +1862,44 @@ mod tests {
         Ok(())
     }
 
+    /// FU-TST-P83 (C30-U4-03): `expand` builds the resolver that reads no hosts file, with the DNS
+    /// server of its transport, once per call.
+    ///
+    /// The closure of `expand` that builds the resolver is a line of its own, and the tests that
+    /// hand `expand_with_hosts` a builder of their own never reach it. `built` records `(explicit
+    /// server, hosts file use)` of every resolver this thread asks for, as `resolver_choice.rs`
+    /// does for the discovery and TXT sites. A system file with no entry sends the question, so
+    /// the resolver is built: for a host (the forward lookup) and for an address (the reverse
+    /// lookup). The server is a loopback socket that refuses every name, so the call is awaited to
+    /// its end at once, on every OS, and no timer is waited for. A closure that builds a second
+    /// resolver that reads the hosts file (`Auto`), or builds one without the transport's server,
+    /// changes the record.
+    #[tokio::test]
+    async fn expand_builds_the_resolver_that_reads_no_hosts_file() -> Result<(), Box<dyn Error>> {
+        let _file = SystemFile::with(b"# no entry\n")?;
+        let dns = Refusing::start().await?;
+        let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
+        for (settings, host) in [("rdns = false", "unlisted"), ("rdns = true", "10.9.8.9")] {
+            drop(built::take());
+            let asked_before = dns.questions();
+            assert_eq!(
+                policy(settings)?.expand(&transport, host, true).await?,
+                host,
+                "{host} {settings}"
+            );
+            assert!(
+                dns.questions() > asked_before,
+                "{host}: no question was asked"
+            );
+            assert_eq!(
+                built::take(),
+                [(true, ResolveHosts::Never)],
+                "{host} {settings}"
+            );
+        }
+        Ok(())
+    }
+
     /// FU-TST-P60 and FU-TST-P61: a system hosts file that cannot be read is an empty table for
     /// the real `expand`, and the question IS asked.
     ///
