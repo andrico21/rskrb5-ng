@@ -860,7 +860,7 @@ mod tests {
         task::{Context, Poll, Waker},
         time::Duration,
     };
-    use std::{env, fs, io, path::PathBuf, process, sync::OnceLock, thread};
+    use std::{env, fs, io, panic::resume_unwind, path::PathBuf, process, sync::OnceLock, thread};
 
     use hickory_resolver::proto::rr::Name;
     use tokio::{net::UdpSocket, runtime::Handle, task::JoinHandle, time::timeout};
@@ -2014,6 +2014,33 @@ mod tests {
             };
             assert_eq!(result?, expected, "{host} {settings}");
         }
+        Ok(())
+    }
+
+    /// FU-DSC-P70 (C30-U4-02): a read that the blocking pool does not complete is an empty table.
+    ///
+    /// The table is read by a task of the pool, which an unwind of the reader or a shutdown of the
+    /// runtime ends without a result (a `JoinError`). The reader here unwinds with a payload
+    /// (`resume_unwind` runs no panic hook). The call is then a call over an empty table, as one
+    /// over a file that cannot be read: a host that the table would have listed is asked of DNS,
+    /// and is qualified when nothing answers. A mutant that returns the error instead (or unwraps
+    /// it) ends the call with the unwind.
+    #[tokio::test]
+    async fn a_read_the_blocking_pool_does_not_complete_is_an_empty_table()
+    -> Result<(), Box<dyn Error>> {
+        let dns = Refusing::start().await?;
+        let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
+        let name = timeout(
+            Duration::from_secs(5),
+            policy("rdns = false\nqualify_shortname = corp.example")?.expand_with_hosts(
+                "kdc",
+                || resume_unwind(Box::new("the reader ended without a table")),
+                || expand_resolver(&transport),
+            ),
+        )
+        .await??;
+        assert_eq!(name, "kdc.corp.example");
+        assert!(dns.questions() > 0, "the question was not asked");
         Ok(())
     }
 
