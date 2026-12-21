@@ -220,7 +220,7 @@ impl HostsTable {
     /// The read of the system hosts file, as a closure that any thread may run.
     ///
     /// The closure opens the file, reads at most [`MAX_HOSTS_BYTES`] of it and parses it, which
-    /// takes about 0.2 s for a file of the bound (a release build): [`Sources::hosts`] runs it on
+    /// takes about 0.25 s for a file of the bound (a release build): [`Sources::hosts`] runs it on
     /// the blocking pool of the runtime.
     ///
     /// The tests of `expand` read a file of their own, which a test injects on its thread: the
@@ -303,13 +303,14 @@ fn read_bounded(source: impl io::Read, bound: u64) -> io::Result<Vec<u8>> {
 
 /// What one `expand` reads: the hosts table and the resolver, each made by its first use.
 ///
-/// A call needs neither of them when no DNS question is sent: a host that the table lists, an IP
-/// literal that `rdns` does not look up and a name that forms no DNS name. The table is read and
-/// parsed whole (a block list of 5 MB takes 50 to 110 ms in a release build), and the system
-/// resolver reads `/etc/resolv.conf`, which fails when the file is missing or lists no
-/// nameserver, so a call that needs only the table must not pay for the resolver, nor a call that
-/// needs neither pay for the table. Each is made at most once per call, and the table before the
-/// resolver: a question is sent only after the table has had its say.
+/// A call needs neither of them when no lookup has use for them: a host that the table lists, an IP
+/// literal that `rdns` does not look up and a name that forms no DNS name (the resolver also
+/// answers some lookups from its own zones, with no packet on the network, and is built for them).
+/// The table is read and parsed whole (a block list of 5 MB takes 50 to 110 ms in a release
+/// build), and the system resolver reads `/etc/resolv.conf`, which fails when the file is missing
+/// or lists no nameserver, so a call that needs only the table must not pay for the resolver, nor a
+/// call that needs neither pay for the table. Each is made at most once per call, and the table
+/// before the resolver: a question is sent only after the table has had its say.
 struct Sources<H, R> {
     /// Reads the table; `None` once the read has been started.
     table: Option<H>,
@@ -339,7 +340,7 @@ where
     /// The hosts table, read by the first call.
     ///
     /// The read and the parse run on the blocking pool of the Tokio runtime that polls the call
-    /// (`RUST_GUIDELINES.md` section 5): a file of the bound (16 MiB) takes about 0.2 s, which
+    /// (`RUST_GUIDELINES.md` section 5): a file of the bound (16 MiB) takes about 0.25 s, which
     /// would stall every other task of the worker. A call polled with no runtime, which can still
     /// be answered by the table alone, reads on the polling thread. A read that the pool does not
     /// complete (its task panicked or was cancelled by a shutdown of the runtime) is an empty
@@ -558,40 +559,38 @@ impl CanonicalizationPolicy {
     /// failure here, `sn2princ.c:107-128`), and so does an answer whose name is no host
     /// name.
     ///
-    /// The read of the system hosts file (at most 16 MiB) and its parse run on the blocking pool
-    /// of the Tokio runtime that polls the call, so a large file does not stall the other tasks of
-    /// the worker. A call that is polled outside a Tokio runtime can be answered only from the
-    /// table (a listed host, an IP literal that `rdns` does not look up, `::`), and reads the file
-    /// on the polling thread.
-    ///
     /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
     /// does. This crate reads it at most once per call, by the first lookup that consults it (an IP
     /// literal that `rdns` does not look up and a name that forms no DNS name read nothing), by the
     /// byte classes of `glibc`, and keeps its lines in file order: a line ends at its first NUL or
     /// `#`, words are split by the white space of the C locale only (a space, a tab, a vertical
     /// tab, a form feed and a carriage return, not a no-break space or U+3000), and names are
-    /// folded to lower case by ASCII only (the Kelvin sign is no `k`). A host that it lists is
-    /// named by the first name of the first line that lists it and, with `rdns`, by the first name
-    /// of the first line that lists the address of that line; an address that it lists is named,
-    /// with `rdns`, by the first name of the first line that lists the address, not by a PTR
-    /// question; and no DNS question is sent for either. The resolver is made when the first
-    /// question is about to be sent, so a call that sends none builds none and cannot fail for want
-    /// of one: where `/etc/resolv.conf` is missing or lists no nameserver, a host that the file
-    /// lists, an address that it lists, an IP literal that `rdns` does not look up (and `::`, which
-    /// is named by nothing) and a name that forms no DNS name are still answered, and a lookup that
-    /// needs DNS ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4
-    /// address that it maps are one address in the file, and for an IPv4 address a `::1` line (in
-    /// any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
-    /// query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
-    /// `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of its own in
-    /// the file. The PTR question for an address that the file does not list is asked for the IPv4
-    /// address of a mapped address and of an IPv4-compatible one other than `::1`
-    /// (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it;
-    /// `::` is named by nothing: no line and no question. A first name that is no host name leaves
-    /// the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is none. A
-    /// name is a host name when no label is empty or holds a byte other than a letter, a digit, a
-    /// hyphen or an underscore, and the first label does not start with a hyphen: `glibc` refuses
-    /// the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
+    /// folded to lower case by ASCII only (the Kelvin sign is no `k`). The read of the file (at
+    /// most 16 MiB) and its parse run on the blocking pool of the Tokio runtime that polls the
+    /// call, so a large file does not stall the other tasks of the worker; a call polled outside a
+    /// Tokio runtime reads it on the polling thread, and a read that the pool does not complete is
+    /// an empty table. A host that it lists is named by the first name of the first line that lists
+    /// it and, with `rdns`, by the first name of the first line that lists the address of that
+    /// line; an address that it lists is named, with `rdns`, by the first name of the first line
+    /// that lists the address, not by a PTR question; and no DNS question is sent for either. The
+    /// resolver is made by the first lookup that has use for it, so a call that has no use for the
+    /// resolver builds none and cannot fail for want of one: where `/etc/resolv.conf` is missing or
+    /// lists no nameserver, a host that the file lists, an address that it lists, an IP literal
+    /// that `rdns` does not look up (and `::`, which is named by nothing) and a name that forms no
+    /// DNS name are still answered, and a lookup that has use for the resolver, whether DNS or the
+    /// resolver's own zones (below) answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped
+    /// IPv6 address and the IPv4 address that it maps are one address in the file, and for an IPv4
+    /// address a `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a
+    /// line for the family of the query; the rule is one way, so a `127.0.0.1` line does not list
+    /// `::1`, nor a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an
+    /// address of its own in the file. The PTR question for an address that the file does not list
+    /// is asked for the IPv4 address of a mapped address and of an IPv4-compatible one other than
+    /// `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks
+    /// it; `::` is named by nothing: no line and no question. A first name that is no host name
+    /// leaves the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is
+    /// none. A name is a host name when no label is empty or holds a byte other than a letter, a
+    /// digit, a hyphen or an underscore, and the first label does not start with a hyphen: `glibc`
+    /// refuses the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
     /// hosts-table name must also have no label that starts with a hyphen: it is read by the rule
     /// that forms the names this crate asks. Any other address is named by the first PTR record of
     /// the DNS answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed
@@ -602,14 +601,19 @@ impl CanonicalizationPolicy {
     /// so that it finds no entry, as here. A host of more than 253 bytes of text (the root dot not
     /// counted) is never looked up, and a host of 253 bytes written with its root dot is, as for
     /// `glibc`; the bytes are those of the UTF-8 text, not the characters of the host and not the
-    /// wire bytes of its DNS name after IDNA, so a host of 95 CJK characters (275 bytes of text) is
-    /// never looked up even when its DNS name is under 255 wire bytes (215 for the one measured),
-    /// and a non-ASCII host of at most 253 bytes is looked up in its `xn--` form, for which `glibc`
-    /// sends no question. The names differ where
+    /// wire bytes of its DNS name after IDNA, so a host of 95 characters (90 CJK characters and 5
+    /// dots: 275 bytes of text) is never looked up even when its DNS name is under 255 wire bytes
+    /// (215 for the one measured), and a non-ASCII host of at most 253 bytes is looked up in its
+    /// `xn--` form, for which `glibc` sends no question. The names differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
     ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
     ///   the host measured, which with `rdns` can name the host by another line;
+    /// - a name has several address records: this names it by the first address of the resolver's
+    ///   answer (AAAA before A, then the order of the answer) and, with `rdns`, asks the PTR
+    ///   question of that address, `glibc` sorts the addresses by RFC 6724 (an address with no
+    ///   route last, then the longest matching prefix) and names the host by the first, so with
+    ///   `rdns` the PTR question can be about another address;
     /// - the first line of the file starts with a byte-order mark: this reads it, `glibc` does not;
     /// - a host name is purely numeric (`456`): `glibc` reads it as an address;
     /// - the first name of a line is no host name (`10.0.0.13 *.wild.example plain`, a first name
@@ -628,9 +632,11 @@ impl CanonicalizationPolicy {
     /// - a loopback address that the file does not list (127/8, `::1`, and the mapped and
     ///   compatible forms of a 127/8 address) or a host that is `localhost` or below `.localhost`
     ///   and is not listed (`localhost.`, `foo.localhost`) is looked up with `rdns`: the resolver's
-    ///   own special-use zones (RFC 6761) answer it with no question, whatever the file says: the
-    ///   address is named `localhost` (`127.0.0.2`) and the host by the file's name for `::1`, the
-    ///   first address of the zone's answer (`localhost` on the Debian file, `ip6-localhost` on the
+    ///   own special-use zones (RFC 6761) answer it from the resolver, with no packet on the
+    ///   network, whatever the file says (the resolver is still built, for a host with or without
+    ///   `rdns`, so this ends with `Error::DnsResolverConfig` where none can be built): the address
+    ///   is named `localhost` (`127.0.0.2`) and the host by the file's name for `::1`, the first
+    ///   address of the zone's answer (`localhost` on the Debian file, `ip6-localhost` on the
     ///   Ubuntu and WSL files, the host's own name on a cloud-init file whose `::1` line starts
     ///   with it), where `glibc` keeps the address or the host or asks DNS;
     /// - the file cannot be read, is not UTF-8 or is larger than 16 MiB: this takes an empty table
@@ -640,7 +646,8 @@ impl CanonicalizationPolicy {
     ///   `/etc/nsswitch.conf` (`hosts: dns` ignores the file), and `host.conf` and `HOSTALIASES`
     ///   are not read.
     ///
-    /// The DNS questions of this function go to the explicit DNS server of its transport
+    /// The DNS questions of `CanonicalizationPolicy::expand` (and so of `candidates` and `acquire`)
+    /// go to the explicit DNS server of the `Tokio` transport that is passed
     /// (`Tokio::with_dns_server`) when one is set, and to the system's name servers when it is not.
     /// The resolver of the discovery of servers (URI and SRV records) reads the file too, without a
     /// bound, and takes an empty table when it cannot read it or it is not UTF-8, but only with an
@@ -659,6 +666,13 @@ impl CanonicalizationPolicy {
     /// address, where MIT's `getaddrinfo` answers the numeric forms, and a zone literal whose
     /// interface exists (`fe80::1%lo`), as numeric.
     ///
+    /// A call that is polled outside a Tokio runtime is answered on its first poll when the table
+    /// or the resolver's own zones answer it (a listed host, an IP literal that `rdns` does not
+    /// look up, `::`, a name that forms no DNS name, an unlisted loopback address, `localhost.`).
+    /// A lookup that has to send a DNS question panics there with `there is no reactor running,
+    /// must be called from the context of a Tokio 1.x runtime`, raised by the UDP socket of the
+    /// resolver, with the system resolver and with an explicit DNS server alike.
+    ///
     /// # Security
     ///
     /// The answer is DNS data: it names the service principal to ask a KDC for
@@ -667,14 +681,16 @@ impl CanonicalizationPolicy {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::DnsResolverConfig`] when a lookup has to ask DNS and the resolver of
-    /// `transport` cannot be built (the system resolver reads `/etc/resolv.conf` on Unix, and fails
-    /// when the file is missing, lists no nameserver or has a `search` entry that the name rule
-    /// refuses); no other failure is reported. The resolver is built when the first question is
-    /// about to be sent, so a call that sends none builds none and cannot fail: a host that the
-    /// hosts table lists, an address that it lists (with `rdns`), an IP literal that `rdns` does
-    /// not look up (`rdns` off, or `::`, which is named by nothing) and a name that forms no DNS
-    /// name.
+    /// Returns [`Error::DnsResolverConfig`] when a lookup has use for the resolver of `transport`
+    /// and it cannot be built (the system resolver reads `/etc/resolv.conf` on Unix, and fails when
+    /// the file is missing, lists no nameserver or has a `search` or `domain` entry that the name
+    /// rule refuses); no other failure is reported. The resolver is built by the first lookup that
+    /// has use for it, so a call that has no use for the resolver builds none and cannot fail: a
+    /// host that the hosts table lists, an address that it lists (with `rdns`), an IP literal that
+    /// `rdns` does not look up (`rdns` off, or `::`, which is named by nothing) and a name that
+    /// forms no DNS name. A lookup that the resolver answers from its own special-use zones (an
+    /// unlisted loopback address, `localhost.`, `foo.localhost`) sends no packet but has use for
+    /// it: the resolver is built, and the call fails where none can be built.
     ///
     /// # Cancel safety
     ///
@@ -1964,10 +1980,10 @@ mod tests {
     /// FU-DSC-P70 (C30-U4-02): the hosts table is read off the thread that polls the call.
     ///
     /// The read opens the file and parses up to 16 MiB: on the polling thread it stalls every other
-    /// task of the worker (about 0.1 s for 5 MiB and 0.2 s for 16 MiB, measured in a release build
-    /// with a ticker task on the same current-thread runtime). The closure of the table records
-    /// the thread that runs it; the test thread of a current-thread runtime polls the call, so a
-    /// closure that ran inline would record the test thread.
+    /// task of the worker (about 0.08 s for 5 MiB and 0.25 s for 16 MiB, the wall time of one call
+    /// measured in a release build). The closure of the table records the thread that runs it; the
+    /// test thread of a current-thread runtime polls the call, so a closure that ran inline would
+    /// record the test thread.
     #[tokio::test]
     async fn the_hosts_table_is_read_off_the_thread_that_polls_the_call()
     -> Result<(), Box<dyn Error>> {
@@ -2531,6 +2547,40 @@ mod tests {
         assert_eq!(
             expand_over("10.0.0.30 ok a\\b\n", "rdns = true", "10.0.0.30").await?,
             "ok"
+        );
+        Ok(())
+    }
+
+    /// FU-DOC-P114 and FU-TST-P84: a hosts-table name with a label that starts with a hyphen, at ANY
+    /// position, is no host name, where a DNS answer is refused for the first label only.
+    ///
+    /// The name of a line is read by the crate's one rule for a name from text ([`owner_name`]),
+    /// which refuses the hyphen in every label, so the address of `ab.-cd.ef` or `a.b.-c` stays as
+    /// it is and the alias `other` of the second line keeps its own text; a hyphen elsewhere in a
+    /// label (`ab-.cd-.ef`) names the address. The same label in a CNAME target or a PTR name is a
+    /// host name: `tests/discovery/hostnames.rs`
+    /// (`a_hyphen_led_label_after_the_first_is_a_host_name_in_a_cname_or_ptr_answer`). This pins
+    /// the rule: the code is right, so the test is red only under a mutation that reads a
+    /// hosts-table name by the rule of a DNS answer.
+    #[tokio::test]
+    async fn a_hosts_table_name_with_a_hyphen_led_label_at_any_position_is_no_host_name()
+    -> Result<(), Box<dyn Error>> {
+        for (lines, host) in [
+            ("10.0.0.40 ab.-cd.ef\n", "10.0.0.40"),
+            ("10.0.0.41 a.b.-c other\n", "10.0.0.41"),
+            ("10.0.0.41 a.b.-c other\n", "other"),
+        ] {
+            for rdns in ["false", "true"] {
+                assert_eq!(
+                    expand_over(lines, &format!("rdns = {rdns}"), host).await?,
+                    host,
+                    "{lines:?} {host} rdns = {rdns}"
+                );
+            }
+        }
+        assert_eq!(
+            expand_over("10.0.0.42 ab-.cd-.ef\n", "rdns = true", "10.0.0.42").await?,
+            "ab-.cd-.ef"
         );
         Ok(())
     }
