@@ -340,10 +340,10 @@ where
     ///
     /// The read and the parse run on the blocking pool of the Tokio runtime that polls the call
     /// (`RUST_GUIDELINES.md` section 5): a file of the bound (16 MiB) takes about 0.2 s, which
-    /// would stall every other task of the worker. A call polled with no runtime, which can still be answered by the
-    /// table alone, reads on the polling thread. A read that the pool does not complete (its
-    /// task panicked or was cancelled by a shutdown of the runtime) is an empty table, as a file
-    /// that cannot be read is, and every lookup then goes to DNS.
+    /// would stall every other task of the worker. A call polled with no runtime, which can still
+    /// be answered by the table alone, reads on the polling thread. A read that the pool does not
+    /// complete (its task panicked or was cancelled by a shutdown of the runtime) is an empty
+    /// table, as a file that cannot be read is, and every lookup then goes to DNS.
     ///
     /// The table is state-free: a call dropped while the read runs leaves no state behind, and the
     /// result of the read is discarded.
