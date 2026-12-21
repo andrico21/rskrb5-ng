@@ -234,8 +234,7 @@ pub(super) fn reply(
 /// constant time.
 ///
 /// # Errors
-/// Returns [`Error::Anonymous`], and [`Error::Crypto`] and [`Error::UnsupportedAlgorithm`] for a
-/// key whose enctype is not implemented.
+/// Returns the errors of `exchange::verify_anonymous`, which lists each cause.
 pub(super) fn verify_anonymous(
     kx: &[u8],
     reply_key: &EncryptionKey,
@@ -272,7 +271,8 @@ pub(super) fn verify_anonymous(
 /// The implemented enctype `id`.
 ///
 /// # Errors
-/// Returns [`Error::Crypto`] and [`Error::UnsupportedAlgorithm`] for an unimplemented enctype.
+/// Returns [`Error::Crypto`] for an enctype that the policy rejects for good (single DES) and
+/// [`Error::UnsupportedAlgorithm`] for another enctype that is not implemented.
 fn enctype(id: i32) -> Result<KerberosEtype, Error> {
     selection::enctype(id)
         .map_err(Crypto::from)?

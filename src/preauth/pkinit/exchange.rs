@@ -142,8 +142,9 @@ pub(crate) fn reply_key(
 /// # Errors
 /// Returns [`Error::Anonymous`] for a reply without PA-PKINIT-KX, a PA-PKINIT-KX that is not in
 /// the reply key's enctype, does not decrypt or holds no key, and a session key that is not the
-/// key exchange; [`Error::UnsupportedAlgorithm`] for a reply key of no implemented enctype and
-/// [`Error::Crypto`] for a single-DES reply key.
+/// key exchange; [`Error::UnsupportedAlgorithm`] for a reply key or a key of the PA-PKINIT-KX of
+/// no implemented enctype and [`Error::Crypto`] for a single-DES key (either) and for a key of the
+/// PA-PKINIT-KX whose length does not fit its enctype.
 pub(crate) fn verify_anonymous(
     kx: Option<&[u8]>,
     reply_key: &EncryptionKey,
