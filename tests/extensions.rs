@@ -1203,7 +1203,7 @@ mod tests {
             own.to_vec(),
         ))))?;
         assert!(registry.gss_mechanism(&own).is_some(), "lookup by OID");
-        for (id, oid) in [
+        let reserved = [
             (
                 "krb5",
                 vec![0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02],
@@ -1218,13 +1218,16 @@ mod tests {
                 "negoex",
                 vec![0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x02, 0x1e],
             ),
+        ];
+        for (id, oid) in reserved.iter().cloned().chain([
             ("again", own.to_vec()),
             ("empty", Vec::new()),
+            ("lead", vec![0x80, 0x01]),
             ("padded", vec![0x2b, 0x80, 0x01]),
             ("open", vec![0x2b, 0x86]),
             ("unterminated", vec![0x2b, 0x81, 0x80]),
             ("long", vec![0x01; 65]),
-        ] {
+        ]) {
             let failure = registry
                 .register(Extension::GssMechanism(Arc::new(Mechanism(id, oid))))
                 .err()
@@ -1257,13 +1260,40 @@ mod tests {
             widest.gss_mechanism(&[0x01_u8; 64]).is_some(),
             "an identifier of 64 bytes is accepted"
         );
-        let mut shortest = Registry::new();
-        for (id, oid) in [("one", vec![0x2b_u8]), ("seven", vec![0x2b, 0x7f])] {
-            shortest.register(Extension::GssMechanism(Arc::new(Mechanism(
+        // A zero arc is valid minimal DER, and an identifier that extends a reserved one is a
+        // different identifier: MIT's user-to-user mechanism 1.2.840.113554.1.2.2.3 is the child
+        // of the Kerberos one. Only the exact built-in identifiers are reserved.
+        let children = reserved.iter().map(|(name, oid)| {
+            let mut child = oid.clone();
+            child.push(0x03);
+            (*name, child)
+        });
+        for (id, oid) in [("zero", vec![0x2b_u8, 0x00])].into_iter().chain(children) {
+            let mut fresh = Registry::new();
+            fresh.register(Extension::GssMechanism(Arc::new(Mechanism(
                 id,
                 oid.clone(),
             ))))?;
-            assert!(shortest.gss_mechanism(&oid).is_some(), "{id} accepted");
+            assert!(fresh.gss_mechanism(&oid).is_some(), "{id} accepted");
+        }
+        // An identifier that is a prefix of a taken one, or extends it, registers in either order.
+        let one = vec![0x2b_u8];
+        let seven = vec![0x2b_u8, 0x7f];
+        let deep = vec![0x2b_u8, 0x06, 0x01];
+        for (first, second) in [
+            (("one", &one), ("seven", &seven)),
+            (("seven", &seven), ("one", &one)),
+            (("one", &one), ("deep", &deep)),
+            (("deep", &deep), ("one", &one)),
+        ] {
+            let mut shortest = Registry::new();
+            for (id, oid) in [first, second] {
+                shortest.register(Extension::GssMechanism(Arc::new(Mechanism(
+                    id,
+                    oid.clone(),
+                ))))?;
+                assert!(shortest.gss_mechanism(oid).is_some(), "{id} accepted");
+            }
         }
         Ok(())
     }
