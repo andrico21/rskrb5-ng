@@ -345,8 +345,13 @@ where
     /// complete (its task panicked or was cancelled by a shutdown of the runtime) is an empty
     /// table, as a file that cannot be read is, and every lookup then goes to DNS.
     ///
-    /// The table is state-free: a call dropped while the read runs leaves no state behind, and the
-    /// result of the read is discarded.
+    /// # Cancel safety
+    ///
+    /// cancel-safe for the call that owns the sources: the table is state-free, so a call dropped
+    /// while the read runs leaves no state behind and the result of the read is discarded. The
+    /// reader is taken before it runs, so a `Sources` that outlived a dropped `hosts` future would
+    /// hold an empty table; no caller does that, because one `expand_with_hosts` makes its sources
+    /// and drops them with its own future.
     async fn hosts(&mut self) -> &HostsTable {
         if let Some(read) = self.table.take() {
             self.hosts = match Handle::try_current() {
