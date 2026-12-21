@@ -684,6 +684,21 @@ mod tests {
             Some(Selection::Principal(Box::new(Principal::new(
                 "R",
                 1,
+                vec![String::new()],
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "R",
+                1,
+                vec!["ok".to_owned(), String::new()],
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "R",
+                1,
+                vec![String::new(), "ok".to_owned()],
+            )))),
+            Some(Selection::Principal(Box::new(Principal::new(
+                "R",
+                1,
                 vec!["a\nb".to_owned()],
             )))),
             Some(Selection::Principal(Box::new(Principal::new(
