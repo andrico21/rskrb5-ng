@@ -46,7 +46,7 @@ pub(crate) fn txt_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolve
 /// resolver (`lookup_ip`, which does consult it) only with an explicit server
 /// (`srv_targets::resolve` is given `dns_server.is_some()`): with the system resolver the
 /// targets are kept as endpoint hosts and looked up when contacted, so no address lookup can
-/// happen through this resolver and no file is read. With an explicit server the file is read
+/// happen through this resolver and no hosts file is read. With an explicit server the file is read
 /// first, as [`crate::client::transport::Tokio::with_dns_server`] documents, except on Windows,
 /// where the targets are resolved by DNS alone: the builder of `hickory-resolver` takes the path
 /// of the file there from the `SystemRoot` variable and panics without it.
@@ -599,7 +599,7 @@ mod tests {
     /// The URI and SRV questions never consult the table. The targets are looked up with
     /// `lookup_ip`, which does, only when a server is named: with the system resolver the
     /// targets are kept as endpoint hosts (`srv_targets::resolve`), so no address lookup can
-    /// happen through the resolver and no file is read. Windows reads none with either way to
+    /// happen through the resolver and no hosts file is read. Windows reads none with either way to
     /// name the server: see the test below.
     #[cfg(unix)]
     #[test]
@@ -626,7 +626,7 @@ mod tests {
     /// `Auto` and `Always`, and on Windows takes its path from the `SystemRoot` variable by an
     /// `expect`, which panics where the variable is unset (`hosts.rs:229-235`, called at
     /// `resolver.rs:565-567` before `unwrap_or_default` could make an empty table). `Never`
-    /// builds the empty table and reads nothing.
+    /// builds the empty table and reads no hosts file.
     #[cfg(windows)]
     #[test]
     fn the_resolver_of_the_discovery_of_servers_reads_no_hosts_file_on_windows()

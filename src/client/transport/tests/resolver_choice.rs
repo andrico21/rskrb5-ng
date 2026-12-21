@@ -203,10 +203,10 @@ async fn the_kpasswd_lookups_build_the_resolver_of_the_discovery_of_servers()
 /// The choke point derives the resolver and the flag from the one DNS server.
 ///
 /// An explicit server resolves the targets and reads the hosts file where the platform allows,
-/// the system resolver resolves none and reads none. The system arm builds its resolver from the
-/// configuration that the test stands in for the machine's (FU-TST-P81), as the helper tests of
-/// `records.rs` do: what is pinned is the choice of the resolver and its options, not the
-/// machine's name servers.
+/// the system resolver resolves none and reads no hosts file. The system arm builds its resolver
+/// from the configuration that the test stands in for the machine's (FU-TST-P81), as the helper
+/// tests of `records.rs` do: what is pinned is the choice of the resolver and its options, not
+/// the machine's name servers.
 #[test]
 fn the_choke_point_derives_the_resolver_and_the_flag_from_the_one_server()
 -> Result<(), Box<dyn Error>> {
