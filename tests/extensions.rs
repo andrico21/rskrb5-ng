@@ -147,6 +147,53 @@ mod tests {
         )
     }
 
+    /// How a driver treats one output of a provider.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Verdict {
+        /// The output is chosen unchanged.
+        Accepted,
+        /// The output is refused as malformed.
+        Malformed,
+        /// The output is refused as over its bound.
+        TooLarge,
+    }
+
+    /// Check `result` against `verdict` for the provider `provider` of `interface`: the output
+    /// itself when accepted, otherwise exactly the refusal the verdict names.
+    fn check_verdict<T>(
+        result: Result<T, Failure>,
+        verdict: Verdict,
+        accepted: &T,
+        (interface, provider): (Interface, &str),
+        row: &str,
+    ) -> Result<(), Box<dyn Error>>
+    where
+        T: PartialEq + core::fmt::Debug,
+    {
+        match (verdict, result) {
+            (Verdict::Accepted, Ok(value)) => assert_eq!(&value, accepted, "{row}"),
+            (Verdict::Accepted, Err(failure)) => {
+                return Err(format!("{row} refused: {failure}").into());
+            }
+            (Verdict::Malformed, Err(failure)) => assert!(
+                refuses_output(&failure, interface, provider),
+                "{row}: {failure}"
+            ),
+            (Verdict::TooLarge, Err(failure)) => assert!(
+                matches!(
+                    &failure,
+                    Failure::OutputTooLarge { interface: found, id, limit: 32 }
+                        if *found == interface && id == provider
+                ),
+                "{row}: {failure}"
+            ),
+            (Verdict::Malformed | Verdict::TooLarge, Ok(value)) => {
+                return Err(format!("{row} accepted: {value:?}").into());
+            }
+        }
+        Ok(())
+    }
+
     /// Every Unicode control character (general category `Cc`), found by program.
     fn controls() -> Vec<char> {
         (0_u32..=0x0010_ffff)
@@ -980,104 +1027,126 @@ mod tests {
         Ok(())
     }
 
-    /// Host-realm outputs are validated: a name is bounded and holds no control character.
+    /// Host-realm outputs are validated: a name is bounded and holds no control character, a
+    /// list is bounded, and one bad entry refuses the whole list.
     #[test]
     fn provider_outputs_are_validated() -> Result<(), Box<dyn Error>> {
         let config = Config::parse("")?;
         let mut rows = vec![
-            (Some(vec!["EXAMPLE.ORG".to_owned()]), true),
-            (Some(Vec::new()), false),
-            (Some(vec![String::new()]), false),
-            (Some(vec!["a".repeat(1024)]), true),
-            (Some(vec!["a".repeat(1025)]), false),
-            (Some(vec!["\u{e9}".repeat(512)]), true),
-            (Some(vec!["\u{e9}".repeat(513)]), false),
-            (Some(vec!["R".to_owned(); 32]), true),
-            (Some(vec!["R".to_owned(); 33]), false),
+            (vec!["EXAMPLE.ORG".to_owned()], Verdict::Accepted),
+            (Vec::new(), Verdict::Malformed),
+            (vec![String::new()], Verdict::Malformed),
+            (vec!["a".repeat(1024)], Verdict::Accepted),
+            (vec!["a".repeat(1025)], Verdict::Malformed),
+            (vec!["\u{e9}".repeat(512)], Verdict::Accepted),
+            (vec!["\u{e9}".repeat(513)], Verdict::Malformed),
+            (vec!["R".to_owned(); 32], Verdict::Accepted),
+            (vec!["R".to_owned(); 33], Verdict::TooLarge),
+            (
+                vec!["R".to_owned(), "a\u{7}b".to_owned()],
+                Verdict::Malformed,
+            ),
+            (
+                vec!["a\u{7}b".to_owned(), "R".to_owned()],
+                Verdict::Malformed,
+            ),
         ];
         // Every control character is refused, every other character is kept, at each position.
         for ch in probes() {
-            let ok = !ch.is_control();
-            rows.extend(at_each_position(ch).map(|realm| (Some(vec![realm]), ok)));
+            let verdict = if ch.is_control() {
+                Verdict::Malformed
+            } else {
+                Verdict::Accepted
+            };
+            rows.extend(at_each_position(ch).map(|realm| (vec![realm], verdict)));
         }
-        for (answer, ok) in rows {
+        for (answer, verdict) in rows {
             let recorder = Arc::new(Recorder::default());
             let mut registry = Registry::new();
             registry.register(Extension::LibraryObserver(Arc::<Recorder>::clone(
                 &recorder,
             )))?;
-            registry.register(Extension::HostRealm(Arc::new(Realms(answer.clone()))))?;
+            registry.register(Extension::HostRealm(Arc::new(Realms(Some(answer.clone())))))?;
             let result = registry.realms(&config, &RealmQuery::Host("h.example.org"));
-            assert_eq!(result.is_ok(), ok, "{answer:?}");
-            if let Err(failure) = &result {
-                let too_many = matches!(
-                    failure,
-                    Failure::OutputTooLarge { interface: Interface::HostRealm, id, limit: 32 }
-                        if id == "fixed"
-                );
-                assert!(
-                    too_many || refuses_output(failure, Interface::HostRealm, "fixed"),
-                    "{answer:?}: {failure}"
-                );
-            }
+            check_verdict(
+                result,
+                verdict,
+                &Some(answer.clone()),
+                (Interface::HostRealm, "fixed"),
+                &format!("{answer:?}"),
+            )?;
             let refused = recorder
                 .events
                 .lock()
                 .map_err(|_poisoned| "poisoned")?
                 .iter()
                 .any(|event| event.starts_with("Refused"));
-            assert_eq!(refused, !ok, "refusal reported: {answer:?}");
+            assert_eq!(
+                refused,
+                verdict != Verdict::Accepted,
+                "refusal reported: {answer:?}"
+            );
         }
         Ok(())
     }
 
     /// A locator's addresses are validated: the port, and the host as a valid name that holds no
-    /// white space and no path separator.
+    /// white space and no path separator; the list is bounded and one bad address refuses it.
     #[test]
     fn locator_outputs_are_validated() -> Result<(), Box<dyn Error>> {
         let request = LocateRequest::new("R", LocateService::Kdc, LocateTransport::Tcp);
-        let widest = "k".repeat(1024);
-        let too_long = "k".repeat(1025);
-        let accents = "\u{e9}".repeat(512);
-        let too_many_accents = "\u{e9}".repeat(513);
+        let single = |host: String, port: u16| vec![ServerAddress::new(host, port)];
+        let good = ServerAddress::new("kdc.example.org", 88);
         let mut rows = vec![
-            ("kdc.example.org".to_owned(), 88, true),
-            ("kdc.example.org".to_owned(), 1, true),
-            ("kdc.example.org".to_owned(), u16::MAX, true),
-            ("k".to_owned(), 88, true),
-            (widest, 88, true),
-            (accents, 88, true),
-            (too_many_accents, 88, false),
-            ("kdc.example.org".to_owned(), 0, false),
-            (String::new(), 88, false),
-            (too_long, 88, false),
+            (single("kdc.example.org".to_owned(), 88), Verdict::Accepted),
+            (single("kdc.example.org".to_owned(), 1), Verdict::Accepted),
+            (
+                single("kdc.example.org".to_owned(), u16::MAX),
+                Verdict::Accepted,
+            ),
+            (single("k".to_owned(), 88), Verdict::Accepted),
+            (single("k".repeat(1024), 88), Verdict::Accepted),
+            (single("\u{e9}".repeat(512), 88), Verdict::Accepted),
+            (single("\u{e9}".repeat(513), 88), Verdict::Malformed),
+            (single("kdc.example.org".to_owned(), 0), Verdict::Malformed),
+            (single(String::new(), 88), Verdict::Malformed),
+            (single("k".repeat(1025), 88), Verdict::Malformed),
+            (Vec::new(), Verdict::Malformed),
+            (vec![good.clone(); 32], Verdict::Accepted),
+            (vec![good.clone(); 33], Verdict::TooLarge),
         ];
+        for bad in [
+            ServerAddress::new("a\u{7}b", 88),
+            ServerAddress::new("a b", 88),
+            ServerAddress::new("a/b", 88),
+            ServerAddress::new("kdc.example.org", 0),
+        ] {
+            rows.push((vec![good.clone(), bad.clone()], Verdict::Malformed));
+            rows.push((vec![bad, good.clone()], Verdict::Malformed));
+        }
         // Every control and white-space character and the path separator is refused, every other
         // character is kept, at each position.
         for ch in probes() {
-            let ok = !ch.is_control() && !ch.is_whitespace() && ch != '/';
-            rows.extend(at_each_position(ch).map(|host| (host, 88, ok)));
-        }
-        for (host, port, ok) in rows {
-            let host = host.as_str();
-            let mut registry = Registry::new();
-            registry.register(Extension::ServerLocator(Arc::new(Locator(vec![
-                ServerAddress::new(host, port),
-            ]))))?;
-            let located = registry.locate(&request);
-            if ok {
-                assert_eq!(
-                    located?,
-                    Some(vec![ServerAddress::new(host, port)]),
-                    "host {host:?} accepted"
-                );
+            let verdict = if ch.is_control() || ch.is_whitespace() || ch == '/' {
+                Verdict::Malformed
             } else {
-                let failure = located.err().ok_or("address accepted")?;
-                assert!(
-                    refuses_output(&failure, Interface::ServerLocator, "fixed"),
-                    "host {host:?} port {port}: {failure}"
-                );
-            }
+                Verdict::Accepted
+            };
+            rows.extend(at_each_position(ch).map(|host| (single(host, 88), verdict)));
+        }
+        for (addresses, verdict) in rows {
+            let mut registry = Registry::new();
+            registry.register(Extension::ServerLocator(Arc::new(Locator(
+                addresses.clone(),
+            ))))?;
+            let located = registry.locate(&request);
+            check_verdict(
+                located,
+                verdict,
+                &Some(addresses.clone()),
+                (Interface::ServerLocator, "fixed"),
+                &format!("{addresses:?}"),
+            )?;
         }
         Ok(())
     }
