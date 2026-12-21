@@ -22,9 +22,16 @@ use crate::{
 
 /// Check explicit PA selections before preparing cryptographic request data.
 /// # Errors
-/// Returns policy rejection for a forbidden selection, malformed credential DER,
-/// [`Error::Pkinit`] for a PA-PK-AS-REQ that is not the client's DER value, and the
-/// [`Error::Encode`] of an armor type that FAST does not support.
+/// Returns [`Error::Crypto`] for the policy's refusal of a selection, an enctype or an unkeyed
+/// checksum, [`Error::Decode`] for a value that does not decode (an AP-REQ, an encrypted data, a
+/// PA-FX-FAST request, a PA-OTP-REQUEST or a PA-S4U-X509-USER), [`Error::InvalidMessage`] for an
+/// AP-REQ of another version or message type, [`Error::Pkinit`] for a PA-PK-AS-REQ that is not
+/// the client's DER value, [`Error::Spake`] for a PA-SPAKE value that is no support message or
+/// response, [`Error::Message`] for a PA-FOR-USER or PA-PAC-OPTIONS value that is no DER
+/// element, and [`Error::Encode`] for an outgoing PA type that the client never sends (a
+/// peer-only enctype hint, a type it does not support or one that embeds data it cannot
+/// check), a PA-S4U-X509-USER checksum of no implemented type, a malformed PA-PAC-REQUEST and a
+/// FAST armor type that is not supported.
 pub(super) fn padata(policy: &CryptoPolicy, data: &[rasn_kerberos::PaData]) -> Result<(), Error> {
     for entry in data {
         selection::preauth(entry.r#type)?;
@@ -122,7 +129,10 @@ pub(super) fn padata(policy: &CryptoPolicy, data: &[rasn_kerberos::PaData]) -> R
 /// 5.4.2): the armor AP-REQ's ticket and authenticator, the keyed request
 /// checksum and the armor-key encryption of the inner request.
 /// # Errors
-/// Returns a decoding error, an unknown armor type, or the policy refusal.
+/// Returns [`Error::Decode`] for a request or an armor AP-REQ that does not decode,
+/// [`Error::InvalidMessage`] for an AP-REQ of another version or message type,
+/// [`Error::Encode`] for an armor type that FAST does not support, and [`Error::Crypto`] for the
+/// policy's refusal of the checksum or of an enctype.
 fn fast_request(policy: &CryptoPolicy, value: &[u8]) -> Result<(), Error> {
     let fast::asn1::PaFxFastRequest::ArmoredData(armored) = super::decode("PA-FX-FAST", value)?;
     selection::reject_checksum(armored.req_checksum.r#type)?;
@@ -142,7 +152,8 @@ fn fast_request(policy: &CryptoPolicy, value: &[u8]) -> Result<(), Error> {
 /// Admit what an armor sends in place of the unarmored request: an AS-REQ
 /// whose padata and enctype list pass the same checks. Returns the KDC options it carries.
 /// # Errors
-/// Returns a decoding error or the first policy refusal.
+/// Returns [`Error::Decode`] for a message that is no AS-REQ, the errors of [`padata`] for its
+/// padata, and [`Error::Crypto`] for the policy's refusal of a requested enctype.
 pub(super) fn armored(
     policy: &CryptoPolicy,
     message: &[u8],
@@ -166,7 +177,8 @@ pub(super) fn configured_requests(defaults: &LibDefaults) -> Result<CryptoPolicy
 
 /// Resolve public defaults without allowing invalid input to become unrestricted.
 /// # Errors
-/// Returns typed policy rejection for invalid configuration.
+/// Returns [`Error::Crypto`] with the typed policy rejection that a configuration error carries,
+/// and [`Error::Config`] for every other invalid configuration.
 pub(super) fn configured(defaults: &LibDefaults) -> Result<CryptoPolicy, Error> {
     configured_requests(defaults).map_err(|error| {
         match restrictions::configuration_policy(&error) {
@@ -204,7 +216,9 @@ pub(super) fn request(
 
 /// Check session and visible ticket enctypes before admission or use.
 /// # Errors
-/// Returns policy rejection before key use, a malformed-ticket error, or
+/// Returns [`Error::Crypto`] for the policy's refusal of the session or ticket enctype,
+/// [`Error::Decode`] or [`Error::InvalidMessage`] for a ticket that does not decode or has
+/// another version, [`Error::InvalidString`] for a ticket realm or name that is not UTF-8, and
 /// [`Error::ServicePrincipalMismatch`] when the ticket names another service than the session.
 pub(super) fn session(
     policy: &CryptoPolicy,
@@ -295,7 +309,9 @@ pub(super) fn additional_tickets(
 /// Body authorization data uses the TGT session key or authenticator subkey
 /// (RFC 4120 section 5.4.1, key usages 4/5), classified as `Use::SessionKey`.
 /// # Errors
-/// Returns the first typed policy refusal without performing I/O.
+/// Returns the errors of [`padata`] for the request's padata, and [`Error::Crypto`] for the first
+/// policy refusal of a requested enctype, the reply key, the encrypted authorization data or an
+/// additional ticket, without performing I/O.
 pub(super) fn before_exchange(
     policy: &CryptoPolicy,
     message: &rasn_kerberos::KdcReq,
@@ -322,7 +338,12 @@ pub(super) fn before_exchange(
 
 /// Bind delegated identities only after authorizing their ticket encryption types.
 /// # Errors
-/// Returns policy, missing-delegation-key or existing ticket-validation errors.
+/// Returns [`Error::Crypto`] for the policy's refusal of a ticket enctype,
+/// [`Error::DelegationKeyRequired`] without a delegation keytab,
+/// [`Error::DelegationPrincipalMismatch`] for a missing evidence ticket or a ticket of another
+/// client, and, from the key lookup and the decryption of a delegated ticket, [`Error::Keytab`],
+/// [`Error::InvalidString`], [`Error::Decode`], [`Error::InvalidMessage`],
+/// [`Error::UnsupportedEtype`], [`Error::TicketKeyEtypeMismatch`] and [`Error::Crypto`].
 pub(super) fn delegated(
     request: &super::BuiltTgsReq,
     ticket: &rasn_kerberos::Ticket,

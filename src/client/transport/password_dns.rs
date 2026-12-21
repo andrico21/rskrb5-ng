@@ -1,6 +1,6 @@
 //! DNS password-service fallback.
 
-use super::{Config, Error, KdcEndpoint, KdcProtocol, Tokio, locate_resolver, srv_targets};
+use super::{Config, Error, KdcEndpoint, KdcProtocol, Tokio, srv_targets};
 use crate::discovery::locate::{EndpointRole, sitename, uri_servers};
 
 /// The `_kpasswd` servers of one protocol: DNS URI records, then SRV records.
@@ -32,7 +32,7 @@ pub(super) async fn discover(
     if !found.is_empty() {
         return Ok(Some(found));
     }
-    let resolver = locate_resolver(transport.dns_server)?;
+    let (resolver, resolve_targets) = transport.discovery_resolver()?;
     let site = sitename(config, realm);
     if let Some(answer) = transport
         .srv_answer(&resolver, ("_kpasswd", site), realm, protocol)
@@ -44,15 +44,10 @@ pub(super) async fn discover(
                 realm: realm.to_owned(),
             });
         }
-        let endpoints = srv_targets::resolve(
-            &resolver,
-            realm,
-            protocol,
-            answer.records,
-            transport.dns_server.is_some(),
-        )
-        .await?
-        .endpoints_or_failures(realm, protocol)?;
+        let endpoints =
+            srv_targets::resolve(&resolver, realm, protocol, answer.records, resolve_targets)
+                .await?
+                .endpoints_or_failures(realm, protocol)?;
         if !endpoints.is_empty() {
             return Ok(Some(endpoints));
         }
@@ -96,7 +91,7 @@ pub(super) async fn discover_auto(
     if !found.is_empty() {
         return Ok(Some(found));
     }
-    let resolver = locate_resolver(transport.dns_server)?;
+    let (resolver, resolve_targets) = transport.discovery_resolver()?;
     let site = sitename(config, realm);
     let mut endpoints = Vec::new();
     let mut published = false;
@@ -109,14 +104,8 @@ pub(super) async fn discover_auto(
             continue;
         };
         published |= answer.published;
-        let set = srv_targets::resolve(
-            &resolver,
-            realm,
-            protocol,
-            answer.records,
-            transport.dns_server.is_some(),
-        )
-        .await?;
+        let set = srv_targets::resolve(&resolver, realm, protocol, answer.records, resolve_targets)
+            .await?;
         if set.endpoints.is_empty() && !set.failures.is_empty() {
             unresolved.push(set.failures.join("; "));
         }
