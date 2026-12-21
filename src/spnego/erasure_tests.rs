@@ -273,8 +273,9 @@ thread_local! {
     static CAPACITIES: RefCell<Vec<(&'static str, usize, usize)>> = const { RefCell::new(Vec::new()) };
     /// Drop events scoped to this test thread, never mixed with another operation.
     static EVENTS: RefCell<Vec<(&'static str, usize, bool)>> = const { RefCell::new(Vec::new()) };
-    /// Erasures made by the destructors of tokens, kept apart so that a token dropped between two
-    /// operations of another test does not add an event to its list.
+    /// Erasures made by the destructors of tokens, kept apart so that a token dropped by one
+    /// operation of this test does not add an event to the list that another operation of this
+    /// test asserts.
     static DROPS: RefCell<Vec<(&'static str, usize, bool)>> = const { RefCell::new(Vec::new()) };
 }
 
