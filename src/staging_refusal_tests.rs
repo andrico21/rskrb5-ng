@@ -4,7 +4,8 @@
 //! the running binary: it is a test-only file for the ambient-read guard. Both tests run their
 //! child through `sh` with the core limit at 0 (`ulimit -c 0`), the refusal also under an
 //! address-space limit (`ulimit -v`). The limit of the refusal and a core file in the working
-//! directory are Linux's, so no other target compiles it.
+//! directory are Linux's, so no other target compiles it. The refusal child reads its own core
+//! limit back from `/proc/self/limits` and fails unless the soft limit is 0.
 //! The abort child also runs in a directory of its own, where it writes a marker before it aborts,
 //! and the test fails unless the marker is the only entry there afterwards: the core limit is the
 //! child's and the directory is the witness. A core pattern that names a pipe handler, say, writes
@@ -13,7 +14,7 @@
 #![cfg(target_os = "linux")]
 
 use core::error::Error;
-use std::{env, io, process::Command};
+use std::{env, fs, io, process::Command};
 
 use super::tests::pipe::Fed;
 use crate::{error::Keytab as KeytabError, keytab::Keytab};
@@ -51,6 +52,12 @@ const PAYLOAD: u64 = 1 << 30;
 #[test]
 fn a_growth_the_allocator_refuses_is_an_error_not_an_abort() -> Result<(), Box<dyn Error>> {
     if env::var_os(CHILD).is_some() {
+        let limits = fs::read_to_string("/proc/self/limits")?;
+        let row = limits
+            .lines()
+            .find(|line| line.starts_with("Max core file size"))
+            .ok_or("no core file size row")?;
+        assert_eq!(row.split_whitespace().nth(4), Some("0"), "{row}");
         let fed = Fed::zeros(PAYLOAD)?;
         let error = Keytab::load(fed.path())
             .err()

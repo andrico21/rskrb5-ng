@@ -60,6 +60,16 @@ mod dns_literal_tests;
 mod encts_tests;
 /// Trace events of the transport.
 mod events;
+/// The discovery with an explicit DNS server in a process without `SystemRoot` (Windows).
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "transport/tests/no_system_root.rs"]
+mod no_system_root_tests;
 /// MIT-shaped password transport for `KdcProtocol::Auto`.
 mod password_auto;
 /// Single-delivery password mutation transport.
@@ -98,6 +108,16 @@ mod proxy_tests;
 mod realm_auto;
 /// The caller's extension registry.
 mod registered;
+/// The resolver that each discovery call site builds.
+#[cfg(test)]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+#[path = "transport/tests/resolver_choice.rs"]
+mod resolver_choice_tests;
 /// Ordered SRV target address resolution.
 pub(crate) mod srv_targets;
 /// Bounded UDP socket primitives.
@@ -560,6 +580,23 @@ impl Tokio {
         self.dns_server
     }
 
+    /// The resolver of the discovery of servers, and whether the targets of the records it
+    /// finds are resolved through it.
+    ///
+    /// The one place that derives both from the DNS server of [`Self::with_dns_server`], so that
+    /// no site pairs the resolver of one choice with the flag of the other: with an explicit
+    /// server the targets are resolved through the resolver ([`locate_resolver`] then reads the
+    /// hosts file where it can), with the system resolver they are kept as endpoint hosts and
+    /// looked up when contacted. The URI lookup, the SRV lookup and the two lookups of the
+    /// password service take the pair from here.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`locate_resolver`].
+    pub(crate) fn discovery_resolver(&self) -> Result<(TokioResolver, bool), Error> {
+        Ok((locate_resolver(self.dns_server)?, self.dns_server.is_some()))
+    }
+
     /// A host-to-realm resolver over `config` that asks DNS through this transport.
     #[must_use]
     #[inline]
@@ -615,21 +652,28 @@ impl Tokio {
     /// dropping it would query a different link-local peer. The port is ASCII
     /// digits only, the rule of [`KdcEndpoint::configured`] too.
     ///
-    /// The server is used only for DNS discovery: configured host names and the
-    /// host names of explicit addresses are looked up by the system in either
-    /// mode. The mode decides when the target names of DNS SRV records are
+    /// The server is used for DNS discovery and for the lookups of host-name canonicalization
+    /// ([`CanonicalizationPolicy`](crate::discovery::hostname::CanonicalizationPolicy)); configured
+    /// host names and the host names of explicit addresses are resolved by the system in either
+    /// mode. With the system resolver (the default) discovery and canonicalization ask the system's
+    /// name servers. The mode decides when the target names of DNS SRV records are
     /// resolved. With an explicit server, discovery also resolves each target
-    /// name with it (the system hosts file is read first, and an IP literal
-    /// target is kept as it is) and the endpoints carry the addresses found: a
-    /// target that does not resolve gives no endpoint, and the discovery errors
+    /// name with it (an IP literal target is kept as it is) and the endpoints carry the addresses
+    /// found: a target that does not resolve gives no endpoint, and the discovery errors
     /// documented for a record set none of whose targets resolves arise only in
-    /// this mode. With the system resolver (the default),
+    /// this mode. With the system resolver,
     /// discovery keeps the target names as endpoint hosts, and each name is
     /// looked up like any host name when its endpoint is contacted: a name that
     /// does not resolve then fails that endpoint before anything is sent to it,
     /// the call goes on to the next endpoint as it does after any failure before
     /// a request is sent, and [`Error::KdcEndpointFailures`] lists it as that
     /// endpoint's entry when it reports that pass.
+    ///
+    /// With an explicit server the resolver of the discovery of servers reads the system hosts file
+    /// first, whole and WITHOUT a size bound (a 5.5 MB block list costs about 300 MB of memory and,
+    /// in a release build, about 0.7 s per resolver build); with the system resolver it reads no
+    /// file; on Windows the explicit-server resolver reads no hosts file. Host-name canonicalization
+    /// reads the file with either, up to 16 MiB.
     ///
     /// # Errors
     ///
@@ -2571,7 +2615,7 @@ impl Tokio {
         protocol: KdcProtocol,
         site: Option<&str>,
     ) -> Result<Vec<KdcEndpoint>, Error> {
-        let resolver = locate_resolver(self.dns_server)?;
+        let (resolver, resolve_targets) = self.discovery_resolver()?;
         let Some(answer) = self
             .srv_answer(&resolver, (service, site), realm, protocol)
             .await?
@@ -2588,15 +2632,9 @@ impl Tokio {
                 realm: realm.to_owned(),
             });
         }
-        srv_targets::resolve(
-            &resolver,
-            realm,
-            protocol,
-            answer.records,
-            self.dns_server.is_some(),
-        )
-        .await?
-        .endpoints_or_failures(realm, protocol)
+        srv_targets::resolve(&resolver, realm, protocol, answer.records, resolve_targets)
+            .await?
+            .endpoints_or_failures(realm, protocol)
     }
 
     /// Look up one SRV name and order its non-root records as

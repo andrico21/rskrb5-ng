@@ -256,6 +256,43 @@ async fn default_realm_reads_txt_only_when_enabled() -> Result<(), TestError> {
     Ok(())
 }
 
+/// FU-TST-P73 (C30-U2-02): the global `_kerberos` TXT record names the default realm when no
+/// local host name is given.
+///
+/// `default_realm` with no `local_fqdn` has only the global lookup of the `dns` module to ask, so
+/// the realm can come from nowhere else: a lookup that is built and dropped (the resolver is made
+/// and the answer discarded) leaves `None`. The question is the one of MIT's `dns` module,
+/// `_kerberos.`, and with `dns_lookup_realm` off none is asked.
+#[tokio::test]
+async fn default_realm_reads_the_global_kerberos_txt_record() -> Result<(), TestError> {
+    let dns = Dns::start([(
+        "_kerberos.",
+        RecordType::TXT,
+        Reply::Records(vec![txt("GLOBAL.REALM")]),
+    )])
+    .await?;
+    let on = profile("dns_lookup_realm = true", "")?;
+    let off = profile("dns_lookup_realm = false", "")?;
+    assert_eq!(
+        via(&dns)?
+            .host_realms(&on)
+            .default_realm(None, None)
+            .await?
+            .as_deref(),
+        Some("GLOBAL.REALM")
+    );
+    assert_eq!(dns.questions()?, ["TXT _kerberos."]);
+    assert_eq!(
+        via(&dns)?
+            .host_realms(&off)
+            .default_realm(None, None)
+            .await?,
+        None
+    );
+    assert_eq!(dns.questions()?.len(), 1);
+    Ok(())
+}
+
 /// A URI lookup that finds no record falls back to SRV; a failed one is an error.
 #[tokio::test]
 async fn uri_lookup_failure_is_not_absence() -> Result<(), TestError> {
