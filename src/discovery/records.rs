@@ -17,12 +17,8 @@ use crate::{client::transport::KdcProtocol, discovery::uri, error::Client as Err
 /// The DNS record type code of URI records (RFC 7553); the resolver has no typed form.
 const URI_TYPE: u16 = 256;
 
-/// The most bytes of text of a host that is looked up, without its root dot.
-///
-/// A DNS name of 255 wire bytes holds 253 bytes of ASCII text, and the text of a host that ends in
-/// the root dot is one byte longer. The bytes are those of the UTF-8 text of the host, not its
-/// characters and not the wire bytes of its DNS name after IDNA: a host of 95 CJK characters is 275
-/// bytes of text, and is not looked up although its DNS name is shorter than 255 wire bytes.
+/// The longest host name looked up, without its root dot: a DNS name of 255 wire bytes holds 253
+/// characters, and the text of a host that ends in the root dot is one byte longer.
 pub(crate) const MAX_HOST_BYTES: usize = 253;
 
 /// The resolver of a TXT lookup: it reads no hosts file.
@@ -40,29 +36,20 @@ pub(crate) fn txt_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolve
 }
 
 /// The resolver of the discovery of servers (URI and SRV records and the targets they name): it
-/// reads the system hosts file only with an explicit DNS server, and not on Windows.
+/// reads the system hosts file only with an explicit DNS server.
 ///
 /// The URI and SRV questions never consult the table. The targets are resolved through the
 /// resolver (`lookup_ip`, which does consult it) only with an explicit server
 /// (`srv_targets::resolve` is given `dns_server.is_some()`): with the system resolver the
 /// targets are kept as endpoint hosts and looked up when contacted, so no address lookup can
 /// happen through this resolver and no file is read. With an explicit server the file is read
-/// first, as [`crate::client::transport::Tokio::with_dns_server`] documents, except on Windows,
-/// where the targets are resolved by DNS alone: the builder of `hickory-resolver` takes the path
-/// of the file there from the `SystemRoot` variable and panics without it.
+/// first, as [`crate::client::transport::Tokio::with_dns_server`] documents.
 ///
 /// # Errors
 ///
 /// The errors of [`dns_resolver_with_hosts`].
 pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolver, Error> {
-    // `ResolveHosts::Auto` makes `ResolverBuilder::build` read the machine's hosts file
-    // (`resolver.rs:565-567` of `hickory-resolver` 0.26.3), and on Windows the path comes from
-    // `std::env::var_os("SystemRoot").expect(..)` (`hosts.rs:229-235`): a process whose
-    // environment has no `SystemRoot` panics in the build, before `unwrap_or_default` could turn
-    // an error into an empty table. `Never` builds the empty table and reads nothing. The crate
-    // does not read the variable itself (the ambient-read gate), nor read the file with its own
-    // reader here.
-    let use_hosts_file = if server.is_some() && !cfg!(windows) {
+    let use_hosts_file = if server.is_some() {
         ResolveHosts::Auto
     } else {
         ResolveHosts::Never
@@ -78,24 +65,19 @@ pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioReso
 /// build, over three seconds per build (measured in a private namespace). Every resolver of this
 /// crate says what it needs: [`txt_resolver`], [`locate_resolver`] and the resolver of
 /// `expand`, which reads the file itself, bounded. The read that [`locate_resolver`] keeps with
-/// an explicit server (on Unix; on Windows it reads none) is a decision, not an oversight: the
-/// target addresses of the records are looked up through the resolver, and the file answers
-/// before DNS, as `getaddrinfo` does. The read is unbounded by decision of the owner (2026-12-20).
+/// an explicit server is a decision, not an oversight: the target addresses of the records are
+/// looked up through the resolver, and the file answers before DNS, as `getaddrinfo` does. The
+/// read is unbounded; whether to take it over with the bounded table of `expand` is left to the
+/// owner.
 ///
 /// # Errors
 ///
-/// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built
-/// (`/etc/resolv.conf` is missing, lists no nameserver or has a `search` entry that the name rule
-/// refuses). With an explicit `server` it never fails: the resolver is built from the address and
-/// port (`ResolverBuilder::build` of `hickory-resolver` 0.26.3 has a fallible step only with its
-/// `__tls` feature, which this crate does not enable), and a value that is no address is refused
-/// earlier, by [`crate::client::transport::Tokio::with_dns_server`].
+/// Returns [`Error::DnsResolverConfig`] when the override is invalid or the
+/// resolver cannot be built.
 pub(crate) fn dns_resolver_with_hosts(
     server: Option<(IpAddr, u16)>,
     use_hosts_file: ResolveHosts,
 ) -> Result<TokioResolver, Error> {
-    #[cfg(test)]
-    built::record(server.is_some(), use_hosts_file);
     if let Some((ip, port)) = server {
         let mut udp = ConnectionConfig::udp();
         udp.port = port;
@@ -119,39 +101,6 @@ pub(crate) fn dns_resolver_with_hosts(
     builder
         .build()
         .map_err(|source| Error::DnsResolverConfig(source.to_string()))
-}
-
-/// The resolvers that this thread asked for, in the order asked, as `(explicit server, hosts
-/// file use)`, for the tests that pin which resolver a call site builds.
-///
-/// A resolver builder of this crate takes its choice of the hosts file from its caller, so the
-/// call site, not the builder, decides it; the helper tests of [`txt_resolver`] and
-/// [`locate_resolver`] pin the helpers and cannot see which one a site uses. The record is made
-/// when the resolver is asked for, before the build, so a failing build is recorded too.
-/// The record is per thread, and `libtest` gives every test its own thread (measured with the
-/// toolchain 1.100.0, `--test-threads=1` included), so no test sees what another left; a test that
-/// reads the record still clears it first ([`built::take`]) and asserts the whole of it, as a cheap
-/// guard.
-#[cfg(test)]
-pub(crate) mod built {
-    use core::cell::RefCell;
-
-    use hickory_resolver::config::ResolveHosts;
-
-    std::thread_local! {
-        /// The resolvers asked for on this thread since the last [`take`].
-        static ASKED: RefCell<Vec<(bool, ResolveHosts)>> = const { RefCell::new(Vec::new()) };
-    }
-
-    /// Record one resolver.
-    pub(super) fn record(explicit_server: bool, use_hosts_file: ResolveHosts) {
-        ASKED.with(|asked| asked.borrow_mut().push((explicit_server, use_hosts_file)));
-    }
-
-    /// The resolvers asked for on this thread since the last call, which are then forgotten.
-    pub(crate) fn take() -> Vec<(bool, ResolveHosts)> {
-        ASKED.with(RefCell::take)
-    }
 }
 
 /// The label `<service>.[<protocol>.][<site>._sites.]<realm>.`, as MIT's
@@ -313,8 +262,7 @@ async fn uri_at(
 /// # Errors
 ///
 /// Returns [`Error::DnsSrvLookup`] when the generic lookup fails for another
-/// reason than finding no record, or when the generic name forms no DNS name
-/// ([`owner_name`]; no question is sent).
+/// reason than finding no record.
 ///
 /// # Cancel safety
 ///
@@ -522,9 +470,7 @@ mod tests {
     /// The URI and SRV questions never consult the table. The targets are looked up with
     /// `lookup_ip`, which does, only when a server is named: with the system resolver the
     /// targets are kept as endpoint hosts (`srv_targets::resolve`), so no address lookup can
-    /// happen through the resolver and no file is read. Windows reads none with either way to
-    /// name the server: see the test below.
-    #[cfg(unix)]
+    /// happen through the resolver and no file is read.
     #[test]
     fn the_resolver_of_the_discovery_of_servers_reads_the_hosts_file_only_to_resolve_targets()
     -> Result<(), Box<dyn Error>> {
@@ -535,28 +481,6 @@ mod tests {
             assert_eq!(
                 locate_resolver(server)?.options().use_hosts_file,
                 expected,
-                "{server:?}"
-            );
-        }
-        Ok(())
-    }
-
-    /// FU-DSC-P66: on Windows the resolver of the discovery of servers reads no hosts file, with
-    /// either way to name the DNS server.
-    ///
-    /// The resolver builder of `hickory-resolver` 0.26.3 reads the machine's hosts file for
-    /// `Auto` and `Always`, and on Windows takes its path from the `SystemRoot` variable by an
-    /// `expect`, which panics where the variable is unset (`hosts.rs:229-235`, called at
-    /// `resolver.rs:565-567` before `unwrap_or_default` could make an empty table). `Never`
-    /// builds the empty table and reads nothing.
-    #[cfg(windows)]
-    #[test]
-    fn the_resolver_of_the_discovery_of_servers_reads_no_hosts_file_on_windows()
-    -> Result<(), Box<dyn Error>> {
-        for server in SERVERS {
-            assert_eq!(
-                locate_resolver(server)?.options().use_hosts_file,
-                ResolveHosts::Never,
                 "{server:?}"
             );
         }

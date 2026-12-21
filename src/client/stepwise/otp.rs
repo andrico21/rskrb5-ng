@@ -133,13 +133,8 @@ pub(super) fn offer(
 ///
 /// # Errors
 /// Returns [`Error::UnexpectedStepInput`] for an answer that is no OTP answer or an exchange with
-/// no OTP policy, [`Otp::ArmorRequired`] when the armor exposes no key, [`Error::Crypto`] for the
-/// policy's refusal of the armor key as a reply key or of a requested enctype,
-/// [`Error::EmptyEtypes`] for a request that lists no enctype, the answer's refusals
-/// ([`Challenge::request`]: [`Otp::UnknownToken`], [`Otp::ValueTooLong`], [`Otp::ValueRejected`],
-/// [`Otp::PinRequired`] and [`Otp::PinNotCollected`]), and the failure of the step:
-/// [`Error::ExchangeLoop`] after `MAX_EXCHANGE_ROUNDS` requests, [`Error::Armor`] for an armor
-/// that fails, and the decoding error or policy refusal of the armored request.
+/// no OTP policy, the answer's refusals ([`Challenge::request`]), the policy's refusal
+/// of the armor key as a reply key and the request-building errors.
 pub(super) fn answer(
     engine: &mut InitCreds<'_>,
     pending: &Pending,

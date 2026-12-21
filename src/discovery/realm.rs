@@ -103,11 +103,8 @@ impl<'config> HostRealmResolver<'config> {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Locate`] for a failing mapper, [`Error::DnsSrvLookup`]
-    /// for a TXT lookup that fails other than by finding no record, and
-    /// [`Error::DnsResolverConfig`] when the TXT lookup (only with `dns_lookup_realm`, and never
-    /// for an address literal) needs the system resolver and it cannot be built
-    /// (`/etc/resolv.conf` is missing or lists no nameserver).
+    /// Returns [`Error::Locate`] for a failing mapper and [`Error::DnsSrvLookup`]
+    /// for a TXT lookup that fails other than by finding no record.
     ///
     /// # Cancel safety
     ///

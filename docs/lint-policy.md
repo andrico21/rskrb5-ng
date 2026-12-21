@@ -2,8 +2,7 @@
 
 `rskrb5-ng` passes the strictest lint profile of the vendored Rust guidelines
 outright. There is no baseline: no `lint-migration:` expectation, no `allow`
-attribute, and no exception outside the six forms below (plus the one `unsafe_code`
-form of the workspace member `rskrb5-ng-os`). Every feature closure
+attribute, and no exception outside the six forms below. Every feature closure
 builds, lints and tests clean, and so does Windows.
 
 ## Where the profile comes from
@@ -48,8 +47,7 @@ builds, lints and tests clean, and so does Windows.
 A lint that fires is fixed in code. The only `#[expect]`/`#![expect]`
 attributes allowed anywhere in the Rust sources, including inside
 `cfg_attr`, are these, with exactly these reason texts and on these item
-kinds, apart from the one form of the workspace member `rskrb5-ng-os` that
-follows the table. The sources are `src`, `tests`, `examples`, `benches` and
+kinds. The sources are `src`, `tests`, `examples`, `benches` and
 `fuzz/fuzz_targets` plus everything the checkout's Cargo manifests compile:
 build scripts and targets with a custom `path`
 ([`source_set.py`](https://github.com/andrico21/rskrb5-ng/blob/main/scripts/lint-gates/source_set.py)); a target outside
@@ -73,11 +71,6 @@ not a lint path is reported, never dropped:
 Form 6 exists because the lint fires on public items inside the library's
 unit-test binary, and rustc accepts its expectation only at crate level.
 
-The workspace member `rskrb5-ng-os` (owner decision D11) takes the unsafe-ffi
-overlay of the vendored guidelines, whose one override is a seventh form, valid
-only under `rskrb5-ng-os/`: `#[expect(unsafe_code, reason = "...")]` with a
-non-empty reason, on the item or statement that holds the unsafe code.
-
 Form 3 covers Clippy's crate-wide `pub_use`; `facade_gate.py` separately
 restricts public re-exports to the crate-root scope of `src/lib.rs`.
 
@@ -100,7 +93,7 @@ in the `lint-gates` job of [`ci.yml`](https://github.com/andrico21/rskrb5-ng/blo
 |---|---|
 | `<script> --self-test`, for every script and `scripts/check-error-constructions.py` | each gate still detects what it claims to, on inline fixtures |
 | `allow_gate.py --enforce` | no `allow` attribute anywhere, including nested `cfg_attr` lists and inner attributes |
-| `exception_gate.py --enforce` | every `expect` is one of the six sanctioned forms above on a matching item, or, under `rskrb5-ng-os/` only, the seventh form; `lint-migration:`, `invariant:` and any other reason fail |
+| `exception_gate.py --enforce` | every `expect` is one of the six sanctioned forms above on a matching item; `lint-migration:`, `invariant:` and any other reason fail |
 | (both gates) | fail closed on spelling the lexer cannot see through: `#`, `!` and `[` are read as separate tokens, so `# [allow(..)]` is still an attribute; a macro metavariable in or as an attribute (`#[$m]`, `#$t`), an `allow(..)`/`expect(..)` token tree passed to a macro, an attribute that does not start with a path, and `include!` or `#[path]` of anything but a relative `.rs` path without `..` are all reported |
 | `profile_eq.py --clippy-toml` | `[lints]` (the rustc, rustdoc, Clippy and Cargo tables) equals the vendored core profile, in `Cargo.toml` and in the manifest of the workspace member `rskrb5-ng-os` (which differs by `unsafe_code = "deny"` and by lacking the `manual_readme` exemption); `clippy.toml` equals the core sample apart from the two append-only keys |
 | `completeness_check.py` | the profile is complete for the current stable: the rustc, Clippy `restriction` and Cargo `restriction` lints missing from `Cargo.toml` and from the manifest of `rskrb5-ng-os` are exactly the documented exclusions (the Cargo leg reads the `rust-docs` page of the stable toolchain), and the profile's only `allow` entries are the two documented overrides (the member has only the Clippy one) |
@@ -112,14 +105,14 @@ in the `lint-gates` job of [`ci.yml`](https://github.com/andrico21/rskrb5-ng/blo
 | `leaf_features.py --enforce` | leaf flags are additive: every `cfg(.. feature = "<leaf>" ..)` in `src/`, `tests/`, `examples/` and `fuzz/` lies in that leaf's declared modules, declared tests, one declared seam (file, item, one delegating call) or the single `mod` line in `src/lib.rs`; no `cfg` names two leaves; no leaf is in `default`, is enabled by a core feature or enables another leaf; all read from `[package.metadata.rskrb5-ng.leaf-features]` of `Cargo.toml` |
 | `advisory_ignores.py --enforce` | the `[advisories] ignore` sets of `deny.toml` and `.cargo/audit.toml` are equal |
 | `upstream_issue.py --enforce` | rust-lang/cargo#17730 is open; it runs only in the weekly scheduled CI run (the `cargo-issue` job), and its failure means `manual_readme = "allow"` is removed from `Cargo.toml`, the core and the allow set together |
-| `fuzz_lint.py --enforce` | every fuzz target of `fuzz/Cargo.toml` has a seed file in `fuzz/corpus/<target>/` (checked first; a target without one fails before clippy runs), then the root profile on the nightly fuzz crate, in a disposable copy (without `--enforce` it reports the result and exits 0, like every gate) |
+| `fuzz_lint.py --enforce` | the root profile on the nightly fuzz crate, in a disposable copy (without `--enforce` it reports the clippy result and exits 0, like every gate) |
 | `fuzz_coverage.py --enforce` | the parser inventory of [`review/fuzz.md`](https://github.com/andrico21/rskrb5-ng/blob/main/docs/review/fuzz.md) exists and is not empty, lists every function the parser search finds, names only functions still defined in their source file, and names only targets of `fuzz/Cargo.toml` (`--coverage DIR` proves the mappings from coverage exports) |
-| `workflow_gate.py --enforce` | the `lint-gates` job and the prek hook run every gate, plus the error-variant construction audit and the offline self-tests of `scripts/check-github-ad-gate.py`, `scripts/check-ad-integration-env-smoke.py`, `scripts/run-gated-integration.sh` and `scripts/release-publish.sh`, and the job may not be skipped or advisory; the `setid` job of `ci.yml` runs the real secure-environment decision of the library test binary, privileged on Linux (a file capability) and macOS (set-uid root) with `RSKRB5_EXPECT_DECISION=restricted`, and its plain-copy control, and may not be skipped, advisory or conditional (its `runner.os == 'macOS'` steps apart); every action is pinned to a commit SHA, each `dtolnay/rust-toolchain` channel to one SHA, and the release workflows use CI's `# stable` revision; the `docs`, `platform-macos` and `platform-windows` jobs run `cargo doc -p rskrb5-ng-os --no-deps` with `-D warnings` |
+| `workflow_gate.py --enforce` | the `lint-gates` job and the prek hook run every gate, plus the error-variant construction audit and the offline self-tests of `scripts/check-github-ad-gate.py`, `scripts/check-ad-integration-env-smoke.py`, `scripts/run-gated-integration.sh` and `scripts/release-publish.sh`, and the job may not be skipped or advisory; every action is pinned to a commit SHA, each `dtolnay/rust-toolchain` channel to one SHA, and the release workflows use CI's `# stable` revision; the `docs`, `platform-macos` and `platform-windows` jobs run `cargo doc -p rskrb5-ng-os --no-deps` with `-D warnings` |
 | `scripts/check-error-constructions.py` | every public variant of the error enums in `src/error.rs` and `src/error/` has a construction expression outside its enum definition (patterns, strings and comments do not count); an enum body the scanner cannot read fails closed |
 | `scripts/check-config-relations.py` and `--self-test` | literal Rust tables generate the packaged relation document exactly (CRLF-safe); all 43 libdefaults and 28 pinned realm names match independent inventories, all 77 rows name existing tests; malformed/duplicate/opaque tables, missing tests and documentation drift fail closed |
 | `package_links.py --enforce` and `--self-test` | every relative Markdown link (inline, image, reference definition, autolink, HTML `href`/`src`; CRLF-safe, code skipped) in a file of `cargo package --list --allow-dirty` resolves to a packaged file or a directory holding one, and its fragment to a heading or anchor of a packaged Markdown target; files the package excludes are linked as `https://github.com/andrico21/rskrb5-ng/blob/main/...` (or `tree/main/...`), which must exist in the checkout; other schemes, root-absolute paths and paths leaving the package fail |
-| `overlay_facts.py --enforce` and `--self-test` | every number and list the vendored project overlay states is recomputed: the mutation shard count and the register row FU-CI-04 equal the `ci.yml` mutants matrix, `--shard` and `--expect-shards`; the overlay names every variable of `READERS` in `tests/ambient_guard.rs` and states its reader function and inventory entry counts; its `# Ambient input` section count, `NOT cancel-safe` sentence count, fuzz target file and `[[bin]]` counts (each file that is no bin is named), the blocking and advisory CI job lists of project rule 8, the scripts of the `lint-gates` job and the number of core feature closures are those of the tree |
-| `changelog_rows.py --enforce` | every `fixed` row of the two registers ([`review/followup-6586b7a.md`](https://github.com/andrico21/rskrb5-ng/blob/main/docs/review/followup-6586b7a.md) and [`review/parity-register.md`](https://github.com/andrico21/rskrb5-ng/blob/main/docs/review/parity-register.md)) whose "Behaviour change" cell does not declare no change is named in `CHANGELOG.md`, as a whole token or inside a range `FU-X-P10 to FU-X-P15`. A cell declares no change when it begins with `none` (a `none for ...` or `none that ...` cell scopes the absence to a subset and counts as a change), is `no` (`no.` and a cell that begins `no (` too), or begins with `new API only` or `Test infrastructure only`, in any letter case; an `FU-` row that is not a seven-cell register row (a malformed ID, an unknown status, an empty cell, or a `fixed` row whose behaviour cell is `-`) fails the gate |
+| `overlay_facts.py --enforce` and `--self-test` | every number and list the vendored project overlay states is recomputed: the mutation shard count and the register row FU-CI-04 equal the `ci.yml` mutants matrix, `--shard` and `--expect-shards`; the overlay names every variable of `READERS` in `tests/ambient_guard.rs` and states its reader function and inventory entry counts; its `# Ambient input` section count, `NOT cancel-safe` sentence count, fuzz target file and `[[bin]]` counts (each file that is no bin is named), the blocking and advisory CI job lists of project rule 8 and the scripts of the `lint-gates` job are those of the tree |
+| `changelog_rows.py --enforce` | every `fixed` row of the follow-up register [`review/followup-6586b7a.md`](https://github.com/andrico21/rskrb5-ng/blob/main/docs/review/followup-6586b7a.md) whose "Behaviour change" cell does not begin with the word `none` is named, as a whole token, in `CHANGELOG.md` |
 | `gate_hygiene.py --enforce` | the gate scripts carry no dead work: every `argparse` option is read, and every module-level helper is used outside a `self_test` |
 
 Workflow execution admission is a strict, dependency-free YAML subset. The
@@ -140,10 +133,9 @@ merge keys, duplicate mappings and flow mappings are unsupported and rejected;
 flow sequences are limited to scalar lists (such as event and runner lists).
 `workflow_regressions.py --self-test` exercises the five critic rounds against
 mutations of the actual workflows, alongside each owner's more detailed fixtures.
-The `docs-validate` job requires checkout, the vendored checksum command and the pinned
-lychee action in order; the action's inputs must be exactly the offline,
-fragment-checking scan of the root documents and `docs/**/*.md`, and `fail: true`.
-Conditional or advisory steps are rejected.
+The docs job requires checkout, the vendored checksum command and the pinned
+lychee action in order; the action's actual inputs must enable recursive offline
+fragment checks and `fail: true`. Conditional or advisory steps are rejected.
 
 Parity evidence uses a separate cfg-aware lexer adapter: `cfg(any())`, test-only
 and contradictory predicates cannot establish public symbols. Supported feature,

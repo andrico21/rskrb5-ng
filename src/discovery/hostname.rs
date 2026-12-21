@@ -49,12 +49,8 @@ where
 
 /// The text of `name` when it is a host name.
 ///
-/// No label holds a byte other than a letter, a digit, a hyphen or an underscore, the first label
-/// does not start with a hyphen, and the name is not the root. A hosts-table name must also have
-/// no label that starts with a hyphen: it is read by the rule that forms the names this crate
-/// asks ([`owner_name`]). A `Name` has no empty label (`Label::from_raw_bytes` of `hickory-proto`
-/// 0.26.3 refuses an empty slice and every `Name` constructor goes through it, and the wire
-/// decoder reads a zero length byte as the end of the name), so no check for one is made.
+/// No label is empty or holds a byte other than a letter, a digit, a hyphen or an underscore, the
+/// first label does not start with a hyphen, and the name is not the root.
 ///
 /// MIT takes the canonical name that `getaddrinfo` and `getnameinfo` give
 /// (`src/lib/krb5/os/sn2princ.c:103-118`), and `glibc` gives none for a DNS answer whose name is
@@ -63,17 +59,17 @@ where
 /// from being read as a program option (`binary_leading_dash` of `res-name-checking.c`), so a
 /// label after the first may start with one (`a.-x.example`); the rule for a name this crate asks
 /// ([`owner_name`]) refuses a hyphen-led label at any position, and stays stricter there. `glibc`
-/// accepts the root and gives the root name `.` for it, which MIT's trailing-dot removal turns
-/// into the empty name (`sn2princ.c:139-143` of `krb5-1.22.2-final`); this refuses it. The escaped
-/// text of a name that is none (`a\$b.example`) must not become the host of a service principal.
-/// The lookup still counts as answered, so no `qualify_shortname` suffix is added to the host
+/// accepts the root and gives the empty name for it, which this refuses. The escaped text of a
+/// name that is none (`a\$b.example`) must not become the host of a service principal. The lookup
+/// still counts as answered, so no `qualify_shortname` suffix is added to the host
 /// (`sn2princ.c:123`).
 ///
 /// The text is the labels as they are, joined by dots, with the root dot of a fully qualified
 /// name: the resolver's escaped text would write a label-initial hyphen as `\-`.
 fn host_text(name: &rr::Name) -> Option<String> {
     let host_label = |(index, label): (usize, &[u8])| {
-        (index > 0 || label.first() != Some(&b'-'))
+        !label.is_empty()
+            && (index > 0 || label.first() != Some(&b'-'))
             && label
                 .iter()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
@@ -155,10 +151,7 @@ impl HostsLine {
     /// first name that is no host name gives none, and no later name is taken in its place: the
     /// line names nothing, as a DNS answer whose name is refused does (see [`host_text`]). The
     /// text becomes a DNS name by the crate's one rule for a name from text ([`owner_name`]), which
-    /// refuses a backslash: the name parser would read `a\b` as the escape that makes `ab`. A
-    /// hosts-table name must also have no label that starts with a hyphen: it is read by the rule
-    /// that forms the names this crate asks, which refuses it in every label (`ab.-cd.ef`), where a
-    /// DNS answer is refused for the first label only.
+    /// refuses a backslash: the name parser would read `a\b` as the escape that makes `ab`.
     fn name(&self) -> Option<String> {
         host_text(&owner_name(self.names.first()?).ok()?)
     }
@@ -290,60 +283,6 @@ fn read_bounded(source: impl io::Read, bound: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// What one `expand` reads: the hosts table and the resolver, each made by its first use.
-///
-/// A call needs neither of them when no DNS question is sent: a host that the table lists, an IP
-/// literal that `rdns` does not look up and a name that forms no DNS name. The table is read and
-/// parsed whole (a block list of 5 MB takes 50 to 110 ms in a release build), and the system
-/// resolver reads `/etc/resolv.conf`, which fails when the file is missing or lists no
-/// nameserver, so a call that needs only the table must not pay for the resolver, nor a call that
-/// needs neither pay for the table. Each is made at most once per call, and the table before the
-/// resolver: a question is sent only after the table has had its say.
-struct Sources<H, R> {
-    /// Reads the table.
-    table: H,
-    /// The table, once read.
-    hosts: Option<HostsTable>,
-    /// Builds the resolver.
-    build: R,
-    /// The resolver, once built.
-    resolver: Option<TokioResolver>,
-}
-
-impl<H, R> Sources<H, R>
-where
-    H: Fn() -> HostsTable,
-    R: Fn() -> Result<TokioResolver, Error>,
-{
-    /// The sources of one call, none made yet.
-    const fn new(table: H, build: R) -> Self {
-        Self {
-            table,
-            hosts: None,
-            build,
-            resolver: None,
-        }
-    }
-
-    /// The hosts table, read by the first call.
-    fn hosts(&mut self) -> &HostsTable {
-        self.hosts.get_or_insert_with(&self.table)
-    }
-
-    /// The resolver, built by the first call.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error of the builder when it fails; the resolver is then not made, and the
-    /// caller ends the lookup with the error.
-    fn resolver(&mut self) -> Result<&TokioResolver, Error> {
-        match &mut self.resolver {
-            Some(resolver) => Ok(resolver),
-            empty => Ok(empty.insert((self.build)()?)),
-        }
-    }
-}
-
 /// The host name of the reverse lookup of `ip` (MIT `getnameinfo`, `sn2princ.c:110-118`).
 ///
 /// An address that `hosts` lists is named by the first name of the first line that lists it, as
@@ -356,33 +295,18 @@ where
 /// `glibc` gives the first name of the line whatever it is (`10.0.0.13 *.wild.example plain`
 /// gives `*.wild.example`), so this refusal is stricter.
 ///
-/// # Errors
-///
-/// Returns the error of [`Sources::resolver`] when the question has to be sent and the resolver
-/// cannot be built; an address that `sources` lists, and `::`, are named with no resolver.
-///
 /// # Cancel safety
 ///
 /// cancel-safe: a DNS lookup changes no state.
-async fn reverse_name<H, R>(
-    sources: &mut Sources<H, R>,
-    ip: IpAddr,
-) -> Result<Option<String>, Error>
-where
-    H: Fn() -> HostsTable,
-    R: Fn() -> Result<TokioResolver, Error>,
-{
+async fn reverse_name(resolver: &TokioResolver, hosts: &HostsTable, ip: IpAddr) -> Option<String> {
     if ip == IpAddr::V6(Ipv6Addr::UNSPECIFIED) {
-        return Ok(None);
+        return None;
     }
-    if let Some(line) = sources.hosts().hosts_name(ip) {
-        return Ok(line.name());
+    if let Some(line) = hosts.hosts_name(ip) {
+        return line.name();
     }
-    let resolver = sources.resolver()?;
-    let Ok(reverse) = resolver.reverse_lookup(asked_address(ip)).await else {
-        return Ok(None);
-    };
-    Ok(ptr_names(reverse.answers()).next().and_then(host_text))
+    let reverse = resolver.reverse_lookup(asked_address(ip)).await.ok()?;
+    ptr_names(reverse.answers()).next().and_then(host_text)
 }
 
 /// The address that the PTR question of `ip` is asked for: the IPv4 address of a mapped address
@@ -393,9 +317,10 @@ where
 /// `::1` and stays `ip6.arpa`. `Ipv6Addr::to_ipv4` reads both forms (and gives `0.0.0.1` for
 /// `::1`, which is kept out here). `::` is refused before any question ([`reverse_name`]).
 fn asked_address(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) if v6 != Ipv6Addr::LOCALHOST => v6.to_ipv4().map_or(ip, IpAddr::V4),
-        IpAddr::V4(_) | IpAddr::V6(_) => ip,
+    let canonical = ip.to_canonical();
+    match canonical {
+        IpAddr::V6(v6) if v6 != Ipv6Addr::LOCALHOST => v6.to_ipv4().map_or(canonical, IpAddr::V4),
+        IpAddr::V4(_) | IpAddr::V6(_) => canonical,
     }
 }
 
@@ -415,42 +340,31 @@ struct Forward {
 /// line. Any other host is looked up by DNS, and its canonical name is the name of the first
 /// address record.
 ///
-/// # Errors
-///
-/// Returns the error of [`Sources::resolver`] when the question has to be sent and the resolver
-/// cannot be built; a host that `sources` lists is answered with no resolver.
-///
 /// # Cancel safety
 ///
 /// cancel-safe: a DNS lookup changes no state.
-async fn forward<H, R>(
-    sources: &mut Sources<H, R>,
+async fn forward(
+    resolver: &TokioResolver,
+    hosts: &HostsTable,
     (host, owner): (&str, rr::Name),
-) -> Result<Option<Forward>, Error>
-where
-    H: Fn() -> HostsTable,
-    R: Fn() -> Result<TokioResolver, Error>,
-{
-    if let Some(line) = sources.hosts().hosts_address(host) {
-        return Ok(Some(Forward {
+) -> Option<Forward> {
+    if let Some(line) = hosts.hosts_address(host) {
+        return Some(Forward {
             address: Some(line.address),
             name: line.name(),
-        }));
+        });
     }
-    let resolver = sources.resolver()?;
-    let Ok(lookup) = resolver.lookup_ip(owner).await else {
-        return Ok(None);
-    };
+    let lookup = resolver.lookup_ip(owner).await.ok()?;
     let name = lookup
         .as_lookup()
         .answers()
         .iter()
         .find(|record| matches!(record.data, rr::RData::A(_) | rr::RData::AAAA(_)))
         .and_then(|record| host_text(&record.name));
-    Ok(Some(Forward {
+    Some(Forward {
         address: lookup.iter().next(),
         name,
-    }))
+    })
 }
 
 /// The suffix source for a one-label host name.
@@ -524,50 +438,37 @@ impl CanonicalizationPolicy {
     /// `rdns` the name of a reverse lookup of the first address replaces that. A
     /// lookup that fails leaves the name as it was (MIT ignores every lookup
     /// failure here, `sn2princ.c:107-128`), and so does an answer whose name is no host
-    /// name.
+    /// name. A name longer than a DNS name (253 characters, the root dot not counted), or one
+    /// that forms no DNS name even by the relaxed rule, is never looked up.
     ///
     /// The system hosts file answers before DNS is asked, as the `files` source of `getaddrinfo`
-    /// does. This crate reads it at most once per call, by the first lookup that consults it (an IP
-    /// literal that `rdns` does not look up and a name that forms no DNS name read nothing), by the
-    /// byte classes of `glibc`, and keeps its lines in file order: a line ends at its first NUL or
-    /// `#`, words are split by the white space of the C locale only (a space, a tab, a vertical
-    /// tab, a form feed and a carriage return, not a no-break space or U+3000), and names are
-    /// folded to lower case by ASCII only (the Kelvin sign is no `k`). A host that it lists is
-    /// named by the first name of the first line that lists it and, with `rdns`, by the first name
-    /// of the first line that lists the address of that line; an address that it lists is named,
-    /// with `rdns`, by the first name of the first line that lists the address, not by a PTR
-    /// question; and no DNS question is sent for either. The resolver is made when the first
-    /// question is about to be sent, so a call that sends none builds none and cannot fail for want
-    /// of one: where `/etc/resolv.conf` is missing or lists no nameserver, a host that the file
-    /// lists, an address that it lists, an IP literal that `rdns` does not look up (and `::`, which
-    /// is named by nothing) and a name that forms no DNS name are still answered, and a lookup that
-    /// needs DNS ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4
-    /// address that it maps are one address in the file, and for an IPv4 address a `::1` line (in
-    /// any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
-    /// query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
-    /// `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of its own in
-    /// the file. The PTR question for an address that the file does not list is asked for the IPv4
-    /// address of a mapped address and of an IPv4-compatible one other than `::1`
-    /// (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it;
-    /// `::` is named by nothing: no line and no question. A first name that is no host name leaves
-    /// the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is none. A
-    /// name is a host name when no label is empty or holds a byte other than a letter, a digit, a
-    /// hyphen or an underscore, and the first label does not start with a hyphen: `glibc` refuses
-    /// the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
-    /// hosts-table name must also have no label that starts with a hyphen: it is read by the rule
-    /// that forms the names this crate asks. Any other address is named by the first PTR record of
-    /// the DNS answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed
-    /// address on the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker,
-    /// Kubernetes, WSL and cloud-init and on the file of the Gentoo handbook, and for a listed host
-    /// on all of them except the cloud-init SUSE template, which lists `localhost` under
-    /// `127.0.0.1` and `::1`; and they compare a host written with its root dot (`kdc.`) as text,
-    /// so that it finds no entry, as here. A host of more than 253 bytes of text (the root dot not
-    /// counted) is never looked up, and a host of 253 bytes written with its root dot is, as for
-    /// `glibc`; the bytes are those of the UTF-8 text, not the characters of the host and not the
-    /// wire bytes of its DNS name after IDNA, so a host of 95 CJK characters (275 bytes of text) is
-    /// never looked up even when its DNS name is under 255 wire bytes (215 for the one measured),
-    /// and a non-ASCII host of at most 253 bytes is looked up in its `xn--` form, for which `glibc`
-    /// sends no question. The names differ where
+    /// does. This crate reads it once per call, by the byte classes of `glibc`, and keeps its lines
+    /// in file order: a line ends at its first NUL or `#`, words are split by the white space of
+    /// the C locale only (a space, a tab, a vertical tab, a form feed and a carriage return, not a
+    /// no-break space or U+3000), and names are folded to lower case by ASCII only (the Kelvin sign
+    /// is no `k`). A host that it lists is named by the first name of the first line that lists it
+    /// and, with `rdns`, by the first name of the first line that lists the address of that line;
+    /// an address that it lists is named, with `rdns`, by the first name of the first line that
+    /// lists the address, not by a PTR question; and no DNS question is sent for either. An
+    /// IPv4-mapped IPv6 address and the IPv4 address that it maps are one address in the file, and
+    /// for an IPv4 address a `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as
+    /// `glibc` reads a line for the family of the query; the rule is one way, so a `127.0.0.1` line
+    /// does not list `::1`, nor a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address
+    /// (`::10.0.0.4`) is an address of its own in the file. The PTR question for an address that
+    /// the file does not list is asked for the IPv4 address of a mapped address and of an
+    /// IPv4-compatible one other than `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never
+    /// `ip6.arpa`), as `glibc` asks it; `::` is named by nothing: no line and no question. A first
+    /// name that is no host name leaves the host as it is, and so does a CNAME target or a PTR name
+    /// of a DNS answer that is none. A name is a host name when no label is empty or holds a byte
+    /// other than a letter, a digit, a hyphen or an underscore, and the first label does not start
+    /// with a hyphen: `glibc` refuses the same DNS names (`res_hnok`), and it gives a hosts-table
+    /// name whatever it is. Any other address is named by the first PTR record of the DNS answer.
+    /// `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed address on the
+    /// stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes, WSL
+    /// and cloud-init and on the file of the Gentoo handbook, and for a listed host on all of them
+    /// except the cloud-init SUSE template, which lists `localhost` under `127.0.0.1` and `::1`;
+    /// and they compare a host written with its root dot (`kdc.`) as text, so that it finds no
+    /// entry, as here. The names differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
     ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
@@ -584,31 +485,24 @@ impl CanonicalizationPolicy {
     ///   which gives `k`, where `glibc` gives the bytes;
     /// - the host forms no DNS name (for example a label that starts with a hyphen): it is never
     ///   looked up, so the file is not consulted for it;
-    /// - a CNAME target or a PTR name is the root: `glibc` gives the root name `.`, which MIT's
-    ///   trailing-dot removal turns into the empty name (`sn2princ.c:139-143`), and this leaves the
+    /// - a CNAME target or a PTR name is the root: `glibc` gives the empty name, this leaves the
     ///   host or the address as it is;
     /// - a loopback address that the file does not list (127/8, `::1`, and the mapped and
     ///   compatible forms of a 127/8 address) or a host that is `localhost` or below `.localhost`
     ///   and is not listed (`localhost.`, `foo.localhost`) is looked up with `rdns`: the resolver's
     ///   own special-use zones (RFC 6761) answer it with no question, whatever the file says: the
     ///   address is named `localhost` (`127.0.0.2`) and the host by the file's name for `::1`, the
-    ///   first address of the zone's answer (`localhost` on the Debian file, `ip6-localhost` on the
-    ///   Ubuntu and WSL files, the host's own name on a cloud-init file whose `::1` line starts
-    ///   with it), where `glibc` keeps the address or the host or asks DNS;
+    ///   first address of the zone's answer (`localhost` on the stock files), where `glibc` keeps
+    ///   the address or the host or asks DNS;
     /// - the file cannot be read, is not UTF-8 or is larger than 16 MiB: this takes an empty table
     ///   (a Latin-1 comment is enough to make a file not UTF-8, and `glibc` reads such a file), and
-    ///   every lookup goes to DNS;
-    /// - the order of the sources is fixed, the file and then DNS: `getaddrinfo` takes it from
-    ///   `/etc/nsswitch.conf` (`hosts: dns` ignores the file), and `host.conf` and `HOSTALIASES`
-    ///   are not read.
+    ///   every lookup goes to DNS.
     ///
-    /// The DNS questions of this function go to the explicit DNS server of its transport
-    /// (`Tokio::with_dns_server`) when one is set, and to the system's name servers when it is not.
     /// The resolver of the discovery of servers (URI and SRV records) reads the file too, without a
     /// bound, and takes an empty table when it cannot read it or it is not UTF-8, but only with an
     /// explicit DNS server (`Tokio::with_dns_server`), where it looks the targets of the records up
-    /// through it, and not on Windows, where it reads none; no other lookup of this crate reads it
-    /// (a TXT lookup of a realm, discovery with the system resolver).
+    /// through it; no other lookup of this crate reads it (a TXT lookup of a realm, discovery with
+    /// the system resolver).
     ///
     /// The `qualify_shortname` suffix goes only to a one-label name that no lookup
     /// answered: a lookup that failed, or one never made (a name that is too long or forms
@@ -629,14 +523,8 @@ impl CanonicalizationPolicy {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::DnsResolverConfig`] when a lookup has to ask DNS and the resolver of
-    /// `transport` cannot be built (the system resolver reads `/etc/resolv.conf` on Unix, and fails
-    /// when the file is missing, lists no nameserver or has a `search` entry that the name rule
-    /// refuses); no other failure is reported. The resolver is built when the first question is
-    /// about to be sent, so a call that sends none builds none and cannot fail: a host that the
-    /// hosts table lists, an address that it lists (with `rdns`), an IP literal that `rdns` does
-    /// not look up (`rdns` off, or `::`, which is named by nothing) and a name that forms no DNS
-    /// name.
+    /// Returns [`Error::DnsResolverConfig`] when the resolver of `transport` cannot
+    /// be built; no other failure is reported.
     ///
     /// # Cancel safety
     ///
@@ -651,33 +539,29 @@ impl CanonicalizationPolicy {
         if !use_dns || host.strip_suffix('.').unwrap_or(host).len() > MAX_HOST_BYTES {
             return Ok(self.expand_without_dns(host));
         }
-        self.expand_with_hosts(host, HostsTable::from_system, || expand_resolver(transport))
+        self.expand_with_hosts(transport, host, &HostsTable::from_system())
             .await
     }
 
-    /// [`Self::expand`] with DNS, over the hosts table that `table` reads and the resolver that
-    /// `build` makes.
-    ///
-    /// Each is made at its first use, at most once: see [`Sources`].
+    /// [`Self::expand`] with DNS, over the hosts table `hosts`.
     ///
     /// # Errors
     ///
-    /// Returns [`Error::DnsResolverConfig`] when `build` fails, and only when a lookup needs the
-    /// resolver ([`Self::expand`] says which do).
+    /// The errors of [`Self::expand`].
     ///
     /// # Cancel safety
     ///
     /// cancel-safe: DNS lookups change no state.
     async fn expand_with_hosts(
         &self,
+        transport: &Tokio,
         host: &str,
-        table: impl Fn() -> HostsTable,
-        build: impl Fn() -> Result<TokioResolver, Error>,
+        hosts: &HostsTable,
     ) -> Result<String, Error> {
         // The table is the only hosts source: the resolver's own copy of the file would answer a
         // host that the table does not list (a host written with its root dot) and name it by the
         // address that the table lists.
-        let mut sources = Sources::new(table, build);
+        let resolver = expand_resolver(transport)?;
         let mut canonical = host.to_owned();
         let mut address = host.parse::<IpAddr>().ok();
         // MIT qualifies a one-label name only when `getaddrinfo` gave no answer
@@ -686,7 +570,7 @@ impl CanonicalizationPolicy {
         let mut answered = address.is_some();
         if address.is_none()
             && let Ok(owner) = owner_name(host)
-            && let Some(found) = forward(&mut sources, (host, owner)).await?
+            && let Some(found) = forward(&resolver, hosts, (host, owner)).await
         {
             answered = true;
             address = found.address;
@@ -696,7 +580,7 @@ impl CanonicalizationPolicy {
         }
         if self.reverse
             && let Some(ip) = address
-            && let Some(name) = reverse_name(&mut sources, ip).await?
+            && let Some(name) = reverse_name(&resolver, hosts, ip).await
         {
             canonical = name;
         }
@@ -707,9 +591,7 @@ impl CanonicalizationPolicy {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::DnsResolverConfig`] when a name made with DNS needs a resolver that
-    /// cannot be built, as [`Self::expand`] describes; the name made without DNS never fails, so a
-    /// policy that uses no DNS (`dns_canonicalize_hostname = false`) never returns an error.
+    /// The errors of [`Self::expand`].
     ///
     /// # Cancel safety
     ///
@@ -745,8 +627,7 @@ impl CanonicalizationPolicy {
     ///
     /// # Errors
     ///
-    /// The error of the last `attempt`, [`Error::DnsResolverConfig`] when a name made with DNS
-    /// needs a resolver that cannot be built ([`Self::expand`] says which lookups need one), and
+    /// The error of the last `attempt`, the errors of [`Self::expand`], and
     /// [`Error::HostNameNotApproved`] when the policy refused every name.
     ///
     /// # Cancel safety
@@ -831,10 +712,10 @@ mod tests {
     #[cfg(windows)]
     use super::SYSTEM_HOSTS;
     use super::{
-        CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts, Sources,
+        CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts,
         asked_address, expand_resolver, host_text, read_bounded, reverse_name,
     };
-    use crate::{client::transport::Tokio, config::Config, error::Client as ClientError};
+    use crate::{client::transport::Tokio, config::Config};
 
     /// FU-DSC-P44: a name is a host name only when every label is a letter, digit, hyphen or
     /// underscore string, the first label does not start with a hyphen, and the root is none.
@@ -1296,7 +1177,7 @@ mod tests {
     /// `expand` over `table` with a DNS server that refuses every name, and the number of
     /// questions the server received.
     async fn expand_counting(
-        table: impl Fn() -> HostsTable,
+        table: &HostsTable,
         settings: &str,
         host: &str,
     ) -> Result<(String, usize), Box<dyn Error>> {
@@ -1305,7 +1186,7 @@ mod tests {
         let policy = policy(settings)?;
         let expanded = timeout(
             Duration::from_secs(5),
-            policy.expand_with_hosts(host, table, || expand_resolver(&transport)),
+            policy.expand_with_hosts(&transport, host, table),
         )
         .await?;
         Ok((expanded?, dns.questions()))
@@ -1317,8 +1198,7 @@ mod tests {
         settings: &str,
         host: &str,
     ) -> Result<String, Box<dyn Error>> {
-        let (name, _questions) =
-            expand_counting(|| HostsTable::parse(lines), settings, host).await?;
+        let (name, _questions) = expand_counting(&HostsTable::parse(lines), settings, host).await?;
         Ok(name)
     }
 
@@ -1344,8 +1224,9 @@ mod tests {
             }
         }
         for literal in ["127.0.0.1", "::1"] {
+            let table = HostsTable::parse(GENTOO);
             assert_eq!(
-                expand_counting(|| HostsTable::parse(GENTOO), "rdns = true", literal).await?,
+                expand_counting(&table, "rdns = true", literal).await?,
                 ("tux.homenetwork".to_owned(), 0),
                 "{literal} rdns = true"
             );
@@ -1371,7 +1252,7 @@ mod tests {
             for host in ["myhost", "MyHost", "myhost.example.com"] {
                 let settings = format!("rdns = {rdns}");
                 let (name, questions) = expand_counting(
-                    || HostsTable::parse("10.9.9.9 myhost.example.com myhost\n"),
+                    &HostsTable::parse("10.9.9.9 myhost.example.com myhost\n"),
                     &settings,
                     host,
                 )
@@ -1475,7 +1356,7 @@ mod tests {
                 ("10.9.9.6 plain2 *.wild2.example\n", "plain2", "plain2"),
             ] {
                 let (name, questions) =
-                    expand_counting(|| HostsTable::parse(lines), &settings, host).await?;
+                    expand_counting(&HostsTable::parse(lines), &settings, host).await?;
                 assert_eq!(
                     (name.as_str(), questions),
                     (expected, 0),
@@ -1483,19 +1364,15 @@ mod tests {
                 );
             }
         }
-        // The table names both addresses (or refuses the name): no resolver is built.
-        let transport = Tokio::new();
-        let mut sources = Sources::new(
-            || {
-                HostsTable::parse(
-                    "10.9.9.7 *.wild.example plain\n10.9.9.6 plain2 *.wild2.example\n",
-                )
-            },
-            || expand_resolver(&transport),
-        );
-        assert_eq!(reverse_name(&mut sources, "10.9.9.7".parse()?).await?, None);
+        let resolver = expand_resolver(&Tokio::new())?;
+        let table =
+            HostsTable::parse("10.9.9.7 *.wild.example plain\n10.9.9.6 plain2 *.wild2.example\n");
         assert_eq!(
-            reverse_name(&mut sources, "10.9.9.6".parse()?).await?,
+            reverse_name(&resolver, &table, "10.9.9.7".parse()?).await,
+            None
+        );
+        assert_eq!(
+            reverse_name(&resolver, &table, "10.9.9.6".parse()?).await,
             Some("plain2".to_owned())
         );
         Ok(())
@@ -1513,7 +1390,7 @@ mod tests {
         for rdns in ["false", "true"] {
             let settings = format!("rdns = {rdns}");
             let (name, questions) = expand_counting(
-                || HostsTable::parse("10.9.9.9 myhost.example.com myhost\n"),
+                &HostsTable::parse("10.9.9.9 myhost.example.com myhost\n"),
                 &settings,
                 "MyHost.",
             )
@@ -1557,8 +1434,9 @@ mod tests {
         ] {
             assert_eq!(HostsTable::from_read(read), HostsTable::default());
         }
+        let unreadable = HostsTable::from_read(Err(io::Error::from(io::ErrorKind::InvalidData)));
         let (name, questions) = expand_counting(
-            || HostsTable::from_read(Err(io::Error::from(io::ErrorKind::InvalidData))),
+            &unreadable,
             "rdns = false\nqualify_shortname = corp.example",
             "kdc",
         )
@@ -1611,17 +1489,13 @@ mod tests {
         Ok(())
     }
 
-    /// FU-TST-P62 and FU-TST-P73: the read of the system hosts file is bounded by 16 MiB, not by
-    /// another number: a file of exactly 16,777,216 (`0x0100_0000`) bytes is read and one byte
-    /// more is an empty table.
+    /// FU-TST-P62: the read of the system hosts file is bounded by [`MAX_HOSTS_BYTES`], not by
+    /// another number: a file of exactly that size is read and one byte more is an empty table.
     ///
     /// The test above calls `read_bounded` with the constant itself, so it cannot see the bound
-    /// that `from_path` hands it, and neither could this test if it sized its files by the
-    /// constant: the size is the literal that the rustdoc, the CHANGELOG and the register name.
-    /// Both files here go through the real read of the system file (the path injected on this
-    /// thread), start with a line that lists `bigmarker` and are padded with a comment; a bound
-    /// of half the size (8 MiB), of twice the size (32 MiB) or of `u64::MAX` fails one of the
-    /// two.
+    /// that `from_path` hands it. Both files here go through the real read of the system file
+    /// (the path injected on this thread), start with a line that lists `bigmarker` and are
+    /// padded with a comment; a bound of half the size or of `u64::MAX` fails one of the two.
     #[test]
     fn a_system_file_at_the_bound_is_read_and_one_byte_over_is_an_empty_table()
     -> Result<(), Box<dyn Error>> {
@@ -1630,7 +1504,7 @@ mod tests {
             Ok(HostsTable::from_system())
         };
         let mut bytes = b"10.9.8.7 bigmarker\n".to_vec();
-        bytes.resize(0x0100_0000, b'#');
+        bytes.resize(usize::try_from(MAX_HOSTS_BYTES)?, b'#');
         assert_eq!(
             table_of(&bytes)?,
             HostsTable {
@@ -1772,140 +1646,6 @@ mod tests {
         Ok(())
     }
 
-    /// What one `expand_with_hosts` made: how often it read the hosts table and how often it built
-    /// the resolver.
-    #[derive(Debug, Eq, PartialEq)]
-    struct Made {
-        /// The reads of the table.
-        reads: usize,
-        /// The builds of the resolver.
-        builds: usize,
-    }
-
-    /// `expand_with_hosts` over the table of `lines` and a resolver builder that always fails, as
-    /// the system resolver does where `/etc/resolv.conf` lists no nameserver, and what it made.
-    async fn expand_without_resolver(
-        lines: &str,
-        settings: &str,
-        host: &str,
-    ) -> Result<(Result<String, ClientError>, Made), Box<dyn Error>> {
-        let reads = AtomicUsize::new(0);
-        let builds = AtomicUsize::new(0);
-        let policy = policy(settings)?;
-        let expanded = policy
-            .expand_with_hosts(
-                host,
-                || {
-                    let _before = reads.fetch_add(1, Ordering::SeqCst);
-                    HostsTable::parse(lines)
-                },
-                || {
-                    let _before = builds.fetch_add(1, Ordering::SeqCst);
-                    Err(ClientError::DnsResolverConfig(
-                        "no nameservers found in config".to_owned(),
-                    ))
-                },
-            )
-            .await;
-        Ok((
-            expanded,
-            Made {
-                reads: reads.load(Ordering::SeqCst),
-                builds: builds.load(Ordering::SeqCst),
-            },
-        ))
-    }
-
-    /// FU-DSC-P68 and FU-DSC-P69 (C30-U4-02, C30-U4-03): the resolver is built, and the hosts
-    /// table is read, by the first lookup that needs it, at most once per call.
-    ///
-    /// The builder here fails (the system resolver of a host whose `/etc/resolv.conf` lists no
-    /// nameserver does). A call that sends no DNS question succeeds with no resolver and, where it
-    /// consults no table either (an IP literal that is not looked up, a name that forms no DNS
-    /// name), reads no table; a call that does send a question fails with the documented error
-    /// from the one build. A host and its address that the table lists read it once for both.
-    #[tokio::test]
-    async fn the_resolver_and_the_table_are_made_by_the_first_lookup_that_needs_them()
-    -> Result<(), Box<dyn Error>> {
-        const LISTED: &str = "10.0.0.5 kdc.example.com kdc\n";
-        let mut wrong = Vec::new();
-        for (lines, rdns, host, expected, made) in [
-            // No question and no table: an IP literal that rdns does not look up, `::` (named by
-            // nothing), and names that form no DNS name.
-            ("", "false", "10.0.0.5", Some("10.0.0.5"), (0, 0)),
-            ("", "true", "::", Some("::"), (0, 0)),
-            ("", "false", "a..b", Some("a..b"), (0, 0)),
-            ("", "true", "-lead.example", Some("-lead.example"), (0, 0)),
-            // The table answers: it is read once, for the host and for its address, and no
-            // resolver is built.
-            (LISTED, "false", "kdc", Some("kdc.example.com"), (1, 0)),
-            (LISTED, "true", "kdc", Some("kdc.example.com"), (1, 0)),
-            (LISTED, "true", "10.0.0.5", Some("kdc.example.com"), (1, 0)),
-            (LISTED, "false", "10.0.0.5", Some("10.0.0.5"), (0, 0)),
-            // A question is needed: the table has had its say, and the build fails once.
-            (LISTED, "false", "other", None, (1, 1)),
-            (LISTED, "true", "10.0.0.9", None, (1, 1)),
-            ("", "false", "other", None, (1, 1)),
-        ] {
-            let (result, used) =
-                expand_without_resolver(lines, &format!("rdns = {rdns}"), host).await?;
-            let answered = match (&result, expected) {
-                (Ok(name), Some(wanted)) => name == wanted,
-                (Err(ClientError::DnsResolverConfig(message)), None) => {
-                    message == "no nameservers found in config"
-                }
-                _ => false,
-            };
-            let wanted = Made {
-                reads: made.0,
-                builds: made.1,
-            };
-            if !answered || used != wanted {
-                wrong.push(format!(
-                    "{lines:?} rdns = {rdns} {host}: answered as expected {answered}, \
-                     made {used:?}, expected {wanted:?}"
-                ));
-            }
-        }
-        assert!(wrong.is_empty(), "{wrong:#?}");
-        Ok(())
-    }
-
-    /// FU-DSC-P68: a table and a resolver are made once however often they are used.
-    ///
-    /// A call that asks a forward and a reverse question uses the resolver twice; a call whose host
-    /// and address the table lists uses the table twice. Each is made by its first use only.
-    #[test]
-    fn the_sources_of_a_call_are_made_once() -> Result<(), Box<dyn Error>> {
-        let reads = AtomicUsize::new(0);
-        let builds = AtomicUsize::new(0);
-        let transport = Tokio::new().with_dns_server("127.0.0.1:5300")?;
-        let mut sources = Sources::new(
-            || {
-                let _before = reads.fetch_add(1, Ordering::SeqCst);
-                HostsTable::parse("10.0.0.5 kdc\n")
-            },
-            || {
-                let _before = builds.fetch_add(1, Ordering::SeqCst);
-                expand_resolver(&transport)
-            },
-        );
-        let made = || (reads.load(Ordering::SeqCst), builds.load(Ordering::SeqCst));
-        assert_eq!(made(), (0, 0), "nothing made yet");
-        for _ in 0_u8..3_u8 {
-            assert_eq!(
-                sources
-                    .hosts()
-                    .hosts_address("kdc")
-                    .map(|line| line.address),
-                Some("10.0.0.5".parse()?)
-            );
-            let _resolver = sources.resolver()?;
-        }
-        assert_eq!(made(), (1, 1));
-        Ok(())
-    }
-
     /// FU-DSC-P57: the resolver of `expand` reads no hosts file.
     ///
     /// The resolver builder reads and parses the whole system hosts file, with no bound, unless
@@ -2009,8 +1749,7 @@ mod tests {
             ("", "::", true, "::", false),
         ] {
             let (name, questions) =
-                expand_counting(|| HostsTable::parse(lines), &format!("rdns = {rdns}"), host)
-                    .await?;
+                expand_counting(&HostsTable::parse(lines), &format!("rdns = {rdns}"), host).await?;
             assert_eq!(
                 (name.as_str(), questions > 0),
                 (expected, asks),
@@ -2048,7 +1787,7 @@ mod tests {
             ("127.0.0.1 only4\n::1 only6\n", "::1", "only6"),
         ] {
             let (name, questions) =
-                expand_counting(|| HostsTable::parse(lines), "rdns = true", host).await?;
+                expand_counting(&HostsTable::parse(lines), "rdns = true", host).await?;
             assert_eq!(
                 (name.as_str(), questions),
                 (expected, 0),
@@ -2226,10 +1965,10 @@ mod tests {
     #[tokio::test]
     async fn a_host_that_forms_no_dns_name_is_not_looked_up_in_the_table()
     -> Result<(), Box<dyn Error>> {
-        let table = || HostsTable::parse("10.0.0.3 a--b.example -lead.example\n");
+        let table = HostsTable::parse("10.0.0.3 a--b.example -lead.example\n");
         for rdns in ["false", "true"] {
             assert_eq!(
-                expand_counting(table, &format!("rdns = {rdns}"), "-lead.example").await?,
+                expand_counting(&table, &format!("rdns = {rdns}"), "-lead.example").await?,
                 ("-lead.example".to_owned(), 0),
                 "rdns = {rdns}"
             );
@@ -2250,59 +1989,11 @@ mod tests {
         for literal in ["127.0.0.1", "::1", "::0.0.0.1"] {
             for _ in 0_u8..32_u8 {
                 assert_eq!(
-                    expand_counting(HostsTable::default, "rdns = true", literal).await?,
+                    expand_counting(&HostsTable::default(), "rdns = true", literal).await?,
                     ("localhost".to_owned(), 0),
                     "{literal}"
                 );
             }
-        }
-        Ok(())
-    }
-
-    /// FU-DOC-P121 and FU-DOC-P123: the special-use zones answer `localhost` and a loopback address.
-    ///
-    /// The resolver's own zones answer a loopback address and a host that is `localhost` or below
-    /// `.localhost`, and the table names the answer by the first name of its `::1` line.
-    /// With `rdns` an unlisted loopback address (127/8, and the compatible form of one) is named
-    /// `localhost`, and `localhost.` and `foo.localhost` are named by the file's name for `::1`, the
-    /// first address of the zone's answer, so that name is `localhost` on the Debian file,
-    /// `ip6-localhost` on the Ubuntu and WSL files and the host's own name on a cloud-init file that
-    /// starts its `::1` line with it, where `glibc` gives `localhost` for the host and keeps
-    /// `foo.localhost` and the address. No question is sent. The clause describes the zones of
-    /// `hickory-resolver`, so this pin turns red when an update or the order of the sources changes
-    /// them (it passes on the code that wrote the clause).
-    #[tokio::test]
-    async fn the_special_use_zones_name_localhost_by_the_file_for_ipv6()
-    -> Result<(), Box<dyn Error>> {
-        const DEBIAN: &str = "127.0.0.1\tlocalhost\n127.0.1.1\tdebhost\n\
-                              ::1\tlocalhost ip6-localhost ip6-loopback\n";
-        const UBUNTU: &str = "127.0.0.1 localhost\n127.0.1.1 myhost\n\
-                              ::1     ip6-localhost ip6-loopback\n";
-        const CLOUD_INIT: &str = "127.0.0.1 localhost\n::1 myhost.example.com myhost\n";
-        const SIX: &str = "127.0.0.1 tux\n::1 six\n";
-        // No `::1` line: the resolver's own zone names `::1`, not the machine's file.
-        const NO_SIX: &str = "127.0.0.1 tux\n";
-        for (file, rdns, host, expected) in [
-            (NO_SIX, true, "localhost.", "localhost"),
-            (NO_SIX, true, "foo.localhost", "localhost"),
-            (SIX, true, "127.0.0.2", "localhost"),
-            (SIX, true, "::127.0.0.2", "localhost"),
-            (SIX, true, "localhost.", "six"),
-            (SIX, true, "foo.localhost", "six"),
-            (SIX, false, "foo.localhost", "foo.localhost"),
-            (DEBIAN, true, "localhost.", "localhost"),
-            (DEBIAN, true, "foo.localhost", "localhost"),
-            (UBUNTU, true, "localhost.", "ip6-localhost"),
-            (UBUNTU, true, "foo.localhost", "ip6-localhost"),
-            (UBUNTU, true, "127.0.0.2", "localhost"),
-            (CLOUD_INIT, true, "localhost.", "myhost.example.com"),
-        ] {
-            let settings = format!("rdns = {rdns}");
-            assert_eq!(
-                expand_counting(|| HostsTable::parse(file), &settings, host).await?,
-                (expected.to_owned(), 0),
-                "{file:?} {settings} {host}"
-            );
         }
         Ok(())
     }

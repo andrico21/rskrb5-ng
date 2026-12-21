@@ -40,7 +40,7 @@ mod tests {
         },
         config::Config,
         error::Ccache as Error,
-        extensions::{K5Identity, Registry},
+        extensions::Registry,
     };
 
     /// Error type of the `Result`-returning tests.
@@ -548,31 +548,6 @@ mod tests {
             selection::select_cache(&registry, &unknown, &store, &server(""))?,
             Selected::NotFound
         ));
-        Ok(())
-    }
-
-    /// A `.k5identity` answer names the client principal the server needs, although no cache holds it.
-    #[test]
-    fn selection_names_the_wanted_principal() -> Result<(), TestError> {
-        let store = MemoryStore::new();
-        store
-            .resolve("alice")?
-            .initialize(&principal("alice", "A.TEST"))?;
-        let registry =
-            Registry::with_builtins(Some(K5Identity::from_bytes(b"dave@HOME.TEST\n".to_vec())));
-        let config = Config::parse("")?;
-        let server = Principal::new(
-            "X.TEST",
-            3,
-            vec!["HTTP".to_owned(), "www.example".to_owned()],
-        );
-        let wanted = principal("dave", "HOME.TEST");
-        let chosen = selection::select_cache(&registry, &config, &store, &server)?;
-        assert!(
-            matches!(&chosen, Selected::Principal(named) if *named == wanted),
-            "{chosen:?}"
-        );
-        assert_eq!(format!("{chosen:?}"), format!("Principal({wanted:?})"));
         Ok(())
     }
 

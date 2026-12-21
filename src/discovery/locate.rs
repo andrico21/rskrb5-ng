@@ -298,9 +298,8 @@ impl<'config> ServerLocator<'config> {
 ///
 /// # Errors
 ///
-/// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built (only with
-/// `dns_uri_lookup`), [`Error::DnsSrvLookup`] for the lookup of the generic URI name, and the
-/// errors of resolving its targets.
+/// Returns the DNS errors of the generic URI name and the errors of resolving
+/// its targets.
 ///
 /// # Cancel safety
 ///
@@ -315,7 +314,7 @@ pub(crate) async fn uri_servers(
     if !config.libdefaults.dns_uri_lookup.is_enabled() {
         return Ok(Vec::new());
     }
-    let (resolver, resolve_targets) = transport.discovery_resolver()?;
+    let resolver = records::locate_resolver(transport.dns_server())?;
     let found = records::uri_records(
         &resolver,
         (role.service(), sitename(config, realm), realm),
@@ -323,7 +322,13 @@ pub(crate) async fn uri_servers(
     )
     .await?;
     let targets = uri_targets(&found, role, protocol);
-    resolve_uri_targets(&resolver, (realm, protocol), targets, resolve_targets).await
+    resolve_uri_targets(
+        &resolver,
+        (realm, protocol),
+        targets,
+        transport.dns_server().is_some(),
+    )
+    .await
 }
 
 /// The endpoints a set of URI record targets names for `role`.
