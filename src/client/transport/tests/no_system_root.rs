@@ -1,4 +1,5 @@
-//! The discovery with an explicit DNS server in a process whose environment has no `SystemRoot`.
+//! The build of the resolver of an explicit DNS server in a process whose environment has no
+//! `SystemRoot`.
 //!
 //! `hickory-resolver` 0.26.3 builds a resolver whose `use_hosts_file` is `Auto` or `Always` by
 //! reading the machine's hosts file, and on Windows the path of that file comes from the
@@ -7,12 +8,16 @@
 //! error into an empty table). A service host that clears its environment is such a process, so
 //! the resolver of an explicit DNS server must not be built with the machine's hosts file.
 //!
+//! The test pins the BUILD of that resolver, not a discovery: a Windows process without
+//! `SystemRoot` cannot initialise Winsock at all (error 10106, `WSAEPROVIDERFAILEDINIT`,
+//! measured on the hosted runner), so no socket call can run in the child. The resolver choice
+//! of every discovery call site is pinned on every target by the `resolver_choice_tests`.
+//!
 //! The child is this test binary run again, so the file reads the environment and the path of the
 //! running binary: it is a test-only file for the ambient-read guard. The child runs in a
-//! directory of its own and writes a marker after the resolver build and another after the
-//! discovery; the parent asserts on the markers (the property: both calls returned), never on
-//! the exit code alone. Windows is the only target where the variable decides the path, so no
-//! other target compiles the file.
+//! directory of its own and writes a marker after the resolver build; the parent asserts on the
+//! marker (the property: the build returned), then on the exit status. Windows is the only target
+//! where the variable decides the path, so no other target compiles the file.
 
 #![cfg(windows)]
 
@@ -26,10 +31,7 @@ use std::{
     process::{self, Command},
 };
 
-use tokio::runtime::Builder;
-
-use super::{KdcProtocol, Tokio, closed_port_tests::reserve_closed_tcp_port};
-use crate::{config::Config, discovery::records::locate_resolver};
+use crate::discovery::records::locate_resolver;
 
 /// Marks the child process.
 const CHILD: &str = "RSKRB5_NO_SYSTEM_ROOT_CHILD";
@@ -39,9 +41,6 @@ const TEST: &str = "client::transport::no_system_root_tests::an_explicit_server_
 
 /// The marker the child writes when the resolver build has returned.
 const BUILT: &str = "built";
-
-/// The marker the child writes when the discovery has returned.
-const DISCOVERED: &str = "discovered";
 
 /// A fresh, empty directory, removed with whatever the child left in it when it is dropped, so
 /// also when an assertion fails.
@@ -65,27 +64,18 @@ impl Drop for ChildDirectory {
     }
 }
 
-/// The resolver of the discovery of servers is built, and the discovery returns, in a process
-/// without `SystemRoot`: no panic in the build of a resolver with an explicit DNS server.
+/// The resolver of an explicit DNS server is built in a process without `SystemRoot`: no panic in
+/// the build.
 ///
-/// The child builds the resolver by itself first (no runtime and no socket, so nothing but the
-/// build can fail it), then runs `discover_kdcs` through `Tokio::with_dns_server` on a closed
-/// loopback port to completion (a budget of two seconds ends a lookup that waits): the answer is
-/// an error or a list, and either is a return. A
-/// build that reads the machine's hosts file panics inside the resolver builder, the child exits
-/// with code 101 and the first marker is missing.
+/// The child builds the resolver by itself (no runtime and no socket, so nothing but the build
+/// can fail it) and writes the marker. A build that reads the machine's hosts file panics inside
+/// the resolver builder, the child exits with code 101 and the marker is missing. No discovery
+/// runs: a process without `SystemRoot` cannot initialise Winsock.
 #[test]
 fn an_explicit_server_resolver_is_built_without_a_system_root() -> Result<(), Box<dyn Error>> {
     if env::var_os(CHILD).is_some() {
         let _built = locate_resolver(Some((IpAddr::V4(Ipv4Addr::LOCALHOST), 5300)));
         fs::write(BUILT, b"")?;
-        let port = reserve_closed_tcp_port()?;
-        let transport = Tokio::new().with_dns_server(&format!("127.0.0.1:{port}"))?;
-        let config = Config::parse("[libdefaults]\ndns_lookup_kdc = true\nrequest_timeout = 2s\n")?;
-        let runtime = Builder::new_current_thread().enable_all().build()?;
-        let _found =
-            runtime.block_on(transport.discover_kdcs(&config, "EXAMPLE.COM", KdcProtocol::Udp));
-        fs::write(DISCOVERED, b"")?;
         return Ok(());
     }
     let directory = ChildDirectory::new()?;
@@ -102,8 +92,8 @@ fn an_explicit_server_resolver_is_built_without_a_system_root() -> Result<(), Bo
         output.status
     );
     assert!(
-        output.status.success() && directory.0.join(DISCOVERED).exists(),
-        "the discovery did not return ({}):\n{stderr}",
+        output.status.success(),
+        "the child did not exit successfully ({}):\n{stderr}",
         output.status
     );
     Ok(())
