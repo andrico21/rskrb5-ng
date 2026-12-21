@@ -147,6 +147,48 @@ mod tests {
         )
     }
 
+    /// Every Unicode control character (general category `Cc`), found by program.
+    fn controls() -> Vec<char> {
+        (0_u32..=0x0010_ffff)
+            .filter_map(char::from_u32)
+            .filter(|ch| ch.is_control())
+            .collect()
+    }
+
+    /// Every `White_Space` character that is not a control character, found by program.
+    fn spaces() -> Vec<char> {
+        (0_u32..=0x0010_ffff)
+            .filter_map(char::from_u32)
+            .filter(|ch| ch.is_whitespace() && !ch.is_control())
+            .collect()
+    }
+
+    /// The characters the grids try: Latin-1, every white-space character and three characters of
+    /// the higher planes.
+    fn probes() -> Vec<char> {
+        let mut chars: Vec<char> = (0_u8..=0xff_u8).map(char::from).collect();
+        chars.extend(spaces().into_iter().filter(|ch| u32::from(*ch) > 0xff));
+        chars.extend(['\u{4e2d}', '\u{1f600}', '\u{10ffff}']);
+        chars
+    }
+
+    /// `ch` as the first, a middle and the last character of a three-character text.
+    fn at_each_position(ch: char) -> [String; 3] {
+        [format!("{ch}ab"), format!("a{ch}b"), format!("ab{ch}")]
+    }
+
+    /// The classes the grids below walk are the ones the validators name.
+    #[test]
+    fn character_classes_are_complete() {
+        assert_eq!(controls().len(), 65, "C0, DEL and C1");
+        assert_eq!(spaces().len(), 19, "White_Space without the controls");
+        let tried = probes();
+        assert!(
+            controls().iter().chain(&spaces()).all(|ch| tried.contains(ch)),
+            "the grids try every control and white-space character"
+        );
+    }
+
     /// Providers keep their registration order; the built-ins use MIT's order.
     #[test]
     fn registration_order_is_deterministic() -> Result<(), Box<dyn Error>> {
@@ -177,6 +219,13 @@ mod tests {
             "no identity file"
         );
         Ok(())
+    }
+
+    /// Whether a cache selector with the id `id` registers.
+    fn id_registers(id: &str) -> bool {
+        Registry::new()
+            .register(selector(id, Some(Selection::NoHandle)))
+            .is_ok()
     }
 
     /// A repeated id is refused per interface; ids are validated and bounded.
@@ -212,17 +261,16 @@ mod tests {
         for id in [widest.as_str(), "a_b", "a.b", "a-b", "0Z9"] {
             accepted.register(selector(id, Some(Selection::NoHandle)))?;
         }
-        // Every ASCII byte in the middle of an id: exactly the documented class is accepted.
+        // Every probe character at the first, a middle and the last position of an id: exactly the
+        // documented class is accepted (`.x`, `x.`, `-x`, `x-`, `_x` and `x_` among it).
         let class = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-";
-        for byte in 0_u8..=0x7f_u8 {
-            let probe = format!("a{}b", char::from(byte));
-            assert_eq!(
-                Registry::new()
-                    .register(selector(&probe, Some(Selection::NoHandle)))
-                    .is_ok(),
-                class.contains(char::from(byte)),
-                "byte {byte:#04x}"
-            );
+        for ch in probes() {
+            for probe in at_each_position(ch) {
+                assert_eq!(id_registers(&probe), class.contains(ch), "{probe:?}");
+            }
+        }
+        for id in [".", "..", "-", "_", "-.", "_-", "a.", "a-", "a_"] {
+            assert!(id_registers(id), "{id:?} is in the class");
         }
         let mut full = Registry::new();
         for index in 0_i32..32_i32 {
@@ -921,27 +969,23 @@ mod tests {
     #[test]
     fn provider_outputs_are_validated() -> Result<(), Box<dyn Error>> {
         let config = Config::parse("")?;
-        for (answer, ok) in [
+        let mut rows = vec![
             (Some(vec!["EXAMPLE.ORG".to_owned()]), true),
             (Some(Vec::new()), false),
             (Some(vec![String::new()]), false),
-            (Some(vec!["A\u{7}B".to_owned()]), false),
-            (Some(vec!["a\u{85}b".to_owned()]), false),
-            (Some(vec!["a\u{7f}b".to_owned()]), false),
-            (Some(vec!["a\0b".to_owned()]), false),
-            (Some(vec!["a\u{1f}b".to_owned()]), false),
-            (Some(vec!["a\u{80}b".to_owned()]), false),
-            (Some(vec!["a\u{9f}b".to_owned()]), false),
-            (Some(vec!["a b".to_owned()]), true),
-            (Some(vec!["a\u{a0}b".to_owned()]), true),
-            (Some(vec!["a~\u{a1}b".to_owned()]), true),
             (Some(vec!["a".repeat(1024)]), true),
             (Some(vec!["a".repeat(1025)]), false),
             (Some(vec!["\u{e9}".repeat(512)]), true),
             (Some(vec!["\u{e9}".repeat(513)]), false),
             (Some(vec!["R".to_owned(); 32]), true),
             (Some(vec!["R".to_owned(); 33]), false),
-        ] {
+        ];
+        // Every control character is refused, every other character is kept, at each position.
+        for ch in probes() {
+            let ok = !ch.is_control();
+            rows.extend(at_each_position(ch).map(|realm| (Some(vec![realm]), ok)));
+        }
+        for (answer, ok) in rows {
             let recorder = Arc::new(Recorder::default());
             let mut registry = Registry::new();
             registry.register(Extension::LibraryObserver(Arc::<Recorder>::clone(
@@ -981,24 +1025,26 @@ mod tests {
         let too_long = "k".repeat(1025);
         let accents = "\u{e9}".repeat(512);
         let too_many_accents = "\u{e9}".repeat(513);
-        for (host, port, ok) in [
-            ("kdc.example.org", 88, true),
-            ("k", 88, true),
-            (widest.as_str(), 88, true),
-            (accents.as_str(), 88, true),
-            (too_many_accents.as_str(), 88, false),
-            ("kdc.example.org", 0, false),
-            ("", 88, false),
-            ("kdc example.org", 88, false),
-            ("kdc/example.org", 88, false),
-            ("kdc\u{a0}x", 88, false),
-            ("kdc\u{2003}x", 88, false),
-            ("kdc\u{3000}x", 88, false),
-            ("kdc\0x", 88, false),
-            ("kdc\u{7f}x", 88, false),
-            ("kdc\u{7}x", 88, false),
-            (too_long.as_str(), 88, false),
-        ] {
+        let mut rows = vec![
+            ("kdc.example.org".to_owned(), 88, true),
+            ("kdc.example.org".to_owned(), 1, true),
+            ("kdc.example.org".to_owned(), u16::MAX, true),
+            ("k".to_owned(), 88, true),
+            (widest, 88, true),
+            (accents, 88, true),
+            (too_many_accents, 88, false),
+            ("kdc.example.org".to_owned(), 0, false),
+            (String::new(), 88, false),
+            (too_long, 88, false),
+        ];
+        // Every control and white-space character and the path separator is refused, every other
+        // character is kept, at each position.
+        for ch in probes() {
+            let ok = !ch.is_control() && !ch.is_whitespace() && ch != '/';
+            rows.extend(at_each_position(ch).map(|host| (host, 88, ok)));
+        }
+        for (host, port, ok) in rows {
+            let host = host.as_str();
             let mut registry = Registry::new();
             registry.register(Extension::ServerLocator(Arc::new(Locator(vec![
                 ServerAddress::new(host, port),
@@ -1026,21 +1072,23 @@ mod tests {
     fn local_name_outputs_are_validated() -> Result<(), Box<dyn Error>> {
         let config = Config::parse("")?;
         let principal = Principal::new("R", 1, vec!["bob".to_owned()]);
-        let widest = "a".repeat(1024);
-        let too_long = "a".repeat(1025);
-        let too_many_accents = "\u{e9}".repeat(513);
-        for (name, ok) in [
-            ("bob", true),
-            ("a b", true),
-            ("a", true),
-            (widest.as_str(), true),
-            (too_many_accents.as_str(), false),
-            ("../root", false),
-            ("", false),
-            ("a\0b", false),
-            ("a\u{7f}b", false),
-            (too_long.as_str(), false),
-        ] {
+        let mut rows = vec![
+            ("bob".to_owned(), true),
+            ("a".to_owned(), true),
+            ("a".repeat(1024), true),
+            ("\u{e9}".repeat(513), false),
+            ("../root".to_owned(), false),
+            (String::new(), false),
+            ("a".repeat(1025), false),
+        ];
+        // Every control character and the path separator is refused, every other character
+        // (white space included) is kept, at each position.
+        for ch in probes() {
+            let ok = !ch.is_control() && ch != '/';
+            rows.extend(at_each_position(ch).map(|name| (name, ok)));
+        }
+        for (name, ok) in rows {
+            let name = name.as_str();
             let mut registry = Registry::new();
             registry.register(Extension::LocalAuth(Arc::new(Local {
                 id: "map",
