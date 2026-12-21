@@ -284,20 +284,22 @@ mod tests {
         [format!("{ch}ab"), format!("a{ch}b"), format!("ab{ch}")]
     }
 
+    /// The control and white-space characters the probes leave out.
+    fn untried() -> Vec<char> {
+        let tried = probes();
+        controls()
+            .into_iter()
+            .chain(spaces())
+            .filter(|ch| !tried.contains(ch))
+            .collect()
+    }
+
     /// The classes the grids below walk are the ones the validators name.
     #[test]
-    fn character_classes_are_complete() -> Result<(), Box<dyn Error>> {
+    fn character_classes_are_complete() {
         assert_eq!(controls().len(), 65, "C0, DEL and C1");
         assert_eq!(spaces().len(), 19, "White_Space without the controls");
-        let tried = probes();
-        assert!(
-            controls()
-                .iter()
-                .chain(&spaces())
-                .all(|ch| tried.contains(ch)),
-            "the grids try every control and white-space character"
-        );
-        Ok(())
+        assert_eq!(untried(), Vec::<char>::new(), "the grids try every one");
     }
 
     /// Providers keep their registration order; the built-ins use MIT's order.
