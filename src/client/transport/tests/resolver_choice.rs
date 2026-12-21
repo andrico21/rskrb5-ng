@@ -21,6 +21,7 @@
 
 use core::{
     error::Error,
+    net::{Ipv4Addr, SocketAddr},
     pin::pin,
     task::{Context, Waker},
 };
@@ -32,7 +33,7 @@ use crate::{
     config::Config,
     discovery::{
         locate::{EndpointRole, uri_servers},
-        records::built,
+        records::{built, system_stand_in::StandIn},
     },
 };
 
@@ -202,11 +203,14 @@ async fn the_kpasswd_lookups_build_the_resolver_of_the_discovery_of_servers()
 /// The choke point derives the resolver and the flag from the one DNS server.
 ///
 /// An explicit server resolves the targets and reads the hosts file where the platform allows,
-/// the system resolver resolves none and reads none. The system arm builds the machine's
-/// resolver, which reads its configuration, as the helper tests of `records.rs` do.
+/// the system resolver resolves none and reads none. The system arm builds its resolver from the
+/// configuration that the test stands in for the machine's (FU-TST-P81), as the helper tests of
+/// `records.rs` do: what is pinned is the choice of the resolver and its options, not the
+/// machine's name servers.
 #[test]
 fn the_choke_point_derives_the_resolver_and_the_flag_from_the_one_server()
 -> Result<(), Box<dyn Error>> {
+    let _system = StandIn::serving(SocketAddr::from((Ipv4Addr::LOCALHOST, 5300)));
     drop(built::take());
     let (explicit, explicit_resolves) = closed_server()?.discovery_resolver()?;
     assert_eq!(built::take(), [(true, EXPLICIT)], "an explicit server");

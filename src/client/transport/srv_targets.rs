@@ -160,15 +160,21 @@ mod tests {
 
     use hickory_resolver::proto::rr::Name;
 
-    use super::{Error, HostLookup, KdcProtocol, Target, resolve};
+    use super::{Error, HostLookup, KdcProtocol, Target, TokioResolver, resolve};
     use crate::client::transport::{
         closed_port_tests::reserve_closed_tcp_port, locate_resolver, resolve_dns_endpoint_host,
     };
 
+    /// A resolver that is never asked: it names an explicit server, so no machine file decides
+    /// whether it can be built (FU-TST-P81).
+    fn unused_resolver() -> Result<TokioResolver, Error> {
+        locate_resolver(Some((IpAddr::V4(Ipv4Addr::LOCALHOST), 5300)))
+    }
+
     /// No SRV answers means no endpoints, not a target resolution failure.
     #[tokio::test]
     async fn empty_srv_answers_preserve_empty_success() -> Result<(), Error> {
-        let resolver = locate_resolver(None)?;
+        let resolver = unused_resolver()?;
         let endpoints = resolve(&resolver, "TEST.GOKRB5", KdcProtocol::Tcp, vec![], false)
             .await?
             .endpoints_or_failures("TEST.GOKRB5", KdcProtocol::Tcp)?;
@@ -260,11 +266,13 @@ mod tests {
         Ok(())
     }
 
-    /// FU-DSC-P42: with the system resolver (targets are not resolved) the endpoint host is the
-    /// text of the target, which the contact then looks up like any host name.
+    /// FU-DSC-P42: where the targets are not resolved the endpoint host is the text of the target.
+    ///
+    /// The system resolver arm of the discovery passes `false`; the contact then looks the host up
+    /// like any host name. No question is asked, so the resolver is the unused one.
     #[tokio::test]
     async fn the_system_resolver_arm_keeps_the_target_text() -> Result<(), Box<dyn StdError>> {
-        let resolver = locate_resolver(None)?;
+        let resolver = unused_resolver()?;
         let name = Name::from_ascii("xn--hst-sna.example.")?;
         let records = vec![(0, 0, Target::of_srv(&name), 88)];
         let set = resolve(&resolver, "TEST.GOKRB5", KdcProtocol::Tcp, records, false).await?;

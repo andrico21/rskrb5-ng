@@ -872,7 +872,9 @@ mod tests {
         asked_address, expand_resolver, host_text, read_bounded, reverse_name,
     };
     use crate::{
-        client::transport::Tokio, config::Config, discovery::records::built,
+        client::transport::Tokio,
+        config::Config,
+        discovery::records::{built, system_stand_in::StandIn},
         error::Client as ClientError,
     };
 
@@ -1874,28 +1876,41 @@ mod tests {
     /// its end at once, on every OS, and no timer is waited for. A closure that builds a second
     /// resolver that reads the hosts file (`Auto`), or builds one without the transport's server,
     /// changes the record.
+    ///
+    /// FU-TST-P81 (C30-U3-01): the transport with no DNS server is the system arm: the machine's
+    /// configuration is stood in by the same loopback server, so the arm is built the same way on
+    /// every machine, the question reaches the server (which proves that the stand-in, not the
+    /// machine's `/etc/resolv.conf`, made the resolver) and the record is `(false, Never)`.
     #[tokio::test]
     async fn expand_builds_the_resolver_that_reads_no_hosts_file() -> Result<(), Box<dyn Error>> {
         let _file = SystemFile::with(b"# no entry\n")?;
         let dns = Refusing::start().await?;
-        let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
-        for (settings, host) in [("rdns = false", "unlisted"), ("rdns = true", "10.9.8.9")] {
-            drop(built::take());
-            let asked_before = dns.questions();
-            assert_eq!(
-                policy(settings)?.expand(&transport, host, true).await?,
-                host,
-                "{host} {settings}"
-            );
-            assert!(
-                dns.questions() > asked_before,
-                "{host}: no question was asked"
-            );
-            assert_eq!(
-                built::take(),
-                [(true, ResolveHosts::Never)],
-                "{host} {settings}"
-            );
+        let _system = StandIn::serving(dns.address);
+        for (transport, explicit) in [
+            (
+                Tokio::new().with_dns_server(&dns.address.to_string())?,
+                true,
+            ),
+            (Tokio::new(), false),
+        ] {
+            for (settings, host) in [("rdns = false", "unlisted"), ("rdns = true", "10.9.8.9")] {
+                drop(built::take());
+                let asked_before = dns.questions();
+                assert_eq!(
+                    policy(settings)?.expand(&transport, host, true).await?,
+                    host,
+                    "{host} {settings} explicit = {explicit}"
+                );
+                assert!(
+                    dns.questions() > asked_before,
+                    "{host} explicit = {explicit}: no question reached the server"
+                );
+                assert_eq!(
+                    built::take(),
+                    [(explicit, ResolveHosts::Never)],
+                    "{host} {settings} explicit = {explicit}"
+                );
+            }
         }
         Ok(())
     }
@@ -2177,6 +2192,7 @@ mod tests {
     /// system's and one with an explicit server) are checked.
     #[test]
     fn the_resolver_of_expand_reads_no_hosts_file() -> Result<(), Box<dyn Error>> {
+        let _system = StandIn::serving(SocketAddr::from((Ipv4Addr::LOCALHOST, 5300)));
         for transport in [
             Tokio::new(),
             Tokio::new().with_dns_server("127.0.0.1:5300")?,
