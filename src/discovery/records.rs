@@ -86,11 +86,11 @@ pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioReso
 /// # Errors
 ///
 /// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built
-/// (`/etc/resolv.conf` is missing, lists no nameserver or has a `search` entry that the name rule
-/// refuses). With an explicit `server` it never fails: the resolver is built from the address and
-/// port (`ResolverBuilder::build` of `hickory-resolver` 0.26.3 has a fallible step only with its
-/// `__tls` feature, which this crate does not enable), and a value that is no address is refused
-/// earlier, by [`crate::client::transport::Tokio::with_dns_server`].
+/// (`/etc/resolv.conf` is missing, lists no nameserver or has a `search` or `domain` entry that the
+/// name rule refuses). With an explicit `server` it never fails: the resolver is built from the
+/// address and port (`ResolverBuilder::build` of `hickory-resolver` 0.26.3 has a fallible step only
+/// with its `__tls` feature, which this crate does not enable), and a value that is no address is
+/// refused earlier, by [`crate::client::transport::Tokio::with_dns_server`].
 pub(crate) fn dns_resolver_with_hosts(
     server: Option<(IpAddr, u16)>,
     use_hosts_file: ResolveHosts,
@@ -141,11 +141,12 @@ fn system_builder() -> Result<ResolverBuilder<runtime::TokioRuntimeProvider>, Er
 
 /// The configuration that a test stands in for the system's DNS configuration.
 ///
-/// The system resolver reads the machine's configuration (on Unix `/etc/resolv.conf`) and cannot
-/// be built where the file is missing, lists no nameserver or has a `search` entry that the name
-/// rule refuses. The tests that pin the OPTIONS of a resolver of the system arm are not about the
-/// machine's name servers, so each stands in a one-server configuration ([`StandIn::serving`]) for
-/// the system's, and builds the same resolver with the same options on every machine
+/// The system resolver reads the machine's configuration (on Unix `/etc/resolv.conf`) and cannot be
+/// built where the file is missing, lists no nameserver or has a `search` or `domain` entry that
+/// the name rule refuses. The tests that pin the OPTIONS of a resolver of the system arm are not
+/// about the machine's name servers, so each stands in a one-server configuration
+/// ([`StandIn::serving`]) for the system's, and builds the same resolver with the same options on
+/// every machine
 /// (FU-TST-P81). The configuration is per thread, and `libtest` gives every test its own thread
 /// (measured with the toolchain 1.100.0, `--test-threads=1` included), so no test sees what another
 /// set; the drop of the stand-in clears it. A test that sets none builds the machine's resolver.

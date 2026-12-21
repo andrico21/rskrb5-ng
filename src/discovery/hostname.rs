@@ -678,10 +678,10 @@ impl CanonicalizationPolicy {
     ///
     /// Returns [`Error::DnsResolverConfig`] when a lookup has use for the resolver of `transport`
     /// and it cannot be built (the system resolver reads `/etc/resolv.conf` on Unix, and fails when
-    /// the file is missing, lists no nameserver or has a `search` entry that the name rule
-    /// refuses); no other failure is reported. The resolver is built by the first lookup that has
-    /// use for it, so a call that has no use for the resolver builds none and cannot fail: a host
-    /// that the hosts table lists, an address that it lists (with `rdns`), an IP literal that
+    /// the file is missing, lists no nameserver or has a `search` or `domain` entry that the name
+    /// rule refuses); no other failure is reported. The resolver is built by the first lookup that
+    /// has use for it, so a call that has no use for the resolver builds none and cannot fail: a
+    /// host that the hosts table lists, an address that it lists (with `rdns`), an IP literal that
     /// `rdns` does not look up (`rdns` off, or `::`, which is named by nothing) and a name that
     /// forms no DNS name. A lookup that the resolver answers from its own special-use zones (an
     /// unlisted loopback address, `localhost.`, `foo.localhost`) sends no packet but has use for
