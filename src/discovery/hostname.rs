@@ -233,7 +233,7 @@ impl HostsTable {
         move || {
             #[cfg(test)]
             if let Some(file) = injected {
-                return file.read();
+                return file.table();
             }
             Self::from_path(SYSTEM_HOSTS)
         }
@@ -1230,7 +1230,7 @@ mod tests {
 
     impl Injected {
         /// The table of the file, counting the read.
-        pub(super) fn read(&self) -> HostsTable {
+        pub(super) fn table(&self) -> HostsTable {
             let _before = self.reads.fetch_add(1, Ordering::SeqCst);
             HostsTable::from_path(&self.path)
         }
@@ -1296,7 +1296,7 @@ mod tests {
         }
 
         /// How often the file was read so far.
-        fn reads(&self) -> usize {
+        fn opens(&self) -> usize {
             self.reads.load(Ordering::SeqCst)
         }
     }
@@ -1809,7 +1809,7 @@ mod tests {
             let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
             let policy = policy(&format!("rdns = {rdns}"))?;
             drop(built::take());
-            let reads_before = file.reads();
+            let reads_before = file.opens();
             for host in ["sysmarker", "10.9.8.7"] {
                 let expected = if host == "10.9.8.7" && rdns == "false" {
                     host
@@ -1828,7 +1828,7 @@ mod tests {
                 "rdns = {rdns}: a resolver was built for calls that send no question"
             );
             assert_eq!(
-                file.reads().saturating_sub(reads_before),
+                file.opens().saturating_sub(reads_before),
                 if rdns == "false" { 1 } else { 2 },
                 "rdns = {rdns}: the table is read once per call that consults it"
             );
@@ -1863,7 +1863,7 @@ mod tests {
                 "{host} {settings}"
             );
         }
-        assert_eq!(file.reads(), 0, "the table was read");
+        assert_eq!(file.opens(), 0, "the table was read");
         assert!(built::take().is_empty(), "a resolver was built");
         assert_eq!(dns.questions(), 0);
         Ok(())
