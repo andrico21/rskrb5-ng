@@ -286,7 +286,7 @@ mod tests {
 
     /// The classes the grids below walk are the ones the validators name.
     #[test]
-    fn character_classes_are_complete() {
+    fn character_classes_are_complete() -> Result<(), Box<dyn Error>> {
         assert_eq!(controls().len(), 65, "C0, DEL and C1");
         assert_eq!(spaces().len(), 19, "White_Space without the controls");
         let tried = probes();
@@ -297,6 +297,7 @@ mod tests {
                 .all(|ch| tried.contains(ch)),
             "the grids try every control and white-space character"
         );
+        Ok(())
     }
 
     /// Providers keep their registration order; the built-ins use MIT's order.
