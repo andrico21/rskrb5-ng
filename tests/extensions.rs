@@ -1673,6 +1673,211 @@ mod tests {
         }
     }
 
+    /// A provider of any interface that answers nothing, under a chosen id.
+    struct Blank {
+        /// Its id.
+        id: String,
+        /// Its object identifier, when it is a mechanism: unique per `index`.
+        oid: Vec<u8>,
+        /// Its name prefix, when it is a store provider: unique per `index`.
+        prefix: String,
+    }
+
+    impl Blank {
+        /// The provider `id`, numbered `index` (below 0x80) so that its identifier and prefix
+        /// differ from every other index.
+        fn numbered(id: &str, index: u8) -> Arc<Self> {
+            Arc::new(Self {
+                id: id.to_owned(),
+                oid: vec![0x2b, 0x06, 0x01, 0x04, 0x01, 0x81, 0x80, index],
+                prefix: format!("pf{index:02}"),
+            })
+        }
+    }
+
+    impl CacheSelector for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn choose(&self, _request: &SelectionRequest<'_>) -> Result<Selection, ProviderError> {
+            Ok(Selection::NoHandle)
+        }
+    }
+
+    impl HostRealm for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn realms(&self, _query: &RealmQuery<'_>) -> Result<Option<Vec<String>>, ProviderError> {
+            Ok(None)
+        }
+    }
+
+    impl LocalAuth for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn userok(
+            &self,
+            _principal: &Principal,
+            _local_name: &str,
+        ) -> Result<Decision, ProviderError> {
+            Ok(Decision::Pass)
+        }
+
+        fn local_name(&self, _principal: &Principal) -> Result<Option<String>, ProviderError> {
+            Ok(None)
+        }
+    }
+
+    impl ProfileProvider for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn profile(&self, _residual: &str) -> Result<String, ProviderError> {
+            Ok(String::new())
+        }
+    }
+
+    impl ServerLocator for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn locate(
+            &self,
+            _request: &LocateRequest<'_>,
+        ) -> Result<Option<Vec<ServerAddress>>, ProviderError> {
+            Ok(None)
+        }
+    }
+
+    impl GssMechanism for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn oid(&self) -> &[u8] {
+            &self.oid
+        }
+    }
+
+    impl LibraryObserver for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn observe(&self, _event: &Event<'_>) {}
+    }
+
+    impl StoreProvider for Blank {
+        fn id(&self) -> &str {
+            &self.id
+        }
+
+        fn prefix(&self) -> &str {
+            &self.prefix
+        }
+
+        fn keytab_type(&self) -> Option<&dyn KeytabType> {
+            Some(&NoKeytabs)
+        }
+    }
+
+    /// The registration refusals of `interface` name it: `InvalidId` and `DuplicateId` carry the
+    /// interface and the id, `TooManyProviders` the interface and the bound of 32. `make` builds
+    /// a registration from an id and an index that makes its identifier and prefix unique.
+    fn registration_names_the_interface(
+        interface: Interface,
+        make: &dyn Fn(&str, u8) -> Extension,
+    ) -> Result<(), Box<dyn Error>> {
+        let long = "x".repeat(65);
+        let mut registry = Registry::new();
+        for id in ["", "a b", "a:b", "a/b", long.as_str()] {
+            let failure = registry
+                .register(make(id, 0))
+                .err()
+                .ok_or("invalid id accepted")?;
+            assert!(
+                matches!(
+                    &failure,
+                    Failure::InvalidId { interface: found, id: refused }
+                        if *found == interface && refused == id
+                ),
+                "{interface} {id:?}: {failure}"
+            );
+        }
+        registry.register(make("taken", 1))?;
+        let failure = registry
+            .register(make("taken", 2))
+            .err()
+            .ok_or("duplicate accepted")?;
+        assert!(
+            matches!(
+                &failure,
+                Failure::DuplicateId { interface: found, id }
+                    if *found == interface && id == "taken"
+            ),
+            "{interface}: {failure}"
+        );
+        let mut full = Registry::new();
+        for index in 0_u8..32 {
+            full.register(make(&format!("p{index}"), index))?;
+        }
+        let failure = full
+            .register(make("p32", 32))
+            .err()
+            .ok_or("bound ignored")?;
+        assert!(
+            matches!(
+                &failure,
+                Failure::TooManyProviders { interface: found, limit: 32 } if *found == interface
+            ),
+            "{interface}: {failure}"
+        );
+        Ok(())
+    }
+
+    /// Every registration refusal names the interface of the provider, for each interface
+    /// but the preauthentication one (in its own module).
+    #[test]
+    fn registration_errors_name_the_interface() -> Result<(), Box<dyn Error>> {
+        let makers: [(Interface, fn(&str, u8) -> Extension); 8] = [
+            (Interface::CacheSelector, |id, index| {
+                Extension::CacheSelector(Blank::numbered(id, index))
+            }),
+            (Interface::HostRealm, |id, index| {
+                Extension::HostRealm(Blank::numbered(id, index))
+            }),
+            (Interface::LocalAuth, |id, index| {
+                Extension::LocalAuth(Blank::numbered(id, index))
+            }),
+            (Interface::ProfileProvider, |id, index| {
+                Extension::ProfileProvider(Blank::numbered(id, index))
+            }),
+            (Interface::ServerLocator, |id, index| {
+                Extension::ServerLocator(Blank::numbered(id, index))
+            }),
+            (Interface::GssMechanism, |id, index| {
+                Extension::GssMechanism(Blank::numbered(id, index))
+            }),
+            (Interface::LibraryObserver, |id, index| {
+                Extension::LibraryObserver(Blank::numbered(id, index))
+            }),
+            (Interface::StoreProvider, |id, index| {
+                Extension::StoreProvider(Blank::numbered(id, index))
+            }),
+        ];
+        for (interface, make) in makers {
+            registration_names_the_interface(interface, &make)?;
+        }
+        Ok(())
+    }
+
     /// A mechanism with a fixed object identifier.
     struct Mechanism(&'static str, Vec<u8>);
 
@@ -1703,7 +1908,10 @@ mod tests {
             },
         };
 
-        use super::{Arc, Recorder, consulted_then, observed, recorded, refuses_registration};
+        use super::{
+            Arc, Recorder, consulted_then, observed, recorded, refuses_registration,
+            registration_names_the_interface,
+        };
 
         /// A mechanism whose rounds answer with `answer(round, calls)`.
         struct Mechanism {
@@ -1770,6 +1978,34 @@ mod tests {
                 types: types.to_vec(),
                 answer,
             }))
+        }
+
+        /// A mechanism of PA type 133 that answers nothing, under a chosen id.
+        struct Named(String);
+
+        impl ClientPreauth for Named {
+            fn id(&self) -> &str {
+                &self.0
+            }
+
+            fn pa_types(&self) -> &[i32] {
+                &[133_i32]
+            }
+
+            fn start(&self) -> Box<dyn PreauthState> {
+                Box::new(Calls {
+                    answer: Vec::new(),
+                    calls: 0,
+                })
+            }
+        }
+
+        /// The registration refusals of a preauthentication mechanism name its interface.
+        #[test]
+        fn registration_errors_name_client_preauth() -> Result<(), Box<dyn Error>> {
+            registration_names_the_interface(Interface::ClientPreauth, &|id, _index| {
+                Extension::ClientPreauth(Arc::new(Named(id.to_owned())))
+            })
         }
 
         /// A PA-ENC-TIMESTAMP value encrypted (nominally) with `etype`.
