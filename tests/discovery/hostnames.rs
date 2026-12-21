@@ -1,8 +1,10 @@
 //! Hostname canonicalization (MIT-config-14, -34, -35, MIT-dns-4).
 
+use core::net::Ipv6Addr;
+
 use hickory_resolver::proto::rr::{
     Name, RData, RecordType,
-    rdata::{CNAME, PTR},
+    rdata::{A, AAAA, CNAME, PTR},
 };
 use rskrb5_ng::{
     client::transport::Tokio, config::Config, discovery::hostname::CanonicalizationPolicy,
@@ -606,6 +608,82 @@ async fn the_first_ptr_record_decides_the_reverse_name() -> Result<(), TestError
         // Then the first record decides.
         assert_eq!(host, expected, "{answers:?}");
     }
+    Ok(())
+}
+
+/// FU-DOC-P128 (C30-U4-01): a name with several address records is named by the first address of
+/// the resolver's answer, and the PTR question is about that address.
+///
+/// The answer of the resolver lists the AAAA records before the A records and keeps the order of
+/// each set; `glibc` sorts the addresses by RFC 6724 and `getnameinfo` of MIT names the host by the
+/// first sorted address (`sn2princ.c:104-112`), so the PTR question can be about another address
+/// there (documented as a divergence in the rustdoc of `CanonicalizationPolicy::expand`). This pins
+/// the choice made here: the first address of the answer, not the last and not the A set first.
+#[tokio::test]
+async fn a_name_with_several_addresses_is_named_by_the_first_of_the_answer() -> Result<(), TestError>
+{
+    let documentation_v6 = RData::AAAA(AAAA(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)));
+    let dns = Dns::start([
+        (
+            "multi.example.",
+            RecordType::A,
+            Reply::Records(vec![
+                RData::A(A::new(198, 51, 100, 7)),
+                RData::A(A::new(192, 0, 2, 1)),
+            ]),
+        ),
+        (
+            "7.100.51.198.in-addr.arpa.",
+            RecordType::PTR,
+            Reply::Records(vec![ptr("first.example.")?]),
+        ),
+        (
+            "1.2.0.192.in-addr.arpa.",
+            RecordType::PTR,
+            Reply::Records(vec![ptr("second.example.")?]),
+        ),
+        (
+            "dual.example.",
+            RecordType::A,
+            Reply::Records(vec![RData::A(A::new(192, 0, 2, 1))]),
+        ),
+        (
+            "dual.example.",
+            RecordType::AAAA,
+            Reply::Records(vec![documentation_v6]),
+        ),
+        (
+            "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.",
+            RecordType::PTR,
+            Reply::Records(vec![ptr("v6.example.")?]),
+        ),
+    ])
+    .await?;
+    let transport = via(&dns)?;
+    // Given several A records, the first of the answer names the host and is the address asked.
+    let several = policy("rdns = true")?
+        .expand(&transport, "multi.example", true)
+        .await?;
+    assert_eq!(several, "first.example");
+    // And given an A and an AAAA record, the AAAA record comes first.
+    let dual = policy("rdns = true")?
+        .expand(&transport, "dual.example", true)
+        .await?;
+    assert_eq!(dual, "v6.example");
+    let questions = dns.questions()?;
+    let ptr_questions: Vec<&str> = questions
+        .iter()
+        .filter(|question| question.starts_with("PTR"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        ptr_questions,
+        [
+            "PTR 7.100.51.198.in-addr.arpa.",
+            "PTR 1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa."
+        ],
+        "{questions:?}"
+    );
     Ok(())
 }
 

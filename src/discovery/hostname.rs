@@ -612,6 +612,11 @@ impl CanonicalizationPolicy {
     /// - the file lists a host under several addresses: this takes the first line of the file,
     ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
     ///   the host measured, which with `rdns` can name the host by another line;
+    /// - a name has several address records: this names it by the first address of the resolver's
+    ///   answer (AAAA before A, then the order of the answer) and, with `rdns`, asks the PTR
+    ///   question of that address, `glibc` sorts the addresses by RFC 6724 (an address with no
+    ///   route last, then the longest matching prefix) and names the host by the first, so with
+    ///   `rdns` the PTR question can be about another address;
     /// - the first line of the file starts with a byte-order mark: this reads it, `glibc` does not;
     /// - a host name is purely numeric (`456`): `glibc` reads it as an address;
     /// - the first name of a line is no host name (`10.0.0.13 *.wild.example plain`, a first name
