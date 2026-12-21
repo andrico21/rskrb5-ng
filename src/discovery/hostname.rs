@@ -229,11 +229,11 @@ impl HostsTable {
     /// that makes the closure, and moved into it.
     fn system_reader() -> impl FnOnce() -> Self + Send + 'static {
         #[cfg(test)]
-        let injected = tests::injected_path();
+        let injected = tests::injected();
         move || {
             #[cfg(test)]
-            if let Some(path) = injected {
-                return Self::from_path(path);
+            if let Some(file) = injected {
+                return file.read();
             }
             Self::from_path(SYSTEM_HOSTS)
         }
@@ -871,7 +871,10 @@ mod tests {
         CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts, Sources,
         asked_address, expand_resolver, host_text, read_bounded, reverse_name,
     };
-    use crate::{client::transport::Tokio, config::Config, error::Client as ClientError};
+    use crate::{
+        client::transport::Tokio, config::Config, discovery::records::built,
+        error::Client as ClientError,
+    };
 
     /// FU-DSC-P44: a name is a host name only when every label is a letter, digit, hyphen or
     /// underscore string, the first label does not start with a hyphen, and the root is none.
@@ -1206,13 +1209,33 @@ mod tests {
         Ok(())
     }
 
+    /// The file that stands for the system hosts file, and how often it was read.
+    ///
+    /// It is moved into the closure of [`HostsTable::system_reader`], which the blocking pool runs,
+    /// so the count is an atomic that every thread adds to, not a thread-local.
+    #[derive(Clone)]
+    pub(super) struct Injected {
+        /// The file or directory that the read opens.
+        path: PathBuf,
+        /// The reads made of it, by any thread.
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl Injected {
+        /// The table of the file, counting the read.
+        pub(super) fn read(&self) -> HostsTable {
+            let _before = self.reads.fetch_add(1, Ordering::SeqCst);
+            HostsTable::from_path(&self.path)
+        }
+    }
+
     std::thread_local! {
         /// The file that stands for the system hosts file on this thread.
-        static SYSTEM_FILE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static SYSTEM_FILE: RefCell<Option<Injected>> = const { RefCell::new(None) };
     }
 
     /// The file that stands for the system hosts file on this thread, if a test injected one.
-    pub(super) fn injected_path() -> Option<PathBuf> {
+    pub(super) fn injected() -> Option<Injected> {
         SYSTEM_FILE.with(|cell| cell.borrow().clone())
     }
 
@@ -1232,6 +1255,8 @@ mod tests {
         path: PathBuf,
         /// Whether the file was written for this test and is removed when it is dropped.
         owned: bool,
+        /// The reads of the file made so far, by any thread.
+        reads: Arc<AtomicUsize>,
     }
 
     impl SystemFile {
@@ -1254,8 +1279,18 @@ mod tests {
 
         /// Inject `path` on this thread.
         fn stand_in(path: PathBuf, owned: bool) -> Self {
-            SYSTEM_FILE.with(|cell| *cell.borrow_mut() = Some(path.clone()));
-            Self { path, owned }
+            let reads = Arc::new(AtomicUsize::new(0));
+            let injected = Injected {
+                path: path.clone(),
+                reads: Arc::clone(&reads),
+            };
+            SYSTEM_FILE.with(|cell| *cell.borrow_mut() = Some(injected));
+            Self { path, owned, reads }
+        }
+
+        /// How often the file was read so far.
+        fn reads(&self) -> usize {
+            self.reads.load(Ordering::SeqCst)
         }
     }
 
@@ -1751,13 +1786,23 @@ mod tests {
     /// question is sent for the listed host, with and without `rdns`, and a mutant that hands an
     /// empty table to `expand_with_hosts` (or reads another file) names `sysmarker` by the
     /// question that it asks instead.
+    ///
+    /// FU-TST-P82 (C30-U3-02): the entry point decides what a call makes, so it is pinned here, on
+    /// the public `expand` (the laziness tests of `Sources` and `expand_with_hosts` take their own
+    /// closures). Each call is awaited, so the read of the table runs where it runs in production
+    /// (the blocking pool); the file counts its reads on any thread. The listed host reads the
+    /// table once, the listed address reads it once with `rdns` and not at all without, and no
+    /// call builds a resolver: a mutant that builds the resolver at the entry (and hands it over),
+    /// or reads the table there, changes the recorder or the count.
     #[tokio::test]
     async fn expand_names_a_host_by_the_system_hosts_file() -> Result<(), Box<dyn Error>> {
-        let _file = SystemFile::with(b"# a comment\n10.9.8.7 sysmarker.example sysmarker\n")?;
+        let file = SystemFile::with(b"# a comment\n10.9.8.7 sysmarker.example sysmarker\n")?;
         for rdns in ["false", "true"] {
             let dns = Refusing::start().await?;
             let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
             let policy = policy(&format!("rdns = {rdns}"))?;
+            drop(built::take());
+            let reads_before = file.reads();
             for host in ["sysmarker", "10.9.8.7"] {
                 let expected = if host == "10.9.8.7" && rdns == "false" {
                     host
@@ -1771,7 +1816,49 @@ mod tests {
                 );
             }
             assert_eq!(dns.questions(), 0, "rdns = {rdns}");
+            assert!(
+                built::take().is_empty(),
+                "rdns = {rdns}: a resolver was built for calls that send no question"
+            );
+            assert_eq!(
+                file.reads().saturating_sub(reads_before),
+                if rdns == "false" { 1 } else { 2 },
+                "rdns = {rdns}: the table is read once per call that consults it"
+            );
         }
+        Ok(())
+    }
+
+    /// FU-TST-P82 (C30-U3-02): a call that the table does not decide reads no table and builds no
+    /// resolver.
+    ///
+    /// An IP literal that `rdns` does not look up, `::` (named by nothing) and two names that form
+    /// no DNS name send no question and consult no table, so the real `expand` neither reads the
+    /// system file nor builds a resolver for them: the call is answered whatever the machine's
+    /// files say. A mutant that reads the table or builds the resolver at the entry point fails
+    /// here with an explicit server that nothing listens to.
+    #[tokio::test]
+    async fn expand_reads_no_table_and_builds_no_resolver_for_a_call_that_needs_neither()
+    -> Result<(), Box<dyn Error>> {
+        let file = SystemFile::with(b"10.9.8.7 sysmarker.example sysmarker\n")?;
+        let dns = Refusing::start().await?;
+        let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
+        drop(built::take());
+        for (settings, host) in [
+            ("rdns = false", "10.9.8.7"),
+            ("rdns = true", "::"),
+            ("rdns = true", "a..b"),
+            ("rdns = true", "-lead.example"),
+        ] {
+            assert_eq!(
+                policy(settings)?.expand(&transport, host, true).await?,
+                host,
+                "{host} {settings}"
+            );
+        }
+        assert_eq!(file.reads(), 0, "the table was read");
+        assert!(built::take().is_empty(), "a resolver was built");
+        assert_eq!(dns.questions(), 0);
         Ok(())
     }
 
