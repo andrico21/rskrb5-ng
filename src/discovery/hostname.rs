@@ -650,7 +650,8 @@ impl CanonicalizationPolicy {
     ///   `/etc/nsswitch.conf` (`hosts: dns` ignores the file), and `host.conf` and `HOSTALIASES`
     ///   are not read.
     ///
-    /// The DNS questions of this function go to the explicit DNS server of its transport
+    /// The DNS questions of `CanonicalizationPolicy::expand` (and so of `candidates` and `acquire`)
+    /// go to the explicit DNS server of the `Tokio` transport that is passed
     /// (`Tokio::with_dns_server`) when one is set, and to the system's name servers when it is not.
     /// The resolver of the discovery of servers (URI and SRV records) reads the file too, without a
     /// bound, and takes an empty table when it cannot read it or it is not UTF-8, but only with an
