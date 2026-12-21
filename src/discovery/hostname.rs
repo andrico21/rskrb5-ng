@@ -2535,6 +2535,40 @@ mod tests {
         Ok(())
     }
 
+    /// FU-DOC-P114 and FU-TST-P84: a hosts-table name with a label that starts with a hyphen, at ANY
+    /// position, is no host name, where a DNS answer is refused for the first label only.
+    ///
+    /// The name of a line is read by the crate's one rule for a name from text ([`owner_name`]),
+    /// which refuses the hyphen in every label, so the address of `ab.-cd.ef` or `a.b.-c` stays as
+    /// it is and the alias `other` of the second line keeps its own text; a hyphen elsewhere in a
+    /// label (`ab-.cd-.ef`) names the address. The same label in a CNAME target or a PTR name is a
+    /// host name: `tests/discovery/hostnames.rs`
+    /// (`a_hyphen_led_label_after_the_first_is_a_host_name_in_a_cname_or_ptr_answer`). This pins
+    /// the rule: the code is right, so the test is red only under a mutation that reads a
+    /// hosts-table name by the rule of a DNS answer.
+    #[tokio::test]
+    async fn a_hosts_table_name_with_a_hyphen_led_label_at_any_position_is_no_host_name()
+    -> Result<(), Box<dyn Error>> {
+        for (lines, host) in [
+            ("10.0.0.40 ab.-cd.ef\n", "10.0.0.40"),
+            ("10.0.0.41 a.b.-c other\n", "10.0.0.41"),
+            ("10.0.0.41 a.b.-c other\n", "other"),
+        ] {
+            for rdns in ["false", "true"] {
+                assert_eq!(
+                    expand_over(lines, &format!("rdns = {rdns}"), host).await?,
+                    host,
+                    "{lines:?} {host} rdns = {rdns}"
+                );
+            }
+        }
+        assert_eq!(
+            expand_over("10.0.0.42 ab-.cd-.ef\n", "rdns = true", "10.0.0.42").await?,
+            "ab-.cd-.ef"
+        );
+        Ok(())
+    }
+
     /// FU-DSC-P54: a host that forms no DNS name is never looked up, so the table is not consulted
     /// for it, and no question is sent.
     #[tokio::test]

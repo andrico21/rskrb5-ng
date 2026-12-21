@@ -3119,6 +3119,7 @@ test_names = [
   "src/discovery/hostname.rs::a_first_name_that_holds_a_backslash_is_no_host_name",
   "src/discovery/hostname.rs::only_a_name_of_host_name_labels_gives_text",
   "src/discovery/hostname.rs::a_hyphen_at_the_start_of_a_label_is_refused_in_the_first_label_only",
+  "src/discovery/hostname.rs::a_hosts_table_name_with_a_hyphen_led_label_at_any_position_is_no_host_name",
   "tests/discovery/hostnames.rs::a_compatible_literal_is_named_by_the_reverse_lookup_of_the_address_it_embeds",
   "tests/discovery/hostnames.rs::every_low_word_but_one_is_unmapped_and_the_unspecified_address_asks_nothing",
   "tests/discovery/hostnames.rs::a_hyphen_led_label_after_the_first_is_a_host_name_in_a_cname_or_ptr_answer",
