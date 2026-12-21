@@ -2595,8 +2595,9 @@ impl Tokio {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::DnsResolverConfig`] when the resolver or the
-    /// DNS server option is invalid, and [`Error::DnsSrvLookup`] when
+    /// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built (only without
+    /// an explicit DNS server: `/etc/resolv.conf` is missing, lists no nameserver or has a
+    /// `search` or `domain` entry that the name rule refuses), and [`Error::DnsSrvLookup`] when
     /// the SRV lookup fails or finds no record, or an explicit DNS server fails to
     /// resolve a target for another reason than a name with no address data.
     /// Returns [`Error::KdcEndpointFailures`] when, with an explicit DNS server,
