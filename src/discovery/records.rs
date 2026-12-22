@@ -3,7 +3,7 @@
 use core::net::IpAddr;
 
 use hickory_resolver::{
-    TokioResolver,
+    ResolverBuilder, TokioResolver,
     config::{ConnectionConfig, NameServerConfig, ResolveHosts, ResolverConfig},
     net::runtime,
     proto::{
@@ -21,8 +21,9 @@ const URI_TYPE: u16 = 256;
 ///
 /// A DNS name of 255 wire bytes holds 253 bytes of ASCII text, and the text of a host that ends in
 /// the root dot is one byte longer. The bytes are those of the UTF-8 text of the host, not its
-/// characters and not the wire bytes of its DNS name after IDNA: a host of 95 CJK characters is 275
-/// bytes of text, and is not looked up although its DNS name is shorter than 255 wire bytes.
+/// characters and not the wire bytes of its DNS name after IDNA: a host of 95 characters (90 CJK
+/// characters and 5 dots) is 275 bytes of text, and is not looked up although its DNS name is
+/// shorter than 255 wire bytes (215 for the host measured).
 pub(crate) const MAX_HOST_BYTES: usize = 253;
 
 /// The resolver of a TXT lookup: it reads no hosts file.
@@ -46,7 +47,7 @@ pub(crate) fn txt_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioResolve
 /// resolver (`lookup_ip`, which does consult it) only with an explicit server
 /// (`srv_targets::resolve` is given `dns_server.is_some()`): with the system resolver the
 /// targets are kept as endpoint hosts and looked up when contacted, so no address lookup can
-/// happen through this resolver and no file is read. With an explicit server the file is read
+/// happen through this resolver and no hosts file is read. With an explicit server the file is read
 /// first, as [`crate::client::transport::Tokio::with_dns_server`] documents, except on Windows,
 /// where the targets are resolved by DNS alone: the builder of `hickory-resolver` takes the path
 /// of the file there from the `SystemRoot` variable and panics without it.
@@ -85,11 +86,11 @@ pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioReso
 /// # Errors
 ///
 /// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built
-/// (`/etc/resolv.conf` is missing, lists no nameserver or has a `search` entry that the name rule
-/// refuses). With an explicit `server` it never fails: the resolver is built from the address and
-/// port (`ResolverBuilder::build` of `hickory-resolver` 0.26.3 has a fallible step only with its
-/// `__tls` feature, which this crate does not enable), and a value that is no address is refused
-/// earlier, by [`crate::client::transport::Tokio::with_dns_server`].
+/// (`/etc/resolv.conf` is missing, lists no nameserver or has a `search` or `domain` entry that the
+/// name rule refuses). With an explicit `server` it never fails: the resolver is built from the
+/// address and port (`ResolverBuilder::build` of `hickory-resolver` 0.26.3 has a fallible step only
+/// with its `__tls` feature, which this crate does not enable), and a value that is no address is
+/// refused earlier, by [`crate::client::transport::Tokio::with_dns_server`].
 pub(crate) fn dns_resolver_with_hosts(
     server: Option<(IpAddr, u16)>,
     use_hosts_file: ResolveHosts,
@@ -113,12 +114,83 @@ pub(crate) fn dns_resolver_with_hosts(
             .map_err(|source| Error::DnsResolverConfig(source.to_string()));
     }
 
-    let mut builder = TokioResolver::builder_tokio()
-        .map_err(|source| Error::DnsResolverConfig(source.to_string()))?;
+    let mut builder = system_builder()?;
     builder.options_mut().use_hosts_file = use_hosts_file;
     builder
         .build()
         .map_err(|source| Error::DnsResolverConfig(source.to_string()))
+}
+
+/// The builder of the system resolver, which reads the machine's DNS configuration.
+///
+/// Under test, the configuration that a test stands in for (`system_stand_in`) replaces the read.
+///
+/// # Errors
+///
+/// Returns [`Error::DnsResolverConfig`] when the configuration cannot be read.
+fn system_builder() -> Result<ResolverBuilder<runtime::TokioRuntimeProvider>, Error> {
+    #[cfg(test)]
+    if let Some(config) = system_stand_in::current() {
+        return Ok(TokioResolver::builder_with_config(
+            config,
+            runtime::TokioRuntimeProvider::default(),
+        ));
+    }
+    TokioResolver::builder_tokio().map_err(|source| Error::DnsResolverConfig(source.to_string()))
+}
+
+/// The configuration that a test stands in for the system's DNS configuration.
+///
+/// The system resolver reads the machine's configuration (on Unix `/etc/resolv.conf`) and cannot be
+/// built where the file is missing, lists no nameserver or has a `search` or `domain` entry that
+/// the name rule refuses. The tests that pin the OPTIONS of a resolver of the system arm are not
+/// about the machine's name servers, so each stands in a one-server configuration
+/// ([`StandIn::serving`]) for the system's, and builds the same resolver with the same options on
+/// every machine
+/// (FU-TST-P81). The configuration is per thread, and `libtest` gives every test its own thread
+/// (measured with the toolchain 1.100.0, `--test-threads=1` included), so no test sees what another
+/// set; the drop of the stand-in clears it. A test that sets none builds the machine's resolver.
+#[cfg(test)]
+pub(crate) mod system_stand_in {
+    use core::{cell::RefCell, net::SocketAddr};
+
+    use hickory_resolver::config::{ConnectionConfig, NameServerConfig, ResolverConfig};
+
+    std::thread_local! {
+        /// The configuration that stands for the system's on this thread.
+        static CONFIG: RefCell<Option<ResolverConfig>> = const { RefCell::new(None) };
+    }
+
+    /// The system configuration of this thread until it is dropped: one name server.
+    #[must_use]
+    pub(crate) struct StandIn;
+
+    impl StandIn {
+        /// A stand-in whose one name server is `server`, over UDP and TCP.
+        ///
+        /// Nothing is sent to it unless the test asks a question.
+        pub(crate) fn serving(server: SocketAddr) -> Self {
+            let mut udp = ConnectionConfig::udp();
+            udp.port = server.port();
+            let mut tcp = ConnectionConfig::tcp();
+            tcp.port = server.port();
+            let mut config = ResolverConfig::default();
+            config.name_servers = vec![NameServerConfig::new(server.ip(), true, vec![udp, tcp])];
+            CONFIG.with(|cell| *cell.borrow_mut() = Some(config));
+            Self
+        }
+    }
+
+    impl Drop for StandIn {
+        fn drop(&mut self) {
+            CONFIG.with(|cell| *cell.borrow_mut() = None);
+        }
+    }
+
+    /// The configuration that stands for the system's on this thread, if a test set one.
+    pub(super) fn current() -> Option<ResolverConfig> {
+        CONFIG.with(|cell| cell.borrow().clone())
+    }
 }
 
 /// The resolvers that this thread asked for, in the order asked, as `(explicit server, hosts
@@ -398,7 +470,7 @@ pub(crate) async fn txt_realm(
 mod tests {
     use core::{
         error::Error,
-        net::{IpAddr, Ipv4Addr},
+        net::{IpAddr, Ipv4Addr, SocketAddr},
     };
 
     use hickory_resolver::{
@@ -406,7 +478,7 @@ mod tests {
         proto::{ProtoError, rr::Name},
     };
 
-    use super::{locate_resolver, owner_name, txt_resolver};
+    use super::{locate_resolver, owner_name, system_stand_in::StandIn, txt_resolver};
 
     /// The characters the generated texts are made of.
     ///
@@ -498,6 +570,12 @@ mod tests {
     const SERVERS: [Option<(IpAddr, u16)>; 2] =
         [None, Some((IpAddr::V4(Ipv4Addr::LOCALHOST), 5300))];
 
+    /// The stand-in for the system's DNS configuration of the tests below, whose subject is the
+    /// options of the resolver and not the machine's name servers.
+    fn system() -> StandIn {
+        StandIn::serving(SocketAddr::from((Ipv4Addr::LOCALHOST, 5300)))
+    }
+
     /// FU-DSC-P60: the resolver of a TXT lookup reads no hosts file.
     ///
     /// The builder of the resolver reads and parses the whole system hosts file, with no bound,
@@ -506,6 +584,7 @@ mod tests {
     /// build this resolver, with either way to name the server.
     #[test]
     fn the_resolver_of_a_txt_lookup_reads_no_hosts_file() -> Result<(), Box<dyn Error>> {
+        let _system = system();
         for server in SERVERS {
             assert_eq!(
                 txt_resolver(server)?.options().use_hosts_file,
@@ -522,12 +601,13 @@ mod tests {
     /// The URI and SRV questions never consult the table. The targets are looked up with
     /// `lookup_ip`, which does, only when a server is named: with the system resolver the
     /// targets are kept as endpoint hosts (`srv_targets::resolve`), so no address lookup can
-    /// happen through the resolver and no file is read. Windows reads none with either way to
+    /// happen through the resolver and no hosts file is read. Windows reads none with either way to
     /// name the server: see the test below.
     #[cfg(unix)]
     #[test]
     fn the_resolver_of_the_discovery_of_servers_reads_the_hosts_file_only_to_resolve_targets()
     -> Result<(), Box<dyn Error>> {
+        let _system = system();
         for (server, expected) in SERVERS
             .into_iter()
             .zip([ResolveHosts::Never, ResolveHosts::Auto])
@@ -548,11 +628,12 @@ mod tests {
     /// `Auto` and `Always`, and on Windows takes its path from the `SystemRoot` variable by an
     /// `expect`, which panics where the variable is unset (`hosts.rs:229-235`, called at
     /// `resolver.rs:565-567` before `unwrap_or_default` could make an empty table). `Never`
-    /// builds the empty table and reads nothing.
+    /// builds the empty table and reads no hosts file.
     #[cfg(windows)]
     #[test]
     fn the_resolver_of_the_discovery_of_servers_reads_no_hosts_file_on_windows()
     -> Result<(), Box<dyn Error>> {
+        let _system = system();
         for server in SERVERS {
             assert_eq!(
                 locate_resolver(server)?.options().use_hosts_file,

@@ -137,7 +137,8 @@ pub(super) fn offer(
 /// policy's refusal of the armor key as a reply key or of a requested enctype,
 /// [`Error::EmptyEtypes`] for a request that lists no enctype, the answer's refusals
 /// ([`Challenge::request`]: [`Otp::UnknownToken`], [`Otp::ValueTooLong`], [`Otp::ValueRejected`],
-/// [`Otp::PinRequired`] and [`Otp::PinNotCollected`]), and the failure of the step:
+/// [`Otp::PinRequired`], [`Otp::PinNotCollected`] and [`Otp::Seal`] when the armor key cannot
+/// encrypt), and the failure of the step:
 /// [`Error::ExchangeLoop`] after `MAX_EXCHANGE_ROUNDS` requests, [`Error::Armor`] for an armor
 /// that fails, and the decoding error or policy refusal of the armored request.
 pub(super) fn answer(

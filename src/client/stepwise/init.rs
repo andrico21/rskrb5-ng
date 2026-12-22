@@ -451,8 +451,8 @@ fn initial_as_rep(
 /// Returns [`Error::UnexpectedStepInput`] for a reply that is no AS-REP, [`Error::Crypto`] for an
 /// enctype the policy refuses as a reply key and for string-to-key parameters the derivation
 /// refuses, [`Error::EnctypeNotRequested`] for an enctype the request did not offer,
-/// [`Error::Keytab`] for a keytab without a matching key, [`Error::Decode`] for an AS-REP or an
-/// ETYPE-INFO2 or ETYPE-INFO entry that does not decode, and [`Error::InvalidString`] for a salt
+/// [`Error::Keytab`] for a keytab without a matching key, [`Error::Decode`] for an ETYPE-INFO2 or
+/// ETYPE-INFO entry of the AS-REP that does not decode, and [`Error::InvalidString`] for a salt
 /// that is not UTF-8.
 fn initial_reply_key(
     engine: &InitCreds<'_>,

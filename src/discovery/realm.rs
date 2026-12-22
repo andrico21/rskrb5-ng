@@ -106,8 +106,9 @@ impl<'config> HostRealmResolver<'config> {
     /// Returns [`Error::Locate`] for a failing mapper, [`Error::DnsSrvLookup`]
     /// for a TXT lookup that fails other than by finding no record, and
     /// [`Error::DnsResolverConfig`] when the TXT lookup (only with `dns_lookup_realm`, and never
-    /// for an address literal) needs the system resolver and it cannot be built
-    /// (`/etc/resolv.conf` is missing or lists no nameserver).
+    /// for an address literal) needs the system resolver and it cannot be built (without an
+    /// explicit DNS server: `/etc/resolv.conf` is missing, lists no nameserver or has a `search` or
+    /// `domain` entry that the name rule refuses).
     ///
     /// # Cancel safety
     ///
@@ -201,7 +202,14 @@ impl<'config> HostRealmResolver<'config> {
     ///
     /// # Errors
     ///
-    /// The errors of [`Self::fallback_realm`].
+    /// Returns [`Error::Locate`] for a failing mapper, [`Error::DnsSrvLookup`] for a TXT lookup
+    /// that fails other than by finding no record, and [`Error::DnsResolverConfig`] when the
+    /// `dns` module is asked (`dns_lookup_realm`) and the system resolver cannot be built (without
+    /// an explicit DNS server: `/etc/resolv.conf` is missing, lists no nameserver or has a
+    /// `search` or `domain` entry that the name rule refuses). The global `_kerberos` lookup
+    /// builds the resolver whatever `local_fqdn` is, so this arises for an address literal
+    /// `local_fqdn` and for none as well, where [`Self::fallback_realm`] never builds it for an
+    /// address literal.
     ///
     /// # Cancel safety
     ///
@@ -351,8 +359,8 @@ impl<'config> HostRealmResolver<'config> {
     }
 }
 
-/// `host` folded to lower case without a trailing dot (MIT `clean_hostname`), or
-/// `None` when it is empty or longer than a DNS name.
+/// `host` folded to lower case without a trailing dot (MIT `clean_hostname`), or `None` when it is
+/// empty or has more than `MAX_HOST_BYTES` (253) bytes of UTF-8 text, the root dot not counted.
 fn clean(host: &str) -> Option<String> {
     let bare = host.strip_suffix('.').unwrap_or(host);
     (!bare.is_empty() && bare.len() <= MAX_HOST_BYTES).then(|| bare.to_ascii_lowercase())

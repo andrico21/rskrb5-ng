@@ -342,8 +342,10 @@ pub(super) fn before_exchange(
 /// [`Error::DelegationKeyRequired`] without a delegation keytab,
 /// [`Error::DelegationPrincipalMismatch`] for a missing evidence ticket or a ticket of another
 /// client, and, from the key lookup and the decryption of a delegated ticket, [`Error::Keytab`],
-/// [`Error::InvalidString`], [`Error::Decode`], [`Error::InvalidMessage`],
-/// [`Error::UnsupportedEtype`], [`Error::TicketKeyEtypeMismatch`] and [`Error::Crypto`].
+/// [`Error::InvalidString`], [`Error::Decode`], [`Error::InvalidMessage`] and [`Error::Crypto`].
+/// [`Error::UnsupportedEtype`] and [`Error::TicketKeyEtypeMismatch`] do not arise: the policy
+/// admits only implemented enctypes, and a keytab lookup returns only a key of the ticket's own
+/// enctype.
 pub(super) fn delegated(
     request: &super::BuiltTgsReq,
     ticket: &rasn_kerberos::Ticket,

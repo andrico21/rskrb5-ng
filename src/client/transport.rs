@@ -671,9 +671,9 @@ impl Tokio {
     ///
     /// With an explicit server the resolver of the discovery of servers reads the system hosts file
     /// first, whole and WITHOUT a size bound (a 5.5 MB block list costs about 300 MB of memory and,
-    /// in a release build, about 0.7 s per resolver build); with the system resolver it reads no
-    /// file; on Windows the explicit-server resolver reads no hosts file. Host-name canonicalization
-    /// reads the file with either, up to 16 MiB.
+    /// in a release build, about 1 s per resolver build); with the system resolver it reads no
+    /// hosts file; on Windows the explicit-server resolver reads no hosts file. Host-name
+    /// canonicalization reads the file with either, up to 16 MiB.
     ///
     /// # Errors
     ///
@@ -2595,8 +2595,9 @@ impl Tokio {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::DnsResolverConfig`] when the resolver or the
-    /// DNS server option is invalid, and [`Error::DnsSrvLookup`] when
+    /// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built (only without
+    /// an explicit DNS server: `/etc/resolv.conf` is missing, lists no nameserver or has a
+    /// `search` or `domain` entry that the name rule refuses), and [`Error::DnsSrvLookup`] when
     /// the SRV lookup fails or finds no record, or an explicit DNS server fails to
     /// resolve a target for another reason than a name with no address data.
     /// Returns [`Error::KdcEndpointFailures`] when, with an explicit DNS server,

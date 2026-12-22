@@ -16,6 +16,7 @@ use std::{
 };
 
 use hickory_resolver::{TokioResolver, config::ResolveHosts, proto::rr};
+use tokio::runtime::Handle;
 
 use crate::{
     client::transport::Tokio,
@@ -103,7 +104,7 @@ fn ptr_names(records: &[rr::Record]) -> impl Iterator<Item = &rr::Name> {
     })
 }
 
-/// The resolver of `expand`: it reads no hosts file, the table of [`HostsTable::from_system`] is
+/// The resolver of `expand`: it reads no hosts file, the table of [`HostsTable::system_reader`] is
 /// the only source of the file.
 ///
 /// The builder of the resolver reads and parses the whole system hosts file with no bound unless
@@ -216,16 +217,26 @@ impl HostsTable {
             .map_or_else(Self::default, |text| Self::parse(&text))
     }
 
-    /// The table of the system hosts file.
+    /// The read of the system hosts file, as a closure that any thread may run.
     ///
-    /// The tests of `expand` read a file of their own through the path that a test injects on its
-    /// thread: the system file is the machine's, and no test may change it.
-    fn from_system() -> Self {
+    /// The closure opens the file, reads at most [`MAX_HOSTS_BYTES`] of it and parses it, which
+    /// takes about 0.25 s for a file of the bound (a release build): [`Sources::hosts`] runs it on
+    /// the blocking pool of the runtime.
+    ///
+    /// The tests of `expand` read a file of their own, which a test injects on its thread: the
+    /// system file is the machine's, and no test may change it. A `thread_local!` is invisible to
+    /// the thread that runs the closure, so what the test injected is taken here, on the thread
+    /// that makes the closure, and moved into it.
+    fn system_reader() -> impl FnOnce() -> Self + Send + 'static {
         #[cfg(test)]
-        if let Some(path) = tests::injected_path() {
-            return Self::from_path(path);
+        let injected = tests::injected();
+        move || {
+            #[cfg(test)]
+            if let Some(file) = injected {
+                return file.table();
+            }
+            Self::from_path(SYSTEM_HOSTS)
         }
-        Self::from_path(SYSTEM_HOSTS)
     }
 
     /// The table of the hosts file at `path`.
@@ -292,18 +303,19 @@ fn read_bounded(source: impl io::Read, bound: u64) -> io::Result<Vec<u8>> {
 
 /// What one `expand` reads: the hosts table and the resolver, each made by its first use.
 ///
-/// A call needs neither of them when no DNS question is sent: a host that the table lists, an IP
-/// literal that `rdns` does not look up and a name that forms no DNS name. The table is read and
-/// parsed whole (a block list of 5 MB takes 50 to 110 ms in a release build), and the system
-/// resolver reads `/etc/resolv.conf`, which fails when the file is missing or lists no
-/// nameserver, so a call that needs only the table must not pay for the resolver, nor a call that
-/// needs neither pay for the table. Each is made at most once per call, and the table before the
-/// resolver: a question is sent only after the table has had its say.
+/// A call needs neither of them when no lookup has use for them: a host that the table lists, an IP
+/// literal that `rdns` does not look up and a name that forms no DNS name (the resolver also
+/// answers some lookups from its own zones, with no packet on the network, and is built for them).
+/// The table is read and parsed whole (a block list of 5 MB takes 50 to 110 ms in a release
+/// build), and the system resolver reads `/etc/resolv.conf`, which fails when the file is missing
+/// or lists no nameserver, so a call that needs only the table must not pay for the resolver, nor a
+/// call that needs neither pay for the table. Each is made at most once per call, and the table
+/// before the resolver: a question is sent only after the table has had its say.
 struct Sources<H, R> {
-    /// Reads the table.
-    table: H,
-    /// The table, once read.
-    hosts: Option<HostsTable>,
+    /// Reads the table; `None` once the read has been started.
+    table: Option<H>,
+    /// The table: empty until the read of `table` has ended.
+    hosts: HostsTable,
     /// Builds the resolver.
     build: R,
     /// The resolver, once built.
@@ -312,22 +324,43 @@ struct Sources<H, R> {
 
 impl<H, R> Sources<H, R>
 where
-    H: Fn() -> HostsTable,
+    H: FnOnce() -> HostsTable + Send + 'static,
     R: Fn() -> Result<TokioResolver, Error>,
 {
     /// The sources of one call, none made yet.
     const fn new(table: H, build: R) -> Self {
         Self {
-            table,
-            hosts: None,
+            table: Some(table),
+            hosts: HostsTable { lines: Vec::new() },
             build,
             resolver: None,
         }
     }
 
     /// The hosts table, read by the first call.
-    fn hosts(&mut self) -> &HostsTable {
-        self.hosts.get_or_insert_with(&self.table)
+    ///
+    /// The read and the parse run on the blocking pool of the Tokio runtime that polls the call
+    /// (`RUST_GUIDELINES.md` section 5): a file of the bound (16 MiB) takes about 0.25 s, which
+    /// would stall every other task of the worker. A call polled with no runtime, which can still
+    /// be answered by the table alone, reads on the polling thread. A read that the pool does not
+    /// complete (its task panicked or was cancelled by a shutdown of the runtime) is an empty
+    /// table, as a file that cannot be read is, and every lookup then goes to DNS.
+    ///
+    /// # Cancel safety
+    ///
+    /// cancel-safe for the call that owns the sources: the table is state-free, so a call dropped
+    /// while the read runs leaves no state behind and the result of the read is discarded. The
+    /// reader is taken before it runs, so a `Sources` that outlived a dropped `hosts` future would
+    /// hold an empty table; no caller does that, because one `expand_with_hosts` makes its sources
+    /// and drops them with its own future.
+    async fn hosts(&mut self) -> &HostsTable {
+        if let Some(read) = self.table.take() {
+            self.hosts = match Handle::try_current() {
+                Ok(runtime) => runtime.spawn_blocking(read).await.unwrap_or_default(),
+                Err(_outside) => read(),
+            };
+        }
+        &self.hosts
     }
 
     /// The resolver, built by the first call.
@@ -369,13 +402,13 @@ async fn reverse_name<H, R>(
     ip: IpAddr,
 ) -> Result<Option<String>, Error>
 where
-    H: Fn() -> HostsTable,
+    H: FnOnce() -> HostsTable + Send + 'static,
     R: Fn() -> Result<TokioResolver, Error>,
 {
     if ip == IpAddr::V6(Ipv6Addr::UNSPECIFIED) {
         return Ok(None);
     }
-    if let Some(line) = sources.hosts().hosts_name(ip) {
+    if let Some(line) = sources.hosts().await.hosts_name(ip) {
         return Ok(line.name());
     }
     let resolver = sources.resolver()?;
@@ -428,10 +461,10 @@ async fn forward<H, R>(
     (host, owner): (&str, rr::Name),
 ) -> Result<Option<Forward>, Error>
 where
-    H: Fn() -> HostsTable,
+    H: FnOnce() -> HostsTable + Send + 'static,
     R: Fn() -> Result<TokioResolver, Error>,
 {
-    if let Some(line) = sources.hosts().hosts_address(host) {
+    if let Some(line) = sources.hosts().await.hosts_address(host) {
         return Ok(Some(Forward {
             address: Some(line.address),
             name: line.name(),
@@ -532,28 +565,32 @@ impl CanonicalizationPolicy {
     /// byte classes of `glibc`, and keeps its lines in file order: a line ends at its first NUL or
     /// `#`, words are split by the white space of the C locale only (a space, a tab, a vertical
     /// tab, a form feed and a carriage return, not a no-break space or U+3000), and names are
-    /// folded to lower case by ASCII only (the Kelvin sign is no `k`). A host that it lists is
-    /// named by the first name of the first line that lists it and, with `rdns`, by the first name
-    /// of the first line that lists the address of that line; an address that it lists is named,
-    /// with `rdns`, by the first name of the first line that lists the address, not by a PTR
-    /// question; and no DNS question is sent for either. The resolver is made when the first
-    /// question is about to be sent, so a call that sends none builds none and cannot fail for want
-    /// of one: where `/etc/resolv.conf` is missing or lists no nameserver, a host that the file
-    /// lists, an address that it lists, an IP literal that `rdns` does not look up (and `::`, which
-    /// is named by nothing) and a name that forms no DNS name are still answered, and a lookup that
-    /// needs DNS ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4
-    /// address that it maps are one address in the file, and for an IPv4 address a `::1` line (in
-    /// any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
-    /// query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
-    /// `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of its own in
-    /// the file. The PTR question for an address that the file does not list is asked for the IPv4
-    /// address of a mapped address and of an IPv4-compatible one other than `::1`
-    /// (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it;
-    /// `::` is named by nothing: no line and no question. A first name that is no host name leaves
-    /// the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is none. A
-    /// name is a host name when no label is empty or holds a byte other than a letter, a digit, a
-    /// hyphen or an underscore, and the first label does not start with a hyphen: `glibc` refuses
-    /// the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
+    /// folded to lower case by ASCII only (the Kelvin sign is no `k`). The read of the file (at
+    /// most 16 MiB) and its parse run on the blocking pool of the Tokio runtime that polls the
+    /// call, so a large file does not stall the other tasks of the worker; a call polled outside a
+    /// Tokio runtime reads it on the polling thread, and a read that the pool does not complete is
+    /// an empty table. A host that it lists is named by the first name of the first line that lists
+    /// it and, with `rdns`, by the first name of the first line that lists the address of that
+    /// line; an address that it lists is named, with `rdns`, by the first name of the first line
+    /// that lists the address, not by a PTR question; and no DNS question is sent for either. The
+    /// resolver is made by the first lookup that has use for it, so a call that has no use for the
+    /// resolver builds none and cannot fail for want of one: where `/etc/resolv.conf` is missing or
+    /// lists no nameserver, a host that the file lists, an address that it lists, an IP literal
+    /// that `rdns` does not look up (and `::`, which is named by nothing) and a name that forms no
+    /// DNS name are still answered, and a lookup that has use for the resolver, whether DNS or the
+    /// resolver's own zones (below) answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped
+    /// IPv6 address and the IPv4 address that it maps are one address in the file, and for an IPv4
+    /// address a `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a
+    /// line for the family of the query; the rule is one way, so a `127.0.0.1` line does not list
+    /// `::1`, nor a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an
+    /// address of its own in the file. The PTR question for an address that the file does not list
+    /// is asked for the IPv4 address of a mapped address and of an IPv4-compatible one other than
+    /// `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks
+    /// it; `::` is named by nothing: no line and no question. A first name that is no host name
+    /// leaves the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is
+    /// none. A name is a host name when no label is empty or holds a byte other than a letter, a
+    /// digit, a hyphen or an underscore, and the first label does not start with a hyphen: `glibc`
+    /// refuses the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
     /// hosts-table name must also have no label that starts with a hyphen: it is read by the rule
     /// that forms the names this crate asks. Any other address is named by the first PTR record of
     /// the DNS answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed
@@ -564,14 +601,19 @@ impl CanonicalizationPolicy {
     /// so that it finds no entry, as here. A host of more than 253 bytes of text (the root dot not
     /// counted) is never looked up, and a host of 253 bytes written with its root dot is, as for
     /// `glibc`; the bytes are those of the UTF-8 text, not the characters of the host and not the
-    /// wire bytes of its DNS name after IDNA, so a host of 95 CJK characters (275 bytes of text) is
-    /// never looked up even when its DNS name is under 255 wire bytes (215 for the one measured),
-    /// and a non-ASCII host of at most 253 bytes is looked up in its `xn--` form, for which `glibc`
-    /// sends no question. The names differ where
+    /// wire bytes of its DNS name after IDNA, so a host of 95 characters (90 CJK characters and 5
+    /// dots: 275 bytes of text) is never looked up even when its DNS name is under 255 wire bytes
+    /// (215 for the one measured), and a non-ASCII host of at most 253 bytes is looked up in its
+    /// `xn--` form, for which `glibc` sends no question. The names differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
     ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
     ///   the host measured, which with `rdns` can name the host by another line;
+    /// - a name has several address records: this names it by the first address of the resolver's
+    ///   answer (AAAA before A, then the order of the answer) and, with `rdns`, asks the PTR
+    ///   question of that address, `glibc` sorts the addresses by RFC 6724 (an address with no
+    ///   route last, then the longest matching prefix) and names the host by the first, so with
+    ///   `rdns` the PTR question can be about another address;
     /// - the first line of the file starts with a byte-order mark: this reads it, `glibc` does not;
     /// - a host name is purely numeric (`456`): `glibc` reads it as an address;
     /// - the first name of a line is no host name (`10.0.0.13 *.wild.example plain`, a first name
@@ -590,9 +632,11 @@ impl CanonicalizationPolicy {
     /// - a loopback address that the file does not list (127/8, `::1`, and the mapped and
     ///   compatible forms of a 127/8 address) or a host that is `localhost` or below `.localhost`
     ///   and is not listed (`localhost.`, `foo.localhost`) is looked up with `rdns`: the resolver's
-    ///   own special-use zones (RFC 6761) answer it with no question, whatever the file says: the
-    ///   address is named `localhost` (`127.0.0.2`) and the host by the file's name for `::1`, the
-    ///   first address of the zone's answer (`localhost` on the Debian file, `ip6-localhost` on the
+    ///   own special-use zones (RFC 6761) answer it from the resolver, with no packet on the
+    ///   network, whatever the file says (the resolver is still built, for a host with or without
+    ///   `rdns`, so this ends with `Error::DnsResolverConfig` where none can be built): the address
+    ///   is named `localhost` (`127.0.0.2`) and the host by the file's name for `::1`, the first
+    ///   address of the zone's answer (`localhost` on the Debian file, `ip6-localhost` on the
     ///   Ubuntu and WSL files, the host's own name on a cloud-init file whose `::1` line starts
     ///   with it), where `glibc` keeps the address or the host or asks DNS;
     /// - the file cannot be read, is not UTF-8 or is larger than 16 MiB: this takes an empty table
@@ -602,7 +646,8 @@ impl CanonicalizationPolicy {
     ///   `/etc/nsswitch.conf` (`hosts: dns` ignores the file), and `host.conf` and `HOSTALIASES`
     ///   are not read.
     ///
-    /// The DNS questions of this function go to the explicit DNS server of its transport
+    /// The DNS questions of `CanonicalizationPolicy::expand` (and so of `candidates` and `acquire`)
+    /// go to the explicit DNS server of the `Tokio` transport that is passed
     /// (`Tokio::with_dns_server`) when one is set, and to the system's name servers when it is not.
     /// The resolver of the discovery of servers (URI and SRV records) reads the file too, without a
     /// bound, and takes an empty table when it cannot read it or it is not UTF-8, but only with an
@@ -621,6 +666,13 @@ impl CanonicalizationPolicy {
     /// address, where MIT's `getaddrinfo` answers the numeric forms, and a zone literal whose
     /// interface exists (`fe80::1%lo`), as numeric.
     ///
+    /// A call that is polled outside a Tokio runtime is answered on its first poll when the table
+    /// or the resolver's own zones answer it (a listed host, an IP literal that `rdns` does not
+    /// look up, `::`, a name that forms no DNS name, an unlisted loopback address, `localhost.`).
+    /// A lookup that has to send a DNS question panics there with `there is no reactor running,
+    /// must be called from the context of a Tokio 1.x runtime`, raised by the UDP socket of the
+    /// resolver, with the system resolver and with an explicit DNS server alike.
+    ///
     /// # Security
     ///
     /// The answer is DNS data: it names the service principal to ask a KDC for
@@ -629,14 +681,16 @@ impl CanonicalizationPolicy {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::DnsResolverConfig`] when a lookup has to ask DNS and the resolver of
-    /// `transport` cannot be built (the system resolver reads `/etc/resolv.conf` on Unix, and fails
-    /// when the file is missing, lists no nameserver or has a `search` entry that the name rule
-    /// refuses); no other failure is reported. The resolver is built when the first question is
-    /// about to be sent, so a call that sends none builds none and cannot fail: a host that the
-    /// hosts table lists, an address that it lists (with `rdns`), an IP literal that `rdns` does
-    /// not look up (`rdns` off, or `::`, which is named by nothing) and a name that forms no DNS
-    /// name.
+    /// Returns [`Error::DnsResolverConfig`] when a lookup has use for the resolver of `transport`
+    /// and it cannot be built (the system resolver reads `/etc/resolv.conf` on Unix, and fails when
+    /// the file is missing, lists no nameserver or has a `search` or `domain` entry that the name
+    /// rule refuses); no other failure is reported. The resolver is built by the first lookup that
+    /// has use for it, so a call that has no use for the resolver builds none and cannot fail: a
+    /// host that the hosts table lists, an address that it lists (with `rdns`), an IP literal that
+    /// `rdns` does not look up (`rdns` off, or `::`, which is named by nothing) and a name that
+    /// forms no DNS name. A lookup that the resolver answers from its own special-use zones (an
+    /// unlisted loopback address, `localhost.`, `foo.localhost`) sends no packet but has use for
+    /// it: the resolver is built, and the call fails where none can be built.
     ///
     /// # Cancel safety
     ///
@@ -651,8 +705,10 @@ impl CanonicalizationPolicy {
         if !use_dns || host.strip_suffix('.').unwrap_or(host).len() > MAX_HOST_BYTES {
             return Ok(self.expand_without_dns(host));
         }
-        self.expand_with_hosts(host, HostsTable::from_system, || expand_resolver(transport))
-            .await
+        self.expand_with_hosts(host, HostsTable::system_reader(), || {
+            expand_resolver(transport)
+        })
+        .await
     }
 
     /// [`Self::expand`] with DNS, over the hosts table that `table` reads and the resolver that
@@ -671,7 +727,7 @@ impl CanonicalizationPolicy {
     async fn expand_with_hosts(
         &self,
         host: &str,
-        table: impl Fn() -> HostsTable,
+        table: impl FnOnce() -> HostsTable + Send + 'static,
         build: impl Fn() -> Result<TokioResolver, Error>,
     ) -> Result<String, Error> {
         // The table is the only hosts source: the resolver's own copy of the file would answer a
@@ -820,13 +876,15 @@ mod tests {
         cell::RefCell,
         error::Error,
         net::{IpAddr, Ipv4Addr, SocketAddr},
+        pin::pin,
         sync::atomic::{AtomicUsize, Ordering},
+        task::{Context, Poll, Waker},
         time::Duration,
     };
-    use std::{env, fs, io, path::PathBuf, process};
+    use std::{env, fs, io, panic::resume_unwind, path::PathBuf, process, sync::OnceLock, thread};
 
     use hickory_resolver::proto::rr::Name;
-    use tokio::{net::UdpSocket, task::JoinHandle, time::timeout};
+    use tokio::{net::UdpSocket, runtime::Handle, task::JoinHandle, time::timeout};
 
     #[cfg(windows)]
     use super::SYSTEM_HOSTS;
@@ -834,7 +892,12 @@ mod tests {
         CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts, Sources,
         asked_address, expand_resolver, host_text, read_bounded, reverse_name,
     };
-    use crate::{client::transport::Tokio, config::Config, error::Client as ClientError};
+    use crate::{
+        client::transport::Tokio,
+        config::Config,
+        discovery::records::{built, system_stand_in::StandIn},
+        error::Client as ClientError,
+    };
 
     /// FU-DSC-P44: a name is a host name only when every label is a letter, digit, hyphen or
     /// underscore string, the first label does not start with a hyphen, and the root is none.
@@ -1169,14 +1232,40 @@ mod tests {
         Ok(())
     }
 
+    /// The file that stands for the system hosts file, and how often it was read.
+    ///
+    /// It is moved into the closure of [`HostsTable::system_reader`], which the blocking pool runs,
+    /// so the count is an atomic that every thread adds to, not a thread-local.
+    #[derive(Clone)]
+    pub(super) struct Injected {
+        /// The file or directory that the read opens.
+        path: PathBuf,
+        /// The reads made of it, by any thread.
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl Injected {
+        /// The table of the file, counting the read.
+        pub(super) fn table(&self) -> HostsTable {
+            let _before = self.reads.fetch_add(1, Ordering::SeqCst);
+            HostsTable::from_path(&self.path)
+        }
+    }
+
     std::thread_local! {
         /// The file that stands for the system hosts file on this thread.
-        static SYSTEM_FILE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        static SYSTEM_FILE: RefCell<Option<Injected>> = const { RefCell::new(None) };
     }
 
     /// The file that stands for the system hosts file on this thread, if a test injected one.
-    pub(super) fn injected_path() -> Option<PathBuf> {
+    pub(super) fn injected() -> Option<Injected> {
         SYSTEM_FILE.with(|cell| cell.borrow().clone())
+    }
+
+    /// The table of the system hosts file as `expand` reads it: the file this thread injected, or
+    /// the machine's.
+    fn system_table() -> HostsTable {
+        HostsTable::system_reader()()
     }
 
     /// A path that stands for the system hosts file on this thread until it is dropped.
@@ -1189,6 +1278,8 @@ mod tests {
         path: PathBuf,
         /// Whether the file was written for this test and is removed when it is dropped.
         owned: bool,
+        /// The reads of the file made so far, by any thread.
+        reads: Arc<AtomicUsize>,
     }
 
     impl SystemFile {
@@ -1211,8 +1302,18 @@ mod tests {
 
         /// Inject `path` on this thread.
         fn stand_in(path: PathBuf, owned: bool) -> Self {
-            SYSTEM_FILE.with(|cell| *cell.borrow_mut() = Some(path.clone()));
-            Self { path, owned }
+            let reads = Arc::new(AtomicUsize::new(0));
+            let injected = Injected {
+                path: path.clone(),
+                reads: Arc::clone(&reads),
+            };
+            SYSTEM_FILE.with(|cell| *cell.borrow_mut() = Some(injected));
+            Self { path, owned, reads }
+        }
+
+        /// How often the file was read so far.
+        fn opens(&self) -> usize {
+            self.reads.load(Ordering::SeqCst)
         }
     }
 
@@ -1296,7 +1397,7 @@ mod tests {
     /// `expand` over `table` with a DNS server that refuses every name, and the number of
     /// questions the server received.
     async fn expand_counting(
-        table: impl Fn() -> HostsTable,
+        table: impl FnOnce() -> HostsTable + Send + 'static,
         settings: &str,
         host: &str,
     ) -> Result<(String, usize), Box<dyn Error>> {
@@ -1317,8 +1418,9 @@ mod tests {
         settings: &str,
         host: &str,
     ) -> Result<String, Box<dyn Error>> {
+        let text = lines.to_owned();
         let (name, _questions) =
-            expand_counting(|| HostsTable::parse(lines), settings, host).await?;
+            expand_counting(move || HostsTable::parse(&text), settings, host).await?;
         Ok(name)
     }
 
@@ -1475,7 +1577,7 @@ mod tests {
                 ("10.9.9.6 plain2 *.wild2.example\n", "plain2", "plain2"),
             ] {
                 let (name, questions) =
-                    expand_counting(|| HostsTable::parse(lines), &settings, host).await?;
+                    expand_counting(move || HostsTable::parse(lines), &settings, host).await?;
                 assert_eq!(
                     (name.as_str(), questions),
                     (expected, 0),
@@ -1627,7 +1729,7 @@ mod tests {
     -> Result<(), Box<dyn Error>> {
         let table_of = |bytes: &[u8]| -> io::Result<HostsTable> {
             let _file = SystemFile::with(bytes)?;
-            Ok(HostsTable::from_system())
+            Ok(system_table())
         };
         let mut bytes = b"10.9.8.7 bigmarker\n".to_vec();
         bytes.resize(0x0100_0000, b'#');
@@ -1674,7 +1776,7 @@ mod tests {
     #[test]
     fn the_system_table_is_the_table_of_the_system_file() {
         assert_eq!(
-            HostsTable::from_system(),
+            system_table(),
             HostsTable::from_read(fs::read(resolver_hosts_path()))
         );
     }
@@ -1707,13 +1809,23 @@ mod tests {
     /// question is sent for the listed host, with and without `rdns`, and a mutant that hands an
     /// empty table to `expand_with_hosts` (or reads another file) names `sysmarker` by the
     /// question that it asks instead.
+    ///
+    /// FU-TST-P82 (C30-U3-02): the entry point decides what a call makes, so it is pinned here, on
+    /// the public `expand` (the laziness tests of `Sources` and `expand_with_hosts` take their own
+    /// closures). Each call is awaited, so the read of the table runs where it runs in production
+    /// (the blocking pool); the file counts its reads on any thread. The listed host reads the
+    /// table once, the listed address reads it once with `rdns` and not at all without, and no
+    /// call builds a resolver: a mutant that builds the resolver at the entry (and hands it over),
+    /// or reads the table there, changes the recorder or the count.
     #[tokio::test]
     async fn expand_names_a_host_by_the_system_hosts_file() -> Result<(), Box<dyn Error>> {
-        let _file = SystemFile::with(b"# a comment\n10.9.8.7 sysmarker.example sysmarker\n")?;
+        let file = SystemFile::with(b"# a comment\n10.9.8.7 sysmarker.example sysmarker\n")?;
         for rdns in ["false", "true"] {
             let dns = Refusing::start().await?;
             let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
             let policy = policy(&format!("rdns = {rdns}"))?;
+            drop(built::take());
+            let reads_before = file.opens();
             for host in ["sysmarker", "10.9.8.7"] {
                 let expected = if host == "10.9.8.7" && rdns == "false" {
                     host
@@ -1727,6 +1839,99 @@ mod tests {
                 );
             }
             assert_eq!(dns.questions(), 0, "rdns = {rdns}");
+            assert!(
+                built::take().is_empty(),
+                "rdns = {rdns}: a resolver was built for calls that send no question"
+            );
+            assert_eq!(
+                file.opens().saturating_sub(reads_before),
+                if rdns == "false" { 1 } else { 2 },
+                "rdns = {rdns}: the table is read once per call that consults it"
+            );
+        }
+        Ok(())
+    }
+
+    /// FU-TST-P82 (C30-U3-02): a call that the table does not decide reads no table and builds no
+    /// resolver.
+    ///
+    /// An IP literal that `rdns` does not look up, `::` (named by nothing) and two names that form
+    /// no DNS name send no question and consult no table, so the real `expand` neither reads the
+    /// system file nor builds a resolver for them: the call is answered whatever the machine's
+    /// files say. A mutant that reads the table or builds the resolver at the entry point fails
+    /// here with an explicit server that nothing listens to.
+    #[tokio::test]
+    async fn expand_reads_no_table_and_builds_no_resolver_for_a_call_that_needs_neither()
+    -> Result<(), Box<dyn Error>> {
+        let file = SystemFile::with(b"10.9.8.7 sysmarker.example sysmarker\n")?;
+        let dns = Refusing::start().await?;
+        let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
+        drop(built::take());
+        for (settings, host) in [
+            ("rdns = false", "10.9.8.7"),
+            ("rdns = true", "::"),
+            ("rdns = true", "a..b"),
+            ("rdns = true", "-lead.example"),
+        ] {
+            assert_eq!(
+                policy(settings)?.expand(&transport, host, true).await?,
+                host,
+                "{host} {settings}"
+            );
+        }
+        assert_eq!(file.opens(), 0, "the table was read");
+        assert!(built::take().is_empty(), "a resolver was built");
+        assert_eq!(dns.questions(), 0);
+        Ok(())
+    }
+
+    /// FU-TST-P83 (C30-U4-03): `expand` builds the resolver that reads no hosts file, with the DNS
+    /// server of its transport, once per call.
+    ///
+    /// The closure of `expand` that builds the resolver is a line of its own, and the tests that
+    /// hand `expand_with_hosts` a builder of their own never reach it. `built` records `(explicit
+    /// server, hosts file use)` of every resolver this thread asks for, as `resolver_choice.rs`
+    /// does for the discovery and TXT sites. A system file with no entry sends the question, so
+    /// the resolver is built: for a host (the forward lookup) and for an address (the reverse
+    /// lookup). The server is a loopback socket that refuses every name, so the call is awaited to
+    /// its end at once, on every OS, and no timer is waited for. A closure that builds a second
+    /// resolver that reads the hosts file (`Auto`), or builds one without the transport's server,
+    /// changes the record.
+    ///
+    /// FU-TST-P81 (C30-U3-01): the transport with no DNS server is the system arm: the machine's
+    /// configuration is stood in by the same loopback server, so the arm is built the same way on
+    /// every machine, the question reaches the server (which proves that the stand-in, not the
+    /// machine's `/etc/resolv.conf`, made the resolver) and the record is `(false, Never)`.
+    #[tokio::test]
+    async fn expand_builds_the_resolver_that_reads_no_hosts_file() -> Result<(), Box<dyn Error>> {
+        let _file = SystemFile::with(b"# no entry\n")?;
+        let dns = Refusing::start().await?;
+        let _system = StandIn::serving(dns.address);
+        for (transport, explicit) in [
+            (
+                Tokio::new().with_dns_server(&dns.address.to_string())?,
+                true,
+            ),
+            (Tokio::new(), false),
+        ] {
+            for (settings, host) in [("rdns = false", "unlisted"), ("rdns = true", "10.9.8.9")] {
+                drop(built::take());
+                let asked_before = dns.questions();
+                assert_eq!(
+                    policy(settings)?.expand(&transport, host, true).await?,
+                    host,
+                    "{host} {settings} explicit = {explicit}"
+                );
+                assert!(
+                    dns.questions() > asked_before,
+                    "{host} explicit = {explicit}: no question reached the server"
+                );
+                assert_eq!(
+                    built::take(),
+                    [(explicit, ResolveHosts::Never)],
+                    "{host} {settings} explicit = {explicit}"
+                );
+            }
         }
         Ok(())
     }
@@ -1772,6 +1977,123 @@ mod tests {
         Ok(())
     }
 
+    /// FU-DSC-P70 (C30-U4-02): the hosts table is read off the thread that polls the call.
+    ///
+    /// The read opens the file and parses up to 16 MiB: on the polling thread it stalls every other
+    /// task of the worker (about 0.08 s for 5 MiB and 0.25 s for 16 MiB, the wall time of one call
+    /// measured in a release build). The closure of the table records the thread that runs it; the
+    /// test thread of a current-thread runtime polls the call, so a closure that ran inline would
+    /// record the test thread.
+    #[tokio::test]
+    async fn the_hosts_table_is_read_off_the_thread_that_polls_the_call()
+    -> Result<(), Box<dyn Error>> {
+        let polling = thread::current().id();
+        let ran_on = Arc::new(OnceLock::new());
+        let recorder = Arc::clone(&ran_on);
+        let name = policy("rdns = false")?
+            .expand_with_hosts(
+                "kdc",
+                move || {
+                    let _first = recorder.set(thread::current().id());
+                    HostsTable::parse("10.0.0.5 kdc.example.com kdc\n")
+                },
+                || Err(ClientError::DnsResolverConfig("no resolver".to_owned())),
+            )
+            .await?;
+        assert_eq!(name, "kdc.example.com");
+        let reader = ran_on.get().ok_or("the table was not read")?;
+        assert_ne!(*reader, polling, "the table was read on the polling thread");
+        Ok(())
+    }
+
+    /// FU-DSC-P70 (C30-U4-02): a call that only the hosts table answers needs no Tokio runtime, as
+    /// before the read moved to the blocking pool.
+    ///
+    /// `Tokio` does not require a runtime of the caller and a listed host, an IP literal that
+    /// `rdns` does not look up and `::` need no DNS question, so such a call is polled to its end
+    /// with a waker that wakes nothing, on a thread with no runtime. Outside a runtime there is no
+    /// blocking pool to hand the read to: it is read on the polling thread, and the call is ready
+    /// at its first poll.
+    #[test]
+    fn a_call_that_only_the_hosts_table_answers_needs_no_tokio_runtime()
+    -> Result<(), Box<dyn Error>> {
+        assert!(Handle::try_current().is_err(), "this thread has a runtime");
+        let _file = SystemFile::with(b"10.9.8.7 sysmarker.example sysmarker\n")?;
+        let transport = Tokio::new();
+        for (settings, host, expected) in [
+            ("rdns = false", "sysmarker", "sysmarker.example"),
+            ("rdns = true", "sysmarker", "sysmarker.example"),
+            ("rdns = true", "10.9.8.7", "sysmarker.example"),
+            ("rdns = false", "10.9.8.7", "10.9.8.7"),
+            ("rdns = true", "::", "::"),
+        ] {
+            let policy = policy(settings)?;
+            let mut call = pin!(policy.expand(&transport, host, true));
+            let Poll::Ready(result) = call.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+            else {
+                return Err(format!("{host} {settings}: pending with no runtime").into());
+            };
+            assert_eq!(result?, expected, "{host} {settings}");
+        }
+        Ok(())
+    }
+
+    /// FU-DSC-P70 (C30-U4-02): a read that the blocking pool does not complete is an empty table.
+    ///
+    /// The table is read by a task of the pool, which an unwind of the reader or a shutdown of the
+    /// runtime ends without a result (a `JoinError`). The reader here unwinds with a payload
+    /// (`resume_unwind` runs no panic hook). The call is then a call over an empty table, as one
+    /// over a file that cannot be read: a host that the table would have listed is asked of DNS,
+    /// and is qualified when nothing answers. A mutant that returns the error instead (or unwraps
+    /// it) ends the call with the unwind.
+    #[tokio::test]
+    async fn a_read_the_blocking_pool_does_not_complete_is_an_empty_table()
+    -> Result<(), Box<dyn Error>> {
+        let dns = Refusing::start().await?;
+        let transport = Tokio::new().with_dns_server(&dns.address.to_string())?;
+        let name = timeout(
+            Duration::from_secs(5),
+            policy("rdns = false\nqualify_shortname = corp.example")?.expand_with_hosts(
+                "kdc",
+                || resume_unwind(Box::new("the reader ended without a table")),
+                || expand_resolver(&transport),
+            ),
+        )
+        .await??;
+        assert_eq!(name, "kdc.corp.example");
+        assert!(dns.questions() > 0, "the question was not asked");
+        Ok(())
+    }
+
+    /// FU-DSC-P70 (C30-U4-02): the futures of `expand`, `candidates` and `acquire` still move to
+    /// another worker thread.
+    ///
+    /// The read of the table is now awaited, so a value held across that await (the table, the
+    /// reader, the runtime handle) is part of the future: a value that is not `Send` would stop
+    /// every caller that spawns the call. The futures are made and dropped, not polled; the
+    /// check is the compiler's. (They are not `Sync`, before and after: the resolver's lookup
+    /// future is `dyn Future + Send`.)
+    #[test]
+    fn the_futures_of_expand_candidates_and_acquire_are_send() -> Result<(), Box<dyn Error>> {
+        fn require_send<T>(value: T) -> T
+        where
+            T: Send,
+        {
+            value
+        }
+        let policy = policy("rdns = false")?;
+        let transport = Tokio::new();
+        let approves_all = |_requested: &str, _candidate: &str| true;
+        drop(require_send(policy.expand(&transport, "host", true)));
+        drop(require_send(policy.candidates(&transport, "host")));
+        drop(require_send(policy.acquire(
+            &transport,
+            ("host", &approves_all),
+            async |_name: &str| Ok::<(), ClientError>(()),
+        )));
+        Ok(())
+    }
+
     /// What one `expand_with_hosts` made: how often it read the hosts table and how often it built
     /// the resolver.
     #[derive(Debug, Eq, PartialEq)]
@@ -1789,15 +2111,17 @@ mod tests {
         settings: &str,
         host: &str,
     ) -> Result<(Result<String, ClientError>, Made), Box<dyn Error>> {
-        let reads = AtomicUsize::new(0);
+        let reads = Arc::new(AtomicUsize::new(0));
         let builds = AtomicUsize::new(0);
         let policy = policy(settings)?;
+        let counted = Arc::clone(&reads);
+        let text = lines.to_owned();
         let expanded = policy
             .expand_with_hosts(
                 host,
-                || {
-                    let _before = reads.fetch_add(1, Ordering::SeqCst);
-                    HostsTable::parse(lines)
+                move || {
+                    let _before = counted.fetch_add(1, Ordering::SeqCst);
+                    HostsTable::parse(&text)
                 },
                 || {
                     let _before = builds.fetch_add(1, Ordering::SeqCst);
@@ -1875,14 +2199,15 @@ mod tests {
     ///
     /// A call that asks a forward and a reverse question uses the resolver twice; a call whose host
     /// and address the table lists uses the table twice. Each is made by its first use only.
-    #[test]
-    fn the_sources_of_a_call_are_made_once() -> Result<(), Box<dyn Error>> {
-        let reads = AtomicUsize::new(0);
+    #[tokio::test]
+    async fn the_sources_of_a_call_are_made_once() -> Result<(), Box<dyn Error>> {
+        let reads = Arc::new(AtomicUsize::new(0));
         let builds = AtomicUsize::new(0);
         let transport = Tokio::new().with_dns_server("127.0.0.1:5300")?;
+        let counted = Arc::clone(&reads);
         let mut sources = Sources::new(
-            || {
-                let _before = reads.fetch_add(1, Ordering::SeqCst);
+            move || {
+                let _before = counted.fetch_add(1, Ordering::SeqCst);
                 HostsTable::parse("10.0.0.5 kdc\n")
             },
             || {
@@ -1896,6 +2221,7 @@ mod tests {
             assert_eq!(
                 sources
                     .hosts()
+                    .await
                     .hosts_address("kdc")
                     .map(|line| line.address),
                 Some("10.0.0.5".parse()?)
@@ -1914,6 +2240,7 @@ mod tests {
     /// system's and one with an explicit server) are checked.
     #[test]
     fn the_resolver_of_expand_reads_no_hosts_file() -> Result<(), Box<dyn Error>> {
+        let _system = StandIn::serving(SocketAddr::from((Ipv4Addr::LOCALHOST, 5300)));
         for transport in [
             Tokio::new(),
             Tokio::new().with_dns_server("127.0.0.1:5300")?,
@@ -2008,9 +2335,12 @@ mod tests {
             ("", "0.0.0.0", true, "0.0.0.0", true),
             ("", "::", true, "::", false),
         ] {
-            let (name, questions) =
-                expand_counting(|| HostsTable::parse(lines), &format!("rdns = {rdns}"), host)
-                    .await?;
+            let (name, questions) = expand_counting(
+                move || HostsTable::parse(lines),
+                &format!("rdns = {rdns}"),
+                host,
+            )
+            .await?;
             assert_eq!(
                 (name.as_str(), questions > 0),
                 (expected, asks),
@@ -2048,7 +2378,7 @@ mod tests {
             ("127.0.0.1 only4\n::1 only6\n", "::1", "only6"),
         ] {
             let (name, questions) =
-                expand_counting(|| HostsTable::parse(lines), "rdns = true", host).await?;
+                expand_counting(move || HostsTable::parse(lines), "rdns = true", host).await?;
             assert_eq!(
                 (name.as_str(), questions),
                 (expected, 0),
@@ -2221,6 +2551,40 @@ mod tests {
         Ok(())
     }
 
+    /// FU-DOC-P114 and FU-TST-P84: a hosts-table name with a label that starts with a hyphen, at ANY
+    /// position, is no host name, where a DNS answer is refused for the first label only.
+    ///
+    /// The name of a line is read by the crate's one rule for a name from text ([`owner_name`]),
+    /// which refuses the hyphen in every label, so the address of `ab.-cd.ef` or `a.b.-c` stays as
+    /// it is and the alias `other` of the second line keeps its own text; a hyphen elsewhere in a
+    /// label (`ab-.cd-.ef`) names the address. The same label in a CNAME target or a PTR name is a
+    /// host name: `tests/discovery/hostnames.rs`
+    /// (`a_hyphen_led_label_after_the_first_is_a_host_name_in_a_cname_or_ptr_answer`). This pins
+    /// the rule: the code is right, so the test is red only under a mutation that reads a
+    /// hosts-table name by the rule of a DNS answer.
+    #[tokio::test]
+    async fn a_hosts_table_name_with_a_hyphen_led_label_at_any_position_is_no_host_name()
+    -> Result<(), Box<dyn Error>> {
+        for (lines, host) in [
+            ("10.0.0.40 ab.-cd.ef\n", "10.0.0.40"),
+            ("10.0.0.41 a.b.-c other\n", "10.0.0.41"),
+            ("10.0.0.41 a.b.-c other\n", "other"),
+        ] {
+            for rdns in ["false", "true"] {
+                assert_eq!(
+                    expand_over(lines, &format!("rdns = {rdns}"), host).await?,
+                    host,
+                    "{lines:?} {host} rdns = {rdns}"
+                );
+            }
+        }
+        assert_eq!(
+            expand_over("10.0.0.42 ab-.cd-.ef\n", "rdns = true", "10.0.0.42").await?,
+            "ab-.cd-.ef"
+        );
+        Ok(())
+    }
+
     /// FU-DSC-P54: a host that forms no DNS name is never looked up, so the table is not consulted
     /// for it, and no question is sent.
     #[tokio::test]
@@ -2299,7 +2663,7 @@ mod tests {
         ] {
             let settings = format!("rdns = {rdns}");
             assert_eq!(
-                expand_counting(|| HostsTable::parse(file), &settings, host).await?,
+                expand_counting(move || HostsTable::parse(file), &settings, host).await?,
                 (expected.to_owned(), 0),
                 "{file:?} {settings} {host}"
             );

@@ -66,7 +66,7 @@ pub(super) fn software_signer(
 /// The DER PA-PK-AS-REQ for `input` and the ephemeral key it proposes.
 ///
 /// # Errors
-/// Returns the key-agreement, encoding and signing errors.
+/// Returns the errors of `exchange::request`, which lists each cause.
 pub(super) fn request(
     identity: Option<&Identity>,
     group: DhGroup,
@@ -153,11 +153,7 @@ pub(super) fn outgoing(value: &[u8]) -> Result<(), Error> {
 /// The reply key of the KDC's PA-PK-AS-REP.
 ///
 /// # Errors
-/// Returns [`Error::TooLarge`] for an oversized reply, [`Error::Malformed`] for a reply that is
-/// not a DER `PA-PK-AS-REP`, one that carries a server DH nonce or one whose key info is not DER,
-/// [`Error::Policy`] for the removed RSA key-transport reply, [`Error::NonceMismatch`],
-/// [`Error::UnsupportedAlgorithm`] for an unknown KDF, and the CMS, certificate, identity,
-/// key-agreement and KDF errors.
+/// Returns the errors of `exchange::reply_key`, which lists each cause.
 pub(super) fn reply(
     (group, ephemeral): (DhGroup, &[u8]),
     nonce: u32,
@@ -238,8 +234,7 @@ pub(super) fn reply(
 /// constant time.
 ///
 /// # Errors
-/// Returns [`Error::Anonymous`], and [`Error::Crypto`] and [`Error::UnsupportedAlgorithm`] for a
-/// key whose enctype is not implemented.
+/// Returns the errors of `exchange::verify_anonymous`, which lists each cause.
 pub(super) fn verify_anonymous(
     kx: &[u8],
     reply_key: &EncryptionKey,
@@ -276,7 +271,8 @@ pub(super) fn verify_anonymous(
 /// The implemented enctype `id`.
 ///
 /// # Errors
-/// Returns [`Error::Crypto`] and [`Error::UnsupportedAlgorithm`] for an unimplemented enctype.
+/// Returns [`Error::Crypto`] for an enctype that the policy rejects for good (single DES) and
+/// [`Error::UnsupportedAlgorithm`] for another enctype that is not implemented.
 fn enctype(id: i32) -> Result<KerberosEtype, Error> {
     selection::enctype(id)
         .map_err(Crypto::from)?
