@@ -672,7 +672,8 @@ mod tests {
     /// `apple.rs` of `hickory-resolver` 0.26.3), so the comparison holds there too, but what a
     /// hosted runner's source holds is not observable here.
     #[test]
-    fn the_system_builder_without_a_stand_in_is_the_dependencys_own() {
+    fn the_system_builder_without_a_stand_in_is_the_dependencys_own() -> Result<(), Box<dyn Error>>
+    {
         assert!(
             system_stand_in::current().is_none(),
             "a stand-in is set on the thread of a test that has set none"
@@ -691,9 +692,12 @@ mod tests {
             }
         }));
         let theirs = options(TokioResolver::builder_tokio().map_err(|source| source.to_string()));
-        assert_eq!(
-            ours, theirs,
-            "the system builder is not the dependency's own"
-        );
+        if ours != theirs {
+            return Err(format!(
+                "the system builder is not the dependency's own: {ours:?} against {theirs:?}"
+            )
+            .into());
+        }
+        Ok(())
     }
 }
