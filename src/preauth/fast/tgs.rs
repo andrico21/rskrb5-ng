@@ -20,8 +20,10 @@
 //! and a genuine armored reply is encrypted in the strengthened subkey, so
 //! stripping the armor from one cannot make it acceptable.
 //!
-//! [`Opportunistic`]: super::Policy::Opportunistic
-//! [`Required`]: super::Policy::Required
+//! [`Opportunistic`]: crate::preauth::fast::Policy::Opportunistic
+//! [`Required`]: crate::preauth::fast::Policy::Required
+//! [`wrap`]: crate::preauth::fast::tgs::wrap
+//! [`unwrap`]: crate::preauth::fast::tgs::unwrap
 
 use rasn::der;
 use rasn_kerberos::{KrbError, PaData, TgsReq};

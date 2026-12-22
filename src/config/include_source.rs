@@ -34,7 +34,7 @@ pub(super) fn includedir_name_is_valid(name: &[u8]) -> bool {
 /// [`Error::IncludeFile`] for an included file that cannot be resolved or
 /// read, [`Error::File`] for a top-level file that cannot,
 /// [`Error::IncludeCycle`] for a file already being expanded, the
-/// [`Self::read_include`] limit errors, and the errors of its own
+/// [`read_include`] limit errors, and the errors of its own
 /// directives.
 pub(super) fn include_file(
     this: &mut IncludeExpansion,
@@ -132,7 +132,7 @@ pub(super) fn read_include(
 /// [`Error::IncludeDir`] for a directory that cannot be resolved or
 /// listed, [`Error::IncludeCycle`] for a directory already being expanded,
 /// [`Error::IncludeTooMany`] once its accepted names pass
-/// [`MAX_INCLUDE_FILES`], and the [`Self::include_file`] error of any
+/// [`MAX_INCLUDE_FILES`], and the [`include_file`] error of any
 /// accepted file.
 pub(super) fn include_dir(
     this: &mut IncludeExpansion,

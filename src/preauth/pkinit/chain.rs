@@ -20,6 +20,8 @@
 //! - a certificate listed by a valid CRL of its issuer is revoked; with CRL
 //!   checking required, a certificate whose issuer has no current CRL fails
 //!   (the CRL rules are in [`super::crl`]).
+//!
+//! [`super::crl`]: crate::preauth::pkinit::crl
 
 use core::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};

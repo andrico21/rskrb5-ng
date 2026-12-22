@@ -9,6 +9,8 @@
 //! (`allow_des3`, `allow_rc4`); AES and Camellia contexts use RFC 4121 tokens
 //! only. A token whose `SGN_ALG` or `SEAL_ALG` names single DES is refused with
 //! [`RejectedFeature::SingleDes`] (D2).
+//!
+//! [`RejectedFeature::SingleDes`]: crate::error::RejectedFeature::SingleDes
 
 use core::iter;
 use std::time::SystemTime;

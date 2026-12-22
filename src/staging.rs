@@ -5,6 +5,9 @@
 //! the block that is live when it drops. Staging that receives keys,
 //! passwords or plaintext in several writes therefore asks [`room`] for each
 //! value before its first byte is copied.
+//!
+//! [`Zeroizing`]: zeroize::Zeroizing
+//! [`room`]: crate::staging::room
 
 use alloc::collections::TryReserveError;
 use core::mem;
