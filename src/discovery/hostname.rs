@@ -129,7 +129,7 @@ fn expand_resolver(transport: &Tokio) -> Result<TokioResolver, Error> {
 /// The most bytes of the system hosts file that are read: 16 MiB.
 const MAX_HOSTS_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The most reads of the hosts file that run at once in the process: 4.
+/// The most reads of the hosts file that run at once for calls polled in a Tokio runtime: 4.
 ///
 /// A read opens the file and reads and parses up to [`MAX_HOSTS_BYTES`] of it, which takes about
 /// 0.25 s of one core and holds about 120 MB while it runs, for a file of the bound. A read made
@@ -143,7 +143,8 @@ const MAX_HOSTS_BYTES: u64 = 16 * 1024 * 1024;
 /// 1 MiB were all answered in 0.4 s. 4 is a choice, not a measured optimum: it keeps a burst over
 /// the largest file near the 0.9 GB that the inline reads of 8 workers held, and a single call that
 /// no other read contends with takes as long as it did without the bound (a file of 5 MiB: 63 ms
-/// without and 64 ms with it, the medians of 8 runs each, which ranged from 56 to 71 ms).
+/// without and 64 ms with it, the medians of 8 runs each, which ranged from 56 to 71 ms). A call
+/// polled outside a runtime reads on its own thread, takes no permit and is not counted.
 const MAX_HOSTS_READS: usize = 4;
 
 /// The permits of the reads of the hosts file, [`MAX_HOSTS_READS`] of them.
@@ -382,11 +383,12 @@ where
     /// with `panic = "abort"` cannot catch it, as no panic can be caught there; the default panic
     /// hook still prints its message).
     ///
-    /// At most [`MAX_HOSTS_READS`] reads of the hosts file run at once in the process, whatever the
-    /// number of calls and of runtimes: a call that has to read waits for one of the permits of
-    /// [`HOSTS_READS`] before it asks the pool for a thread, and the permit stays with the read
-    /// until it has ended ([`table_on_pool`]). A call polled with no runtime reads on its own
-    /// thread, which bounds it, and takes no permit, so it is never made to wait.
+    /// At most [`MAX_HOSTS_READS`] reads of the hosts file for calls polled in a runtime run at
+    /// once in the process, whatever the number of calls and of runtimes: a call that has to read
+    /// waits for one of the permits of [`HOSTS_READS`] before it asks the pool for a thread, and
+    /// the permit stays with the read until it has ended ([`table_on_pool`]). A call polled with no
+    /// runtime reads on its own thread, which bounds it, and takes no permit and is not counted, so
+    /// it is never made to wait.
     ///
     /// # Cancel safety
     ///
