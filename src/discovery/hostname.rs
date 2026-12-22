@@ -2629,10 +2629,12 @@ mod tests {
     /// table is read, by the first lookup that needs it, at most once per call.
     ///
     /// The builder here fails (the system resolver of a host whose `/etc/resolv.conf` lists no
-    /// nameserver does). A call that sends no DNS question succeeds with no resolver and, where it
-    /// consults no table either (an IP literal that is not looked up, a name that forms no DNS
-    /// name), reads no table; a call that does send a question fails with the documented error
-    /// from the one build. A host and its address that the table lists read it once for both.
+    /// nameserver does). A call that needs no resolver (neither a question nor a zone answer)
+    /// succeeds with none and, where it consults no table either (an IP literal that is not looked
+    /// up, a name that forms no DNS name), reads no table; a call that needs one fails with the
+    /// documented error from the one build, whether the resolver would send a question or answer
+    /// from its own special-use zones (FU-TST-P93). A host and its address that the table lists
+    /// read it once for both.
     #[tokio::test]
     async fn the_resolver_and_the_table_are_made_by_the_first_lookup_that_needs_them()
     -> Result<(), Box<dyn Error>> {
@@ -2655,6 +2657,28 @@ mod tests {
             (LISTED, "false", "other", None, (1, 1)),
             (LISTED, "true", "10.0.0.9", None, (1, 1)),
             ("", "false", "other", None, (1, 1)),
+            // The resolver's own special-use zones (RFC 6761) answer with no packet, but the
+            // resolver is built for them: where none can be built the call ends with the error,
+            // after the table has had its say. A loopback address with no `rdns` is no question
+            // at all, and a listed one is named by the table, so neither builds the resolver.
+            ("", "true", "127.0.0.2", None, (1, 1)),
+            ("", "true", "::1", None, (1, 1)),
+            ("127.0.0.1 localhost\n", "true", "::1", None, (1, 1)),
+            ("", "true", "::ffff:127.0.0.1", None, (1, 1)),
+            ("", "true", "::127.0.0.1", None, (1, 1)),
+            ("", "false", "localhost.", None, (1, 1)),
+            ("", "true", "localhost.", None, (1, 1)),
+            ("", "false", "foo.localhost", None, (1, 1)),
+            ("", "true", "foo.localhost", None, (1, 1)),
+            ("", "false", "127.0.0.2", Some("127.0.0.2"), (0, 0)),
+            ("", "false", "::1", Some("::1"), (0, 0)),
+            (
+                "::1 ip6-localhost\n",
+                "true",
+                "::1",
+                Some("ip6-localhost"),
+                (1, 0),
+            ),
         ] {
             let (result, used) =
                 expand_without_resolver(lines, &format!("rdns = {rdns}"), host).await?;
