@@ -20,7 +20,11 @@ use std::{
 };
 
 use hickory_resolver::{TokioResolver, config::ResolveHosts, proto::rr};
-use tokio::{runtime::Handle, task::JoinHandle};
+use tokio::{
+    runtime::Handle,
+    sync::{Semaphore, SemaphorePermit},
+    task::JoinHandle,
+};
 
 use crate::{
     client::transport::Tokio,
@@ -124,6 +128,29 @@ fn expand_resolver(transport: &Tokio) -> Result<TokioResolver, Error> {
 
 /// The most bytes of the system hosts file that are read: 16 MiB.
 const MAX_HOSTS_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The most reads of the hosts file that run at once in the process: 4.
+///
+/// A read opens the file and reads and parses up to [`MAX_HOSTS_BYTES`] of it, which takes about
+/// 0.25 s of one core and holds about 120 MB while it runs, for a file of the bound. A read made
+/// inline, as before it moved to the blocking pool, ran on the thread of its caller, so no more
+/// reads ran at once than there were threads that polled a call. On the pool every call that has to
+/// read had a thread of its own, up to the 512 of the pool, so a burst of 160 calls over a file of
+/// the bound held 4.1 GB and 172 threads, and a burst of 1000 calls over a file of 1 MiB took the
+/// whole pool, so that a `spawn_blocking` of another user waited 1.6 s (a release build, 8 workers,
+/// `ulimit -v 8000000`, 2026-12-22). With 4 permits the same bursts held 0.65 GB and 16 threads,
+/// and 80 MB and 18 threads, and that other `spawn_blocking` did not wait; 100 calls over a file of
+/// 1 MiB were all answered in 0.4 s. 4 is a choice, not a measured optimum: it keeps a burst over
+/// the largest file near the 0.9 GB that the inline reads of 8 workers held, and a single call that
+/// no other read contends with takes as long as it did without the bound (60 ms for a file of
+/// 5 MiB, in both).
+const MAX_HOSTS_READS: usize = 4;
+
+/// The permits of the reads of the hosts file, [`MAX_HOSTS_READS`] of them.
+///
+/// One for the whole process, not one per runtime or per call: the memory and the cores that a read
+/// takes do not depend on the runtime that polls the call.
+static HOSTS_READS: Semaphore = Semaphore::const_new(MAX_HOSTS_READS);
 
 /// The system hosts file, at the path that `Hosts::from_system` of `hickory-resolver` 0.26.3
 /// reads (`src/hosts.rs`, `hosts_path`).
@@ -355,17 +382,27 @@ where
     /// with `panic = "abort"` cannot catch it, as no panic can be caught there; the default panic
     /// hook still prints its message).
     ///
+    /// At most [`MAX_HOSTS_READS`] reads of the hosts file run at once in the process, whatever the
+    /// number of calls and of runtimes: a call that has to read waits for one of the permits of
+    /// [`HOSTS_READS`] before it asks the pool for a thread, and the permit stays with the read
+    /// until it has ended ([`read_on_pool`]). A call polled with no runtime reads on its own
+    /// thread, which bounds it, and takes no permit, so it is never made to wait.
+    ///
     /// # Cancel safety
     ///
     /// cancel-safe for the call that owns the sources: the table is state-free, so a call dropped
     /// while the read runs leaves no state behind and the result of the read is discarded. The
     /// reader is taken before it runs, so a `Sources` that outlived a dropped `hosts` future would
     /// hold an empty table; no caller does that, because one `expand_with_hosts` makes its sources
-    /// and drops them with its own future.
+    /// and drops them with its own future. Waiting for a permit is cancel-safe, and a call dropped
+    /// while its read runs on the pool leaves the permit with the read, which gives it back when
+    /// it has ended, so the bound holds under cancellation too.
     async fn hosts(&mut self) -> &HostsTable {
         if let Some(read) = self.table.take() {
             self.hosts = match Handle::try_current() {
-                Ok(runtime) => read_on_pool(read, |work| runtime.spawn_blocking(work)).await,
+                Ok(runtime) => {
+                    read_on_pool(&HOSTS_READS, read, |work| runtime.spawn_blocking(work)).await
+                }
                 Err(_outside) => read(),
             };
         }
@@ -389,40 +426,72 @@ where
 /// What the blocking pool is asked to run.
 type Work = Box<dyn FnOnce() -> HostsTable + Send>;
 
-/// The reader, once, out of `slot`; `None` when another holder of the slot took it first.
+/// The reader of one call and the permit that bounds it: they travel together.
+struct Read<H> {
+    /// The permit of [`HOSTS_READS`], held until the read has ended; `None` only when the
+    /// semaphore has been closed, which nothing does.
+    permit: Option<SemaphorePermit<'static>>,
+    /// Makes the table.
+    reader: H,
+}
+
+impl<H> Read<H>
+where
+    H: FnOnce() -> HostsTable,
+{
+    /// The table, and then the permit given back: it is held while the reader runs, and also when
+    /// the reader unwinds.
+    fn run(self) -> HostsTable {
+        let table = (self.reader)();
+        drop(self.permit);
+        table
+    }
+}
+
+/// The read, once, out of `slot`; `None` when another holder of the slot took it first.
 fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
 
-/// The table that `read` makes, read by the pool that `spawn` hands the work to, or on the polling
-/// thread when the pool is refused a thread.
+/// The table that `reader` makes, on the pool that `spawn` hands the work to, under the bound of
+/// `reads`.
+///
+/// When the OS refuses the pool a thread the table is made on the polling thread instead. At most
+/// [`MAX_HOSTS_READS`] of the reads that `reads` counts run at once. The permit is taken BEFORE the pool is asked for a thread, so a burst of calls waits on the
+/// semaphore and holds no thread of the pool (512 at most, shared with every other user of
+/// `spawn_blocking`), and it travels with the read: it is released by the code that ran the
+/// reader, when the reader has ended. A permit held by the future of the call would be released
+/// at its drop while the closure that the pool runs went on, so a call that is dropped mid-read
+/// would make the bound false.
 ///
 /// `spawn_blocking` of tokio 1.54.1 panics when the OS refuses the pool a thread (`OS can't spawn
 /// worker thread`, `runtime/blocking/pool.rs:381-388`), and it does so after the task has been put
-/// in the queue of the pool, where it stays and runs when a thread of the pool becomes free. So the
-/// reader is not given to the pool: it stays in a slot that the pool's work empties when it runs,
-/// and the call empties when the spawn panicked, whichever comes first reads and the other finds
-/// nothing. A read that the pool does not complete (its task panicked or was cancelled by a
+/// in the queue of the pool, where it stays and runs when a thread of the pool becomes free. So
+/// the reader and its permit are not given to the pool: they stay in a slot that the pool's work
+/// empties when it runs, and the call empties when the spawn panicked, whichever comes first runs
+/// the reader and the other finds nothing (the queued work then neither reads nor holds a
+/// permit). A read that the pool does not complete (its task panicked or was cancelled by a
 /// shutdown of the runtime) is an empty table.
 ///
 /// # Cancel safety
 ///
-/// cancel-safe: a call dropped while the read runs on the pool leaves the work to end on its own.
-async fn read_on_pool<H, S>(read: H, spawn: S) -> HostsTable
+/// cancel-safe: a call dropped while it waits for the permit holds none, and a call dropped after
+/// the pool has the work leaves the work to end on its own, with its permit.
+async fn read_on_pool<H, S>(reads: &'static Semaphore, reader: H, spawn: S) -> HostsTable
 where
     H: FnOnce() -> HostsTable + Send + 'static,
     S: FnOnce(Work) -> JoinHandle<HostsTable>,
 {
-    let slot = Arc::new(Mutex::new(Some(read)));
+    let permit = reads.acquire().await.ok();
+    let slot = Arc::new(Mutex::new(Some(Read { permit, reader })));
     let pooled = Arc::clone(&slot);
-    let work: Work =
-        Box::new(move || take(&pooled).map_or_else(HostsTable::default, |reader| reader()));
+    let work: Work = Box::new(move || take(&pooled).map_or_else(HostsTable::default, Read::run));
     match catch_unwind(AssertUnwindSafe(|| spawn(work))) {
         Ok(handle) => {
             drop(slot);
             handle.await.unwrap_or_default()
         }
-        Err(_refused) => take(&slot).map_or_else(HostsTable::default, |reader| reader()),
+        Err(_refused) => take(&slot).map_or_else(HostsTable::default, Read::run),
     }
 }
 
@@ -925,7 +994,7 @@ mod tests {
         cell::RefCell,
         error::Error,
         net::{IpAddr, Ipv4Addr, SocketAddr},
-        pin::pin,
+        pin::{Pin, pin},
         sync::atomic::{AtomicUsize, Ordering},
         task::{Context, Poll, Waker},
         time::Duration,
@@ -935,18 +1004,25 @@ mod tests {
         panic::resume_unwind,
         path::PathBuf,
         process,
-        sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+        sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
         thread,
     };
 
     use hickory_resolver::proto::rr::Name;
-    use tokio::{net::UdpSocket, runtime::Handle, task::JoinHandle, time::timeout};
+    use tokio::{
+        net::UdpSocket,
+        runtime::Handle,
+        sync::{Semaphore, oneshot},
+        task::JoinHandle,
+        time::timeout,
+    };
 
     #[cfg(windows)]
     use super::SYSTEM_HOSTS;
     use super::{
-        CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts, Sources,
-        Work, asked_address, expand_resolver, host_text, read_bounded, read_on_pool, reverse_name,
+        CanonicalizationPolicy, HOSTS_READS, HostsLine, HostsTable, MAX_HOSTS_BYTES,
+        MAX_HOSTS_READS, ResolveHosts, Sources, Work, asked_address, expand_resolver, host_text,
+        read_bounded, read_on_pool, reverse_name,
     };
     use crate::{
         client::transport::Tokio,
@@ -2138,17 +2214,25 @@ mod tests {
     /// work that a thread of the pool runs later finds the read taken and reads nothing.
     #[tokio::test]
     async fn a_refused_pool_thread_reads_the_table_inline() -> Result<(), Box<dyn Error>> {
+        static LOCAL: Semaphore = Semaphore::const_new(1);
         let polling = thread::current().id();
         let reads = Arc::new(AtomicUsize::new(0));
         let ran_on = Arc::new(OnceLock::new());
+        let free_while_reading = Arc::new(AtomicUsize::new(usize::MAX));
         let queue: Arc<Mutex<Vec<Work>>> = Arc::default();
-        let (counted, recorder, queued) =
-            (Arc::clone(&reads), Arc::clone(&ran_on), Arc::clone(&queue));
+        let (counted, recorder, observed, queued) = (
+            Arc::clone(&reads),
+            Arc::clone(&ran_on),
+            Arc::clone(&free_while_reading),
+            Arc::clone(&queue),
+        );
         // The call runs as a task, so that a panic that escapes it is an error to assert on.
         let table = tokio::spawn(read_on_pool(
+            &LOCAL,
             move || {
                 let _before = counted.fetch_add(1, Ordering::SeqCst);
                 let _first = recorder.set(thread::current().id());
+                observed.store(LOCAL.available_permits(), Ordering::SeqCst);
                 HostsTable::parse("10.0.0.5 kdc.example.com kdc\n")
             },
             move |work| {
@@ -2168,6 +2252,12 @@ mod tests {
         );
         assert_eq!(reads.load(Ordering::SeqCst), 1);
         assert_eq!(ran_on.get(), Some(&polling), "the read did not run inline");
+        assert_eq!(
+            free_while_reading.load(Ordering::SeqCst),
+            0,
+            "the inline read held no permit"
+        );
+        assert_eq!(LOCAL.available_permits(), 1, "the permit was kept");
         let queued_work: Vec<Work> = locked(&queue).drain(..).collect();
         assert_eq!(queued_work.len(), 1, "the work was not queued");
         for work in queued_work {
@@ -2177,6 +2267,243 @@ mod tests {
             reads.load(Ordering::SeqCst),
             1,
             "the queued work read again"
+        );
+        assert_eq!(
+            LOCAL.available_permits(),
+            1,
+            "the queued work changed the permits"
+        );
+        Ok(())
+    }
+
+    /// One poll of `call` with a waker that wakes nothing: the call advances as far as it can.
+    fn poll_once<F>(call: Pin<&mut F>) -> Poll<F::Output>
+    where
+        F: Future,
+    {
+        call.poll(&mut Context::from_waker(Waker::noop()))
+    }
+
+    /// A reader that says it has started and then waits for the release that the test sends.
+    ///
+    /// The wait is bounded to 5 s and is reached only when the test fails.
+    fn blocked_reader(
+        started: oneshot::Sender<()>,
+        release: mpsc::Receiver<()>,
+    ) -> impl FnOnce() -> HostsTable + Send + 'static {
+        move || {
+            let _told = started.send(());
+            let _released = release.recv_timeout(Duration::from_secs(5));
+            HostsTable::parse("10.0.0.5 kdc.example.com kdc\n")
+        }
+    }
+
+    /// FU-DSC-P72 (C30-U4-02): the permit of a read travels with the read, so a caller that is
+    /// dropped while the read runs does not give the permit back early.
+    ///
+    /// The bound counts the reads that RUN, and the closure that the pool runs outlives a dropped
+    /// call: a permit held by the future of the call would be released at its drop while the read
+    /// still ran, and the bound would be false exactly under cancellation. The reader blocks until
+    /// the test releases it, the call is dropped meanwhile, and the one permit must stay taken. It
+    /// is given back when the read has ended, which acquiring it again can only show after the
+    /// release: no polling and no sleep, and the waits (5 s) are reached only on failure.
+    #[tokio::test]
+    async fn a_call_dropped_mid_read_leaves_its_permit_with_the_read() -> Result<(), Box<dyn Error>>
+    {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let (started, running) = oneshot::channel();
+        let (release, blocked) = mpsc::channel();
+        let pool = Handle::current();
+        let mut call = Box::pin(read_on_pool(
+            &ONE,
+            blocked_reader(started, blocked),
+            |work| pool.spawn_blocking(work),
+        ));
+        assert!(
+            poll_once(call.as_mut()).is_pending(),
+            "the call ended before the read"
+        );
+        timeout(Duration::from_secs(5), running).await??;
+        assert_eq!(
+            ONE.available_permits(),
+            0,
+            "the running read holds no permit"
+        );
+        drop(call);
+        assert_eq!(
+            ONE.available_permits(),
+            0,
+            "the permit went with the dropped call"
+        );
+        release.send(())?;
+        drop(timeout(Duration::from_secs(5), ONE.acquire()).await??);
+        Ok(())
+    }
+
+    /// FU-DSC-P72 (C30-U4-02): a call takes its permit before it asks the pool for a thread, so a
+    /// burst waits on the semaphore and not on the threads of the pool.
+    ///
+    /// With the one permit taken by a read that blocks, a second call is polled once: it is pending
+    /// and has not asked the pool (the spawner counts the calls). A call that asked first and
+    /// waited for its permit in the closure of the pool would hold one of the pool's threads (512
+    /// at most, shared with every other user of `spawn_blocking`) for the wait. When the first read
+    /// ends, the second call goes on and reads.
+    #[tokio::test]
+    async fn a_call_takes_its_permit_before_it_asks_the_pool() -> Result<(), Box<dyn Error>> {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let asked = AtomicUsize::new(0);
+        let (started, running) = oneshot::channel();
+        let (release, blocked) = mpsc::channel();
+        let pool = Handle::current();
+        let mut first = Box::pin(read_on_pool(
+            &ONE,
+            blocked_reader(started, blocked),
+            |work| {
+                let _before = asked.fetch_add(1, Ordering::SeqCst);
+                pool.spawn_blocking(work)
+            },
+        ));
+        assert!(poll_once(first.as_mut()).is_pending());
+        timeout(Duration::from_secs(5), running).await??;
+        let mut second = Box::pin(read_on_pool(
+            &ONE,
+            || HostsTable::parse("10.0.0.6 other.example.com other\n"),
+            |work| {
+                let _before = asked.fetch_add(1, Ordering::SeqCst);
+                pool.spawn_blocking(work)
+            },
+        ));
+        assert!(
+            poll_once(second.as_mut()).is_pending(),
+            "the second call did not wait for a permit"
+        );
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            1,
+            "the second call asked the pool before it had a permit"
+        );
+        release.send(())?;
+        let other = timeout(Duration::from_secs(5), second).await?;
+        assert_eq!(
+            other.hosts_address("other").map(|line| line.address),
+            Some("10.0.0.6".parse()?),
+            "the second call did not read"
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+        let kdc = timeout(Duration::from_secs(5), first).await?;
+        assert_eq!(
+            kdc.hosts_address("kdc").map(|line| line.address),
+            Some("10.0.0.5".parse()?),
+            "the first call did not read"
+        );
+        Ok(())
+    }
+
+    /// FU-DSC-P72 (C30-U4-02): a read that unwinds on the pool gives its permit back.
+    ///
+    /// The permit lives in the frame of the pool's closure, so the unwind drops it; a permit that
+    /// leaked would shrink the bound by one for every such read, until no call could read.
+    #[tokio::test]
+    async fn a_read_that_unwinds_gives_its_permit_back() -> Result<(), Box<dyn Error>> {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let pool = Handle::current();
+        let table = timeout(
+            Duration::from_secs(5),
+            read_on_pool(
+                &ONE,
+                || resume_unwind(Box::new("the reader ended without a table")),
+                |work| pool.spawn_blocking(work),
+            ),
+        )
+        .await?;
+        assert_eq!(table, HostsTable::default());
+        assert_eq!(
+            ONE.available_permits(),
+            1,
+            "the permit of a read that unwound was not given back"
+        );
+        Ok(())
+    }
+
+    /// What the readers of the bound test count.
+    #[derive(Default)]
+    struct Gate {
+        /// The reads that have started.
+        started: usize,
+        /// The reads that run now.
+        running: usize,
+        /// The most reads that ran at once.
+        peak: usize,
+    }
+
+    /// The counts and the signal that the readers of the bound test share.
+    type Shared = Arc<(Mutex<Gate>, Condvar)>;
+
+    /// A reader that counts itself, then waits until `calls` readers have started or every permit
+    /// of the process is taken, and then leaves the count.
+    ///
+    /// The first is what a read with no bound reaches and the second what the bound reaches: no
+    /// more can start. The wait of 1 s is reached only on a hang.
+    fn gated_reader(shared: Shared, calls: usize) -> impl FnOnce() -> HostsTable + Send + 'static {
+        move || {
+            let (state, changed) = &*shared;
+            {
+                let mut counts = locked(state);
+                counts.started = counts.started.saturating_add(1);
+                counts.running = counts.running.saturating_add(1);
+                counts.peak = counts.peak.max(counts.running);
+            }
+            changed.notify_all();
+            let (mut finished, _expired) = changed
+                .wait_timeout_while(locked(state), Duration::from_secs(1), |seen| {
+                    seen.started < calls && HOSTS_READS.available_permits() > 0
+                })
+                .unwrap_or_else(PoisonError::into_inner);
+            finished.running = finished.running.saturating_sub(1);
+            drop(finished);
+            HostsTable::parse("10.0.0.5 kdc.example.com kdc\n")
+        }
+    }
+
+    /// FU-DSC-P72 (C30-U4-02): at most `MAX_HOSTS_READS` reads of the hosts file run at once in the
+    /// process, however many calls there are.
+    ///
+    /// Eight calls of `expand_with_hosts` run on a multi-thread runtime, each over a reader that
+    /// counts the reads running and waits for a message that the bound alone can send: until all
+    /// eight have started (what a read with no bound reaches, 8 at once) or every permit of the
+    /// process is taken (what the bound reaches: no more can start). The wait of 1 s is reached
+    /// only on a hang. The maximum number running at once is then at most the bound. Other tests of
+    /// the binary take permits too, which can only lower the maximum, and each of them releases its
+    /// permit without waiting for this test: no test waits for a permit while it holds one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_reads_of_the_hosts_file_running_at_once_are_bounded() -> Result<(), Box<dyn Error>>
+    {
+        const CALLS: usize = 8;
+        let gate = Arc::new((Mutex::new(Gate::default()), Condvar::new()));
+        let mut calls = Vec::new();
+        for _ in 0..CALLS {
+            let policy = policy("rdns = false")?;
+            let reader_gate = Arc::clone(&gate);
+            calls.push(tokio::spawn(async move {
+                policy
+                    .expand_with_hosts("kdc", gated_reader(reader_gate, CALLS), || {
+                        Err(ClientError::DnsResolverConfig("no resolver".to_owned()))
+                    })
+                    .await
+            }));
+        }
+        for call in calls {
+            assert_eq!(call.await??, "kdc.example.com");
+        }
+        let (state, _changed) = &*gate;
+        let (started, peak) = {
+            let counts = locked(state);
+            (counts.started, counts.peak)
+        };
+        assert_eq!(started, CALLS, "a call did not read");
+        assert!(
+            peak <= MAX_HOSTS_READS,
+            "{peak} reads of the hosts file ran at once, the bound is {MAX_HOSTS_READS}"
         );
         Ok(())
     }
