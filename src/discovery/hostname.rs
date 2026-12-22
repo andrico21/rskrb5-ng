@@ -338,11 +338,11 @@ fn read_bounded(source: impl io::Read, bound: u64) -> io::Result<Vec<u8>> {
 /// A call needs neither of them when no lookup has use for them: a host that the table lists, an IP
 /// literal that `rdns` does not look up and a name that forms no DNS name (the resolver also
 /// answers some lookups from its own zones, with no packet on the network, and is built for them).
-/// The table is read and parsed whole (a block list of 5 MB takes 50 to 110 ms in a release
-/// build), and the system resolver reads `/etc/resolv.conf`, which fails when the file is missing
-/// or lists no nameserver, so a call that needs only the table must not pay for the resolver, nor a
-/// call that needs neither pay for the table. Each is made at most once per call, and the table
-/// before the resolver: a question is sent only after the table has had its say.
+/// The table is read and parsed whole (a block list of 5 MB takes 50 to 110 ms in a release build),
+/// and the system resolver reads the system's DNS configuration, which can fail (the `# Errors` of
+/// [`CanonicalizationPolicy::expand`]), so a call that needs only the table must not pay for the
+/// resolver, nor a call that needs neither pay for the table. Each is made at most once per call,
+/// and the table before the resolver: a question is sent only after the table has had its say.
 struct Sources<H, R> {
     /// Reads the table; `None` once the read has been started.
     table: Option<H>,
@@ -694,23 +694,24 @@ impl CanonicalizationPolicy {
     /// line; an address that it lists is named, with `rdns`, by the first name of the first line
     /// that lists the address, not by a PTR question; and no DNS question is sent for either. The
     /// resolver is made by the first lookup that has use for it, so a call that has no use for the
-    /// resolver builds none and cannot fail for want of one: where `/etc/resolv.conf` is missing or
-    /// lists no nameserver, a host that the file lists, an address that it lists, an IP literal
-    /// that `rdns` does not look up (and `::`, which is named by nothing) and a name that forms no
-    /// DNS name are still answered, and a lookup that has use for the resolver, whether DNS or the
-    /// resolver's own zones (below) answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped
-    /// IPv6 address and the IPv4 address that it maps are one address in the file, and for an IPv4
-    /// address a `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a
-    /// line for the family of the query; the rule is one way, so a `127.0.0.1` line does not list
-    /// `::1`, nor a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an
-    /// address of its own in the file. The PTR question for an address that the file does not list
-    /// is asked for the IPv4 address of a mapped address and of an IPv4-compatible one other than
-    /// `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks
-    /// it; `::` is named by nothing: no line and no question. A first name that is no host name
-    /// leaves the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is
-    /// none. A name is a host name when no label is empty or holds a byte other than a letter, a
-    /// digit, a hyphen or an underscore, and the first label does not start with a hyphen: `glibc`
-    /// refuses the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
+    /// resolver builds none and cannot fail for want of one: where the system resolver cannot be
+    /// built (on Linux, where `/etc/resolv.conf` is missing or lists no name server), a host that
+    /// the hosts file lists, an address that it lists, an IP literal that `rdns` does not look up
+    /// (and `::`, which is named by nothing) and a name that forms no DNS name are still answered,
+    /// and a lookup that has use for the resolver, whether DNS or the resolver's own zones (below)
+    /// answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4
+    /// address that it maps are one address in the file, and for an IPv4 address a `::1` line (in
+    /// any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
+    /// query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
+    /// `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of its own in
+    /// the file. The PTR question for an address that the file does not list is asked for the IPv4
+    /// address of a mapped address and of an IPv4-compatible one other than `::1`
+    /// (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it;
+    /// `::` is named by nothing: no line and no question. A first name that is no host name leaves
+    /// the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is none. A
+    /// name is a host name when no label is empty or holds a byte other than a letter, a digit, a
+    /// hyphen or an underscore, and the first label does not start with a hyphen: `glibc` refuses
+    /// the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
     /// hosts-table name must also have no label that starts with a hyphen: it is read by the rule
     /// that forms the names this crate asks. Any other address is named by the first PTR record of
     /// the DNS answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed
@@ -803,15 +804,19 @@ impl CanonicalizationPolicy {
     /// # Errors
     ///
     /// Returns [`Error::DnsResolverConfig`] when a lookup has use for the resolver of `transport`
-    /// and it cannot be built (the system resolver reads `/etc/resolv.conf` on Unix, and fails when
-    /// the file is missing, lists no nameserver or has a `search` or `domain` entry that the name
-    /// rule refuses); no other failure is reported. The resolver is built by the first lookup that
-    /// has use for it, so a call that has no use for the resolver builds none and cannot fail: a
-    /// host that the hosts table lists, an address that it lists (with `rdns`), an IP literal that
-    /// `rdns` does not look up (`rdns` off, or `::`, which is named by nothing) and a name that
-    /// forms no DNS name. A lookup that the resolver answers from its own special-use zones (an
-    /// unlisted loopback address, `localhost.`, `foo.localhost`) sends no packet but has use for
-    /// it: the resolver is built, and the call fails where none can be built.
+    /// and it cannot be built (the system resolver reads `/etc/resolv.conf` on Linux and the other
+    /// Unix systems but macOS and Android, the System Configuration store on macOS and the network
+    /// adapters on Windows, and cannot be built when that configuration cannot be read, when the
+    /// file lists no name server or the store has no list of name servers or lists one that is no
+    /// IP address, or when the last `search` or `domain` directive of the file, a search domain of
+    /// the store or the search list or the domain of the adapters holds a name that the resolver
+    /// refuses as a DNS name); no other failure is reported. The resolver is built by the first
+    /// lookup that has use for it, so a call that has no use for the resolver builds none and
+    /// cannot fail: a host that the hosts table lists, an address that it lists (with `rdns`), an
+    /// IP literal that `rdns` does not look up (`rdns` off, or `::`, which is named by nothing) and
+    /// a name that forms no DNS name. A lookup that the resolver answers from its own special-use
+    /// zones (an unlisted loopback address, `localhost.`, `foo.localhost`) sends no packet but has
+    /// use for it: the resolver is built, and the call fails where none can be built.
     ///
     /// # Cancel safety
     ///
