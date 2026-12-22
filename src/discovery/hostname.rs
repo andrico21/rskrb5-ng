@@ -2138,6 +2138,48 @@ mod tests {
         Ok(())
     }
 
+    /// FU-TST-P92 (C30-U4-04): the polling thread stays free while the table is read.
+    ///
+    /// The test above pins THREAD IDENTITY, which a read on another thread that the polling thread
+    /// waits for (a scoped thread that is joined) satisfies too, and that stalls the worker as the
+    /// inline read does. This test pins the property: a task spawned on the SAME runtime runs while
+    /// the read waits. The reader blocks for a message that only that task sends, for at most 5 s
+    /// (reached only on failure), and an empty table is its answer when the message never comes.
+    ///
+    /// It is deterministic: the runtime of `#[tokio::test]` has one thread, which is the polling
+    /// thread, so the task can run only there and only when the call yields at its await of the
+    /// read; nothing about scheduling decides it. A read that holds the polling thread (inline, or
+    /// on a thread that the polling thread joins) never lets the task run. The reader holds a
+    /// permit of the bound for as long as the task needs to run; it waits for nothing that another
+    /// test could hold back.
+    #[tokio::test]
+    async fn the_polling_thread_stays_free_while_the_table_is_read() -> Result<(), Box<dyn Error>> {
+        let (sender, receiver) = mpsc::channel::<()>();
+        let _task = tokio::spawn(async move {
+            let _sent = sender.send(());
+        });
+        let result = policy("rdns = false")?
+            .expand_with_hosts(
+                "kdc",
+                move || {
+                    let sent = receiver.recv_timeout(Duration::from_secs(5)).is_ok();
+                    HostsTable::parse(if sent {
+                        "10.0.0.5 kdc.example.com kdc\n"
+                    } else {
+                        ""
+                    })
+                },
+                || Err(ClientError::DnsResolverConfig("no resolver".to_owned())),
+            )
+            .await;
+        assert_eq!(
+            result.as_deref().ok(),
+            Some("kdc.example.com"),
+            "no task of the runtime ran while the table was read: {result:?}"
+        );
+        Ok(())
+    }
+
     /// FU-DSC-P70 (C30-U4-02): a call that only the hosts table answers needs no Tokio runtime, as
     /// before the read moved to the blocking pool.
     ///
