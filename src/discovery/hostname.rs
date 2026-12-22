@@ -457,12 +457,12 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 /// `reads`.
 ///
 /// When the OS refuses the pool a thread the table is made on the polling thread instead. At most
-/// [`MAX_HOSTS_READS`] of the reads that `reads` counts run at once. The permit is taken BEFORE the pool is asked for a thread, so a burst of calls waits on the
-/// semaphore and holds no thread of the pool (512 at most, shared with every other user of
-/// `spawn_blocking`), and it travels with the read: it is released by the code that ran the
-/// reader, when the reader has ended. A permit held by the future of the call would be released
-/// at its drop while the closure that the pool runs went on, so a call that is dropped mid-read
-/// would make the bound false.
+/// [`MAX_HOSTS_READS`] of the reads that `reads` counts run at once. The permit is taken BEFORE
+/// the pool is asked for a thread, so a burst of calls waits on the semaphore and holds no thread
+/// of the pool (512 at most, shared with every other user of `spawn_blocking`), and it travels
+/// with the read: it is released by the code that ran the reader, when the reader has ended. A
+/// permit held by the future of the call would be released at its drop while the closure that the
+/// pool runs went on, so a call that is dropped mid-read would make the bound false.
 ///
 /// `spawn_blocking` of tokio 1.54.1 panics when the OS refuses the pool a thread (`OS can't spawn
 /// worker thread`, `runtime/blocking/pool.rs:381-388`), and it does so after the task has been put

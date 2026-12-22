@@ -662,10 +662,10 @@ mod tests {
     /// on one whose cannot (a missing, empty or nameserver-less `/etc/resolv.conf`, a `search` entry
     /// that the name rule refuses): with the stand-in off, both builders are `Ok` with the same
     /// options that `resolv.conf` sets (`ndots`, `timeout`, `attempts`, `edns0`), or both are `Err`
-    /// and the `DnsResolverConfig` of ours holds the text of the error of theirs. The stand-in is a thread-local, empty on a test's own thread (`libtest` gives every
-    /// test a thread of its own, measured with the toolchain 1.100.0, `--test-threads=1`
-    /// included), so a stand-in that leaked into production would answer for the machine and be
-    /// seen here.
+    /// and the `DnsResolverConfig` of ours holds the text of the error of theirs. The stand-in is a
+    /// thread-local, empty on a test's own thread (`libtest` gives every test a thread of its own,
+    /// measured with the toolchain 1.100.0, `--test-threads=1` included), so a stand-in that
+    /// leaked into production would answer for the machine and be seen here.
     ///
     /// On Windows and on macOS the two calls read the same system source within one test (the
     /// adapters and the registry, the System Configuration store: `system_conf/windows.rs` and
