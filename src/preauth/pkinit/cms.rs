@@ -69,7 +69,8 @@ fn attribute(oid: ObjectIdentifier, value: Any) -> Result<Attribute, Error> {
 /// signed by `signer_identity`, or unsigned (RFC 6112 section 4.1.1) without one.
 ///
 /// # Errors
-/// Returns the encoding errors and the signer's failure.
+/// Returns [`Error::Malformed`] for a certificate of the identity that is no canonical DER X.509
+/// certificate, the encoding errors and the signer's failure ([`Error::Provider`]).
 pub(super) fn sign(
     content_type: ObjectIdentifier,
     content: &[u8],
