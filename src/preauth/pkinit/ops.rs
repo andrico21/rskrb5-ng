@@ -273,8 +273,9 @@ pub(super) fn verify_anonymous(
 /// The implemented enctype `id`.
 ///
 /// # Errors
-/// Returns [`Error::Crypto`] for an enctype that the policy rejects for good (single DES) and
-/// [`Error::UnsupportedAlgorithm`] for another enctype that is not implemented.
+/// Returns [`Error::Crypto`] for an enctype that the policy rejects for good (single DES, RC4-EXP
+/// and the raw DES3 types: enctypes 1 to 6, 8 and 24) and [`Error::UnsupportedAlgorithm`] for
+/// another enctype that is not implemented.
 fn enctype(id: i32) -> Result<KerberosEtype, Error> {
     selection::enctype(id)
         .map_err(Crypto::from)?
