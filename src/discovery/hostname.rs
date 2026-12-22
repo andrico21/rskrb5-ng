@@ -790,8 +790,9 @@ impl CanonicalizationPolicy {
     /// or the resolver's own zones answer it (a listed host, an IP literal that `rdns` does not
     /// look up, `::`, a name that forms no DNS name, an unlisted loopback address, `localhost.`).
     /// A lookup that has to send a DNS question panics there with `there is no reactor running,
-    /// must be called from the context of a Tokio 1.x runtime`, raised by the UDP socket of the
-    /// resolver, with the system resolver and with an explicit DNS server alike.
+    /// must be called from the context of a Tokio 1.x runtime`, raised when the resolver spawns the
+    /// background task of its UDP connection (`tokio::spawn`), with the system resolver and with an
+    /// explicit DNS server alike.
     ///
     /// # Security
     ///
