@@ -55,7 +55,9 @@ pub(super) fn pem_crls(text: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
 /// The software signer of a PEM EC key, checked against `certificate`.
 ///
 /// # Errors
-/// Returns [`Error::Identity`].
+/// Returns [`Error::Identity`] for a missing, unsupported or mismatched key and the errors of
+/// [`keys::software_signer`]: [`Error::Malformed`], [`Error::TooLarge`] and [`Error::TooMany`]
+/// for the PEM text.
 pub(super) fn software_signer(
     key: &[u8],
     certificate: Option<&Vec<u8>>,
