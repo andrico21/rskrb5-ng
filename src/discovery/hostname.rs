@@ -373,15 +373,17 @@ where
     ///
     /// The read and the parse run on the blocking pool of the Tokio runtime that polls the call
     /// (`RUST_GUIDELINES.md` section 5): a file of the bound (16 MiB) takes about 0.25 s, which
-    /// would stall every other task of the worker. A call polled with no runtime, which can still
-    /// be answered by the table alone, reads on the polling thread. A read that the pool does not
-    /// complete (its task panicked or was cancelled by a shutdown of the runtime) is an empty
-    /// table, as a file that cannot be read is, and every lookup then goes to DNS. A pool that
-    /// cannot be given a thread by the OS makes `spawn_blocking` panic (`OS can't spawn worker
-    /// thread`, tokio 1.54.1 `runtime/blocking/pool.rs`): the call catches that panic and reads on
-    /// the polling thread, as it does with no runtime, so no panic reaches the caller (a build
-    /// with `panic = "abort"` cannot catch it, as no panic can be caught there; the default panic
-    /// hook still prints its message).
+    /// would stall every other task of the worker. The lookups in the table and its drop still run
+    /// on the polling thread ([`CanonicalizationPolicy::expand`] gives the figures). A call polled
+    /// with no runtime, which can still be answered by the table alone, reads on the polling
+    /// thread. A read that the pool does not complete (its task panicked or was cancelled by a
+    /// shutdown of the runtime) is an empty table, as a file that cannot be read is, and every
+    /// lookup then goes to DNS. A pool that cannot be given a thread by the OS makes
+    /// `spawn_blocking` panic (`OS can't spawn worker thread`, tokio 1.54.1
+    /// `runtime/blocking/pool.rs`): the call catches that panic and reads on the polling thread, as
+    /// it does with no runtime, so no panic reaches the caller (a build with `panic = "abort"`
+    /// cannot catch it, as no panic can be caught there; the default panic hook still prints its
+    /// message).
     ///
     /// At most [`MAX_HOSTS_READS`] reads of the hosts file for calls polled in a runtime run at
     /// once in the process, whatever the number of calls and of runtimes: a call that has to read
@@ -687,25 +689,34 @@ impl CanonicalizationPolicy {
     /// tab, a form feed and a carriage return, not a no-break space or U+3000), and names are
     /// folded to lower case by ASCII only (the Kelvin sign is no `k`). The read of the file (at
     /// most 16 MiB) and its parse run on the blocking pool of the Tokio runtime that polls the
-    /// call, so a large file does not stall the other tasks of the worker; a call polled outside a
-    /// Tokio runtime reads it on the polling thread, and a read that the pool does not complete is
-    /// an empty table. A host that it lists is named by the first name of the first line that lists
-    /// it and, with `rdns`, by the first name of the first line that lists the address of that
-    /// line; an address that it lists is named, with `rdns`, by the first name of the first line
-    /// that lists the address, not by a PTR question; and no DNS question is sent for either. The
-    /// resolver is made by the first lookup that has use for it, so a call that has no use for the
-    /// resolver builds none and cannot fail for want of one: where the system resolver cannot be
-    /// built (on Linux, where `/etc/resolv.conf` is missing or lists no name server), a host that
-    /// the hosts file lists, an address that it lists, an IP literal that `rdns` does not look up
-    /// (and `::`, which is named by nothing) and a name that forms no DNS name are still answered,
-    /// and a lookup that has use for the resolver, whether DNS or the resolver's own zones (below)
-    /// answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4
-    /// address that it maps are one address in the file, and for an IPv4 address a `::1` line (in
-    /// any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
-    /// query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
-    /// `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of its own in
-    /// the file. The PTR question for an address that the file does not list is asked for the IPv4
-    /// address of a mapped address and of an IPv4-compatible one other than `::1`
+    /// call; the lookup in the parsed table and its drop still run on the polling thread (9 to 15
+    /// ms for a file of 5 MiB and 32 to 45 ms for one of 16 MiB in a release build), so a large
+    /// file stalls the other tasks of the worker for that long, not for the whole read. At most 4
+    /// reads of the file by calls polled in a Tokio runtime run at once in a process: a further
+    /// call waits for a permit before it asks the pool for a thread, and a permit stays with its
+    /// read until the read ends, also when its call is dropped, so 4 reads that never end (a hosts
+    /// file whose open or read blocks) make every later call polled in a runtime wait. Where the OS
+    /// refuses the pool a thread, the call catches the panic of the spawn and reads the file on the
+    /// polling thread (the default panic hook still prints the message of that panic, and a build
+    /// that aborts on a panic cannot catch it). A call polled outside a Tokio runtime reads the
+    /// file on the polling thread and takes no permit, and a read that the pool does not complete
+    /// is an empty table. A host that it lists is named by the first name of the first line that
+    /// lists it and, with `rdns`, by the first name of the first line that lists the address of
+    /// that line; an address that it lists is named, with `rdns`, by the first name of the first
+    /// line that lists the address, not by a PTR question; and no DNS question is sent for either.
+    /// The resolver is made by the first lookup that has use for it, so a call that has no use for
+    /// the resolver builds none and cannot fail for want of one: where the system resolver cannot
+    /// be built (on Linux, where `/etc/resolv.conf` is missing or lists no name server), a host
+    /// that the hosts file lists, an address that it lists, an IP literal that `rdns` does not look
+    /// up (and `::`, which is named by nothing) and a name that forms no DNS name are still
+    /// answered, and a lookup that has use for the resolver, whether DNS or the resolver's own
+    /// zones (below) answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address
+    /// and the IPv4 address that it maps are one address in the file, and for an IPv4 address a
+    /// `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for
+    /// the family of the query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor
+    /// a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of
+    /// its own in the file. The PTR question for an address that the file does not list is asked
+    /// for the IPv4 address of a mapped address and of an IPv4-compatible one other than `::1`
     /// (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it;
     /// `::` is named by nothing: no line and no question. A first name that is no host name leaves
     /// the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is none. A
