@@ -207,6 +207,18 @@ mod tests {
         ] {
             assert_eq!(choose(line.as_bytes(), &web, Some("D")), None, "{line}");
         }
+        // At most MAX_NAMES (32) components match, as the doc of `parse_principal` says.
+        let components = |count: usize| {
+            (0..count)
+                .map(|index| format!("c{index}"))
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        for (count, matches) in [(32, true), (33, false)] {
+            let line = format!("{}@R\n", components(count));
+            let found = choose(line.as_bytes(), &web, None).map(|found| found.components.len());
+            assert_eq!(found, matches.then_some(count), "{count} components");
+        }
         // A name that is not UTF-8 never matches, as a control character does not.
         for line in [&b"bob@R\xff\n"[..], b"b\xffb@R\n"] {
             assert_eq!(choose(line, &web, Some("D")), None, "{line:?}");
