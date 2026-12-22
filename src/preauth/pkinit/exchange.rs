@@ -109,11 +109,15 @@ pub(crate) fn request(
 ///
 /// [`Error::Malformed`] is returned for a reply that is no DER PA-PK-AS-REP or carries a server DH
 /// nonce, for a signed content that is no DER `KDCDHKeyInfo`, for a `SignedData` that does not
-/// decode or breaks a rule of its verification (another content type, no signer or more than one,
-/// no signed attributes, signature and digest algorithms that disagree), for a trust anchor or
-/// intermediate that is no canonical DER certificate and for a trust CRL that is no DER CRL.
+/// decode or breaks a rule of its verification (another content type, no encapsulated content, no
+/// signer or more than one, no signed attributes, a content-type or message-digest attribute that
+/// is missing, repeated, has not exactly one value or does not decode, signature and digest
+/// algorithms that disagree), for a trust anchor or intermediate that is no canonical DER
+/// certificate and for a trust CRL that is no DER CRL.
 /// [`Error::UnsupportedAlgorithm`] is returned for a signature or digest algorithm of the signer
-/// that the scheme does not use, for an unknown KDF and for an unimplemented enctype.
+/// that the scheme does not use, for a signer key the scheme cannot use (under an ECDSA algorithm
+/// a key that is no P-256 or P-384 EC key, under an RSA one a key that is no RSA key), for an
+/// unknown KDF and for an unimplemented enctype.
 /// [`Error::TooMany`] is returned for more than [`MAX_CERTIFICATES`](super::MAX_CERTIFICATES)
 /// certificates in the signed set and for more than 1,024 configured anchors or intermediates, and
 /// [`Error::Signature`] for a content whose digest differs from the signed one or a signature that
