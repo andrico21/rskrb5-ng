@@ -730,29 +730,41 @@ mod tests {
             1,
             vec!["user".to_owned()],
         )));
-        for (class, byte) in [
-            ("alnum", 'a'),
-            ("alpha", 'a'),
-            ("blank", '\t'),
-            ("cntrl", '\u{1}'),
-            ("graph", '!'),
-            ("lower", 'a'),
-            ("print", ' '),
-            ("punct", '!'),
-            ("space", '\n'),
-            ("upper", 'A'),
-            ("xdigit", 'f'),
+        for (class, member, other) in [
+            ("alnum", 'a', '!'),
+            ("alpha", 'a', '1'),
+            ("blank", '\t', '\n'),
+            ("cntrl", '\u{1}', 'a'),
+            ("digit", '7', 'a'),
+            ("graph", '!', ' '),
+            ("lower", 'a', 'A'),
+            ("print", ' ', '\u{1}'),
+            ("punct", '!', 'a'),
+            ("punct", '-', 'a'),
+            ("space", '\n', 'a'),
+            ("space", '\u{b}', 'a'),
+            ("space", '\u{c}', 'a'),
+            ("upper", 'A', 'a'),
+            ("xdigit", 'f', 'g'),
         ] {
             // Given a line whose realm pattern holds the class between two letters.
             let file = format!("user@EXAMPLE.ORG realm=X[[:{class}:]]Y\n").into_bytes();
-            let server = Principal::new(
-                format!("X{byte}Y"),
-                3,
-                vec!["HTTP".to_owned(), "h".to_owned()],
+            let selector = K5Identity::from_bytes(file);
+            let against = |byte: char| {
+                let server = Principal::new(
+                    format!("X{byte}Y"),
+                    3,
+                    vec!["HTTP".to_owned(), "h".to_owned()],
+                );
+                selector.choose(&request(&server, &[]))
+            };
+            // When it is matched, Then a member of the class matches and another byte does not.
+            assert_eq!(against(member)?, wanted, "[:{class}:] against {member:?}");
+            assert_eq!(
+                against(other)?,
+                Selection::NoHandle,
+                "[:{class}:] against {other:?}"
             );
-            // When it is matched, Then a member of the class matches.
-            let chosen = K5Identity::from_bytes(file).choose(&request(&server, &[]))?;
-            assert_eq!(chosen, wanted, "[:{class}:] against {byte:?}");
         }
         let file = b"user@EXAMPLE.ORG service=HTTP\n".to_vec();
         let selector = K5Identity::from_bytes(file);
