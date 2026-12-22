@@ -474,11 +474,18 @@ mod tests {
     };
 
     use hickory_resolver::{
+        ResolverBuilder, TokioResolver,
         config::ResolveHosts,
+        net::runtime,
         proto::{ProtoError, rr::Name},
     };
 
-    use super::{locate_resolver, owner_name, system_stand_in::StandIn, txt_resolver};
+    use super::{
+        locate_resolver, owner_name, system_builder,
+        system_stand_in::{self, StandIn},
+        txt_resolver,
+    };
+    use crate::error::Client as ClientError;
 
     /// The characters the generated texts are made of.
     ///
@@ -642,5 +649,51 @@ mod tests {
             );
         }
         Ok(())
+    }
+
+    /// FU-TST-P91 (C30-U2-07): with no stand-in set, the builder of the system resolver is the
+    /// dependency's own call, on every machine.
+    ///
+    /// Each test above sets a stand-in ([`system`]) so that it builds the same resolver wherever it
+    /// runs, and none of them reaches the production line of `system_builder`: the call of
+    /// `TokioResolver::builder_tokio` and the mapping of its error. A mutant that fails every
+    /// discovery with the system resolver survived the whole tree. This test compares the line with
+    /// the dependency's own call, so that it holds on a machine whose configuration can be read and
+    /// on one whose cannot (a missing, empty or nameserver-less `/etc/resolv.conf`, a `search` entry
+    /// that the name rule refuses): with the stand-in off, both builders are `Ok` with the same
+    /// options that `resolv.conf` sets (`ndots`, `timeout`, `attempts`, `edns0`), or both are `Err`
+    /// and the `DnsResolverConfig` of ours holds the text of the error of theirs. The stand-in is a thread-local, empty on a test's own thread (`libtest` gives every
+    /// test a thread of its own, measured with the toolchain 1.100.0, `--test-threads=1`
+    /// included), so a stand-in that leaked into production would answer for the machine and be
+    /// seen here.
+    ///
+    /// On Windows and on macOS the two calls read the same system source within one test (the
+    /// adapters and the registry, the System Configuration store: `system_conf/windows.rs` and
+    /// `apple.rs` of `hickory-resolver` 0.26.3), so the comparison holds there too, but what a
+    /// hosted runner's source holds is not observable here.
+    #[test]
+    fn the_system_builder_without_a_stand_in_is_the_dependencys_own() {
+        assert!(
+            system_stand_in::current().is_none(),
+            "a stand-in is set on the thread of a test that has set none"
+        );
+        let options = |built: Result<ResolverBuilder<runtime::TokioRuntimeProvider>, String>| {
+            built.map(|mut builder| {
+                let read = builder.options_mut();
+                (read.ndots, read.timeout, read.attempts, read.edns0)
+            })
+        };
+        let ours = options(system_builder().map_err(|error| {
+            if let ClientError::DnsResolverConfig(text) = error {
+                text
+            } else {
+                "an error of another variant than DnsResolverConfig".to_owned()
+            }
+        }));
+        let theirs = options(TokioResolver::builder_tokio().map_err(|source| source.to_string()));
+        assert_eq!(
+            ours, theirs,
+            "the system builder is not the dependency's own"
+        );
     }
 }
