@@ -1029,12 +1029,12 @@ mod tests {
             .ok_or("oversized profile accepted")?;
         assert!(
             matches!(
-                failure,
+                &failure,
                 Failure::OutputTooLarge {
-                    interface: _,
-                    id: _,
-                    limit: _
-                }
+                    interface: Interface::ProfileProvider,
+                    id,
+                    limit: MAX_INCLUDE_BYTES
+                } if id == "site"
             ),
             "{failure}"
         );
@@ -2074,14 +2074,14 @@ mod tests {
             crypto::CryptoPolicy,
             error::{Extensions as Failure, Policy},
             extensions::{
-                ClientPreauth, Event, Extension, Interface, MAX_PREAUTH_ROUNDS, PreauthInput,
-                PreauthState, ProviderError, Refusal, Registry,
+                ClientPreauth, Event, Extension, Interface, MAX_PADATA_BYTES, MAX_PADATA_OUTPUTS,
+                MAX_PREAUTH_ROUNDS, PreauthInput, PreauthState, ProviderError, Refusal, Registry,
             },
         };
 
         use super::{
-            Arc, Recorder, consulted_then, observed, recorded, refuses_registration,
-            registration_names_the_interface,
+            Arc, Recorder, Verdict, consulted_then, observed, recorded, refuses_output,
+            refuses_registration, registration_names_the_interface,
         };
 
         /// A mechanism whose rounds answer with `answer(round, calls)`.
@@ -2249,6 +2249,97 @@ mod tests {
             Ok(())
         }
 
+        /// A PA type the outgoing admission passes and the policy permits.
+        const BOUNDED: i32 = 133;
+        /// A PA type of no mechanism of the library that the admission passes.
+        const ONE: i32 = 1_000;
+        /// A second such PA type.
+        const TWO: i32 = 1_001;
+        /// A third such PA type.
+        const THREE: i32 = 1_002;
+
+        /// The answer of a mechanism is bounded in count and size and holds only PA types it
+        /// registered: each row names the types, the answer and how the session treats it.
+        fn answers_are_bounded_and_registered(
+            config: &Config,
+            policy: &CryptoPolicy,
+        ) -> Result<(), Box<dyn Error>> {
+            let huge = vec![0_u8; MAX_PADATA_BYTES + 1];
+            let small = vec![0x01_u8];
+            for (types, answer, verdict) in [
+                (
+                    &[BOUNDED][..],
+                    vec![(1_i32, small.clone())],
+                    Verdict::Malformed,
+                ),
+                (&[BOUNDED], vec![(BOUNDED, huge.clone())], Verdict::TooLarge),
+                (
+                    &[BOUNDED],
+                    vec![(BOUNDED, small.clone()); 17],
+                    Verdict::TooLarge,
+                ),
+                (
+                    &[BOUNDED],
+                    vec![(BOUNDED, small.clone()), (BOUNDED, huge.clone())],
+                    Verdict::TooLarge,
+                ),
+                (
+                    &[BOUNDED],
+                    vec![(BOUNDED, huge), (BOUNDED, small.clone())],
+                    Verdict::TooLarge,
+                ),
+                (&[ONE], vec![(ONE, small.clone())], Verdict::Accepted),
+                (&[ONE], vec![(TWO, small.clone())], Verdict::Malformed),
+                (
+                    &[ONE],
+                    vec![(ONE, small.clone()), (TWO, small.clone())],
+                    Verdict::Malformed,
+                ),
+                (
+                    &[ONE],
+                    vec![(TWO, small.clone()), (ONE, small)],
+                    Verdict::Malformed,
+                ),
+            ] {
+                let row = format!("{types:?} answers {answer:?}");
+                let (mut bounded, recorder) = observed()?;
+                let count = answer.len();
+                bounded.register(mechanism("bounded", types, answer))?;
+                let mut session = bounded.preauth_session(config, policy);
+                let first = types.first().copied().ok_or("a mechanism has a type")?;
+                let result = session.respond(first, &[], b"body");
+                assert_eq!(
+                    recorded(&recorder)?,
+                    consulted_then(Interface::ClientPreauth, "bounded", verdict.refusal()),
+                    "{row}"
+                );
+                match (verdict, result) {
+                    (Verdict::Accepted, Ok(Some(output))) => {
+                        assert_eq!(output.len(), count, "{row}");
+                    }
+                    (Verdict::Malformed, Err(failure)) => assert!(
+                        refuses_output(&failure, Interface::ClientPreauth, "bounded"),
+                        "{row}: {failure}"
+                    ),
+                    // Both causes name MAX_PADATA_BYTES; only the size cause pins it.
+                    (Verdict::TooLarge, Err(failure)) => assert!(
+                        matches!(
+                            &failure,
+                            Failure::OutputTooLarge {
+                                interface: Interface::ClientPreauth,
+                                id,
+                                limit
+                            } if id == "bounded"
+                                && (*limit == MAX_PADATA_BYTES || count > MAX_PADATA_OUTPUTS)
+                        ),
+                        "{row}: {failure}"
+                    ),
+                    (_, other) => return Err(format!("{row}: {other:?}").into()),
+                }
+            }
+            Ok(())
+        }
+
         /// A mechanism cannot register a D2 PA type or answer for a type it
         /// did not register, and its output is bounded.
         #[test]
@@ -2277,53 +2368,7 @@ mod tests {
             }
             let config = Config::parse("")?;
             let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
-            for (answer, too_large) in [
-                (vec![(1_i32, vec![0x01])], false),
-                (vec![(133_i32, vec![0; 0x0001_0001])], true),
-                (vec![(133_i32, vec![0x01]); 17], true),
-            ] {
-                let (mut bounded, recorder) = observed()?;
-                bounded.register(mechanism("bounded", &[133_i32], answer))?;
-                let mut session = bounded.preauth_session(&config, &policy);
-                let failure = session
-                    .respond(133, &[], b"body")
-                    .err()
-                    .ok_or("unbounded output accepted")?;
-                let reason = if too_large {
-                    Refusal::TooLarge
-                } else {
-                    Refusal::Malformed
-                };
-                assert_eq!(
-                    recorded(&recorder)?,
-                    consulted_then(Interface::ClientPreauth, "bounded", Some(reason)),
-                    "{failure}"
-                );
-                assert_eq!(
-                    matches!(
-                        failure,
-                        Failure::OutputTooLarge {
-                            interface: _,
-                            id: _,
-                            limit: _
-                        }
-                    ),
-                    too_large,
-                    "{failure}"
-                );
-                assert_eq!(
-                    matches!(
-                        failure,
-                        Failure::MalformedOutput {
-                            interface: _,
-                            id: _,
-                            reason: _
-                        }
-                    ),
-                    !too_large,
-                    "{failure}"
-                );
-            }
+            answers_are_bounded_and_registered(&config, &policy)?;
             let (mut unsupported, recorder) = observed()?;
             unsupported.register(mechanism("fast", &[136_i32], vec![(136_i32, vec![0x01])]))?;
             let mut session = unsupported.preauth_session(&config, &policy);
@@ -2530,6 +2575,40 @@ mod tests {
                 Some(vec![0x02]),
                 "selected mechanism answers"
             );
+            // A mechanism is skipped when ANY earlier KEPT one holds ANY of its types: the
+            // conflicting one may be the first or the last kept, and the shared type any of
+            // the types of either mechanism.
+            for (mechanisms, skipped) in [
+                (
+                    &[("a", &[ONE][..]), ("b", &[TWO]), ("c", &[TWO])][..],
+                    Some("c"),
+                ),
+                (&[("a", &[ONE]), ("b", &[TWO]), ("c", &[ONE])], Some("c")),
+                (&[("a", &[ONE]), ("b", &[TWO]), ("c", &[THREE])], None),
+                (&[("a", &[ONE, TWO]), ("b", &[TWO])], Some("b")),
+                (&[("a", &[TWO]), ("b", &[ONE, TWO])], Some("b")),
+                (&[("a", &[ONE, TWO]), ("b", &[TWO, THREE])], Some("b")),
+            ] {
+                let (mut crowded, crowd) = observed()?;
+                for (id, types) in mechanisms {
+                    crowded.register(mechanism(id, types, Vec::new()))?;
+                }
+                drop(crowded.preauth_session(&config, &policy));
+                let expected: Vec<String> = skipped
+                    .map(|id| {
+                        format!(
+                            "{:?}",
+                            Event::Refused {
+                                interface: Interface::ClientPreauth,
+                                id,
+                                reason: Refusal::Conflict,
+                            }
+                        )
+                    })
+                    .into_iter()
+                    .collect();
+                assert_eq!(recorded(&crowd)?, expected, "{mechanisms:?}");
+            }
             Ok(())
         }
     }
