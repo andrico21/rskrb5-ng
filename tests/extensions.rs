@@ -471,7 +471,40 @@ mod tests {
             Selection::Cache(0),
             "disabled selector skipped"
         );
+        // An unset or empty default realm reaches a selector as none.
+        let spy = Arc::new(Spy(Mutex::new(Vec::new())));
+        let mut watching = Registry::new();
+        watching.register(Extension::CacheSelector(Arc::<Spy>::clone(&spy)))?;
+        for text in [
+            "",
+            "[libdefaults]\n default_realm =\n",
+            "[libdefaults]\n default_realm = D.ORG\n",
+        ] {
+            drop(watching.select_cache(&Config::parse(text)?, &server, &caches)?);
+        }
+        assert_eq!(
+            *spy.0.lock().map_err(|_poisoned| "poisoned")?,
+            [None, None, Some("D.ORG".to_owned())],
+            "default realm"
+        );
         Ok(())
+    }
+
+    /// A selector that records the default realm of each request and answers nothing.
+    struct Spy(Mutex<Vec<Option<String>>>);
+
+    impl CacheSelector for Spy {
+        fn id(&self) -> &'static str {
+            "spy"
+        }
+
+        fn choose(&self, request: &SelectionRequest<'_>) -> Result<Selection, ProviderError> {
+            self.0
+                .lock()
+                .map_err(|_poisoned| "poisoned")?
+                .push(request.default_realm.map(str::to_owned));
+            Ok(Selection::NoHandle)
+        }
     }
 
     /// The `realm` and `hostname` built-ins follow MIT's rules.
@@ -499,6 +532,35 @@ mod tests {
                 expected,
                 "{}",
                 server.principal_string()
+            );
+        }
+        // Realms are compared exactly (MIT `ccselect_realm.c:65`, `data_eq`); an empty server realm
+        // is a referral realm and gets no answer (`ccselect_realm.c:53`); a cache with an empty
+        // realm is no domain tail of a host that ends in a dot (stricter than
+        // `ccselect_hostname.c:101`, which matches the empty tail).
+        let empty = [cache("a", "")];
+        let lower = [cache("a", "example.org")];
+        for (server, candidates, row) in [
+            (
+                web("h.example.org", ""),
+                &empty[..],
+                "an empty server realm",
+            ),
+            (
+                web("www.other.net", "EXAMPLE.ORG"),
+                &lower,
+                "a realm in another case",
+            ),
+            (
+                web("h.example.org.", ""),
+                &empty,
+                "an empty cache realm after a dot",
+            ),
+        ] {
+            assert_eq!(
+                registry.select_cache(&config, &server, candidates)?,
+                Selection::NoHandle,
+                "{row}"
             );
         }
         assert!(
@@ -591,6 +653,36 @@ mod tests {
             Selection::Cache(0),
             "no line: heuristic realm"
         );
+        // A cache is the wanted principal's when realm and components are equal, whatever its
+        // name type (MIT `krb5_principal_compare`): bob of another realm is not.
+        let server = web("www.example.org", "EXAMPLE.ORG");
+        let typed = CacheCandidate::new(
+            "MEMORY:typed",
+            Principal::new("EXAMPLE.ORG", 2, vec!["bob".to_owned()]),
+        );
+        assert_eq!(
+            registry.select_cache(&config, &server, &[typed])?,
+            Selection::Cache(0),
+            "name type ignored"
+        );
+        assert_eq!(
+            registry.select_cache(&config, &server, &[cache("bob", "OTHER.ORG")])?,
+            Selection::Principal(Box::new(Principal::new(
+                "EXAMPLE.ORG",
+                1,
+                vec!["bob".to_owned()]
+            ))),
+            "another realm is another principal"
+        );
+        assert_eq!(
+            registry.select_cache(
+                &config,
+                &server,
+                &[cache("bob", "EXAMPLE.ORG"), cache("bob", "EXAMPLE.ORG")]
+            )?,
+            Selection::Cache(0),
+            "the first cache of the wanted principal"
+        );
         Ok(())
     }
 
@@ -679,6 +771,12 @@ mod tests {
             selector.choose(&request(&plain, &[]))?,
             Selection::NoHandle,
             "NT-PRINCIPAL server"
+        );
+        let nameless = Principal::new("EXAMPLE.ORG", 3, vec!["HTTP".to_owned()]);
+        assert_eq!(
+            selector.choose(&request(&nameless, &[]))?,
+            Selection::NoHandle,
+            "a host-based server needs a host (MIT `check_constraint`)"
         );
         Ok(())
     }
