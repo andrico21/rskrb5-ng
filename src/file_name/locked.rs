@@ -12,6 +12,8 @@
 //! on Windows; MIT krb5 uses `fcntl` record locks, which do not interact with
 //! them on Linux, so MIT and this crate serialize only through the atomic
 //! rename.
+//!
+//! [`super::write_private`]: crate::file_name::write_private
 
 use core::mem;
 #[cfg(unix)]

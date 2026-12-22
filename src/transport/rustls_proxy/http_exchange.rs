@@ -26,6 +26,12 @@
 //! # Cancel safety
 //!
 //! Dropping the future closes the connection; the request may have been delivered.
+//!
+//! [`HttpExchange`]: crate::http::wire::HttpExchange
+//! [`HttpExchange::connect`]: crate::http::wire::HttpExchange::connect
+//! [`TlsChannel`]: crate::http::wire::TlsChannel
+//! [`Error::UnsupportedScheme`]: crate::error::HttpExchange::UnsupportedScheme
+//! [`Error::NoAnchors`]: crate::error::HttpExchange::NoAnchors
 
 use alloc::sync::Arc;
 use core::{error::Error as StdError, future::poll_fn, pin::Pin, task::Poll, time::Duration};

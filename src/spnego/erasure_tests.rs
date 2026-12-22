@@ -271,7 +271,11 @@ fn rejected_constructors_adopt_plaintext() -> Result<(), Error> {
 thread_local! {
     /// Allocation admission records, before any subsequent plaintext append.
     static CAPACITIES: RefCell<Vec<(&'static str, usize, usize)>> = const { RefCell::new(Vec::new()) };
-    /// Drop events scoped to this test thread, never mixed with another operation.
+    /// Erasures observed on this test thread.
+    ///
+    /// The drop of a staging block and the erasure of a value a setter replaces or clears.
+    /// Token destructors report to [DROPS] instead, so an operation's list is never mixed with
+    /// another operation's.
     static EVENTS: RefCell<Vec<(&'static str, usize, bool)>> = const { RefCell::new(Vec::new()) };
     /// Erasures made by the destructors of tokens, kept apart so that a token dropped by one
     /// operation of this test does not add an event to another operation's list.

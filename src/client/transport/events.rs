@@ -5,6 +5,8 @@
 //! semantics of a Tokio task-local, without its item macro, which the secret-Debug
 //! audit cannot read through). Every event carries a step, a protocol, a size and one
 //! [`Identity`] (a realm or an endpoint), never request or reply bytes.
+//!
+//! [`Identity`]: crate::trace::Identity
 
 use core::future::poll_fn;
 use std::{

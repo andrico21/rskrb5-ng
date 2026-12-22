@@ -123,7 +123,7 @@ pub(super) fn parse(input: &str) -> Result<Config, Error> {
 /// Parse caller text, equivalent to gokrb5's `NewFromString`.
 ///
 /// # Errors
-/// Returns the bounded profile-composition errors of [`Self::parse`].
+/// Returns the bounded profile-composition errors of [`Config::parse`].
 pub(super) fn from_string(input: &str) -> Result<Config, Error> {
     Config::parse(input)
 }
@@ -131,7 +131,7 @@ pub(super) fn from_string(input: &str) -> Result<Config, Error> {
 /// Load an explicit path, equivalent to gokrb5's `Load`.
 ///
 /// # Errors
-/// Returns the pathful I/O and composition errors of [`Self::load`].
+/// Returns the pathful I/O and composition errors of [`Config::load`].
 pub(super) fn from_path<P>(path: P) -> Result<Config, Error>
 where
     P: AsRef<Path>,
@@ -166,7 +166,7 @@ where
 /// Parse a profile with explicit secure-unsupported handling.
 ///
 /// # Errors
-/// Returns the errors of [`Self::parse`], including Camellia errors in strict mode.
+/// Returns the errors of [`Config::parse`], including Camellia errors in strict mode.
 pub(super) fn parse_with_mode(input: &str, mode: ParseMode) -> Result<Config, Error> {
     Config::parse_with_roots_mode(input, [], mode)
 }

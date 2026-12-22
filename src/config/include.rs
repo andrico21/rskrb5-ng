@@ -46,7 +46,8 @@ where
 /// Replace every directive in `input` with what it names, recursively.
 ///
 /// # Errors
-/// Returns the [`Self::include_file`] or [`Self::include_dir`] error of the
+/// Returns the [`include_file`](super::include_source::include_file) or
+/// [`include_dir`](super::include_source::include_dir) error of the
 /// first directive whose target cannot be read or breaks a limit.
 pub(super) fn expand(this: &mut IncludeExpansion, input: &str, depth: usize) -> Result<(), Error> {
     let mut state = profile_syntax::State::with_modules(Arc::clone(&this.modules));
@@ -100,7 +101,8 @@ pub(super) fn expand(this: &mut IncludeExpansion, input: &str, depth: usize) -> 
 /// What one directive contributes to the expanded text.
 ///
 /// # Errors
-/// Returns the [`Self::include_file`] or [`Self::include_dir`] error for
+/// Returns the [`include_file`](super::include_source::include_file) or
+/// [`include_dir`](super::include_source::include_dir) error for
 /// the directive's target.
 pub(super) fn splice(
     this: &mut IncludeExpansion,
