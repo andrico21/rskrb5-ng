@@ -5,18 +5,22 @@
 //! lookup of the address to the forward lookup; `qualify_shortname` gives the
 //! domain suffix of a one-label name that no lookup answered.
 
+use alloc::sync::Arc;
 use core::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    panic::AssertUnwindSafe,
     str::FromStr as _,
 };
 use std::{
     fs::File,
     io::{self, Read as _},
+    panic::catch_unwind,
     path::Path,
+    sync::{Mutex, PoisonError},
 };
 
 use hickory_resolver::{TokioResolver, config::ResolveHosts, proto::rr};
-use tokio::runtime::Handle;
+use tokio::{runtime::Handle, task::JoinHandle};
 
 use crate::{
     client::transport::Tokio,
@@ -344,7 +348,12 @@ where
     /// would stall every other task of the worker. A call polled with no runtime, which can still
     /// be answered by the table alone, reads on the polling thread. A read that the pool does not
     /// complete (its task panicked or was cancelled by a shutdown of the runtime) is an empty
-    /// table, as a file that cannot be read is, and every lookup then goes to DNS.
+    /// table, as a file that cannot be read is, and every lookup then goes to DNS. A pool that
+    /// cannot be given a thread by the OS makes `spawn_blocking` panic (`OS can't spawn worker
+    /// thread`, tokio 1.54.1 `runtime/blocking/pool.rs`): the call catches that panic and reads on
+    /// the polling thread, as it does with no runtime, so no panic reaches the caller (a build
+    /// with `panic = "abort"` cannot catch it, as no panic can be caught there; the default panic
+    /// hook still prints its message).
     ///
     /// # Cancel safety
     ///
@@ -356,7 +365,7 @@ where
     async fn hosts(&mut self) -> &HostsTable {
         if let Some(read) = self.table.take() {
             self.hosts = match Handle::try_current() {
-                Ok(runtime) => runtime.spawn_blocking(read).await.unwrap_or_default(),
+                Ok(runtime) => read_on_pool(read, |work| runtime.spawn_blocking(work)).await,
                 Err(_outside) => read(),
             };
         }
@@ -374,6 +383,46 @@ where
             Some(resolver) => Ok(resolver),
             empty => Ok(empty.insert((self.build)()?)),
         }
+    }
+}
+
+/// What the blocking pool is asked to run.
+type Work = Box<dyn FnOnce() -> HostsTable + Send>;
+
+/// The reader, once, out of `slot`; `None` when another holder of the slot took it first.
+fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
+/// The table that `read` makes, read by the pool that `spawn` hands the work to, or on the polling
+/// thread when the pool is refused a thread.
+///
+/// `spawn_blocking` of tokio 1.54.1 panics when the OS refuses the pool a thread (`OS can't spawn
+/// worker thread`, `runtime/blocking/pool.rs:381-388`), and it does so after the task has been put
+/// in the queue of the pool, where it stays and runs when a thread of the pool becomes free. So the
+/// reader is not given to the pool: it stays in a slot that the pool's work empties when it runs,
+/// and the call empties when the spawn panicked, whichever comes first reads and the other finds
+/// nothing. A read that the pool does not complete (its task panicked or was cancelled by a
+/// shutdown of the runtime) is an empty table.
+///
+/// # Cancel safety
+///
+/// cancel-safe: a call dropped while the read runs on the pool leaves the work to end on its own.
+async fn read_on_pool<H, S>(read: H, spawn: S) -> HostsTable
+where
+    H: FnOnce() -> HostsTable + Send + 'static,
+    S: FnOnce(Work) -> JoinHandle<HostsTable>,
+{
+    let slot = Arc::new(Mutex::new(Some(read)));
+    let pooled = Arc::clone(&slot);
+    let work: Work =
+        Box::new(move || take(&pooled).map_or_else(HostsTable::default, |reader| reader()));
+    match catch_unwind(AssertUnwindSafe(|| spawn(work))) {
+        Ok(handle) => {
+            drop(slot);
+            handle.await.unwrap_or_default()
+        }
+        Err(_refused) => take(&slot).map_or_else(HostsTable::default, |reader| reader()),
     }
 }
 
@@ -881,7 +930,14 @@ mod tests {
         task::{Context, Poll, Waker},
         time::Duration,
     };
-    use std::{env, fs, io, panic::resume_unwind, path::PathBuf, process, sync::OnceLock, thread};
+    use std::{
+        env, fs, io,
+        panic::resume_unwind,
+        path::PathBuf,
+        process,
+        sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+        thread,
+    };
 
     use hickory_resolver::proto::rr::Name;
     use tokio::{net::UdpSocket, runtime::Handle, task::JoinHandle, time::timeout};
@@ -890,7 +946,7 @@ mod tests {
     use super::SYSTEM_HOSTS;
     use super::{
         CanonicalizationPolicy, HostsLine, HostsTable, MAX_HOSTS_BYTES, ResolveHosts, Sources,
-        asked_address, expand_resolver, host_text, read_bounded, reverse_name,
+        Work, asked_address, expand_resolver, host_text, read_bounded, read_on_pool, reverse_name,
     };
     use crate::{
         client::transport::Tokio,
@@ -2062,6 +2118,66 @@ mod tests {
         .await??;
         assert_eq!(name, "kdc.corp.example");
         assert!(dns.questions() > 0, "the question was not asked");
+        Ok(())
+    }
+
+    /// The state of a lock whose holder may have panicked: the tests that share state through one
+    /// keep it consistent, so a poisoned lock is read as it is.
+    fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+        mutex.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// FU-DSC-P71 (C30-U3-01): a pool that cannot give the read a thread leaves the table read
+    /// inline, as it was before the read moved to the pool, and no panic escapes.
+    ///
+    /// `spawn_blocking` of tokio 1.54.1 (`runtime/blocking/pool.rs`, `spawn_blocking`) panics `OS
+    /// can't spawn worker thread` when the OS refuses a thread (a process at its `RLIMIT_NPROC`, a
+    /// cgroup `pids.max`), and the task is then still in the queue of the pool. The spawner of this
+    /// test does the same: it keeps the work, as the queue does, and unwinds (`resume_unwind` runs
+    /// no panic hook). The answer is the table of the file, read on the polling thread, and the
+    /// work that a thread of the pool runs later finds the read taken and reads nothing.
+    #[tokio::test]
+    async fn a_refused_pool_thread_reads_the_table_inline() -> Result<(), Box<dyn Error>> {
+        let polling = thread::current().id();
+        let reads = Arc::new(AtomicUsize::new(0));
+        let ran_on = Arc::new(OnceLock::new());
+        let queue: Arc<Mutex<Vec<Work>>> = Arc::default();
+        let (counted, recorder, queued) =
+            (Arc::clone(&reads), Arc::clone(&ran_on), Arc::clone(&queue));
+        // The call runs as a task, so that a panic that escapes it is an error to assert on.
+        let table = tokio::spawn(read_on_pool(
+            move || {
+                let _before = counted.fetch_add(1, Ordering::SeqCst);
+                let _first = recorder.set(thread::current().id());
+                HostsTable::parse("10.0.0.5 kdc.example.com kdc\n")
+            },
+            move |work| {
+                locked(&queued).push(work);
+                resume_unwind(Box::new(
+                    "OS can't spawn worker thread: Resource temporarily unavailable (os error 11)"
+                        .to_owned(),
+                ))
+            },
+        ))
+        .await
+        .map_err(|error| format!("the refusal of the pool escaped the call: {error}"))?;
+        assert_eq!(
+            table.hosts_address("kdc").map(|line| line.address),
+            Some("10.0.0.5".parse()?),
+            "the table was not read"
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 1);
+        assert_eq!(ran_on.get(), Some(&polling), "the read did not run inline");
+        let queued_work: Vec<Work> = locked(&queue).drain(..).collect();
+        assert_eq!(queued_work.len(), 1, "the work was not queued");
+        for work in queued_work {
+            assert_eq!(work(), HostsTable::default(), "the queued work read again");
+        }
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "the queued work read again"
+        );
         Ok(())
     }
 
