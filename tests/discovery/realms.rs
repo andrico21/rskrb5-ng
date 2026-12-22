@@ -4,6 +4,7 @@
 extern crate alloc;
 
 use alloc::sync::Arc;
+use std::sync::Mutex;
 
 use hickory_resolver::proto::{op::ResponseCode, rr::RecordType};
 use rskrb5_ng::{
@@ -219,6 +220,22 @@ impl HostRealm for Mapper {
     }
 }
 
+/// A registered mapper that is named like a built-in module, declines and counts its questions.
+struct Namesake(Mutex<usize>);
+
+impl HostRealm for Namesake {
+    fn id(&self) -> &'static str {
+        "dns"
+    }
+
+    fn realms(&self, _query: &RealmQuery<'_>) -> Result<Option<Vec<String>>, ProviderError> {
+        let mut asked = self.0.lock().map_err(|_poisoned| "poisoned")?;
+        *asked = asked.saturating_add(1);
+        drop(asked);
+        Ok(None)
+    }
+}
+
 /// MIT-authz-6, MIT-plugin-3: registered mappers, then `[domain_realm]`, then `default_realm`.
 #[tokio::test]
 async fn the_provider_chain_is_registry_then_profile_then_default() -> Result<(), TestError> {
@@ -255,6 +272,16 @@ async fn the_provider_chain_is_registry_then_profile_then_default() -> Result<()
         )
     );
     assert_eq!(dns.questions()?, Vec::<String>::new());
+    // A mapper named like a built-in module (`dns`) is one module without `[plugins]` controls:
+    // it is asked once per question, not once for each name that spells it.
+    let namesake = Arc::new(Namesake(Mutex::new(0)));
+    let mut named = Registry::new();
+    named.register(Extension::HostRealm(Arc::<Namesake>::clone(&namesake)))?;
+    assert_eq!(
+        resolver.host_realm(Some(&named), "unmapped.example.org")?,
+        None
+    );
+    assert_eq!(*namesake.0.lock().map_err(|_poisoned| "poisoned")?, 1);
     Ok(())
 }
 
