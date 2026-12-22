@@ -1603,7 +1603,8 @@ mod tests {
         Ok(())
     }
 
-    /// The first provider with an answer ends the consultation: the ones behind it are not asked.
+    /// A provider that declines passes the question on; the first provider with an answer ends
+    /// the consultation: the ones behind it are not asked.
     #[test]
     fn first_answer_ends_the_consultation() -> Result<(), Box<dyn Error>> {
         let config = Config::parse("")?;
@@ -1611,12 +1612,15 @@ mod tests {
         let request = LocateRequest::new("R", LocateService::Kdc, LocateTransport::Tcp);
         let (mut registry, recorder) = observed()?;
         let answer = vec![ServerAddress::new("kdc.example.org", 88)];
+        registry.register(Extension::HostRealm(Blank::numbered("blank", 0)))?;
         registry.register(Extension::HostRealm(Arc::new(Realms(Some(vec![
             "FIRST.ORG".to_owned(),
         ])))))?;
         registry.register(Extension::HostRealm(Arc::new(FailingRealms)))?;
+        registry.register(Extension::ServerLocator(Blank::numbered("blank", 0)))?;
         registry.register(Extension::ServerLocator(Arc::new(Locator(answer.clone()))))?;
         registry.register(Extension::ServerLocator(Arc::new(FailingLocator)))?;
+        registry.register(Extension::LocalAuth(Blank::numbered("blank", 0)))?;
         registry.register(Extension::LocalAuth(Arc::new(Local {
             id: "map",
             decision: Decision::Pass,
@@ -1640,9 +1644,17 @@ mod tests {
             (Interface::LocalAuth, "map"),
         ]
         .into_iter()
-        .flat_map(|(interface, id)| consulted_then(interface, id, None))
+        .flat_map(|(interface, id)| {
+            let mut events = consulted_declined(interface, "blank");
+            events.extend(consulted_then(interface, id, None));
+            events
+        })
         .collect();
-        assert_eq!(recorded(&recorder)?, expected, "only the first was asked");
+        assert_eq!(
+            recorded(&recorder)?,
+            expected,
+            "the decliner passed the question on and only the first answer was asked"
+        );
         Ok(())
     }
 
