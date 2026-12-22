@@ -385,7 +385,7 @@ where
     /// At most [`MAX_HOSTS_READS`] reads of the hosts file run at once in the process, whatever the
     /// number of calls and of runtimes: a call that has to read waits for one of the permits of
     /// [`HOSTS_READS`] before it asks the pool for a thread, and the permit stays with the read
-    /// until it has ended ([`read_on_pool`]). A call polled with no runtime reads on its own
+    /// until it has ended ([`table_on_pool`]). A call polled with no runtime reads on its own
     /// thread, which bounds it, and takes no permit, so it is never made to wait.
     ///
     /// # Cancel safety
@@ -401,7 +401,7 @@ where
         if let Some(read) = self.table.take() {
             self.hosts = match Handle::try_current() {
                 Ok(runtime) => {
-                    read_on_pool(&HOSTS_READS, read, |work| runtime.spawn_blocking(work)).await
+                    table_on_pool(&HOSTS_READS, read, |work| runtime.spawn_blocking(work)).await
                 }
                 Err(_outside) => read(),
             };
@@ -477,7 +477,7 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 ///
 /// cancel-safe: a call dropped while it waits for the permit holds none, and a call dropped after
 /// the pool has the work leaves the work to end on its own, with its permit.
-async fn read_on_pool<H, S>(reads: &'static Semaphore, reader: H, spawn: S) -> HostsTable
+async fn table_on_pool<H, S>(reads: &'static Semaphore, reader: H, spawn: S) -> HostsTable
 where
     H: FnOnce() -> HostsTable + Send + 'static,
     S: FnOnce(Work) -> JoinHandle<HostsTable>,
@@ -1022,7 +1022,7 @@ mod tests {
     use super::{
         CanonicalizationPolicy, HOSTS_READS, HostsLine, HostsTable, MAX_HOSTS_BYTES,
         MAX_HOSTS_READS, ResolveHosts, Sources, Work, asked_address, expand_resolver, host_text,
-        read_bounded, read_on_pool, reverse_name,
+        read_bounded, reverse_name, table_on_pool,
     };
     use crate::{
         client::transport::Tokio,
@@ -2269,7 +2269,7 @@ mod tests {
             Arc::clone(&queue),
         );
         // The call runs as a task, so that a panic that escapes it is an error to assert on.
-        let table = tokio::spawn(read_on_pool(
+        let table = tokio::spawn(table_on_pool(
             &LOCAL,
             move || {
                 let _before = counted.fetch_add(1, Ordering::SeqCst);
@@ -2356,7 +2356,7 @@ mod tests {
         let (started, running) = oneshot::channel();
         let (release, blocked) = mpsc::channel();
         let pool = Handle::current();
-        let mut call = Box::pin(read_on_pool(
+        let mut call = Box::pin(table_on_pool(
             &ONE,
             blocked_reader(started, blocked),
             |work| pool.spawn_blocking(work),
@@ -2397,7 +2397,7 @@ mod tests {
         let (started, running) = oneshot::channel();
         let (release, blocked) = mpsc::channel();
         let pool = Handle::current();
-        let mut first = Box::pin(read_on_pool(
+        let mut first = Box::pin(table_on_pool(
             &ONE,
             blocked_reader(started, blocked),
             |work| {
@@ -2407,7 +2407,7 @@ mod tests {
         ));
         assert!(poll_once(first.as_mut()).is_pending());
         timeout(Duration::from_secs(5), running).await??;
-        let mut second = Box::pin(read_on_pool(
+        let mut second = Box::pin(table_on_pool(
             &ONE,
             || HostsTable::parse("10.0.0.6 other.example.com other\n"),
             |work| {
@@ -2451,7 +2451,7 @@ mod tests {
         let pool = Handle::current();
         let table = timeout(
             Duration::from_secs(5),
-            read_on_pool(
+            table_on_pool(
                 &ONE,
                 || resume_unwind(Box::new("the reader ended without a table")),
                 |work| pool.spawn_blocking(work),
