@@ -142,8 +142,8 @@ const MAX_HOSTS_BYTES: u64 = 16 * 1024 * 1024;
 /// and 80 MB and 18 threads, and that other `spawn_blocking` did not wait; 100 calls over a file of
 /// 1 MiB were all answered in 0.4 s. 4 is a choice, not a measured optimum: it keeps a burst over
 /// the largest file near the 0.9 GB that the inline reads of 8 workers held, and a single call that
-/// no other read contends with takes as long as it did without the bound (60 ms for a file of
-/// 5 MiB, in both).
+/// no other read contends with takes as long as it did without the bound (a file of 5 MiB: 63 ms
+/// without and 64 ms with it, the medians of 8 runs each, which ranged from 56 to 71 ms).
 const MAX_HOSTS_READS: usize = 4;
 
 /// The permits of the reads of the hosts file, [`MAX_HOSTS_READS`] of them.
