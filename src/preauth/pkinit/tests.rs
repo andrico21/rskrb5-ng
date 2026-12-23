@@ -10,9 +10,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use ::cms::{content_info::ContentInfo, signed_data::SignedData};
 use der::{
     Decode as _, Encode,
-    asn1::{BitString, Uint as DerUint},
+    asn1::{Any, BitString, Uint as DerUint},
     pem,
 };
 use x509_cert::{Certificate, crl::CertificateList};
@@ -500,6 +501,18 @@ fn openssl_cms_signed_data_verifies() -> Result<(), TestError> {
         Err(Error::Malformed {
             structure: _,
             reason: _
+        })
+    ));
+    // A content-type attribute that names another type than the encapsulated content is
+    // refused as a signature, after the encapsulated type matched.
+    let mut info = ContentInfo::from_der(original)?;
+    let mut signed: SignedData = info.content.decode_as()?;
+    signed.encap_content_info.econtent_type = cms::AUTH_DATA;
+    info.content = Any::encode_from(&signed)?;
+    assert!(matches!(
+        cms::verify(&info.to_der()?, cms::AUTH_DATA, &context),
+        Err(Error::Signature {
+            what: "CMS message digest"
         })
     ));
     let other = KdcTrust::new(keys::pem_certificates(

@@ -122,8 +122,9 @@ pub(crate) fn request(
 /// even, below 2 or above 2^33 - 1), for an unknown KDF and for an unimplemented enctype.
 /// [`Error::TooMany`] is returned for more than [`MAX_CERTIFICATES`](super::MAX_CERTIFICATES)
 /// certificates in the signed set and for more than 1,024 configured anchors or intermediates, and
-/// [`Error::Signature`] for a content whose digest differs from the signed one, a signature that
-/// does not verify and an EC signer key whose point does not decode. The certificate errors
+/// [`Error::Signature`] for a content whose digest differs from the signed one, a content-type
+/// attribute that names another content type than the encapsulated one, a signature that does
+/// not verify and an EC signer key whose point does not decode. The certificate errors
 /// ([`Error::Certificate`], [`Error::Revoked`], [`Error::RevocationUnknown`], [`Error::KdcName`]
 /// and [`Error::KeyPurpose`]) refuse the KDC's certificate; [`Error::Certificate`] also refuses an
 /// RSA signer key of 1,024 bits or more but fewer than [`MIN_RSA_BITS`](super::MIN_RSA_BITS).
