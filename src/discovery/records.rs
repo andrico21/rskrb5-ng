@@ -742,12 +742,14 @@ mod tests {
     /// (Windows, Apple systems, Android) becomes the `Proto` variant of `NetError`, as the `?` of
     /// `Resolver::builder` makes it, and a `NetError` (the other Unix systems) stays as it is.
     #[test]
-    fn the_text_of_an_unreadable_system_configuration_is_the_builders_own()
-    -> Result<(), Box<dyn Error>> {
-        let proto = ProtoError::from("no name servers in the store");
-        assert_eq!(net_text(proto.clone()), NetError::Proto(proto).to_string());
-        let net = NetError::from("no nameservers found in config");
-        assert_eq!(net_text(net.clone()), net.to_string());
-        Ok(())
+    fn the_text_of_an_unreadable_system_configuration_is_the_builders_own() {
+        assert_eq!(
+            net_text(ProtoError::from("no name servers in the store")),
+            NetError::Proto(ProtoError::from("no name servers in the store")).to_string()
+        );
+        assert_eq!(
+            net_text(NetError::from("no nameservers found in config")),
+            NetError::from("no nameservers found in config").to_string()
+        );
     }
 }
