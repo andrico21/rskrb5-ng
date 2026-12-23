@@ -78,8 +78,9 @@ impl fmt::Debug for ReplyInput<'_> {
 /// Returns [`Error::Unavailable`] without the leaf, [`Error::Provider`] for a failure of the
 /// identity provider or of the signer, and [`Error::Random`] and [`Error::Malformed`] for a key
 /// generation or an encoding that fails. [`Error::Malformed`] is also returned for an identity
-/// certificate that is no canonical DER X.509 certificate: the identity constructors check the
-/// length and the size of the chain only.
+/// certificate that is no canonical DER X.509 certificate (`Identity::new` checks the number and
+/// the size of the certificates only; the PEM constructors refuse a certificate that does not
+/// decode, so one of theirs reaches this check only when it decodes but is not canonical).
 pub(crate) fn request(
     exchange: &Exchange,
     input: &RequestInput<'_>,
@@ -109,11 +110,15 @@ pub(crate) fn request(
 ///
 /// [`Error::Malformed`] is returned for a reply that is no DER PA-PK-AS-REP or carries a server DH
 /// nonce, for a signed content that is no DER `KDCDHKeyInfo`, for a `SignedData` that does not
-/// decode or breaks a rule of its verification (another content type, no signer or more than one,
-/// no signed attributes, signature and digest algorithms that disagree), for a trust anchor or
-/// intermediate that is no canonical DER certificate and for a trust CRL that is no DER CRL.
+/// decode or breaks a rule of its verification (another content type, no encapsulated content, no
+/// signer or more than one, no signed attributes, a content-type or message-digest attribute that
+/// is missing, repeated, has not exactly one value or does not decode, signature and digest
+/// algorithms that disagree), for a trust anchor or intermediate that is no canonical DER
+/// certificate and for a trust CRL that is no DER CRL.
 /// [`Error::UnsupportedAlgorithm`] is returned for a signature or digest algorithm of the signer
-/// that the scheme does not use, for an unknown KDF and for an unimplemented enctype.
+/// that the scheme does not use, for a signer key the scheme cannot use (under an ECDSA algorithm
+/// a key that is no P-256 or P-384 EC key, under an RSA one a key that is no RSA key), for an
+/// unknown KDF and for an unimplemented enctype.
 /// [`Error::TooMany`] is returned for more than [`MAX_CERTIFICATES`](super::MAX_CERTIFICATES)
 /// certificates in the signed set and for more than 1,024 configured anchors or intermediates, and
 /// [`Error::Signature`] for a content whose digest differs from the signed one or a signature that
@@ -143,8 +148,9 @@ pub(crate) fn reply_key(
 /// Returns [`Error::Anonymous`] for a reply without PA-PKINIT-KX, a PA-PKINIT-KX that is not in
 /// the reply key's enctype, does not decrypt or holds no key, and a session key that is not the
 /// key exchange; [`Error::UnsupportedAlgorithm`] for a reply key or a key of the PA-PKINIT-KX of
-/// no implemented enctype and [`Error::Crypto`] for a single-DES key (either) and for a key of the
-/// PA-PKINIT-KX whose length does not fit its enctype.
+/// no implemented enctype and [`Error::Crypto`] for a reply key or a key of the PA-PKINIT-KX of an
+/// enctype that the policy rejects for good (single DES, RC4-EXP and the raw DES3 types: enctypes
+/// 1 to 6, 8 and 24) and for a key of the PA-PKINIT-KX whose length does not fit its enctype.
 pub(crate) fn verify_anonymous(
     kx: Option<&[u8]>,
     reply_key: &EncryptionKey,

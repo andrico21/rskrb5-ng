@@ -3,6 +3,9 @@
 //! The request is framed for the realm ([`kkdcp::encode_request`]), posted with the
 //! realm's `http_anchors` under the transport timeout, and the reply's Kerberos
 //! message is taken out of its KDC-PROXY-MESSAGE ([`kkdcp::decode_reply`]).
+//!
+//! [`kkdcp::encode_request`]: crate::transport::kkdcp::encode_request
+//! [`kkdcp::decode_reply`]: crate::transport::kkdcp::decode_reply
 
 use core::{fmt, ptr};
 

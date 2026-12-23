@@ -107,8 +107,10 @@ pub(super) fn generate(group: DhGroup) -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), 
 /// group size.
 ///
 /// # Errors
-/// Returns [`Error::PublicValue`] for an invalid public value and [`Error::Malformed`] for an
-/// unusable private value.
+/// Returns [`Error::PublicValue`] for an invalid public value and for an EC private value of zero
+/// (its product is the identity), and [`Error::Malformed`] for an EC private value of the wrong
+/// length or that is no scalar and for a MODP private value longer than the group. A MODP private
+/// value of the group's length or shorter is not checked: an empty or zero one is accepted.
 pub(super) fn agree(
     group: DhGroup,
     secret: &[u8],

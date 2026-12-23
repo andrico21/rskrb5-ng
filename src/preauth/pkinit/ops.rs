@@ -55,7 +55,9 @@ pub(super) fn pem_crls(text: &[u8]) -> Result<Vec<Vec<u8>>, Error> {
 /// The software signer of a PEM EC key, checked against `certificate`.
 ///
 /// # Errors
-/// Returns [`Error::Identity`].
+/// Returns [`Error::Identity`] for a missing, unsupported or mismatched key and the errors of
+/// [`keys::software_signer`]: [`Error::Malformed`], [`Error::TooLarge`] and [`Error::TooMany`]
+/// for the PEM text.
 pub(super) fn software_signer(
     key: &[u8],
     certificate: Option<&Vec<u8>>,
@@ -271,8 +273,9 @@ pub(super) fn verify_anonymous(
 /// The implemented enctype `id`.
 ///
 /// # Errors
-/// Returns [`Error::Crypto`] for an enctype that the policy rejects for good (single DES) and
-/// [`Error::UnsupportedAlgorithm`] for another enctype that is not implemented.
+/// Returns [`Error::Crypto`] for an enctype that the policy rejects for good (single DES, RC4-EXP
+/// and the raw DES3 types: enctypes 1 to 6, 8 and 24) and [`Error::UnsupportedAlgorithm`] for
+/// another enctype that is not implemented.
 fn enctype(id: i32) -> Result<KerberosEtype, Error> {
     selection::enctype(id)
         .map_err(Crypto::from)?

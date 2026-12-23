@@ -78,6 +78,7 @@ mod tests {
                 "module = c:/x\n enable_only = a\n enable_only = c",
                 vec!["a", "c"],
             ),
+            ("enable_only = a\n enable_only = a", vec!["a"]),
         ] {
             let config = registry.parse_config(
                 &format!("[plugins]\n hostrealm = {{\n {body}\n }}\n"),

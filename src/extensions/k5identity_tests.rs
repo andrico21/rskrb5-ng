@@ -45,12 +45,27 @@ mod tests {
             ("", "a", false),
             ("a?c", "abc", true),
             ("a?c", "ac", false),
+            ("?", "/", true),
+            ("?", ".", true),
             ("*a*b", "xaxxb", true),
             ("*a*b", "xaxxbc", false),
             ("[a-c]x", "bx", true),
+            ("[a-c]x", "ax", true),
+            ("[a-c]x", "cx", true),
             ("[a-c]x", "dx", false),
+            ("[[:punct:]]", "-", true),
+            ("[[:punct:]]", "a", false),
+            ("[[:space:]]", "\u{b}", true),
+            ("[[:space:]]", "\u{c}", true),
             ("[!a]", "b", true),
             ("[!a]", "a", false),
+            ("[!]a]", "b", true),
+            ("[!]a]", "]", false),
+            ("[!]a]", "a", false),
+            ("[\\]]", "]", true),
+            ("[\\]]", "\\", false),
+            ("[a\\-c]", "-", true),
+            ("[a\\-c]", "b", false),
             ("[^a]", "a", false),
             ("[]a]", "]", true),
             ("[a-]", "-", true),
@@ -97,6 +112,11 @@ mod tests {
             chosen(file, &other, None)?,
             user("alice", "OTHER.ORG"),
             "first line"
+        );
+        assert_eq!(
+            chosen(b"bob@R\trealm=EXAMPLE.ORG\r\n", &web, None)?,
+            user("bob", "R"),
+            "a tab separates fields and a CRLF ends the line"
         );
         Ok(())
     }
@@ -178,11 +198,30 @@ mod tests {
             "bob\\\n",
             "bob\\n@R\n",
             "bob/@R\n",
+            "bo\\tb@R\n",
+            "bo\\bb@R\n",
+            "bo\\0b@R\n",
             "/bob@R\n",
             "a//b@R\n",
             "@R\n",
         ] {
             assert_eq!(choose(line.as_bytes(), &web, Some("D")), None, "{line}");
+        }
+        // At most MAX_NAMES (32) components match, as the doc of `parse_principal` says.
+        let components = |count: usize| {
+            (0..count)
+                .map(|index| format!("c{index}"))
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        for (count, matches) in [(32, true), (33, false)] {
+            let line = format!("{}@R\n", components(count));
+            let found = choose(line.as_bytes(), &web, None).map(|found| found.components.len());
+            assert_eq!(found, matches.then_some(count), "{count} components");
+        }
+        // A name that is not UTF-8 never matches, as a control character does not.
+        for line in [&b"bob@R\xff\n"[..], b"b\xffb@R\n"] {
+            assert_eq!(choose(line, &web, Some("D")), None, "{line:?}");
         }
         Ok(())
     }

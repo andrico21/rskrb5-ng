@@ -69,7 +69,8 @@ fn attribute(oid: ObjectIdentifier, value: Any) -> Result<Attribute, Error> {
 /// signed by `signer_identity`, or unsigned (RFC 6112 section 4.1.1) without one.
 ///
 /// # Errors
-/// Returns the encoding errors and the signer's failure.
+/// Returns [`Error::Malformed`] for a certificate of the identity that is no canonical DER X.509
+/// certificate, the encoding errors and the signer's failure ([`Error::Provider`]).
 pub(super) fn sign(
     content_type: ObjectIdentifier,
     content: &[u8],
@@ -187,7 +188,9 @@ pub(super) struct Context<'input> {
 /// # Errors
 /// Returns [`Error::TooLarge`], [`Error::TooMany`], [`Error::Malformed`],
 /// [`Error::Signature`], [`Error::UnsupportedAlgorithm`] for a signature or digest algorithm
-/// that the scheme does not use, and the chain errors.
+/// that the scheme does not use or a signer key it cannot use (under an ECDSA algorithm a key
+/// that is no P-256 or P-384 EC key, under an RSA one a key that is no RSA key), and the chain
+/// errors.
 pub(super) fn verify(
     bytes: &[u8],
     content_type: ObjectIdentifier,
@@ -318,8 +321,9 @@ fn signer_certificate(
 ///
 /// # Errors
 /// Returns [`Error::Malformed`], [`Error::Signature`], [`Error::UnsupportedAlgorithm`] for a
-/// signature or digest algorithm that the scheme does not use, and [`Error::Certificate`] for an
-/// RSA key below the size bound.
+/// signature or digest algorithm that the scheme does not use or a signer key it cannot use
+/// (under an ECDSA algorithm a key that is no P-256 or P-384 EC key, under an RSA one a key that
+/// is no RSA key), and [`Error::Certificate`] for an RSA key below the size bound.
 fn check_signature(
     signer: &SignerInfo,
     certificate: &Certificate,

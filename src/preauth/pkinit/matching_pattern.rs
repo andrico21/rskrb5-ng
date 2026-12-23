@@ -4,7 +4,7 @@
 //! `regcomp(REG_EXTENDED)`); here they run on the linear-time `regex` engine.
 //!
 //! The engine is not POSIX: a pattern is accepted only when both read it the
-//! same way. [`validate`] walks the pattern first and refuses what differs
+//! same way. `validate` walks the pattern first and refuses what differs
 //! (a backslash before anything but ASCII punctuation, which would be a
 //! back-reference or a Perl class, and before the punctuation GNU reads as an
 //! operator; `(?` groups; inside a bracket expression a

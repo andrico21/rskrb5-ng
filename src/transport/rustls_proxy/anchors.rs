@@ -9,7 +9,8 @@
 //! variable and passes `FILE:`/`DIR:` or [`RustlsTransport::with_pem_roots`]
 //! (MIT reads it with `secure_getenv`).
 //!
-//! [`RustlsTransport::with_pem_roots`]: super::RustlsTransport::with_pem_roots
+//! [`RustlsTransport::with_pem_roots`]:
+//!     crate::transport::rustls_proxy::RustlsTransport::with_pem_roots
 
 use std::{fs, io::Read as _, path::Path};
 

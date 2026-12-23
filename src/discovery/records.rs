@@ -85,12 +85,17 @@ pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioReso
 ///
 /// # Errors
 ///
-/// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built
-/// (`/etc/resolv.conf` is missing, lists no nameserver or has a `search` or `domain` entry that the
-/// name rule refuses). With an explicit `server` it never fails: the resolver is built from the
-/// address and port (`ResolverBuilder::build` of `hickory-resolver` 0.26.3 has a fallible step only
-/// with its `__tls` feature, which this crate does not enable), and a value that is no address is
-/// refused earlier, by [`crate::client::transport::Tokio::with_dns_server`].
+/// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built (the system
+/// resolver reads `/etc/resolv.conf` on Linux and the other Unix systems but macOS and Android, the
+/// System Configuration store on macOS and the network adapters on Windows, and cannot be built
+/// when that configuration cannot be read, when the file lists no name server or the store has no
+/// list of name servers or lists one that is no IP address, or when the last `search` or `domain`
+/// directive of the file, a search domain of the store or the search list or the domain of the
+/// adapters holds a name that the resolver refuses as a DNS name). With an explicit `server` it
+/// never fails: the resolver is built from the address and port (`ResolverBuilder::build` of
+/// `hickory-resolver` 0.26.3 has a fallible step only with its `__tls` feature, which this crate
+/// does not enable), and a value that is no address is refused earlier, by
+/// [`crate::client::transport::Tokio::with_dns_server`].
 pub(crate) fn dns_resolver_with_hosts(
     server: Option<(IpAddr, u16)>,
     use_hosts_file: ResolveHosts,
@@ -141,15 +146,14 @@ fn system_builder() -> Result<ResolverBuilder<runtime::TokioRuntimeProvider>, Er
 
 /// The configuration that a test stands in for the system's DNS configuration.
 ///
-/// The system resolver reads the machine's configuration (on Unix `/etc/resolv.conf`) and cannot be
-/// built where the file is missing, lists no nameserver or has a `search` or `domain` entry that
-/// the name rule refuses. The tests that pin the OPTIONS of a resolver of the system arm are not
-/// about the machine's name servers, so each stands in a one-server configuration
-/// ([`StandIn::serving`]) for the system's, and builds the same resolver with the same options on
-/// every machine
-/// (FU-TST-P81). The configuration is per thread, and `libtest` gives every test its own thread
-/// (measured with the toolchain 1.100.0, `--test-threads=1` included), so no test sees what another
-/// set; the drop of the stand-in clears it. A test that sets none builds the machine's resolver.
+/// The system resolver reads the machine's DNS configuration and cannot be built where that
+/// configuration cannot be read or is refused (`dns_resolver_with_hosts` says when). The tests
+/// that pin the OPTIONS of a resolver of the system arm are not about the machine's name servers,
+/// so each stands in a one-server configuration ([`StandIn::serving`]) for the system's, and builds
+/// the same resolver with the same options on every machine (FU-TST-P81). The configuration is per
+/// thread, and `libtest` gives every test its own thread (measured with the toolchain 1.100.0,
+/// `--test-threads=1` included), so no test sees what another set; the drop of the stand-in clears
+/// it. A test that sets none builds the machine's resolver.
 #[cfg(test)]
 pub(crate) mod system_stand_in {
     use core::{cell::RefCell, net::SocketAddr};
@@ -474,11 +478,18 @@ mod tests {
     };
 
     use hickory_resolver::{
+        ResolverBuilder, TokioResolver,
         config::ResolveHosts,
+        net::runtime,
         proto::{ProtoError, rr::Name},
     };
 
-    use super::{locate_resolver, owner_name, system_stand_in::StandIn, txt_resolver};
+    use super::{
+        locate_resolver, owner_name, system_builder,
+        system_stand_in::{self, StandIn},
+        txt_resolver,
+    };
+    use crate::error::Client as ClientError;
 
     /// The characters the generated texts are made of.
     ///
@@ -640,6 +651,57 @@ mod tests {
                 ResolveHosts::Never,
                 "{server:?}"
             );
+        }
+        Ok(())
+    }
+
+    /// FU-TST-P91 (C30-U2-07): with no stand-in set, the builder of the system resolver is the
+    /// dependency's own call, on every machine.
+    ///
+    /// Each test above sets a stand-in ([`system`]) so that it builds the same resolver wherever it
+    /// runs, and none of them reaches the production line of `system_builder`: the call of
+    /// `TokioResolver::builder_tokio` and the mapping of its error. A mutant that fails every
+    /// discovery with the system resolver survived the whole tree. This test compares the line with
+    /// the dependency's own call, so that it holds on a machine whose configuration can be read and
+    /// on one whose cannot (a missing, empty or nameserver-less `/etc/resolv.conf`, a last `search`
+    /// directive with an entry that the resolver refuses): with the stand-in off, both builders are
+    /// `Ok` with the same options that `resolv.conf` sets (`ndots`, `timeout`, `attempts`,
+    /// `edns0`), or both are `Err` and the `DnsResolverConfig` of ours holds the text of the error
+    /// of theirs. The stand-in is a thread-local, empty on a test's own thread (`libtest` gives
+    /// every test a thread of its own, measured with the toolchain 1.100.0, `--test-threads=1`
+    /// included), so a stand-in that leaked into production would answer for the machine and be
+    /// seen here.
+    ///
+    /// On Windows and on macOS the two calls read the same system source within one test (the
+    /// adapters and the registry, the System Configuration store: `system_conf/windows.rs` and
+    /// `apple.rs` of `hickory-resolver` 0.26.3), so the comparison holds there too, but what a
+    /// hosted runner's source holds is not observable here.
+    #[test]
+    fn the_system_builder_without_a_stand_in_is_the_dependencys_own() -> Result<(), Box<dyn Error>>
+    {
+        assert!(
+            system_stand_in::current().is_none(),
+            "a stand-in is set on the thread of a test that has set none"
+        );
+        let options = |built: Result<ResolverBuilder<runtime::TokioRuntimeProvider>, String>| {
+            built.map(|mut builder| {
+                let read = builder.options_mut();
+                (read.ndots, read.timeout, read.attempts, read.edns0)
+            })
+        };
+        let ours = options(system_builder().map_err(|error| {
+            if let ClientError::DnsResolverConfig(text) = error {
+                text
+            } else {
+                "an error of another variant than DnsResolverConfig".to_owned()
+            }
+        }));
+        let theirs = options(TokioResolver::builder_tokio().map_err(|source| source.to_string()));
+        if ours != theirs {
+            return Err(format!(
+                "the system builder is not the dependency's own: {ours:?} against {theirs:?}"
+            )
+            .into());
         }
         Ok(())
     }

@@ -12,6 +12,9 @@
 //! first blank or colon. This crate takes ASCII digits only and refuses a host that holds a
 //! blank, an ASCII control character or a colon that is not part of an IPv6 address, or that
 //! starts with white space.
+//!
+//! [`classify`]: crate::config::endpoint_text::classify
+//! [`parse_port`]: crate::config::endpoint_text::parse_port
 
 use core::net::Ipv6Addr;
 

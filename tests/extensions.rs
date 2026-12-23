@@ -471,7 +471,40 @@ mod tests {
             Selection::Cache(0),
             "disabled selector skipped"
         );
+        // An unset or empty default realm reaches a selector as none.
+        let spy = Arc::new(Spy(Mutex::new(Vec::new())));
+        let mut watching = Registry::new();
+        watching.register(Extension::CacheSelector(Arc::<Spy>::clone(&spy)))?;
+        for text in [
+            "",
+            "[libdefaults]\n default_realm =\n",
+            "[libdefaults]\n default_realm = D.ORG\n",
+        ] {
+            drop(watching.select_cache(&Config::parse(text)?, &server, &caches)?);
+        }
+        assert_eq!(
+            *spy.0.lock().map_err(|_poisoned| "poisoned")?,
+            [None, None, Some("D.ORG".to_owned())],
+            "default realm"
+        );
         Ok(())
+    }
+
+    /// A selector that records the default realm of each request and answers nothing.
+    struct Spy(Mutex<Vec<Option<String>>>);
+
+    impl CacheSelector for Spy {
+        fn id(&self) -> &'static str {
+            "spy"
+        }
+
+        fn choose(&self, request: &SelectionRequest<'_>) -> Result<Selection, ProviderError> {
+            self.0
+                .lock()
+                .map_err(|_poisoned| "poisoned")?
+                .push(request.default_realm.map(str::to_owned));
+            Ok(Selection::NoHandle)
+        }
     }
 
     /// The `realm` and `hostname` built-ins follow MIT's rules.
@@ -499,6 +532,35 @@ mod tests {
                 expected,
                 "{}",
                 server.principal_string()
+            );
+        }
+        // Realms are compared exactly (MIT `ccselect_realm.c:65`, `data_eq`); an empty server realm
+        // is a referral realm and gets no answer (`ccselect_realm.c:53`); a cache with an empty
+        // realm is no domain tail of a host that ends in a dot (stricter than
+        // `ccselect_hostname.c:101`, which matches the empty tail).
+        let empty = [cache("a", "")];
+        let lower = [cache("a", "example.org")];
+        for (server, candidates, row) in [
+            (
+                web("h.example.org", ""),
+                &empty[..],
+                "an empty server realm",
+            ),
+            (
+                web("www.other.net", "EXAMPLE.ORG"),
+                &lower,
+                "a realm in another case",
+            ),
+            (
+                web("h.example.org.", ""),
+                &empty,
+                "an empty cache realm after a dot",
+            ),
+        ] {
+            assert_eq!(
+                registry.select_cache(&config, &server, candidates)?,
+                Selection::NoHandle,
+                "{row}"
             );
         }
         assert!(
@@ -591,6 +653,36 @@ mod tests {
             Selection::Cache(0),
             "no line: heuristic realm"
         );
+        // A cache is the wanted principal's when realm and components are equal, whatever its
+        // name type (MIT `krb5_principal_compare`): bob of another realm is not.
+        let server = web("www.example.org", "EXAMPLE.ORG");
+        let typed = CacheCandidate::new(
+            "MEMORY:typed",
+            Principal::new("EXAMPLE.ORG", 2, vec!["bob".to_owned()]),
+        );
+        assert_eq!(
+            registry.select_cache(&config, &server, &[typed])?,
+            Selection::Cache(0),
+            "name type ignored"
+        );
+        assert_eq!(
+            registry.select_cache(&config, &server, &[cache("bob", "OTHER.ORG")])?,
+            Selection::Principal(Box::new(Principal::new(
+                "EXAMPLE.ORG",
+                1,
+                vec!["bob".to_owned()]
+            ))),
+            "another realm is another principal"
+        );
+        assert_eq!(
+            registry.select_cache(
+                &config,
+                &server,
+                &[cache("bob", "EXAMPLE.ORG"), cache("bob", "EXAMPLE.ORG")]
+            )?,
+            Selection::Cache(0),
+            "the first cache of the wanted principal"
+        );
         Ok(())
     }
 
@@ -638,29 +730,41 @@ mod tests {
             1,
             vec!["user".to_owned()],
         )));
-        for (class, byte) in [
-            ("alnum", 'a'),
-            ("alpha", 'a'),
-            ("blank", '\t'),
-            ("cntrl", '\u{1}'),
-            ("graph", '!'),
-            ("lower", 'a'),
-            ("print", ' '),
-            ("punct", '!'),
-            ("space", '\n'),
-            ("upper", 'A'),
-            ("xdigit", 'f'),
+        for (class, member, other) in [
+            ("alnum", 'a', '!'),
+            ("alpha", 'a', '1'),
+            ("blank", '\t', '\n'),
+            ("cntrl", '\u{1}', 'a'),
+            ("digit", '7', 'a'),
+            ("graph", '!', ' '),
+            ("lower", 'a', 'A'),
+            ("print", ' ', '\u{1}'),
+            ("punct", '!', 'a'),
+            ("punct", '-', 'a'),
+            ("space", '\n', 'a'),
+            ("space", '\u{b}', 'a'),
+            ("space", '\u{c}', 'a'),
+            ("upper", 'A', 'a'),
+            ("xdigit", 'f', 'g'),
         ] {
             // Given a line whose realm pattern holds the class between two letters.
             let file = format!("user@EXAMPLE.ORG realm=X[[:{class}:]]Y\n").into_bytes();
-            let server = Principal::new(
-                format!("X{byte}Y"),
-                3,
-                vec!["HTTP".to_owned(), "h".to_owned()],
+            let selector = K5Identity::from_bytes(file);
+            let against = |byte: char| {
+                let server = Principal::new(
+                    format!("X{byte}Y"),
+                    3,
+                    vec!["HTTP".to_owned(), "h".to_owned()],
+                );
+                selector.choose(&request(&server, &[]))
+            };
+            // When it is matched, Then a member of the class matches and another byte does not.
+            assert_eq!(against(member)?, wanted, "[:{class}:] against {member:?}");
+            assert_eq!(
+                against(other)?,
+                Selection::NoHandle,
+                "[:{class}:] against {other:?}"
             );
-            // When it is matched, Then a member of the class matches.
-            let chosen = K5Identity::from_bytes(file).choose(&request(&server, &[]))?;
-            assert_eq!(chosen, wanted, "[:{class}:] against {byte:?}");
         }
         let file = b"user@EXAMPLE.ORG service=HTTP\n".to_vec();
         let selector = K5Identity::from_bytes(file);
@@ -679,6 +783,12 @@ mod tests {
             selector.choose(&request(&plain, &[]))?,
             Selection::NoHandle,
             "NT-PRINCIPAL server"
+        );
+        let nameless = Principal::new("EXAMPLE.ORG", 3, vec!["HTTP".to_owned()]);
+        assert_eq!(
+            selector.choose(&request(&nameless, &[]))?,
+            Selection::NoHandle,
+            "a host-based server needs a host (MIT `check_constraint`)"
         );
         Ok(())
     }
@@ -1029,12 +1139,12 @@ mod tests {
             .ok_or("oversized profile accepted")?;
         assert!(
             matches!(
-                failure,
+                &failure,
                 Failure::OutputTooLarge {
-                    interface: _,
-                    id: _,
-                    limit: _
-                }
+                    interface: Interface::ProfileProvider,
+                    id,
+                    limit: MAX_INCLUDE_BYTES
+                } if id == "site"
             ),
             "{failure}"
         );
@@ -1603,7 +1713,8 @@ mod tests {
         Ok(())
     }
 
-    /// The first provider with an answer ends the consultation: the ones behind it are not asked.
+    /// A provider that declines passes the question on; the first provider with an answer ends
+    /// the consultation: the ones behind it are not asked.
     #[test]
     fn first_answer_ends_the_consultation() -> Result<(), Box<dyn Error>> {
         let config = Config::parse("")?;
@@ -1611,12 +1722,15 @@ mod tests {
         let request = LocateRequest::new("R", LocateService::Kdc, LocateTransport::Tcp);
         let (mut registry, recorder) = observed()?;
         let answer = vec![ServerAddress::new("kdc.example.org", 88)];
+        registry.register(Extension::HostRealm(Blank::numbered("blank", 0)))?;
         registry.register(Extension::HostRealm(Arc::new(Realms(Some(vec![
             "FIRST.ORG".to_owned(),
         ])))))?;
         registry.register(Extension::HostRealm(Arc::new(FailingRealms)))?;
+        registry.register(Extension::ServerLocator(Blank::numbered("blank", 0)))?;
         registry.register(Extension::ServerLocator(Arc::new(Locator(answer.clone()))))?;
         registry.register(Extension::ServerLocator(Arc::new(FailingLocator)))?;
+        registry.register(Extension::LocalAuth(Blank::numbered("blank", 0)))?;
         registry.register(Extension::LocalAuth(Arc::new(Local {
             id: "map",
             decision: Decision::Pass,
@@ -1640,9 +1754,17 @@ mod tests {
             (Interface::LocalAuth, "map"),
         ]
         .into_iter()
-        .flat_map(|(interface, id)| consulted_then(interface, id, None))
+        .flat_map(|(interface, id)| {
+            let mut events = consulted_declined(interface, "blank");
+            events.extend(consulted_then(interface, id, None));
+            events
+        })
         .collect();
-        assert_eq!(recorded(&recorder)?, expected, "only the first was asked");
+        assert_eq!(
+            recorded(&recorder)?,
+            expected,
+            "the decliner passed the question on and only the first answer was asked"
+        );
         Ok(())
     }
 
@@ -2062,14 +2184,14 @@ mod tests {
             crypto::CryptoPolicy,
             error::{Extensions as Failure, Policy},
             extensions::{
-                ClientPreauth, Event, Extension, Interface, MAX_PREAUTH_ROUNDS, PreauthInput,
-                PreauthState, ProviderError, Refusal, Registry,
+                ClientPreauth, Event, Extension, Interface, MAX_PADATA_BYTES, MAX_PADATA_OUTPUTS,
+                MAX_PREAUTH_ROUNDS, PreauthInput, PreauthState, ProviderError, Refusal, Registry,
             },
         };
 
         use super::{
-            Arc, Recorder, consulted_then, observed, recorded, refuses_registration,
-            registration_names_the_interface,
+            Arc, Recorder, Verdict, consulted_then, observed, recorded, refuses_output,
+            refuses_registration, registration_names_the_interface,
         };
 
         /// A mechanism whose rounds answer with `answer(round, calls)`.
@@ -2237,6 +2359,97 @@ mod tests {
             Ok(())
         }
 
+        /// A PA type the outgoing admission passes and the policy permits.
+        const BOUNDED: i32 = 133;
+        /// A PA type of no mechanism of the library that the admission passes.
+        const ONE: i32 = 1_000;
+        /// A second such PA type.
+        const TWO: i32 = 1_001;
+        /// A third such PA type.
+        const THREE: i32 = 1_002;
+
+        /// The answer of a mechanism is bounded in count and size and holds only PA types it
+        /// registered: each row names the types, the answer and how the session treats it.
+        fn answers_are_bounded_and_registered(
+            config: &Config,
+            policy: &CryptoPolicy,
+        ) -> Result<(), Box<dyn Error>> {
+            let huge = vec![0_u8; MAX_PADATA_BYTES + 1];
+            let small = vec![0x01_u8];
+            for (types, answer, verdict) in [
+                (
+                    &[BOUNDED][..],
+                    vec![(1_i32, small.clone())],
+                    Verdict::Malformed,
+                ),
+                (&[BOUNDED], vec![(BOUNDED, huge.clone())], Verdict::TooLarge),
+                (
+                    &[BOUNDED],
+                    vec![(BOUNDED, small.clone()); 17],
+                    Verdict::TooLarge,
+                ),
+                (
+                    &[BOUNDED],
+                    vec![(BOUNDED, small.clone()), (BOUNDED, huge.clone())],
+                    Verdict::TooLarge,
+                ),
+                (
+                    &[BOUNDED],
+                    vec![(BOUNDED, huge), (BOUNDED, small.clone())],
+                    Verdict::TooLarge,
+                ),
+                (&[ONE], vec![(ONE, small.clone())], Verdict::Accepted),
+                (&[ONE], vec![(TWO, small.clone())], Verdict::Malformed),
+                (
+                    &[ONE],
+                    vec![(ONE, small.clone()), (TWO, small.clone())],
+                    Verdict::Malformed,
+                ),
+                (
+                    &[ONE],
+                    vec![(TWO, small.clone()), (ONE, small)],
+                    Verdict::Malformed,
+                ),
+            ] {
+                let row = format!("{types:?} answers {answer:?}");
+                let (mut bounded, recorder) = observed()?;
+                let count = answer.len();
+                bounded.register(mechanism("bounded", types, answer))?;
+                let mut session = bounded.preauth_session(config, policy);
+                let first = types.first().copied().ok_or("a mechanism has a type")?;
+                let result = session.respond(first, &[], b"body");
+                assert_eq!(
+                    recorded(&recorder)?,
+                    consulted_then(Interface::ClientPreauth, "bounded", verdict.refusal()),
+                    "{row}"
+                );
+                match (verdict, result) {
+                    (Verdict::Accepted, Ok(Some(output))) => {
+                        assert_eq!(output.len(), count, "{row}");
+                    }
+                    (Verdict::Malformed, Err(failure)) => assert!(
+                        refuses_output(&failure, Interface::ClientPreauth, "bounded"),
+                        "{row}: {failure}"
+                    ),
+                    // Both causes name MAX_PADATA_BYTES; only the size cause pins it.
+                    (Verdict::TooLarge, Err(failure)) => assert!(
+                        matches!(
+                            &failure,
+                            Failure::OutputTooLarge {
+                                interface: Interface::ClientPreauth,
+                                id,
+                                limit
+                            } if id == "bounded"
+                                && (*limit == MAX_PADATA_BYTES || count > MAX_PADATA_OUTPUTS)
+                        ),
+                        "{row}: {failure}"
+                    ),
+                    (_, other) => return Err(format!("{row}: {other:?}").into()),
+                }
+            }
+            Ok(())
+        }
+
         /// A mechanism cannot register a D2 PA type or answer for a type it
         /// did not register, and its output is bounded.
         #[test]
@@ -2265,53 +2478,7 @@ mod tests {
             }
             let config = Config::parse("")?;
             let policy = CryptoPolicy::from_libdefaults(&config.libdefaults)?;
-            for (answer, too_large) in [
-                (vec![(1_i32, vec![0x01])], false),
-                (vec![(133_i32, vec![0; 0x0001_0001])], true),
-                (vec![(133_i32, vec![0x01]); 17], true),
-            ] {
-                let (mut bounded, recorder) = observed()?;
-                bounded.register(mechanism("bounded", &[133_i32], answer))?;
-                let mut session = bounded.preauth_session(&config, &policy);
-                let failure = session
-                    .respond(133, &[], b"body")
-                    .err()
-                    .ok_or("unbounded output accepted")?;
-                let reason = if too_large {
-                    Refusal::TooLarge
-                } else {
-                    Refusal::Malformed
-                };
-                assert_eq!(
-                    recorded(&recorder)?,
-                    consulted_then(Interface::ClientPreauth, "bounded", Some(reason)),
-                    "{failure}"
-                );
-                assert_eq!(
-                    matches!(
-                        failure,
-                        Failure::OutputTooLarge {
-                            interface: _,
-                            id: _,
-                            limit: _
-                        }
-                    ),
-                    too_large,
-                    "{failure}"
-                );
-                assert_eq!(
-                    matches!(
-                        failure,
-                        Failure::MalformedOutput {
-                            interface: _,
-                            id: _,
-                            reason: _
-                        }
-                    ),
-                    !too_large,
-                    "{failure}"
-                );
-            }
+            answers_are_bounded_and_registered(&config, &policy)?;
             let (mut unsupported, recorder) = observed()?;
             unsupported.register(mechanism("fast", &[136_i32], vec![(136_i32, vec![0x01])]))?;
             let mut session = unsupported.preauth_session(&config, &policy);
@@ -2518,6 +2685,40 @@ mod tests {
                 Some(vec![0x02]),
                 "selected mechanism answers"
             );
+            // A mechanism is skipped when ANY earlier KEPT one holds ANY of its types: the
+            // conflicting one may be the first or the last kept, and the shared type any of
+            // the types of either mechanism.
+            for (mechanisms, skipped) in [
+                (
+                    &[("a", &[ONE][..]), ("b", &[TWO]), ("c", &[TWO])][..],
+                    Some("c"),
+                ),
+                (&[("a", &[ONE]), ("b", &[TWO]), ("c", &[ONE])], Some("c")),
+                (&[("a", &[ONE]), ("b", &[TWO]), ("c", &[THREE])], None),
+                (&[("a", &[ONE, TWO]), ("b", &[TWO])], Some("b")),
+                (&[("a", &[TWO]), ("b", &[ONE, TWO])], Some("b")),
+                (&[("a", &[ONE, TWO]), ("b", &[TWO, THREE])], Some("b")),
+            ] {
+                let (mut crowded, crowd) = observed()?;
+                for (id, types) in mechanisms {
+                    crowded.register(mechanism(id, types, Vec::new()))?;
+                }
+                drop(crowded.preauth_session(&config, &policy));
+                let expected: Vec<String> = skipped
+                    .map(|id| {
+                        format!(
+                            "{:?}",
+                            Event::Refused {
+                                interface: Interface::ClientPreauth,
+                                id,
+                                reason: Refusal::Conflict,
+                            }
+                        )
+                    })
+                    .into_iter()
+                    .collect();
+                assert_eq!(recorded(&crowd)?, expected, "{mechanisms:?}");
+            }
             Ok(())
         }
     }

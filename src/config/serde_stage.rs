@@ -55,7 +55,7 @@ impl<'config> From<&'config Config> for ConfigJson<'config> {
 #[cfg(feature = "serde")]
 #[derive(serde::Serialize)]
 pub(super) struct RealmJson<'config> {
-    /// [`Realm::realm`], as gokrb5's `Realm`.
+    /// [`Realm::name`], as gokrb5's `Realm`.
     #[serde(rename = "Realm")]
     realm: &'config str,
     /// [`Realm::admin_server`], or `None` when empty, as gokrb5's `AdminServer`.

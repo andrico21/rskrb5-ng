@@ -71,7 +71,7 @@ mod tests {
         /// Its id.
         id: &'static str,
         /// The prefix it claims.
-        prefix: &'static str,
+        prefix: String,
         /// Its cache type, if any.
         caches: Option<FakeCaches>,
         /// Its keytab type, if any.
@@ -84,7 +84,7 @@ mod tests {
         }
 
         fn prefix(&self) -> &str {
-            self.prefix
+            &self.prefix
         }
 
         fn credential_store(&self) -> Option<&dyn CredentialStore> {
@@ -104,11 +104,21 @@ mod tests {
     fn fake(id: &'static str, prefix: &'static str) -> Arc<Fake> {
         Arc::new(Fake {
             id,
-            prefix,
+            prefix: prefix.to_owned(),
             caches: Some(FakeCaches {
                 prefix,
                 caches: MemoryStore::new(),
             }),
+            keytabs: Some(FakeKeytabs(MemoryKeytab::new())),
+        })
+    }
+
+    /// A provider of a keytab type alone under `prefix`, which need not outlive the provider.
+    fn keytab_only(id: &'static str, prefix: &str) -> Arc<Fake> {
+        Arc::new(Fake {
+            id,
+            prefix: prefix.to_owned(),
+            caches: None,
             keytabs: Some(FakeKeytabs(MemoryKeytab::new())),
         })
     }
@@ -123,23 +133,24 @@ mod tests {
         Principal::new(realm, 1, vec![name.to_owned()])
     }
 
-    /// The prefix a registration refused as taken.
-    fn taken(result: Result<(), ExtensionError>) -> Option<String> {
+    /// The provider id and the prefix a registration refused as taken.
+    fn taken(result: Result<(), ExtensionError>) -> Option<(String, String)> {
         match result {
-            Err(ExtensionError::PrefixTaken { prefix, id: _ }) => Some(prefix),
+            Err(ExtensionError::PrefixTaken { prefix, id }) => Some((id, prefix)),
             _ => None,
         }
     }
 
-    /// A registration error that is not a prefix collision.
-    fn invalid(result: &Result<(), ExtensionError>) -> bool {
+    /// Whether `result` refuses the provider `provider` as malformed, which is not a prefix
+    /// collision.
+    fn invalid(result: &Result<(), ExtensionError>, provider: &str) -> bool {
         matches!(
             result,
             Err(ExtensionError::InvalidRegistration {
                 interface: Interface::StoreProvider,
-                id: _,
+                id,
                 reason: _,
-            })
+            }) if id == provider
         )
     }
 
@@ -172,34 +183,60 @@ mod tests {
             ("again-case", "fakereg"),
         ] {
             assert_eq!(
-                taken(registry.register(store(fake(id, prefix)))).as_deref(),
-                Some(prefix),
+                taken(registry.register(store(fake(id, prefix)))),
+                Some((id.to_owned(), prefix.to_owned())),
                 "{prefix}"
             );
         }
         for prefix in ["", "C", "A:B", "SP ACE", "\u{dc}-TYPE"] {
             assert!(
-                invalid(&registry.register(store(fake("bad", prefix)))),
+                invalid(&registry.register(store(fake("bad", prefix))), "bad"),
                 "{prefix:?}"
             );
         }
+        // A prefix is 2 to 64 bytes of `[A-Za-z0-9_.-]`: every byte at the first, a middle and
+        // the last position.
+        for (length, valid) in [
+            (1, false),
+            (2, true),
+            (3, true),
+            (63, true),
+            (64, true),
+            (65, false),
+        ] {
+            let prefix = "p".repeat(length);
+            let result = Registry::new().register(store(keytab_only("sized", &prefix)));
+            assert_eq!(result.is_ok(), valid, "{length} bytes: {result:?}");
+        }
+        for byte in 0_u8..=u8::MAX {
+            let ch = char::from(byte);
+            let valid = matches!(ch, '0'..='9' | 'A'..='Z' | 'a'..='z' | '_' | '.' | '-');
+            for prefix in [format!("{ch}ab"), format!("a{ch}b"), format!("ab{ch}")] {
+                let result = Registry::new().register(store(keytab_only("classed", &prefix)));
+                assert_eq!(result.is_ok(), valid, "{prefix:?}: {result:?}");
+                assert!(
+                    valid || invalid(&result, "classed"),
+                    "{prefix:?}: {result:?}"
+                );
+            }
+        }
         let neither = Arc::new(Fake {
             id: "neither",
-            prefix: "FAKENONE",
+            prefix: "FAKENONE".to_owned(),
             caches: None,
             keytabs: None,
         });
-        assert!(invalid(&registry.register(store(neither))));
+        assert!(invalid(&registry.register(store(neither)), "neither"));
         let mismatched = Arc::new(Fake {
             id: "mismatched",
-            prefix: "FAKEMIS",
+            prefix: "FAKEMIS".to_owned(),
             caches: Some(FakeCaches {
                 prefix: "OTHER",
                 caches: MemoryStore::new(),
             }),
             keytabs: None,
         });
-        assert!(invalid(&registry.register(store(mismatched))));
+        assert!(invalid(&registry.register(store(mismatched)), "mismatched"));
         assert_eq!(registry.ids(Interface::StoreProvider), ["first"]);
         Ok(())
     }
@@ -216,11 +253,21 @@ mod tests {
         let mut second = Registry::new();
         second.register(store(fake("fresh", "FAKEINSTB")))?;
         second.register(store(fake("other", "FAKEINST")))?;
-        assert_eq!(taken(second.install_stores()).as_deref(), Some("FAKEINST"));
+        assert_eq!(
+            taken(second.install_stores()),
+            Some(("other".to_owned(), "FAKEINST".to_owned()))
+        );
         assert!(matches!(
             CCache::load_name("FAKEINSTB:app"),
             Err(CacheError::UnsupportedCacheType { cache_type: _ })
         ));
+        // The claim is held in any letter case: a case variant of an installed prefix is refused.
+        let mut variant = Registry::new();
+        variant.register(store(fake("variant", "FakeInst")))?;
+        assert_eq!(
+            taken(variant.install_stores()),
+            Some(("variant".to_owned(), "FakeInst".to_owned()))
+        );
         Ok(())
     }
 
@@ -246,6 +293,9 @@ mod tests {
         assert_eq!(caches.resolve("saved")?.load()?, bob);
         let handle = file_store::resolve("FAKEROUTE:app", CacheVersion::V4)?;
         assert_eq!(handle.load()?.default_principal(), &alice);
+        // The prefix ends at the first colon: the residual may hold more.
+        file_store::resolve("FAKEROUTE:a:b", CacheVersion::V4)?.initialize(&alice)?;
+        assert_eq!(caches.resolve("a:b")?.load()?.default_principal(), &alice);
         for name in ["fakeroute:app", "FAKEABSENT:app"] {
             assert!(
                 matches!(

@@ -26,7 +26,7 @@ pub(super) fn diagnostics(this: &ResolvedEnctypes) -> &[ConfigDiagnostic] {
 /// # Errors
 /// Returns [`Error::EnctypeExpressionTooLarge`] before allocating tokens for
 /// oversized input, or [`Error::UnknownEnctype`] naming an unknown token.
-/// Recognition of a forbidden name is not permission; call [`Self::resolve`].
+/// Recognition of a forbidden name is not permission; call [`resolve`].
 pub(super) fn parse(text: &str) -> Result<EnctypeExpr, Error> {
     (text.len() <= 0x0001_0000).ok_or(Error::EnctypeExpressionTooLarge {
         maximum: 0x0001_0000,

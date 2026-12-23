@@ -4,6 +4,9 @@
 //! [`Event`]s. Nothing here reads a password, key, ticket or reply content:
 //! only sizes, counts, the session key's enctype number and the KDC's
 //! KRB-ERROR number leave the engine.
+//!
+//! [`Tracer`]: crate::client::stepwise::trace::Tracer
+//! [`Event`]: crate::trace::Event
 
 use super::{ExchangeStep, StepInput};
 use crate::{
