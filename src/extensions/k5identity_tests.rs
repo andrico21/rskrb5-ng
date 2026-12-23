@@ -226,19 +226,36 @@ mod tests {
         Ok(())
     }
 
-    /// A line MIT's 256-byte `fgets` buffer would split never matches here.
+    /// MIT reads a line with `fgets` into a 256-byte buffer
+    /// (`ccselect_k5identity.c:158,177`): a line whose text before its trailing
+    /// blanks fits 255 bytes is read whole and matches; a longer one, which MIT
+    /// splits into pieces it parses as lines, never matches here, nor does any
+    /// piece of it, and the next line is read.
     #[test]
-    fn overlong_lines_never_match() -> Result<(), Box<dyn Error>> {
+    fn overlong_lines_never_match() {
         let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
-        let fits = format!("bob@R realm={}\n", "*".repeat(242));
-        assert_eq!(fits.trim_end().len(), 254, "boundary line");
-        assert_eq!(
-            chosen(fits.as_bytes(), &web, None)?,
-            user("bob", "R"),
-            "fits"
-        );
-        let long = format!("bob@R realm={}\n", "*".repeat(243));
-        assert_eq!(choose(long.as_bytes(), &web, None), None, "too long");
-        Ok(())
+        for length in [254_usize, 255, 256] {
+            let text = format!("bob@R realm={}", "*".repeat(length.saturating_sub(12)));
+            assert_eq!(text.len(), length, "{length}-byte text");
+            let whole = (length <= 255).then(|| user("bob", "R"));
+            for (ending, expected) in [
+                ("", whole.clone()),
+                ("\n", whole.clone()),
+                ("\r\n", whole.clone()),
+                (" \t\r \n", whole.clone()),
+                (" carol@R\n", None),
+                (
+                    "\nalice@R\n",
+                    whole.clone().or_else(|| Some(user("alice", "R"))),
+                ),
+            ] {
+                let line = format!("{text}{ending}");
+                assert_eq!(
+                    choose(line.as_bytes(), &web, Some("D")),
+                    expected,
+                    "{length} bytes, ending {ending:?}"
+                );
+            }
+        }
     }
 }

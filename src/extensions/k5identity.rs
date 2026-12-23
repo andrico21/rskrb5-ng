@@ -5,7 +5,10 @@ use super::checks;
 use crate::ccache::Principal;
 
 /// MIT reads lines with `fgets` into a 256-byte buffer
-/// (`ccselect_k5identity.c:158,177`); a longer line never matches here.
+/// (`ccselect_k5identity.c:158,177`), so a line whose text before its trailing
+/// blanks fits this many bytes is read whole. MIT parses each 255-byte piece of
+/// a longer line as a line of its own, which can drop the constraints of the
+/// first piece; here such a line never matches and the next line is read.
 const MAX_LINE_BYTES: usize = 255;
 /// MIT `KRB5_NT_PRINCIPAL`, the name type `krb5_parse_name` assigns.
 const NT_PRINCIPAL: i32 = 1;
@@ -23,7 +26,10 @@ pub(super) fn choose(
 ) -> Option<Principal> {
     bytes
         .split(|byte| *byte == b'\n')
-        .filter(|line| line.len() < MAX_LINE_BYTES)
+        .filter(|line| {
+            let text = line.iter().rposition(|byte| !BLANKS.contains(byte));
+            text.is_none_or(|last| last < MAX_LINE_BYTES)
+        })
         .find_map(|line| parse_line(line, server, default_realm))
 }
 
