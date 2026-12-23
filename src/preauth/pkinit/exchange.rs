@@ -148,12 +148,16 @@ pub(crate) fn reply_key(
 /// key of `PA-PKINIT-KX`.
 ///
 /// # Errors
-/// Returns [`Error::Anonymous`] for a reply without PA-PKINIT-KX, a PA-PKINIT-KX that is not in
-/// the reply key's enctype, does not decrypt or holds no key, and a session key that is not the
-/// key exchange; [`Error::UnsupportedAlgorithm`] for a reply key or a key of the PA-PKINIT-KX of
-/// no implemented enctype and [`Error::Crypto`] for a reply key or a key of the PA-PKINIT-KX of an
-/// enctype that the policy rejects for good (single DES, RC4-EXP and the raw DES3 types: enctypes
-/// 1 to 6, 8 and 24) and for a key of the PA-PKINIT-KX whose length does not fit its enctype.
+/// Returns [`Error::Unavailable`] without the leaf for a reply with PA-PKINIT-KX (pinned by
+/// `anonymous_reply_check_is_unavailable_without_the_leaf`). Returns [`Error::Anonymous`] for a
+/// reply without PA-PKINIT-KX (with or without the leaf), a PA-PKINIT-KX that is no DER
+/// `EncryptedData`, is not in the reply key's enctype, does not decrypt (also under a reply key
+/// whose length does not fit its enctype) or holds no key, and a session key that is not the key
+/// exchange (another value or another enctype); [`Error::UnsupportedAlgorithm`] for a reply key
+/// or a key of the PA-PKINIT-KX of no implemented enctype and [`Error::Crypto`] for a reply key
+/// or a key of the PA-PKINIT-KX of an enctype that the policy rejects for good (single DES,
+/// RC4-EXP and the raw DES3 types: enctypes 1 to 6, 8 and 24) and for a key of the PA-PKINIT-KX
+/// whose length does not fit its enctype.
 pub(crate) fn verify_anonymous(
     kx: Option<&[u8]>,
     reply_key: &EncryptionKey,

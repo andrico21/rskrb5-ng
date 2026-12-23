@@ -16,17 +16,20 @@ use der::{
     asn1::{Any, BitString, Uint as DerUint},
     pem,
 };
+use rasn::der::encode as rasn_der_encode;
+use rasn_kerberos::{EncryptedData, EncryptionKey as KeyBlock};
 use x509_cert::{Certificate, crl::CertificateList};
 
 use super::{
-    MAX_CERTIFICATES, MAX_MESSAGE_BYTES,
+    KEY_USAGE_PA_PKINIT_KX, MAX_CERTIFICATES, MAX_MESSAGE_BYTES,
     chain::{self, Parsed},
     cms, dh,
-    exchange::{ReplyInput, RequestInput},
+    exchange::{self, ReplyInput, RequestInput},
     kdf, keys,
 };
 use crate::{
     client::principal::Principal,
+    crypto::{prf, selection},
     error::Pkinit as Error,
     keytab::EncryptionKey,
     preauth::pkinit::{CertificatePolicy, DhGroup, EkuChecking, KdcTrust},
@@ -657,17 +660,126 @@ fn software_identities_and_outgoing_requests() -> Result<(), TestError> {
     Ok(())
 }
 
+/// `PA-PKINIT-KX` as DER: `EncryptedData` of `etype` holding `cipher`.
+fn sealed_kx(etype: i32, cipher: Vec<u8>) -> Result<Vec<u8>, TestError> {
+    Ok(rasn_der_encode(&EncryptedData {
+        etype,
+        kvno: None,
+        cipher: cipher.into(),
+    })?)
+}
+
+/// `PA-PKINIT-KX` sealing `plaintext` in the enctype 18 `reply` key.
+fn kx_of(reply: &EncryptionKey, plaintext: &[u8]) -> Result<Vec<u8>, TestError> {
+    let aes256 = selection::enctype(18)?.ok_or("enctype 18")?;
+    let cipher = aes256.encrypt_message_with_confounder(
+        reply.value(),
+        plaintext,
+        KEY_USAGE_PA_PKINIT_KX,
+        &[7; 16],
+    )?;
+    sealed_kx(18_i32, cipher)
+}
+
+/// `PA-PKINIT-KX` carrying a KDC key of `etype` and `value`, sealed in `reply`.
+fn kx_key(reply: &EncryptionKey, etype: i32, value: &[u8]) -> Result<Vec<u8>, TestError> {
+    let key = rasn_der_encode(&KeyBlock {
+        r#type: etype,
+        value: value.to_vec().into(),
+    })?;
+    kx_of(reply, &key)
+}
+
 /// The anonymous key exchange must match the reply session key.
+///
+/// One row per cause of `exchange::verify_anonymous`, and the one exchange it accepts.
 #[test]
 fn anonymous_key_exchange_must_match_the_session_key() -> Result<(), TestError> {
-    // A PA-PKINIT-KX that does not decrypt, or names another key, fails.
+    let aes256 = selection::enctype(18)?.ok_or("enctype 18")?;
     let reply = EncryptionKey::new(18, vec![0x31; 32]);
-    let session = EncryptionKey::new(18, vec![0x32; 32]);
-    let empty = Encode::to_der(&DerUint::new(&[0])?)?;
-    assert!(matches!(
-        super::ops::verify_anonymous(&empty, &reply, &session),
-        Err(Error::Anonymous { reason: _ })
-    ));
+    let kdc_value = [0x41_u8; 32];
+    let exchanged = EncryptionKey::new(
+        18,
+        prf::krb_fx_cf2(
+            &prf::CfInput::new(prf::Key::new(aes256, &kdc_value), b"PKINIT"),
+            &prf::CfInput::new(prf::Key::new(aes256, reply.value()), b"KEYEXCHANGE"),
+        )?
+        .to_vec(),
+    );
+    let good = kx_key(&reply, 18_i32, &kdc_value)?;
+    let short_reply = EncryptionKey::new(18, vec![0x31; 16]);
+    let (des, des3_raw, unknown) = (
+        EncryptionKey::new(1, vec![0x31; 8]),
+        EncryptionKey::new(24, vec![0x31; 16]),
+        EncryptionKey::new(99, vec![0x31; 32]),
+    );
+    let (other, other_etype) = (
+        EncryptionKey::new(18, vec![0x32; 32]),
+        EncryptionKey::new(17, exchanged.value().to_vec()),
+    );
+    let not_der = Encode::to_der(&DerUint::new(&[0])?)?;
+    let rows: [(Option<&[u8]>, &EncryptionKey, &EncryptionKey, &str); 15] = [
+        (None, &reply, &exchanged, "anonymous"),
+        (Some(&not_der), &reply, &exchanged, "anonymous"),
+        (
+            Some(&sealed_kx(17_i32, vec![0; 32])?),
+            &reply,
+            &exchanged,
+            "anonymous",
+        ),
+        (
+            Some(&sealed_kx(18_i32, vec![0; 32])?),
+            &reply,
+            &exchanged,
+            "anonymous",
+        ),
+        (
+            Some(&sealed_kx(18_i32, vec![0; 32])?),
+            &short_reply,
+            &exchanged,
+            "anonymous",
+        ),
+        (
+            Some(&kx_of(&reply, b"no key")?),
+            &reply,
+            &exchanged,
+            "anonymous",
+        ),
+        (Some(&good), &reply, &other, "anonymous"),
+        (Some(&good), &reply, &other_etype, "anonymous"),
+        (Some(&good), &des, &exchanged, "crypto"),
+        (Some(&good), &des3_raw, &exchanged, "crypto"),
+        (Some(&good), &unknown, &exchanged, "unsupported"),
+        (
+            Some(&kx_key(&reply, 5_i32, &[0x41; 24])?),
+            &reply,
+            &exchanged,
+            "crypto",
+        ),
+        (
+            Some(&kx_key(&reply, 99_i32, &kdc_value)?),
+            &reply,
+            &exchanged,
+            "unsupported",
+        ),
+        (
+            Some(&kx_key(&reply, 18_i32, &[0x41; 16])?),
+            &reply,
+            &exchanged,
+            "crypto",
+        ),
+        (Some(&good), &reply, &exchanged, "ok"),
+    ];
+    for (index, (value, reply_key, session_key, expected)) in rows.into_iter().enumerate() {
+        let got = match exchange::verify_anonymous(value, reply_key, session_key) {
+            Ok(()) => "ok",
+            Err(Error::Anonymous { reason: _ }) => "anonymous",
+            Err(Error::Crypto(_)) => "crypto",
+            Err(Error::UnsupportedAlgorithm { algorithm: _ }) => "unsupported",
+            Err(unexpected) => return Err(format!("row {index}: {unexpected:?}").into()),
+        };
+        assert_eq!((index, got), (index, expected));
+    }
     Ok(())
 }
 
