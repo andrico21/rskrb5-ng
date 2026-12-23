@@ -22,7 +22,7 @@ use std::{
 use hickory_resolver::{TokioResolver, config::ResolveHosts, proto::rr};
 use tokio::{
     runtime::Handle,
-    sync::{Semaphore, SemaphorePermit},
+    sync::{Semaphore, SemaphorePermit, oneshot},
     task::JoinHandle,
 };
 
@@ -382,8 +382,10 @@ where
     /// (`OS can't spawn worker thread`, tokio 1.54.1 `runtime/blocking/pool.rs:385-386`) only where
     /// the pool has no thread yet or the refusal is not a temporary one (`WouldBlock`, `:488-499`
     /// and `:752-754`): the call catches that panic and reads on the polling thread, as it does
-    /// with no runtime, so no panic reaches the caller (a build with `panic = "abort"` cannot catch
-    /// it, as no panic can be caught there; the default panic hook still prints its message). Where
+    /// with no runtime, unless a thread of the pool has already taken the read from the queue, whose
+    /// table the call then answers ([`table_on_pool`]), so no panic reaches the caller (a build
+    /// with `panic = "abort"` cannot catch it, as no panic can be caught there; the default panic
+    /// hook still prints its message). Where
     /// the pool already has a thread and the refusal is temporary, nothing panics: the read waits
     /// in the queue of the pool until a thread of the pool is free.
     ///
@@ -429,8 +431,9 @@ where
     }
 }
 
-/// What the blocking pool is asked to run.
-type Work = Box<dyn FnOnce() -> HostsTable + Send>;
+/// What the blocking pool is asked to run: the read, if no one has taken it, whose table it sends
+/// to the call.
+type Work = Box<dyn FnOnce() + Send>;
 
 /// The reader of one call and the permit that bounds it: they travel together.
 struct Read<H> {
@@ -463,7 +466,8 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 /// `reads`.
 ///
 /// When the spawn panics because the OS refuses the pool a thread (where the pool has no thread
-/// yet, or the refusal is not temporary), the table is made on the polling thread instead; where
+/// yet, or the refusal is not temporary), the table is made on the polling thread instead, unless a
+/// thread of the pool has taken the queued read first, whose table is then the answer; where
 /// the pool already has a thread, a temporary refusal does not panic and the read waits in the
 /// queue of the pool for that thread. At most [`MAX_HOSTS_READS`] of the reads that `reads` counts
 /// run at once. The permit is taken BEFORE the pool is asked for a thread, so a burst of calls
@@ -480,8 +484,15 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 /// reader and its permit are not given to the pool: they stay in a slot that the pool's work
 /// empties when it runs, and the call empties when the spawn panicked, whichever comes first runs
 /// the reader and the other finds nothing (the queued work then neither reads nor holds a permit).
-/// A read that the pool does not complete (its task panicked or was cancelled by a shutdown of the
-/// runtime) is an empty table.
+/// The work sends the table it read to the call through a channel whose sender only the work
+/// holds, and the call waits for it after a spawn that returned, and after a spawn that panicked
+/// when it finds the slot empty: a thread of the pool has then taken the read, and its table is
+/// the answer, not an empty one. That wait ends: the work that emptied the slot is running, and it
+/// sends the table or, when the reader unwinds, drops the sender, which ends the wait with an
+/// empty table; a read that no thread took is still in the slot and is read by the call itself, so
+/// the call never waits for a thread that may never come. A read that the pool does not complete
+/// (its task panicked or was cancelled by a shutdown of the runtime, which drops the work and its
+/// sender) is an empty table.
 ///
 /// # Cancel safety
 ///
@@ -490,18 +501,26 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 async fn table_on_pool<H, S>(reads: &'static Semaphore, reader: H, spawn: S) -> HostsTable
 where
     H: FnOnce() -> HostsTable + Send + 'static,
-    S: FnOnce(Work) -> JoinHandle<HostsTable>,
+    S: FnOnce(Work) -> JoinHandle<()>,
 {
     let permit = reads.acquire().await.ok();
     let slot = Arc::new(Mutex::new(Some(Read { permit, reader })));
     let pooled = Arc::clone(&slot);
-    let work: Work = Box::new(move || take(&pooled).map_or_else(HostsTable::default, Read::run));
-    match catch_unwind(AssertUnwindSafe(|| spawn(work))) {
-        Ok(handle) => {
-            drop(slot);
-            handle.await.unwrap_or_default()
+    let (sender, table) = oneshot::channel();
+    let work: Work = Box::new(move || {
+        if let Some(read) = take(&pooled) {
+            let _unwaited = sender.send(read.run());
         }
-        Err(_refused) => take(&slot).map_or_else(HostsTable::default, Read::run),
+    });
+    match catch_unwind(AssertUnwindSafe(|| spawn(work))) {
+        Ok(_detached) => {
+            drop(slot);
+            table.await.unwrap_or_default()
+        }
+        Err(_refused) => match take(&slot) {
+            Some(read) => read.run(),
+            None => table.await.unwrap_or_default(),
+        },
     }
 }
 
@@ -2332,7 +2351,7 @@ mod tests {
         let queued_work: Vec<Work> = locked(&queue).drain(..).collect();
         assert_eq!(queued_work.len(), 1, "the work was not queued");
         for work in queued_work {
-            assert_eq!(work(), HostsTable::default(), "the queued work read again");
+            work();
         }
         assert_eq!(
             reads.load(Ordering::SeqCst),
@@ -2493,6 +2512,54 @@ mod tests {
             1,
             "the permit of a read that unwound was not given back"
         );
+        Ok(())
+    }
+
+    /// A reader that counts its runs in `reads` and lists `kdc` at 10.0.0.5.
+    fn counted_reader(reads: Arc<AtomicUsize>) -> impl FnOnce() -> HostsTable + Send + 'static {
+        move || {
+            let _before = reads.fetch_add(1, Ordering::SeqCst);
+            HostsTable::parse("10.0.0.5 kdc.example.com kdc\n")
+        }
+    }
+
+    /// FU-DSC-P73 (C30-U3-01): a call whose spawn panicked after a thread of the pool took the
+    /// queued read answers the table of that read.
+    ///
+    /// `spawn_blocking` of tokio 1.54.1 puts the task in the queue of the pool before it panics on a
+    /// refused thread, and a thread of the pool that is already running can take it before the
+    /// call's arm for the refusal runs. The spawner of this test makes the pool always win: a
+    /// thread runs the work, the spawner joins it and then unwinds (`resume_unwind` runs no panic
+    /// hook). The call must answer the table that the work read, which it read once, and the permit
+    /// must be back.
+    #[tokio::test]
+    async fn a_refused_pool_thread_that_loses_the_race_keeps_the_read() -> Result<(), Box<dyn Error>>
+    {
+        static LOCAL: Semaphore = Semaphore::const_new(1);
+        let reads = Arc::new(AtomicUsize::new(0));
+        let table = tokio::spawn(table_on_pool(
+            &LOCAL,
+            counted_reader(Arc::clone(&reads)),
+            |work| {
+                let _ran = thread::spawn(work).join();
+                resume_unwind(Box::new(
+                    "OS can't spawn worker thread: Out of memory (os error 12)".to_owned(),
+                ))
+            },
+        ))
+        .await
+        .map_err(|error| format!("the refusal of the pool escaped the call: {error}"))?;
+        assert_eq!(
+            table.hosts_address("kdc").map(|line| line.address),
+            Some("10.0.0.5".parse()?),
+            "the table that the pool read was lost"
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "the table was not read once"
+        );
+        assert_eq!(LOCAL.available_permits(), 1, "the permit was kept");
         Ok(())
     }
 
