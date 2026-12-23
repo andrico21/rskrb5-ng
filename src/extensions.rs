@@ -564,6 +564,13 @@ impl CacheSelector for RealmSelector {
 /// The built-in `hostname` selector: for a two-component host-based server,
 /// the cache whose realm is the longest upper-cased domain tail of the host
 /// (MIT `ccselect_hostname.c`).
+///
+/// # Security
+///
+/// A cache whose realm is empty is never chosen for a host that ends in a dot.
+/// MIT chooses it there when no other cache matches, as its domain walk
+/// reaches the empty tail after the last dot (`ccselect_hostname.c:98-111`);
+/// here an empty realm stays a referral marker.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct HostnameSelector;
