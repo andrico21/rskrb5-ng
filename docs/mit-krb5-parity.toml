@@ -4833,7 +4833,7 @@ test_names = [
   "tests/kadm5/keysalts.rs::no_tuples_send_none",
 ]
 feature_flags = []
-security_divergence = "Remote-admin key/salt tuples and supplied keys pass the client policy before anything is sent: single DES and RC4-EXP are refused by name (RejectedFeature), DES3 and RC4 need allow_des3/allow_rc4, and the Kerberos V4 and AFS3 salts are refused as Kerberos V4 legacy; MIT 1.22.2 client_principal.c sends any tuple and leaves the decision to kadmind. With no tuples the client sends none (kadmind defaults), as MIT."
+security_divergence = "Remote-admin key/salt tuples and supplied keys pass the client policy before anything is sent: single DES, RC4-EXP and the raw DES3 types 5 and 6 are refused by name (RejectedFeature), DES3 (des3-cbc-sha1) and RC4 need allow_des3/allow_rc4, and the Kerberos V4 and AFS3 salts are refused as Kerberos V4 legacy; MIT 1.22.2 client_principal.c sends any tuple and leaves the decision to kadmind. With no tuples the client sends none (kadmind defaults), as MIT."
 disposition = "WP-15"
 closing_plan = 2
 closing_todo = 24

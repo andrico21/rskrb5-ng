@@ -1,8 +1,9 @@
 //! Key/salt tuples and supplied keys obey the runtime encryption policy.
 //!
-//! D2 and MIT-removed-7: single DES and RC4-EXP are refused by name, DES3 and
-//! RC4 only with `allow_des3`/`allow_rc4`, the Kerberos V4 and AFS salts
-//! never, and nothing is sent for a refused request.
+//! D2 and MIT-removed-7: single DES, RC4-EXP and the raw DES3 types (5 and 6)
+//! are refused by name, DES3 (`des3-cbc-sha1`) and RC4 only with
+//! `allow_des3`/`allow_rc4`, the Kerberos V4 and AFS salts never, and nothing
+//! is sent for a refused request.
 
 use rskrb5_ng::{
     client::{Password, principal::Principal},
@@ -24,6 +25,9 @@ use super::{
 
 /// des-cbc-crc, single DES.
 const DES_CBC_CRC: i32 = 1;
+
+/// des3-cbc-raw, raw DES3 without key derivation.
+const DES3_RAW: i32 = 6;
 
 /// des3-cbc-sha1.
 const DES3: i32 = 16;
@@ -74,14 +78,14 @@ fn rejected(result: &Result<(), Kadm5>, wanted: RejectedFeature) -> bool {
     )
 }
 
-/// Single DES, RC4-EXP and the V4 salt are refused by name, before sending.
+/// Single DES, RC4-EXP, raw DES3 and the V4 salt are refused by name, before sending.
 #[tokio::test]
 async fn removed_enctypes_and_salts_are_rejected_by_name() -> Result<(), TestError> {
     // Given a client whose policy even allows DES3 and RC4.
     let (mut client, server) = connect(Some(legacy_policy()?)).await?;
     let record = PrincipalRecord::new(Principal::new(REALM, 1, ["carol"]));
     let password = Password::copy_from_str("pw");
-    // When it asks for single DES, RC4-EXP and the V4 and AFS3 salts.
+    // When it asks for single DES, RC4-EXP, raw DES3 and the V4 and AFS3 salts.
     let des = client
         .create_principal(
             &record,
@@ -95,6 +99,16 @@ async fn removed_enctypes_and_salts_are_rejected_by_name() -> Result<(), TestErr
             Some(&password),
             &[KeySaltTuple::new(RC4_EXP, SaltType::Normal)],
         )
+        .await;
+    let des3_raw = client
+        .create_principal(
+            &record,
+            Some(&password),
+            &[KeySaltTuple::new(DES3_RAW, SaltType::Normal)],
+        )
+        .await;
+    let des3_raw_key = client
+        .set_keys(record.principal(), &[EncryptionKey::new(5, vec![1; 24])])
         .await;
     let v4 = client
         .create_principal(
@@ -122,6 +136,14 @@ async fn removed_enctypes_and_salts_are_rejected_by_name() -> Result<(), TestErr
     assert!(
         rejected(&rc4_exp, RejectedFeature::Rc4Export),
         "{rc4_exp:?}"
+    );
+    assert!(
+        rejected(&des3_raw, RejectedFeature::WeakCrypto),
+        "{des3_raw:?}"
+    );
+    assert!(
+        rejected(&des3_raw_key, RejectedFeature::WeakCrypto),
+        "{des3_raw_key:?}"
     );
     assert!(rejected(&v4, RejectedFeature::KerberosV4), "{v4:?}");
     assert!(rejected(&afs3, RejectedFeature::KerberosV4), "{afs3:?}");
