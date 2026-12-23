@@ -170,7 +170,7 @@ pub(super) fn verify(
                     algorithm: "the key is not an RSA public key".to_owned(),
                 }
             })?;
-            if key.size().saturating_mul(8) < MIN_RSA_BITS {
+            if usize::try_from(key.n().bit_width()).unwrap_or(0) < MIN_RSA_BITS {
                 return Err(Error::Certificate {
                     reason: "an RSA key is shorter than 2048 bits",
                 });

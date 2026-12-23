@@ -241,6 +241,61 @@ fn invalid_public_values_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The RSA bound counts the bits of the modulus, not its bytes.
+///
+/// A key of 2,041 to 2,047 bits is refused like a shorter one, and a key of `MIN_RSA_BITS` bits
+/// reaches the signature check. A modulus the `rsa` crate refuses (fewer than 1,024 or more than
+/// 8,192 bits) is no RSA key to the verifier.
+#[test]
+fn rsa_keys_are_bounded_by_the_bits_of_the_modulus() -> Result<(), TestError> {
+    use rsa::pkcs8::EncodePublicKey as _;
+
+    // A modulus of exactly `bits` bits: the top bit and the bottom bit set (odd, as the `rsa`
+    // crate requires); a junk signature, so that a key past the bound fails as a signature.
+    let rsa_spki = |bits: usize| -> Result<spki::SubjectPublicKeyInfoOwned, TestError> {
+        let mut modulus = vec![0_u8; bits.div_ceil(8)];
+        if let Some(first) = modulus.first_mut() {
+            *first = 1 << bits.saturating_sub(1).checked_rem(8).unwrap_or(0);
+        }
+        if let Some(last) = modulus.last_mut() {
+            *last |= 1;
+        }
+        let key = rsa::PublicKey::new_unchecked(
+            rsa::BoxedUint::from_be_slice_vartime(&modulus),
+            rsa::BoxedUint::from(0x0001_0001_u32),
+        );
+        let der = key.to_public_key_der()?;
+        Ok(spki::SubjectPublicKeyInfoOwned::from_der(der.as_bytes())?)
+    };
+    for (bits, expected) in [
+        (1_023, "unsupported"),
+        (1_024, "certificate"),
+        (2_040, "certificate"),
+        (2_041, "certificate"),
+        (2_047, "certificate"),
+        (super::MIN_RSA_BITS, "signature"),
+        (2_049, "signature"),
+        (8_192, "signature"),
+        (8_193, "unsupported"),
+    ] {
+        let result = keys::verify(
+            &rsa_spki(bits)?,
+            (keys::Kind::Rsa, keys::Hash::Sha256),
+            b"message",
+            &[1_u8; 256],
+            "CMS",
+        );
+        let got = match result {
+            Err(Error::Certificate { reason: _ }) => "certificate",
+            Err(Error::Signature { what: "CMS" }) => "signature",
+            Err(Error::UnsupportedAlgorithm { algorithm: _ }) => "unsupported",
+            other => return Err(format!("{bits} bits: unexpected {other:?}").into()),
+        };
+        assert_eq!((bits, got), (bits, expected));
+    }
+    Ok(())
+}
+
 /// A `SignedData` above `MAX_MESSAGE_BYTES` is refused as too large before it is parsed; one of
 /// exactly that size is parsed, and refused as no `ContentInfo`.
 #[test]
