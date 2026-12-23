@@ -94,7 +94,7 @@ mod tests {
     /// bracket that matched before it skips it, and a text that is not a name
     /// (`z`, upper case) is a set of bytes.
     #[test]
-    fn unknown_class_names_match_nothing() {
+    fn unknown_class_names_match_nothing() -> Result<(), Box<dyn Error>> {
         for (pattern, text, expected) in [
             ("[[:foo:]]", "[]", false),
             ("[[:foo:]]", "f", false),
@@ -132,6 +132,7 @@ mod tests {
                 );
             }
         }
+        Ok(())
     }
 
     /// Collating symbols, equivalence classes and malformed brackets follow glibc.
@@ -141,7 +142,7 @@ mod tests {
     /// symbol, a range with no end and a bracket glibc refuses match nothing,
     /// and a text that is not one of them is a set of bytes.
     #[test]
-    fn collating_symbols_and_malformed_brackets_follow_glibc() {
+    fn collating_symbols_and_malformed_brackets_follow_glibc() -> Result<(), Box<dyn Error>> {
         for (pattern, text, expected) in [
             ("[[.a.]]", "a", true),
             ("[[.a.]]", "[]", false),
@@ -170,6 +171,7 @@ mod tests {
                 "{pattern} against {text}"
             );
         }
+        Ok(())
     }
 
     /// The first line whose constraints the server satisfies wins.
