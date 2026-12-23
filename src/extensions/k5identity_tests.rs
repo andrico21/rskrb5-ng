@@ -120,17 +120,18 @@ mod tests {
         // over texts that its bytes, read as a set, would match.
         let bracketed = server("o]", "f]", "[]");
         for constraint in ["realm", "service", "host"] {
-            for (pattern, expected) in [
-                ("[[:foo:]]", None),
-                ("[[:graph:]]]", Some(user("bob", "R"))),
-            ] {
-                let line = format!("bob@R {constraint}={pattern}\n");
-                assert_eq!(
-                    choose(line.as_bytes(), &bracketed, None),
-                    expected,
-                    "{line}"
-                );
-            }
+            let unknown = format!("bob@R {constraint}=[[:foo:]]\n");
+            assert_eq!(
+                choose(unknown.as_bytes(), &bracketed, None),
+                None,
+                "{unknown}"
+            );
+            let known = format!("bob@R {constraint}=[[:graph:]]]\n");
+            assert_eq!(
+                chosen(known.as_bytes(), &bracketed, None)?,
+                user("bob", "R"),
+                "{known}"
+            );
         }
         Ok(())
     }
@@ -142,8 +143,8 @@ mod tests {
     /// symbol, a range with no end and a bracket glibc refuses match nothing,
     /// and a text that is not one of them is a set of bytes.
     #[test]
-    fn collating_symbols_and_malformed_brackets_follow_glibc() -> Result<(), Box<dyn Error>> {
-        for (pattern, text, expected) in [
+    fn collating_symbols_and_malformed_brackets_follow_glibc() {
+        for case in [
             ("[[.a.]]", "a", true),
             ("[[.a.]]", "[]", false),
             ("[[=a=]]", "a", true),
@@ -166,12 +167,13 @@ mod tests {
             ("[[=ab=]]", "a]", true),
         ] {
             assert_eq!(
-                fnmatch(pattern.as_bytes(), text.as_bytes()),
-                expected,
-                "{pattern} against {text}"
+                fnmatch(case.0.as_bytes(), case.1.as_bytes()),
+                case.2,
+                "{} against {}",
+                case.0,
+                case.1
             );
         }
-        Ok(())
     }
 
     /// A class or equivalence class that misses lets the next item decide.
@@ -182,8 +184,8 @@ mod tests {
     /// glibc's C locale. A reversed range matches nothing, also from its
     /// first byte, and a `-` before `]` is a byte.
     #[test]
-    fn missed_bracket_items_fall_through_as_in_glibc() -> Result<(), Box<dyn Error>> {
-        for (pattern, text, expected) in [
+    fn missed_bracket_items_fall_through_as_in_glibc() {
+        for case in [
             ("x][![.a.]]", "x]b", true),
             ("x][![=a=]]", "x]b", true),
             ("x[a-c]", "x[", false),
@@ -220,12 +222,13 @@ mod tests {
             ("[A-[]", "\\", false),
         ] {
             assert_eq!(
-                fnmatch(pattern.as_bytes(), text.as_bytes()),
-                expected,
-                "{pattern} against {text}"
+                fnmatch(case.0.as_bytes(), case.1.as_bytes()),
+                case.2,
+                "{} against {}",
+                case.0,
+                case.1
             );
         }
-        Ok(())
     }
 
     /// The items after a matched one are skipped as glibc's `matched:` loop does.
@@ -234,8 +237,8 @@ mod tests {
     /// outside `a`..`y` and an equivalence class must be one byte closed by
     /// `=]`, else the bracket matches nothing.
     #[test]
-    fn items_after_a_match_are_skipped_as_in_glibc() -> Result<(), Box<dyn Error>> {
-        for (pattern, text, expected) in [
+    fn items_after_a_match_are_skipped_as_in_glibc() {
+        for case in [
             ("[a[]", "a", true),
             ("[a[:b:]]", "a", true),
             ("[a[:b]x]", "ax]", true),
@@ -246,12 +249,13 @@ mod tests {
             ("[a[.b.]]", "a", true),
         ] {
             assert_eq!(
-                fnmatch(pattern.as_bytes(), text.as_bytes()),
-                expected,
-                "{pattern} against {text}"
+                fnmatch(case.0.as_bytes(), case.1.as_bytes()),
+                case.2,
+                "{} against {}",
+                case.0,
+                case.1
             );
         }
-        Ok(())
     }
 
     /// The first line whose constraints the server satisfies wins.
@@ -415,11 +419,15 @@ mod tests {
                 ("\nalice@R\n", whole.or_else(|| Some(user("alice", "R")))),
             ] {
                 let line = format!("{text}{ending}");
-                assert_eq!(
-                    choose(line.as_bytes(), &web, Some("D")),
-                    expected,
-                    "{length} bytes, ending {ending:?}"
-                );
+                let context = format!("{length} bytes, ending {ending:?}");
+                match expected {
+                    Some(principal) => assert_eq!(
+                        chosen(line.as_bytes(), &web, Some("D"))?,
+                        principal,
+                        "{context}"
+                    ),
+                    None => assert_eq!(choose(line.as_bytes(), &web, Some("D")), None, "{context}"),
+                }
             }
         }
         Ok(())
