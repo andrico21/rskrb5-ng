@@ -88,6 +88,90 @@ mod tests {
         }
     }
 
+    /// An unknown class name makes the bracket match nothing, as in glibc.
+    ///
+    /// The name is one glibc's `wctype` does not know in the C locale; a
+    /// bracket that matched before it skips it, and a text that is not a name
+    /// (`z`, upper case) is a set of bytes.
+    #[test]
+    fn unknown_class_names_match_nothing() {
+        for (pattern, text, expected) in [
+            ("[[:foo:]]", "[]", false),
+            ("[[:foo:]]", "f", false),
+            ("[[:foo:]]", ":]", false),
+            ("X[[:foo:]]Y", "XfY", false),
+            ("*[[:foo:]]", "a", false),
+            ("[![:foo:]]", "a", false),
+            ("[[::]]", "a", false),
+            ("[b[:foo:]]", "a", false),
+            ("[a[:foo:]]", "a", true),
+            ("[[:z:]]", "z]", true),
+            ("[[:Alpha:]]", "A]", true),
+            ("[[:alpha:]]", "a", true),
+            ("[[:alpha:]", "a", false),
+        ] {
+            assert_eq!(
+                fnmatch(pattern.as_bytes(), text.as_bytes()),
+                expected,
+                "{pattern} against {text}"
+            );
+        }
+        // Every constraint that matches a pattern refuses the unknown class,
+        // over texts that its bytes, read as a set, would match.
+        let bracketed = server("o]", "f]", "[]");
+        for constraint in ["realm", "service", "host"] {
+            for (pattern, expected) in [
+                ("[[:foo:]]", None),
+                ("[[:graph:]]]", Some(user("bob", "R"))),
+            ] {
+                let line = format!("bob@R {constraint}={pattern}\n");
+                assert_eq!(
+                    choose(line.as_bytes(), &bracketed, None),
+                    expected,
+                    "{line}"
+                );
+            }
+        }
+    }
+
+    /// Collating symbols, equivalence classes and malformed brackets follow glibc.
+    ///
+    /// A single-byte collating symbol `[.c.]` and an equivalence class `[=c=]`
+    /// stand for their byte, as in glibc's C locale; a longer or unterminated
+    /// symbol, a range with no end and a bracket glibc refuses match nothing,
+    /// and a text that is not one of them is a set of bytes.
+    #[test]
+    fn collating_symbols_and_malformed_brackets_follow_glibc() {
+        for (pattern, text, expected) in [
+            ("[[.a.]]", "a", true),
+            ("[[.a.]]", "[]", false),
+            ("[[=a=]]", "a", true),
+            ("[[=a=]]", "=]", false),
+            ("EXAMPLE.[[.O.]]RG", "EXAMPLE.ORG", true),
+            ("[![.a.]]", "b", true),
+            ("[[.-.]]", "-", true),
+            ("[a-[.c.]]", "b", true),
+            ("[[.a.]-c]", "b", true),
+            ("[[.a.]-]", "a", false),
+            ("[[.ab.]]", "a", false),
+            ("[[..]]", ".", false),
+            ("[a[..]]", "a", true),
+            ("[[.]", "[", false),
+            ("[*-", "[-", false),
+            ("[a-", "[a-", false),
+            ("[a-\\", "a", false),
+            ("[a[=]", "a", false),
+            ("[[=]", "[", true),
+            ("[[=ab=]]", "a]", true),
+        ] {
+            assert_eq!(
+                fnmatch(pattern.as_bytes(), text.as_bytes()),
+                expected,
+                "{pattern} against {text}"
+            );
+        }
+    }
+
     /// The first line whose constraints the server satisfies wins.
     #[test]
     fn first_matching_line_wins() -> Result<(), Box<dyn Error>> {
