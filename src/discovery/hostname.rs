@@ -2214,11 +2214,12 @@ mod tests {
     /// (reached only on failure), and an empty table is its answer when the message never comes.
     ///
     /// It is deterministic: the runtime of `#[tokio::test]` has one thread, which is the polling
-    /// thread, so the task can run only there and only when the call yields at its await of the
-    /// read; nothing about scheduling decides it. A read that holds the polling thread (inline, or
-    /// on a thread that the polling thread joins) never lets the task run. The reader holds a
-    /// permit of the bound for as long as the task needs to run; it waits for nothing that another
-    /// test could hold back.
+    /// thread, so the task can run only there and only when the call yields, at the latest at its
+    /// await of the read; nothing about scheduling decides it. A read that holds the polling thread (inline, or
+    /// on a thread that the polling thread joins) never lets the task run. The call may wait for a
+    /// permit of the process-wide bound, which the other tests of the binary hold while they read;
+    /// the task has run by then, at the first yield of the call, and the channel keeps its message
+    /// until the reader takes it, so that wait cannot change the outcome.
     #[tokio::test]
     async fn the_polling_thread_stays_free_while_the_table_is_read() -> Result<(), Box<dyn Error>> {
         let (sender, receiver) = mpsc::channel::<()>();
