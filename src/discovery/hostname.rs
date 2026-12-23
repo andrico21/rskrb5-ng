@@ -150,7 +150,11 @@ const MAX_HOSTS_READS: usize = 4;
 /// The permits of the reads of the hosts file, [`MAX_HOSTS_READS`] of them.
 ///
 /// One for the whole process, not one per runtime or per call: the memory and the cores that a read
-/// takes do not depend on the runtime that polls the call.
+/// takes do not depend on the runtime that polls the call. A permit is taken before the pool of
+/// that runtime is asked for a thread, so a call whose pool has no free thread holds its permit
+/// while its read waits in the queue of that pool, and the calls of every other runtime that have
+/// to read wait for the permits that such calls hold; a call that is dropped before its read has
+/// started gives its permit back ([`table_on_pool`]).
 static HOSTS_READS: Semaphore = Semaphore::const_new(MAX_HOSTS_READS);
 
 /// The system hosts file, at the path that `Hosts::from_system` of `hickory-resolver` 0.26.3
@@ -402,9 +406,10 @@ where
     /// while the read runs leaves no state behind and the result of the read is discarded. The
     /// reader is taken before it runs, so a `Sources` that outlived a dropped `hosts` future would
     /// hold an empty table; no caller does that, because one `expand_with_hosts` makes its sources
-    /// and drops them with its own future. Waiting for a permit is cancel-safe, and a call dropped
-    /// while its read runs on the pool leaves the permit with the read, which gives it back when
-    /// it has ended, so the bound holds under cancellation too.
+    /// and drops them with its own future. Waiting for a permit is cancel-safe, a call dropped
+    /// while its read waits in the queue of the pool takes the read back and gives the permit back,
+    /// and a call dropped while its read runs on the pool leaves the permit with the read, which
+    /// gives it back when it has ended, so the bound holds under cancellation too.
     async fn hosts(&mut self) -> &HostsTable {
         if let Some(read) = self.table.take() {
             self.hosts = match Handle::try_current() {
@@ -437,7 +442,8 @@ type Work = Box<dyn FnOnce() + Send>;
 
 /// The reader of one call and the permit that bounds it: they travel together.
 struct Read<H> {
-    /// The permit of [`HOSTS_READS`], held until the read has ended; `None` only when the
+    /// The permit of [`HOSTS_READS`], held until the read has ended, or until its call is dropped
+    /// before a thread of the pool has taken the read ([`Reclaim`]); `None` only when the
     /// semaphore has been closed, which nothing does.
     permit: Option<SemaphorePermit<'static>>,
     /// Makes the table.
@@ -454,6 +460,20 @@ where
         let table = (self.reader)();
         drop(self.permit);
         table
+    }
+}
+
+/// The slot of the read of one call, held by that call.
+///
+/// Its drop takes back a read that no thread of the pool has taken, so that the permit of a call
+/// that is dropped while its read waits in the queue of the pool is given back at once, and the
+/// queued work finds nothing and reads nothing. A read that a thread of the pool has taken is no
+/// longer in the slot and keeps its permit until it has ended.
+struct Reclaim<H>(Arc<Mutex<Option<Read<H>>>>);
+
+impl<H> Drop for Reclaim<H> {
+    fn drop(&mut self) {
+        drop(take(&self.0));
     }
 }
 
@@ -496,16 +516,18 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 ///
 /// # Cancel safety
 ///
-/// cancel-safe: a call dropped while it waits for the permit holds none, and a call dropped after
-/// the pool has the work leaves the work to end on its own, with its permit.
+/// cancel-safe: a call dropped while it waits for the permit holds none; a call dropped while its
+/// read waits in the queue of the pool takes the read back from the slot, which gives the permit
+/// back, and the queued work then reads nothing; a call dropped after a thread of the pool has
+/// taken the read leaves the read to end on its own, with its permit.
 async fn table_on_pool<H, S>(reads: &'static Semaphore, reader: H, spawn: S) -> HostsTable
 where
     H: FnOnce() -> HostsTable + Send + 'static,
     S: FnOnce(Work) -> JoinHandle<()>,
 {
     let permit = reads.acquire().await.ok();
-    let slot = Arc::new(Mutex::new(Some(Read { permit, reader })));
-    let pooled = Arc::clone(&slot);
+    let slot = Reclaim(Arc::new(Mutex::new(Some(Read { permit, reader }))));
+    let pooled = Arc::clone(&slot.0);
     let (sender, table) = oneshot::channel();
     let work: Work = Box::new(move || {
         if let Some(read) = take(&pooled) {
@@ -513,11 +535,8 @@ where
         }
     });
     match catch_unwind(AssertUnwindSafe(|| spawn(work))) {
-        Ok(_detached) => {
-            drop(slot);
-            table.await.unwrap_or_default()
-        }
-        Err(_refused) => match take(&slot) {
+        Ok(_detached) => table.await.unwrap_or_default(),
+        Err(_refused) => match take(&slot.0) {
             Some(read) => read.run(),
             None => table.await.unwrap_or_default(),
         },
@@ -1040,6 +1059,7 @@ mod tests {
     use core::{
         cell::RefCell,
         error::Error,
+        future,
         net::{IpAddr, Ipv4Addr, SocketAddr},
         pin::{Pin, pin},
         sync::atomic::{AtomicUsize, Ordering},
@@ -1058,7 +1078,7 @@ mod tests {
     use hickory_resolver::proto::rr::Name;
     use tokio::{
         net::UdpSocket,
-        runtime::Handle,
+        runtime::{Builder, Handle},
         sync::{Semaphore, oneshot},
         task::JoinHandle,
         time::timeout,
@@ -2560,6 +2580,113 @@ mod tests {
             "the table was not read once"
         );
         assert_eq!(LOCAL.available_permits(), 1, "the permit was kept");
+        Ok(())
+    }
+
+    /// FU-DSC-P74 (C30-U4-01): a call dropped before its queued read has started gives its permit
+    /// back, and the queued work then reads nothing.
+    ///
+    /// A pool whose threads are all busy keeps the work in its queue. The spawner of this test keeps
+    /// it, as that queue does, and hands back a task that never ends. The call is polled once, so
+    /// that it holds the permit and waits for the table, and is then dropped. A permit that stayed
+    /// with the queued read would be held until a thread of that pool is free, by a read that no
+    /// one waits for. Running the queued work afterwards, as a thread that becomes free would, must
+    /// not read.
+    #[tokio::test]
+    async fn a_cancelled_call_whose_read_has_not_started_gives_its_permit_back()
+    -> Result<(), Box<dyn Error>> {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let reads = Arc::new(AtomicUsize::new(0));
+        let queue: Arc<Mutex<Vec<Work>>> = Arc::default();
+        let queued = Arc::clone(&queue);
+        let mut call = Box::pin(table_on_pool(
+            &ONE,
+            counted_reader(Arc::clone(&reads)),
+            move |work| {
+                locked(&queued).push(work);
+                tokio::spawn(future::pending())
+            },
+        ));
+        assert!(
+            poll_once(call.as_mut()).is_pending(),
+            "the call ended before the read"
+        );
+        assert_eq!(
+            ONE.available_permits(),
+            0,
+            "the queued read holds no permit"
+        );
+        drop(call);
+        assert_eq!(
+            ONE.available_permits(),
+            1,
+            "the dropped call left its permit with a read that had not started"
+        );
+        let queued_work: Vec<Work> = locked(&queue).drain(..).collect();
+        assert_eq!(queued_work.len(), 1, "the work was not queued");
+        for work in queued_work {
+            work();
+        }
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            0,
+            "the queued work of the dropped call read"
+        );
+        assert_eq!(ONE.available_permits(), 1, "the queued work took a permit");
+        Ok(())
+    }
+
+    /// FU-DSC-P74 (C30-U4-01): the same on a real pool of one thread that is busy.
+    ///
+    /// The runtime's blocking pool has one thread, held by a task that waits for the release of
+    /// this test, so the read of the call waits in the queue of the pool. The call is polled once
+    /// and dropped: the permit must be free while the pool is still busy. Then the busy task is
+    /// released, and a task queued after the read is awaited: the pool's one thread takes its queue
+    /// first in, first out, so the queued work of the dropped call has run by then, and it must
+    /// not have read. The waits (5 s) are reached only on failure.
+    #[test]
+    fn a_cancelled_call_queued_behind_a_busy_pool_gives_its_permit_back()
+    -> Result<(), Box<dyn Error>> {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let runtime = Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()?;
+        let (release, held) = mpsc::channel::<()>();
+        let busy =
+            runtime.spawn_blocking(move || held.recv_timeout(Duration::from_secs(5)).is_ok());
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut call = Box::pin(table_on_pool(
+            &ONE,
+            counted_reader(Arc::clone(&reads)),
+            |work| runtime.spawn_blocking(work),
+        ));
+        assert!(
+            poll_once(call.as_mut()).is_pending(),
+            "the call ended before the read"
+        );
+        assert_eq!(
+            ONE.available_permits(),
+            0,
+            "the queued read holds no permit"
+        );
+        drop(call);
+        assert_eq!(
+            ONE.available_permits(),
+            1,
+            "the dropped call left its permit with the read queued in the busy pool"
+        );
+        release.send(())?;
+        assert!(
+            runtime.block_on(busy)?,
+            "the busy task ended before its release"
+        );
+        runtime.block_on(runtime.spawn_blocking(|| ()))?;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            0,
+            "the queued work of the dropped call read"
+        );
+        assert_eq!(ONE.available_permits(), 1, "the queued work took a permit");
         Ok(())
     }
 
