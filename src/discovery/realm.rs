@@ -107,12 +107,13 @@ impl<'config> HostRealmResolver<'config> {
     /// that fails other than by finding no record, and [`Error::DnsResolverConfig`] when the TXT
     /// lookup (only with `dns_lookup_realm`, and never for an address literal) needs the system
     /// resolver and it cannot be built (without an explicit DNS server: the system resolver reads
-    /// `/etc/resolv.conf` on Linux and the other Unix systems but macOS and Android, the System
-    /// Configuration store on macOS and the network adapters on Windows, and cannot be built when
-    /// that configuration cannot be read, when the file lists no name server or the store has no
-    /// list of name servers or lists one that is no IP address, or when the last `search` or
-    /// `domain` directive of the file, a search domain of the store or the search list or the
-    /// domain of the adapters holds a name that the resolver refuses as a DNS name).
+    /// `/etc/resolv.conf` on Unix systems other than Apple's and Android, the System Configuration
+    /// store on Apple systems, the active network's link properties on Android, and on Windows the
+    /// adapters plus the computer's search list and domain, and cannot be built when that
+    /// configuration cannot be read, when the file lists no name server or the store has no list of
+    /// name servers or lists one that is no IP address, or when the last `search` or `domain`
+    /// directive of the file, a search domain of the store or the computer's search list or domain
+    /// on Windows holds a name that the resolver refuses as a DNS name).
     ///
     /// # Cancel safety
     ///
@@ -209,15 +210,16 @@ impl<'config> HostRealmResolver<'config> {
     /// Returns [`Error::Locate`] for a failing mapper, [`Error::DnsSrvLookup`] for a TXT lookup
     /// that fails other than by finding no record, and [`Error::DnsResolverConfig`] when the `dns`
     /// module is asked (`dns_lookup_realm`) and the system resolver cannot be built (without an
-    /// explicit DNS server: the system resolver reads `/etc/resolv.conf` on Linux and the other
-    /// Unix systems but macOS and Android, the System Configuration store on macOS and the network
-    /// adapters on Windows, and cannot be built when that configuration cannot be read, when the
-    /// file lists no name server or the store has no list of name servers or lists one that is no
-    /// IP address, or when the last `search` or `domain` directive of the file, a search domain of
-    /// the store or the search list or the domain of the adapters holds a name that the resolver
-    /// refuses as a DNS name). The global `_kerberos` lookup builds the resolver whatever
-    /// `local_fqdn` is, so this arises for an address literal `local_fqdn` and for none as well,
-    /// where [`Self::fallback_realm`] never builds it for an address literal.
+    /// explicit DNS server: the system resolver reads `/etc/resolv.conf` on Unix systems other than
+    /// Apple's and Android, the System Configuration store on Apple systems, the active network's
+    /// link properties on Android, and on Windows the adapters plus the computer's search list and
+    /// domain, and cannot be built when that configuration cannot be read, when the file lists no
+    /// name server or the store has no list of name servers or lists one that is no IP address, or
+    /// when the last `search` or `domain` directive of the file, a search domain of the store or
+    /// the computer's search list or domain on Windows holds a name that the resolver refuses as a
+    /// DNS name). The global `_kerberos` lookup builds the resolver whatever `local_fqdn` is, so
+    /// this arises for an address literal `local_fqdn` and for none as well, where
+    /// [`Self::fallback_realm`] never builds it for an address literal.
     ///
     /// # Cancel safety
     ///
