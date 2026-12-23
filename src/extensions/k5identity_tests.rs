@@ -318,7 +318,7 @@ mod tests {
     /// pieces it parses as lines, never matches here, nor does any piece of it,
     /// and the next line is read.
     #[test]
-    fn overlong_lines_never_match() {
+    fn overlong_lines_never_match() -> Result<(), Box<dyn Error>> {
         let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
         for length in [254_usize, 255, 256] {
             let text = format!("bob@R realm={}", "*".repeat(length.saturating_sub(12)));
@@ -340,5 +340,6 @@ mod tests {
                 );
             }
         }
+        Ok(())
     }
 }
