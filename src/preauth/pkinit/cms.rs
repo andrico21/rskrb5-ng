@@ -187,10 +187,13 @@ pub(super) struct Context<'input> {
 ///
 /// # Errors
 /// Returns [`Error::TooLarge`], [`Error::TooMany`], [`Error::Malformed`],
-/// [`Error::Signature`], [`Error::UnsupportedAlgorithm`] for a signature or digest algorithm
-/// that the scheme does not use or a signer key it cannot use (under an ECDSA algorithm a key
-/// that is no P-256 or P-384 EC key, under an RSA one a key that is no RSA key), and the chain
-/// errors.
+/// [`Error::Signature`] (also for an EC signer key whose point does not decode),
+/// [`Error::UnsupportedAlgorithm`] for a signature or digest algorithm that the scheme does not
+/// use or a signer key it cannot use (under an ECDSA algorithm a key that is no P-256 or P-384 EC
+/// key; under an RSA one a key the `rsa` crate does not take: no RSA key, a modulus of fewer than
+/// 1,024 or more than 8,192 bits, or a public exponent that is even, below 2 or above
+/// 2^33 - 1), [`Error::Certificate`] for an RSA signer key of 1,024 bits or more but fewer than
+/// [`MIN_RSA_BITS`](super::MIN_RSA_BITS), and the chain errors.
 pub(super) fn verify(
     bytes: &[u8],
     content_type: ObjectIdentifier,
@@ -320,10 +323,13 @@ fn signer_certificate(
 /// Check the signed attributes and the signature of `signer`.
 ///
 /// # Errors
-/// Returns [`Error::Malformed`], [`Error::Signature`], [`Error::UnsupportedAlgorithm`] for a
-/// signature or digest algorithm that the scheme does not use or a signer key it cannot use
-/// (under an ECDSA algorithm a key that is no P-256 or P-384 EC key, under an RSA one a key that
-/// is no RSA key), and [`Error::Certificate`] for an RSA key below the size bound.
+/// Returns [`Error::Malformed`], [`Error::Signature`] (also for an EC key whose point does not
+/// decode), [`Error::UnsupportedAlgorithm`] for a signature or digest algorithm that the scheme
+/// does not use or a signer key it cannot use (under an ECDSA algorithm a key that is no P-256 or
+/// P-384 EC key; under an RSA one a key the `rsa` crate does not take: no RSA key, a modulus of
+/// fewer than 1,024 or more than 8,192 bits, or a public exponent that is even, below 2 or above
+/// 2^33 - 1), and [`Error::Certificate`] for an RSA key of 1,024 bits or more but fewer than
+/// [`MIN_RSA_BITS`](super::MIN_RSA_BITS).
 fn check_signature(
     signer: &SignerInfo,
     certificate: &Certificate,

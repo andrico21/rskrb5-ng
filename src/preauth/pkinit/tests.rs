@@ -10,7 +10,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use der::{Decode as _, Encode, asn1::Uint as DerUint, pem};
+use der::{
+    Decode as _, Encode,
+    asn1::{BitString, Uint as DerUint},
+    pem,
+};
 use x509_cert::{Certificate, crl::CertificateList};
 
 use super::{
@@ -244,42 +248,52 @@ fn invalid_public_values_are_refused() -> Result<(), TestError> {
 /// The RSA bound counts the bits of the modulus, not its bytes.
 ///
 /// A key of 2,041 to 2,047 bits is refused like a shorter one, and a key of `MIN_RSA_BITS` bits
-/// reaches the signature check. A modulus the `rsa` crate refuses (fewer than 1,024 or more than
-/// 8,192 bits) is no RSA key to the verifier.
+/// reaches the signature check. A modulus or a public exponent the `rsa` crate refuses (fewer
+/// than 1,024 or more than 8,192 bits; an exponent that is even, below 2 or above 2^33 - 1) is
+/// no RSA key to the verifier.
 #[test]
 fn rsa_keys_are_bounded_by_the_bits_of_the_modulus() -> Result<(), TestError> {
     use rsa::pkcs8::EncodePublicKey as _;
 
     // A modulus of exactly `bits` bits: the top bit and the bottom bit set (odd, as the `rsa`
     // crate requires); a junk signature, so that a key past the bound fails as a signature.
-    let rsa_spki = |bits: usize| -> Result<spki::SubjectPublicKeyInfoOwned, TestError> {
-        let mut modulus = vec![0_u8; bits.div_ceil(8)];
-        if let Some(first) = modulus.first_mut() {
-            *first = 1 << bits.saturating_sub(1).checked_rem(8).unwrap_or(0);
-        }
-        if let Some(last) = modulus.last_mut() {
-            *last |= 1;
-        }
-        let key = rsa::PublicKey::new_unchecked(
-            rsa::BoxedUint::from_be_slice_vartime(&modulus),
-            rsa::BoxedUint::from(0x0001_0001_u32),
-        );
-        let der = key.to_public_key_der()?;
-        Ok(spki::SubjectPublicKeyInfoOwned::from_der(der.as_bytes())?)
-    };
-    for (bits, expected) in [
-        (1_023, "unsupported"),
-        (1_024, "certificate"),
-        (2_040, "certificate"),
-        (2_041, "certificate"),
-        (2_047, "certificate"),
-        (super::MIN_RSA_BITS, "signature"),
-        (2_049, "signature"),
-        (8_192, "signature"),
-        (8_193, "unsupported"),
+    let rsa_spki =
+        |bits: usize, exponent: u64| -> Result<spki::SubjectPublicKeyInfoOwned, TestError> {
+            let mut modulus = vec![0_u8; bits.div_ceil(8)];
+            if let Some(first) = modulus.first_mut() {
+                *first = 1 << bits.saturating_sub(1).checked_rem(8).unwrap_or(0);
+            }
+            if let Some(last) = modulus.last_mut() {
+                *last |= 1;
+            }
+            let key = rsa::PublicKey::new_unchecked(
+                rsa::BoxedUint::from_be_slice_vartime(&modulus),
+                rsa::BoxedUint::from(exponent),
+            );
+            let der = key.to_public_key_der()?;
+            Ok(spki::SubjectPublicKeyInfoOwned::from_der(der.as_bytes())?)
+        };
+    let f4 = 0x0001_0001;
+    for (bits, exponent, expected) in [
+        (1_023, f4, "unsupported"),
+        (1_024, f4, "certificate"),
+        (2_040, f4, "certificate"),
+        (2_041, f4, "certificate"),
+        (2_047, f4, "certificate"),
+        (super::MIN_RSA_BITS, f4, "signature"),
+        (2_049, f4, "signature"),
+        (8_192, f4, "signature"),
+        (8_193, f4, "unsupported"),
+        (super::MIN_RSA_BITS, 1, "unsupported"),
+        (super::MIN_RSA_BITS, 3, "signature"),
+        (super::MIN_RSA_BITS, 4, "unsupported"),
+        (super::MIN_RSA_BITS, 0x0001_FFFF_FFFF, "signature"),
+        (super::MIN_RSA_BITS, 0x0002_0000_0001, "unsupported"),
+        (1_023, 4, "unsupported"),
+        (2_047, 4, "unsupported"),
     ] {
         let result = keys::verify(
-            &rsa_spki(bits)?,
+            &rsa_spki(bits, exponent)?,
             (keys::Kind::Rsa, keys::Hash::Sha256),
             b"message",
             &[1_u8; 256],
@@ -289,9 +303,52 @@ fn rsa_keys_are_bounded_by_the_bits_of_the_modulus() -> Result<(), TestError> {
             Err(Error::Certificate { reason: _ }) => "certificate",
             Err(Error::Signature { what: "CMS" }) => "signature",
             Err(Error::UnsupportedAlgorithm { algorithm: _ }) => "unsupported",
-            other => return Err(format!("{bits} bits: unexpected {other:?}").into()),
+            other => return Err(format!("{bits} bits, e {exponent}: unexpected {other:?}").into()),
         };
-        assert_eq!((bits, got), (bits, expected));
+        assert_eq!((bits, exponent, got), (bits, exponent, expected));
+    }
+    Ok(())
+}
+
+/// An EC signer key whose point does not decode fails as a signature, like a signature that
+/// does not verify; the same signature verifies under the certificate's own point.
+#[test]
+fn ec_points_that_do_not_decode_fail_as_signatures() -> Result<(), TestError> {
+    let certificate = certificate(fixture!("client.pem"))?;
+    let signer = keys::software_signer(fixture!("client.key"), None)?;
+    let signature = signer
+        .sign(b"message")
+        .map_err(|_failed| "the software signer failed")?;
+    let own = certificate
+        .tbs_certificate()
+        .subject_public_key_info()
+        .clone();
+    let check = |spki: &spki::SubjectPublicKeyInfoOwned| {
+        keys::verify(
+            spki,
+            (keys::Kind::Ecdsa, keys::Hash::Sha256),
+            b"message",
+            &signature,
+            "CMS",
+        )
+    };
+    check(&own)?;
+    let point = own.subject_public_key.raw_bytes().to_vec();
+    let mut off_curve = point.clone();
+    if let Some(last) = off_curve.last_mut() {
+        *last ^= 1;
+    }
+    for bytes in [
+        off_curve,
+        point.get(..1).unwrap_or_default().to_vec(),
+        Vec::new(),
+    ] {
+        let mut spki = own.clone();
+        spki.subject_public_key = BitString::from_bytes(&bytes)?;
+        assert!(matches!(
+            check(&spki),
+            Err(Error::Signature { what: "CMS" })
+        ));
     }
     Ok(())
 }
