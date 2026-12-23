@@ -471,6 +471,9 @@ where
 /// longer in the slot and keeps its permit until it has ended.
 struct Reclaim<H>(Arc<Mutex<Option<Read<H>>>>);
 
+// Drop audit: the lock is held for one `Option::take` (the work of the pool holds it no longer), and
+// what is taken, the reader closure and the permit, is dropped with no I/O and no wait; a poisoned
+// lock is read as it is, so nothing panics.
 impl<H> Drop for Reclaim<H> {
     fn drop(&mut self) {
         drop(take(&self.0));
