@@ -497,12 +497,13 @@ mod tests {
     use hickory_resolver::{
         TokioResolver,
         config::ResolveHosts,
+        net::NetError,
         proto::{ProtoError, rr::Name},
         system_conf,
     };
 
     use super::{
-        locate_resolver, owner_name, system_config,
+        locate_resolver, net_text, owner_name, system_config,
         system_stand_in::{self, StandIn},
         txt_resolver,
     };
@@ -730,5 +731,21 @@ mod tests {
             .into());
         }
         Ok(())
+    }
+
+    /// FU-TST-P101 (C30-U4-04): the text of an error of the system configuration is the text of
+    /// the error that `Resolver::builder` returns.
+    ///
+    /// The differential above reaches the error only on a machine whose configuration cannot be
+    /// read, so where it can be read no other test reaches the conversion (a mutant of it survived
+    /// the whole lib binary on such a machine); it is pinned here for both types that `read_system_conf` of `hickory-resolver` 0.26.3 returns: a `ProtoError`
+    /// (Windows, Apple systems, Android) becomes the `Proto` variant of `NetError`, as the `?` of
+    /// `Resolver::builder` makes it, and a `NetError` (the other Unix systems) stays as it is.
+    #[test]
+    fn the_text_of_an_unreadable_system_configuration_is_the_builders_own() {
+        let proto = ProtoError::from("no name servers in the store");
+        assert_eq!(net_text(proto.clone()), NetError::Proto(proto).to_string());
+        let net = NetError::from("no nameservers found in config");
+        assert_eq!(net_text(net.clone()), net.to_string());
     }
 }
