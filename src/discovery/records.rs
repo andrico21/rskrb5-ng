@@ -87,15 +87,16 @@ pub(crate) fn locate_resolver(server: Option<(IpAddr, u16)>) -> Result<TokioReso
 /// # Errors
 ///
 /// Returns [`Error::DnsResolverConfig`] when the system resolver cannot be built (the system
-/// resolver reads `/etc/resolv.conf` on Linux and the other Unix systems but macOS and Android, the
-/// System Configuration store on macOS and the network adapters on Windows, and cannot be built
-/// when that configuration cannot be read, when the file lists no name server or the store has no
-/// list of name servers or lists one that is no IP address, or when the last `search` or `domain`
-/// directive of the file, a search domain of the store or the search list or the domain of the
-/// adapters holds a name that the resolver refuses as a DNS name). With an explicit `server` it
-/// never fails: the resolver is built from the address and port (`ResolverBuilder::build` of
-/// `hickory-resolver` 0.26.3 has a fallible step only with its `__tls` feature, which this crate
-/// does not enable), and a value that is no address is refused earlier, by
+/// resolver reads `/etc/resolv.conf` on Unix systems other than Apple's and Android, the System
+/// Configuration store on Apple systems, the active network's link properties on Android, and on
+/// Windows the adapters plus the computer's search list and domain, and cannot be built when that
+/// configuration cannot be read, when the file lists no name server or the store has no list of
+/// name servers or lists one that is no IP address, or when the last `search` or `domain` directive
+/// of the file, a search domain of the store or the computer's search list or domain on Windows
+/// holds a name that the resolver refuses as a DNS name). With an explicit `server` it never fails:
+/// the resolver is built from the address and port (`ResolverBuilder::build` of `hickory-resolver`
+/// 0.26.3 has a fallible step only with its `__tls` feature, which this crate does not enable), and
+/// a value that is no address is refused earlier, by
 /// [`crate::client::transport::Tokio::with_dns_server`].
 pub(crate) fn dns_resolver_with_hosts(
     server: Option<(IpAddr, u16)>,
