@@ -10,18 +10,26 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use der::{Decode as _, Encode, asn1::Uint as DerUint, pem};
+use ::cms::{content_info::ContentInfo, signed_data::SignedData};
+use der::{
+    Decode as _, Encode,
+    asn1::{Any, BitString, Uint as DerUint},
+    pem,
+};
+use rasn::der::encode as rasn_der_encode;
+use rasn_kerberos::{EncryptedData, EncryptionKey as KeyBlock};
 use x509_cert::{Certificate, crl::CertificateList};
 
 use super::{
-    MAX_CERTIFICATES, MAX_MESSAGE_BYTES,
+    KEY_USAGE_PA_PKINIT_KX, MAX_CERTIFICATES, MAX_MESSAGE_BYTES,
     chain::{self, Parsed},
     cms, dh,
-    exchange::{ReplyInput, RequestInput},
+    exchange::{self, ReplyInput, RequestInput},
     kdf, keys,
 };
 use crate::{
     client::principal::Principal,
+    crypto::{prf, selection},
     error::Pkinit as Error,
     keytab::EncryptionKey,
     preauth::pkinit::{CertificatePolicy, DhGroup, EkuChecking, KdcTrust},
@@ -241,6 +249,114 @@ fn invalid_public_values_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The RSA bound counts the bits of the modulus, not its bytes.
+///
+/// A key of 2,041 to 2,047 bits is refused like a shorter one, and a key of `MIN_RSA_BITS` bits
+/// reaches the signature check. A modulus or a public exponent the `rsa` crate refuses (fewer
+/// than 1,024 or more than 8,192 bits; an exponent that is even, below 2 or above 2^33 - 1) is
+/// no RSA key to the verifier.
+#[test]
+fn rsa_keys_are_bounded_by_the_bits_of_the_modulus() -> Result<(), TestError> {
+    use rsa::pkcs8::EncodePublicKey as _;
+
+    // A modulus of exactly `bits` bits: the top bit and the bottom bit set (odd, as the `rsa`
+    // crate requires); a junk signature, so that a key past the bound fails as a signature.
+    let rsa_spki =
+        |bits: usize, exponent: u64| -> Result<spki::SubjectPublicKeyInfoOwned, TestError> {
+            let mut modulus = vec![0_u8; bits.div_ceil(8)];
+            if let Some(first) = modulus.first_mut() {
+                *first = 1 << bits.saturating_sub(1).checked_rem(8).unwrap_or(0);
+            }
+            if let Some(last) = modulus.last_mut() {
+                *last |= 1;
+            }
+            let key = rsa::PublicKey::new_unchecked(
+                rsa::BoxedUint::from_be_slice_vartime(&modulus),
+                rsa::BoxedUint::from(exponent),
+            );
+            let der = key.to_public_key_der()?;
+            Ok(spki::SubjectPublicKeyInfoOwned::from_der(der.as_bytes())?)
+        };
+    let f4 = 0x0001_0001;
+    for (bits, exponent, expected) in [
+        (1_023, f4, "unsupported"),
+        (1_024, f4, "certificate"),
+        (2_040, f4, "certificate"),
+        (2_041, f4, "certificate"),
+        (2_047, f4, "certificate"),
+        (super::MIN_RSA_BITS, f4, "signature"),
+        (2_049, f4, "signature"),
+        (8_192, f4, "signature"),
+        (8_193, f4, "unsupported"),
+        (super::MIN_RSA_BITS, 1, "unsupported"),
+        (super::MIN_RSA_BITS, 3, "signature"),
+        (super::MIN_RSA_BITS, 4, "unsupported"),
+        (super::MIN_RSA_BITS, 0x0001_FFFF_FFFF, "signature"),
+        (super::MIN_RSA_BITS, 0x0002_0000_0001, "unsupported"),
+        (1_023, 4, "unsupported"),
+        (2_047, 4, "unsupported"),
+    ] {
+        let result = keys::verify(
+            &rsa_spki(bits, exponent)?,
+            (keys::Kind::Rsa, keys::Hash::Sha256),
+            b"message",
+            &[1_u8; 256],
+            "CMS",
+        );
+        let got = match result {
+            Err(Error::Certificate { reason: _ }) => "certificate",
+            Err(Error::Signature { what: "CMS" }) => "signature",
+            Err(Error::UnsupportedAlgorithm { algorithm: _ }) => "unsupported",
+            other => return Err(format!("{bits} bits, e {exponent}: unexpected {other:?}").into()),
+        };
+        assert_eq!((bits, exponent, got), (bits, exponent, expected));
+    }
+    Ok(())
+}
+
+/// An EC signer key whose point does not decode fails as a signature, like a signature that
+/// does not verify; the same signature verifies under the certificate's own point.
+#[test]
+fn ec_points_that_do_not_decode_fail_as_signatures() -> Result<(), TestError> {
+    let certificate = certificate(fixture!("client.pem"))?;
+    let signer = keys::software_signer(fixture!("client.key"), None)?;
+    let signature = signer
+        .sign(b"message")
+        .map_err(|_failed| "the software signer failed")?;
+    let own = certificate
+        .tbs_certificate()
+        .subject_public_key_info()
+        .clone();
+    let check = |spki: &spki::SubjectPublicKeyInfoOwned| {
+        keys::verify(
+            spki,
+            (keys::Kind::Ecdsa, keys::Hash::Sha256),
+            b"message",
+            &signature,
+            "CMS",
+        )
+    };
+    check(&own)?;
+    let point = own.subject_public_key.raw_bytes().to_vec();
+    let mut off_curve = point.clone();
+    if let Some(last) = off_curve.last_mut() {
+        *last ^= 1;
+    }
+    for bytes in [
+        off_curve,
+        point.get(..1).unwrap_or_default().to_vec(),
+        Vec::new(),
+    ] {
+        let mut spki = own.clone();
+        spki.subject_public_key = BitString::from_bytes(&bytes)?;
+        assert!(matches!(
+            check(&spki),
+            Err(Error::Signature { what: "CMS" })
+        ));
+    }
+    Ok(())
+}
+
 /// A `SignedData` above `MAX_MESSAGE_BYTES` is refused as too large before it is parsed; one of
 /// exactly that size is parsed, and refused as no `ContentInfo`.
 #[test]
@@ -390,6 +506,18 @@ fn openssl_cms_signed_data_verifies() -> Result<(), TestError> {
             reason: _
         })
     ));
+    // A content-type attribute that names another type than the encapsulated content is
+    // refused as a signature, after the encapsulated type matched.
+    let mut info = ContentInfo::from_der(original)?;
+    let mut signed: SignedData = info.content.decode_as()?;
+    signed.encap_content_info.econtent_type = cms::AUTH_DATA;
+    info.content = Any::encode_from(&signed)?;
+    assert!(matches!(
+        cms::verify(&info.to_der()?, cms::AUTH_DATA, &context),
+        Err(Error::Signature {
+            what: "CMS message digest"
+        })
+    ));
     let other = KdcTrust::new(keys::pem_certificates(
         fixture!("ca-other.pem"),
         MAX_CERTIFICATES,
@@ -532,17 +660,126 @@ fn software_identities_and_outgoing_requests() -> Result<(), TestError> {
     Ok(())
 }
 
+/// `PA-PKINIT-KX` as DER: `EncryptedData` of `etype` holding `cipher`.
+fn sealed_kx(etype: i32, cipher: Vec<u8>) -> Result<Vec<u8>, TestError> {
+    Ok(rasn_der_encode(&EncryptedData {
+        etype,
+        kvno: None,
+        cipher: cipher.into(),
+    })?)
+}
+
+/// `PA-PKINIT-KX` sealing `plaintext` in the enctype 18 `reply` key.
+fn kx_of(reply: &EncryptionKey, plaintext: &[u8]) -> Result<Vec<u8>, TestError> {
+    let aes256 = selection::enctype(18)?.ok_or("enctype 18")?;
+    let cipher = aes256.encrypt_message_with_confounder(
+        reply.value(),
+        plaintext,
+        KEY_USAGE_PA_PKINIT_KX,
+        &[7; 16],
+    )?;
+    sealed_kx(18_i32, cipher)
+}
+
+/// `PA-PKINIT-KX` carrying a KDC key of `etype` and `value`, sealed in `reply`.
+fn kx_key(reply: &EncryptionKey, etype: i32, value: &[u8]) -> Result<Vec<u8>, TestError> {
+    let key = rasn_der_encode(&KeyBlock {
+        r#type: etype,
+        value: value.to_vec().into(),
+    })?;
+    kx_of(reply, &key)
+}
+
 /// The anonymous key exchange must match the reply session key.
+///
+/// One row per cause of `exchange::verify_anonymous`, and the one exchange it accepts.
 #[test]
 fn anonymous_key_exchange_must_match_the_session_key() -> Result<(), TestError> {
-    // A PA-PKINIT-KX that does not decrypt, or names another key, fails.
+    let aes256 = selection::enctype(18)?.ok_or("enctype 18")?;
     let reply = EncryptionKey::new(18, vec![0x31; 32]);
-    let session = EncryptionKey::new(18, vec![0x32; 32]);
-    let empty = Encode::to_der(&DerUint::new(&[0])?)?;
-    assert!(matches!(
-        super::ops::verify_anonymous(&empty, &reply, &session),
-        Err(Error::Anonymous { reason: _ })
-    ));
+    let kdc_value = [0x41_u8; 32];
+    let exchanged = EncryptionKey::new(
+        18,
+        prf::krb_fx_cf2(
+            &prf::CfInput::new(prf::Key::new(aes256, &kdc_value), b"PKINIT"),
+            &prf::CfInput::new(prf::Key::new(aes256, reply.value()), b"KEYEXCHANGE"),
+        )?
+        .to_vec(),
+    );
+    let good = kx_key(&reply, 18_i32, &kdc_value)?;
+    let short_reply = EncryptionKey::new(18, vec![0x31; 16]);
+    let (des, des3_raw, unknown) = (
+        EncryptionKey::new(1, vec![0x31; 8]),
+        EncryptionKey::new(24, vec![0x31; 16]),
+        EncryptionKey::new(99, vec![0x31; 32]),
+    );
+    let (other, other_etype) = (
+        EncryptionKey::new(18, vec![0x32; 32]),
+        EncryptionKey::new(17, exchanged.value().to_vec()),
+    );
+    let not_der = Encode::to_der(&DerUint::new(&[0])?)?;
+    let rows: [(Option<&[u8]>, &EncryptionKey, &EncryptionKey, &str); 15] = [
+        (None, &reply, &exchanged, "anonymous"),
+        (Some(&not_der), &reply, &exchanged, "anonymous"),
+        (
+            Some(&sealed_kx(17_i32, vec![0; 32])?),
+            &reply,
+            &exchanged,
+            "anonymous",
+        ),
+        (
+            Some(&sealed_kx(18_i32, vec![0; 32])?),
+            &reply,
+            &exchanged,
+            "anonymous",
+        ),
+        (
+            Some(&sealed_kx(18_i32, vec![0; 32])?),
+            &short_reply,
+            &exchanged,
+            "anonymous",
+        ),
+        (
+            Some(&kx_of(&reply, b"no key")?),
+            &reply,
+            &exchanged,
+            "anonymous",
+        ),
+        (Some(&good), &reply, &other, "anonymous"),
+        (Some(&good), &reply, &other_etype, "anonymous"),
+        (Some(&good), &des, &exchanged, "crypto"),
+        (Some(&good), &des3_raw, &exchanged, "crypto"),
+        (Some(&good), &unknown, &exchanged, "unsupported"),
+        (
+            Some(&kx_key(&reply, 5_i32, &[0x41; 24])?),
+            &reply,
+            &exchanged,
+            "crypto",
+        ),
+        (
+            Some(&kx_key(&reply, 99_i32, &kdc_value)?),
+            &reply,
+            &exchanged,
+            "unsupported",
+        ),
+        (
+            Some(&kx_key(&reply, 18_i32, &[0x41; 16])?),
+            &reply,
+            &exchanged,
+            "crypto",
+        ),
+        (Some(&good), &reply, &exchanged, "ok"),
+    ];
+    for (index, (value, reply_key, session_key, expected)) in rows.into_iter().enumerate() {
+        let got = match exchange::verify_anonymous(value, reply_key, session_key) {
+            Ok(()) => "ok",
+            Err(Error::Anonymous { reason: _ }) => "anonymous",
+            Err(Error::Crypto(_)) => "crypto",
+            Err(Error::UnsupportedAlgorithm { algorithm: _ }) => "unsupported",
+            Err(unexpected) => return Err(format!("row {index}: {unexpected:?}").into()),
+        };
+        assert_eq!((index, got), (index, expected));
+    }
     Ok(())
 }
 

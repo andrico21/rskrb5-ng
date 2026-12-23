@@ -76,7 +76,7 @@ upstream_tests = ["crypto/**/*_test.go"]
 rskrb5_modules = ["src/crypto.rs"]
 rskrb5_tests = ["tests/crypto_aes.rs", "tests/crypto_des3.rs", "tests/crypto_rc4.rs"]
 status = "covered"
-evidence = ["unit vectors cover AES-SHA1, AES-SHA2, DES3-CBC-SHA1-KD, RC4-HMAC, nfold, string-to-key, checksums, message encryption, and tamper rejection", "one CryptoPolicy governs every enctype use; DES3 and RC4-HMAC need allow_des3/allow_rc4, and RC4-EXP and single DES are typed rejections"]
+evidence = ["unit vectors cover AES-SHA1, AES-SHA2, DES3-CBC-SHA1-KD, RC4-HMAC, nfold, string-to-key, checksums, message encryption, and tamper rejection", "one CryptoPolicy governs every enctype use; DES3 and RC4-HMAC need allow_des3/allow_rc4, and RC4-EXP, single DES and the raw DES3 types 5 and 6 are typed rejections"]
 next = []
 
 [[area]]
@@ -740,7 +740,7 @@ missing = ""
 rust_symbols = ["crypto::KerberosEtype", "crypto::CryptoPolicy::check_use"]
 test_names = ["tests/crypto_aes.rs::reports_aes_sha1_metadata", "tests/crypto_aes.rs::reports_aes_sha2_metadata_and_dispatch", "tests/crypto_des3.rs::reports_des3_metadata_and_dispatch", "tests/crypto_rc4.rs::reports_rc4_hmac_metadata_and_dispatch", "tests/policy/profile.rs::policy_checks_every_use", "tests/policy/selection.rs::numeric_selection_is_typed"]
 feature_flags = []
-security_divergence = "One CryptoPolicy governs every enctype use. Default lists are AES only; DES3 and RC4-HMAC need allow_des3/allow_rc4; RC4-EXP and single DES are typed rejections; MIT list syntax applies and forbidden positive terms are errors. des3-cbc-sha1 and des3-hmac-sha1 mean etype 16 as in MIT, where gokrb5 maps them to unimplemented 7 and 8."
+security_divergence = "One CryptoPolicy governs every enctype use. Default lists are AES only; DES3 and RC4-HMAC need allow_des3/allow_rc4; RC4-EXP, single DES and the raw DES3 types 5 and 6 are typed rejections; MIT list syntax applies and forbidden positive terms are errors. des3-cbc-sha1 and des3-hmac-sha1 mean etype 16 as in MIT, where gokrb5 maps them to unimplemented 7 and 8."
 disposition = "WP-02"
 closing_plan = 1
 closing_todo = 14

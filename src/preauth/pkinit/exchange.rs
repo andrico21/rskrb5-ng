@@ -117,14 +117,17 @@ pub(crate) fn request(
 /// certificate and for a trust CRL that is no DER CRL.
 /// [`Error::UnsupportedAlgorithm`] is returned for a signature or digest algorithm of the signer
 /// that the scheme does not use, for a signer key the scheme cannot use (under an ECDSA algorithm
-/// a key that is no P-256 or P-384 EC key, under an RSA one a key that is no RSA key), for an
-/// unknown KDF and for an unimplemented enctype.
+/// a key that is no P-256 or P-384 EC key; under an RSA one a key the `rsa` crate does not take:
+/// no RSA key, a modulus of fewer than 1,024 or more than 8,192 bits, or a public exponent that is
+/// even, below 2 or above 2^33 - 1), for an unknown KDF and for an unimplemented enctype.
 /// [`Error::TooMany`] is returned for more than [`MAX_CERTIFICATES`](super::MAX_CERTIFICATES)
 /// certificates in the signed set and for more than 1,024 configured anchors or intermediates, and
-/// [`Error::Signature`] for a content whose digest differs from the signed one or a signature that
-/// does not verify. The certificate errors ([`Error::Certificate`], [`Error::Revoked`],
-/// [`Error::RevocationUnknown`], [`Error::KdcName`] and [`Error::KeyPurpose`]) refuse the KDC's
-/// certificate.
+/// [`Error::Signature`] for a content whose digest differs from the signed one, a content-type
+/// attribute that names another content type than the encapsulated one, a signature that does
+/// not verify and an EC signer key whose point does not decode. The certificate errors
+/// ([`Error::Certificate`], [`Error::Revoked`], [`Error::RevocationUnknown`], [`Error::KdcName`]
+/// and [`Error::KeyPurpose`]) refuse the KDC's certificate; [`Error::Certificate`] also refuses an
+/// RSA signer key of 1,024 bits or more but fewer than [`MIN_RSA_BITS`](super::MIN_RSA_BITS).
 pub(crate) fn reply_key(
     exchange: &Exchange,
     (group, ephemeral, nonce): Pending,
@@ -145,12 +148,16 @@ pub(crate) fn reply_key(
 /// key of `PA-PKINIT-KX`.
 ///
 /// # Errors
-/// Returns [`Error::Anonymous`] for a reply without PA-PKINIT-KX, a PA-PKINIT-KX that is not in
-/// the reply key's enctype, does not decrypt or holds no key, and a session key that is not the
-/// key exchange; [`Error::UnsupportedAlgorithm`] for a reply key or a key of the PA-PKINIT-KX of
-/// no implemented enctype and [`Error::Crypto`] for a reply key or a key of the PA-PKINIT-KX of an
-/// enctype that the policy rejects for good (single DES, RC4-EXP and the raw DES3 types: enctypes
-/// 1 to 6, 8 and 24) and for a key of the PA-PKINIT-KX whose length does not fit its enctype.
+/// Returns [`Error::Unavailable`] without the leaf for a reply with PA-PKINIT-KX (pinned by
+/// `anonymous_reply_check_is_unavailable_without_the_leaf`). Returns [`Error::Anonymous`] for a
+/// reply without PA-PKINIT-KX (with or without the leaf), a PA-PKINIT-KX that is no DER
+/// `EncryptedData`, is not in the reply key's enctype, does not decrypt (also under a reply key
+/// whose length does not fit its enctype) or holds no key, and a session key that is not the key
+/// exchange (another value or another enctype); [`Error::UnsupportedAlgorithm`] for a reply key
+/// or a key of the PA-PKINIT-KX of no implemented enctype and [`Error::Crypto`] for a reply key
+/// or a key of the PA-PKINIT-KX of an enctype that the policy rejects for good (single DES,
+/// RC4-EXP and the raw DES3 types: enctypes 1 to 6, 8 and 24) and for a key of the PA-PKINIT-KX
+/// whose length does not fit its enctype.
 pub(crate) fn verify_anonymous(
     kx: Option<&[u8]>,
     reply_key: &EncryptionKey,

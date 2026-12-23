@@ -125,7 +125,8 @@ impl Policy {
     /// Check a wire enctype ID before its specified use; no crypto or I/O occurs.
     ///
     /// # Errors
-    /// Returns permanent typed rejection for single-DES/RC4-EXP, otherwise
+    /// Returns the permanent typed rejection `Policy::RejectedFeature` for single DES, RC4-EXP and
+    /// the raw DES3 types 5 and 6 (`WeakCrypto`, whatever `allow_des3` says), otherwise
     /// `EnctypeNotPermitted` for unavailable, disabled or excluded encryption types.
     #[inline]
     pub fn check_use(&self, etype: i32, usage: Use) -> Result<(), error::Policy> {

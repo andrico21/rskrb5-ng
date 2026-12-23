@@ -34,10 +34,10 @@
 //! - Every call runs under the `RPCSEC_GSS` privacy service by default (integrity
 //!   on request); no unauthenticated or `AUTH_SYS` call is ever sent.
 //! - Key/salt tuples and supplied keys pass the runtime encryption policy:
-//!   single DES and RC4-EXP are refused by name, DES3 and RC4 only with
-//!   `allow_des3`/`allow_rc4`, and the Kerberos V4 and AFS salts never. With no
-//!   tuples the client sends none and kadmind's own defaults apply, as with
-//!   MIT's client.
+//!   single DES, RC4-EXP and the raw DES3 types (5 and 6) are refused by name,
+//!   DES3 (`des3-cbc-sha1`) and RC4 only with `allow_des3`/`allow_rc4`, and the
+//!   Kerberos V4 and AFS salts never. With no tuples the client sends none and
+//!   kadmind's own defaults apply, as with MIT's client.
 //! - A mutation that may have reached kadmind and has no authenticated answer
 //!   (a closed connection, a timeout, a reply that does not verify, an
 //!   unauthenticated denial, a cancelled call) returns
