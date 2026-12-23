@@ -2583,6 +2583,37 @@ mod tests {
         Ok(())
     }
 
+    /// FU-DSC-P73 (C30-U3-01): when the read that a thread of the pool took before the refused
+    /// spawn unwinds, the call's wait for its table ends with an empty table.
+    ///
+    /// The call waits for the table of the work that took the read, and only that work holds the
+    /// sender of the table, so the unwind of its reader drops the sender and ends the wait. A
+    /// sender that anything else kept alive would make the call wait forever: the wait of 5 s is
+    /// reached only then.
+    #[tokio::test]
+    async fn a_read_that_wins_the_race_and_unwinds_ends_the_wait_with_an_empty_table()
+    -> Result<(), Box<dyn Error>> {
+        static LOCAL: Semaphore = Semaphore::const_new(1);
+        let table = timeout(
+            Duration::from_secs(5),
+            tokio::spawn(table_on_pool(
+                &LOCAL,
+                || resume_unwind(Box::new("the reader ended without a table")),
+                |work| {
+                    let _ran = thread::spawn(work).join();
+                    resume_unwind(Box::new(
+                        "OS can't spawn worker thread: Out of memory (os error 12)".to_owned(),
+                    ))
+                },
+            )),
+        )
+        .await?
+        .map_err(|error| format!("the refusal of the pool escaped the call: {error}"))?;
+        assert_eq!(table, HostsTable::default());
+        assert_eq!(LOCAL.available_permits(), 1, "the permit was kept");
+        Ok(())
+    }
+
     /// FU-DSC-P74 (C30-U4-01): a call dropped before its queued read has started gives its permit
     /// back, and the queued work then reads nothing.
     ///
