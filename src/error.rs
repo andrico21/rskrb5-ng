@@ -1162,7 +1162,7 @@ pub enum Extensions {
         interface: Interface,
         /// The provider id.
         id: String,
-        /// The bound.
+        /// The bound that was exceeded: a number of entries or of bytes.
         limit: usize,
     },
     /// A preauthentication session ran out of rounds.
