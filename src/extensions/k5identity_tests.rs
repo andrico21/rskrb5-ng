@@ -179,10 +179,18 @@ mod tests {
     /// The byte outside `[:digit:]` or `[=a=]` falls through to the items
     /// after it, a negated bracket matches when every item missed, and a `[`
     /// that opens no class, symbol or equivalence class is a byte, as in
-    /// glibc's C locale.
+    /// glibc's C locale. A reversed range matches nothing, also from its
+    /// first byte, and a `-` before `]` is a byte.
     #[test]
     fn missed_bracket_items_fall_through_as_in_glibc() -> Result<(), Box<dyn Error>> {
         for (pattern, text, expected) in [
+            ("[a-c]", "[", false),
+            ("x[a-c]", "x[", false),
+            ("[[.a.]]", "[", false),
+            ("x[[.a.]]", "x[", false),
+            ("[[=a=]]", "[", false),
+            ("x[[=a=]]", "x[", false),
+            ("[]a[.b.]]", "]", true),
             ("[[=a=]]", "b", false),
             ("[![=a=]]", "b", true),
             ("[![=a=]]", "a", false),
@@ -197,6 +205,43 @@ mod tests {
             ("[a[]", "[", true),
             ("[[a]", "a", true),
             ("[![]", "a", true),
+            ("[a-]", "a", true),
+            ("[a-]]", "a]", true),
+            ("[c-a]", "c", false),
+            ("[c-a]", "a", false),
+            ("[!c-a]", "c", true),
+            ("[[.c.]-a]", "c", false),
+            ("[[.a.]-]", "-", true),
+            ("[[.a.]-]", "]", false),
+            ("[Z-[]", "[", true),
+            ("[A-[]", "B", true),
+            ("[A-[]", "\\", false),
+        ] {
+            assert_eq!(
+                fnmatch(pattern.as_bytes(), text.as_bytes()),
+                expected,
+                "{pattern} against {text}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The items after a matched one are skipped as glibc's `matched:` loop does.
+    ///
+    /// A `[` that opens nothing is a byte, a class name ends at its first byte
+    /// outside `a`..`y` and an equivalence class must be one byte closed by
+    /// `=]`, else the bracket matches nothing.
+    #[test]
+    fn items_after_a_match_are_skipped_as_in_glibc() -> Result<(), Box<dyn Error>> {
+        for (pattern, text, expected) in [
+            ("[a[]", "a", true),
+            ("[a[:b:]]", "a", true),
+            ("[a[:b]x]", "ax]", true),
+            ("[a[:b]x]", "a", false),
+            ("[a[=x=]]", "a", true),
+            ("[a[=xy]]", "a", false),
+            ("[a[=xy]]", "a]", false),
+            ("[a[.b.]]", "a", true),
         ] {
             assert_eq!(
                 fnmatch(pattern.as_bytes(), text.as_bytes()),
