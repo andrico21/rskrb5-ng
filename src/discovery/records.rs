@@ -3,13 +3,14 @@
 use core::net::IpAddr;
 
 use hickory_resolver::{
-    ResolverBuilder, TokioResolver,
-    config::{ConnectionConfig, NameServerConfig, ResolveHosts, ResolverConfig},
-    net::runtime,
+    TokioResolver,
+    config::{ConnectionConfig, NameServerConfig, ResolveHosts, ResolverConfig, ResolverOpts},
+    net::{NetError, runtime},
     proto::{
         ProtoError,
         rr::{Name, RData, RecordType},
     },
+    system_conf,
 };
 
 use crate::{client::transport::KdcProtocol, discovery::uri, error::Client as Error};
@@ -102,46 +103,62 @@ pub(crate) fn dns_resolver_with_hosts(
 ) -> Result<TokioResolver, Error> {
     #[cfg(test)]
     built::record(server.is_some(), use_hosts_file);
-    if let Some((ip, port)) = server {
-        let mut udp = ConnectionConfig::udp();
-        udp.port = port;
-        let mut tcp = ConnectionConfig::tcp();
-        tcp.port = port;
+    let (config, mut options) = match server {
+        Some((ip, port)) => {
+            let mut udp = ConnectionConfig::udp();
+            udp.port = port;
+            let mut tcp = ConnectionConfig::tcp();
+            tcp.port = port;
 
-        let mut config = ResolverConfig::default();
-        config.name_servers = vec![NameServerConfig::new(ip, true, vec![udp, tcp])];
-
-        let mut builder =
-            TokioResolver::builder_with_config(config, runtime::TokioRuntimeProvider::default());
-        builder.options_mut().use_hosts_file = use_hosts_file;
-        return builder
-            .build()
-            .map_err(|source| Error::DnsResolverConfig(source.to_string()));
-    }
-
-    let mut builder = system_builder()?;
-    builder.options_mut().use_hosts_file = use_hosts_file;
+            let mut config = ResolverConfig::default();
+            config.name_servers = vec![NameServerConfig::new(ip, true, vec![udp, tcp])];
+            (config, ResolverOpts::default())
+        }
+        None => system_config()?,
+    };
+    options.use_hosts_file = use_hosts_file;
+    let mut builder =
+        TokioResolver::builder_with_config(config, runtime::TokioRuntimeProvider::default());
+    *builder.options_mut() = options;
     builder
         .build()
         .map_err(|source| Error::DnsResolverConfig(source.to_string()))
 }
 
-/// The builder of the system resolver, which reads the machine's DNS configuration.
+/// The machine's DNS configuration and the options it sets, which the system resolver is built
+/// from.
 ///
-/// Under test, the configuration that a test stands in for (`system_stand_in`) replaces the read.
+/// This is what the system builder of `hickory-resolver` 0.26.3 reads: `Resolver::builder`
+/// (`resolver.rs:112-117`, on every target where it exists: Unix and Windows) calls
+/// `system_conf::read_system_conf`, builds with that configuration (`builder_with_config`) and
+/// sets those options, and so does the caller here. Reading the configuration apart from the
+/// builder lets a test compare the whole of it with the dependency's own read. Under test, the
+/// configuration that a test stands in for (`system_stand_in`) replaces the read, with the default
+/// options, as `builder_with_config` gives them.
 ///
 /// # Errors
 ///
-/// Returns [`Error::DnsResolverConfig`] when the configuration cannot be read.
-fn system_builder() -> Result<ResolverBuilder<runtime::TokioRuntimeProvider>, Error> {
+/// Returns [`Error::DnsResolverConfig`] when the configuration cannot be read, with the text of
+/// the error that `Resolver::builder` would return.
+fn system_config() -> Result<(ResolverConfig, ResolverOpts), Error> {
     #[cfg(test)]
     if let Some(config) = system_stand_in::current() {
-        return Ok(TokioResolver::builder_with_config(
-            config,
-            runtime::TokioRuntimeProvider::default(),
-        ));
+        return Ok((config, ResolverOpts::default()));
     }
-    TokioResolver::builder_tokio().map_err(|source| Error::DnsResolverConfig(source.to_string()))
+    system_conf::read_system_conf().map_err(|source| Error::DnsResolverConfig(net_text(source)))
+}
+
+/// The text of `source` as a [`NetError`].
+///
+/// `Resolver::builder` of `hickory-resolver` 0.26.3 converts the error of `read_system_conf` into
+/// a `NetError` with `?`: that error is a `NetError` on the Unix systems other than Apple's and
+/// Android (`system_conf/unix.rs`) and a `ProtoError` on the others, which the conversion prefixes
+/// with `protocol error: `.
+fn net_text<E>(source: E) -> String
+where
+    NetError: From<E>,
+{
+    NetError::from(source).to_string()
 }
 
 /// The configuration that a test stands in for the system's DNS configuration.
@@ -478,14 +495,14 @@ mod tests {
     };
 
     use hickory_resolver::{
-        ResolverBuilder, TokioResolver,
+        TokioResolver,
         config::ResolveHosts,
-        net::runtime,
         proto::{ProtoError, rr::Name},
+        system_conf,
     };
 
     use super::{
-        locate_resolver, owner_name, system_builder,
+        locate_resolver, owner_name, system_config,
         system_stand_in::{self, StandIn},
         txt_resolver,
     };
@@ -655,24 +672,31 @@ mod tests {
         Ok(())
     }
 
-    /// FU-TST-P91 (C30-U2-07): with no stand-in set, the builder of the system resolver is the
-    /// dependency's own call, on every machine.
+    /// FU-TST-P91 (C30-U2-07), FU-TST-P101 (C30-U4-04): with no stand-in set, the system resolver
+    /// is built from the dependency's own read of the machine's configuration, the whole of it, on
+    /// every machine.
     ///
     /// Each test above sets a stand-in ([`system`]) so that it builds the same resolver wherever it
-    /// runs, and none of them reaches the production line of `system_builder`: the call of
-    /// `TokioResolver::builder_tokio` and the mapping of its error. A mutant that fails every
-    /// discovery with the system resolver survived the whole tree. This test compares the line with
-    /// the dependency's own call, so that it holds on a machine whose configuration can be read and
+    /// runs, and none of them reaches the production line of `system_config`: the call of
+    /// `system_conf::read_system_conf` and the mapping of its error. A mutant that fails every
+    /// discovery with the system resolver survived the whole tree (FU-TST-P91). A comparison of
+    /// four options (`ndots`, `timeout`, `attempts`, `edns0`) did not see a configuration that
+    /// ignores the machine's where the machine's options are the defaults, as those of the stub
+    /// file of systemd-resolved are (`options edns0 trust-ad`, FU-TST-P101). This test compares
+    /// the whole configuration and every option (their `Debug` text: the name servers, the search
+    /// list and the domain too) with the dependency's own read, which is the read that
+    /// `Resolver::builder` makes, so that it holds on a machine whose configuration can be read and
     /// on one whose cannot (a missing, empty or nameserver-less `/etc/resolv.conf`, a last `search`
-    /// directive with an entry that the resolver refuses): with the stand-in off, both builders are
-    /// `Ok` with the same options that `resolv.conf` sets (`ndots`, `timeout`, `attempts`,
-    /// `edns0`), or both are `Err` and the `DnsResolverConfig` of ours holds the text of the error
-    /// of theirs. The stand-in is a thread-local, empty on a test's own thread (`libtest` gives
-    /// every test a thread of its own, measured with the toolchain 1.100.0, `--test-threads=1`
-    /// included), so a stand-in that leaked into production would answer for the machine and be
-    /// seen here.
+    /// directive with an entry that the resolver refuses): both are `Ok` with the same text, or both
+    /// are `Err` and the `DnsResolverConfig` of ours holds the text of the error of
+    /// `TokioResolver::builder_tokio`. The stand-in is a thread-local, empty on a test's own thread
+    /// (`libtest` gives every test a thread of its own, measured with the toolchain 1.100.0,
+    /// `--test-threads=1` included), so a stand-in that leaked into production (one name server,
+    /// 127.0.0.1 port 5300 in these tests) would be seen here on every machine whose configuration
+    /// is not that one server with the default options and no search list or domain. The builder
+    /// made from the configuration and the options is the code that the explicit-server arm shares.
     ///
-    /// On Windows and on macOS the two calls read the same system source within one test (the
+    /// On Windows and on macOS the two reads read the same system source within one test (the
     /// adapters and the registry, the System Configuration store: `system_conf/windows.rs` and
     /// `apple.rs` of `hickory-resolver` 0.26.3), so the comparison holds there too, but what a
     /// hosted runner's source holds is not observable here.
@@ -683,23 +707,25 @@ mod tests {
             system_stand_in::current().is_none(),
             "a stand-in is set on the thread of a test that has set none"
         );
-        let options = |built: Result<ResolverBuilder<runtime::TokioRuntimeProvider>, String>| {
-            built.map(|mut builder| {
-                let read = builder.options_mut();
-                (read.ndots, read.timeout, read.attempts, read.edns0)
-            })
+        let ours = system_config()
+            .map(|read| format!("{read:?}"))
+            .map_err(|error| {
+                if let ClientError::DnsResolverConfig(text) = error {
+                    text
+                } else {
+                    "an error of another variant than DnsResolverConfig".to_owned()
+                }
+            });
+        let theirs = match system_conf::read_system_conf() {
+            Ok(read) => Ok(format!("{read:?}")),
+            Err(_unreadable) => Err(TokioResolver::builder_tokio().err().map_or_else(
+                || "builder_tokio succeeded where read_system_conf failed".to_owned(),
+                |source| source.to_string(),
+            )),
         };
-        let ours = options(system_builder().map_err(|error| {
-            if let ClientError::DnsResolverConfig(text) = error {
-                text
-            } else {
-                "an error of another variant than DnsResolverConfig".to_owned()
-            }
-        }));
-        let theirs = options(TokioResolver::builder_tokio().map_err(|source| source.to_string()));
         if ours != theirs {
             return Err(format!(
-                "the system builder is not the dependency's own: {ours:?} against {theirs:?}"
+                "the system configuration is not the dependency's own: {ours:?} against {theirs:?}"
             )
             .into());
         }
