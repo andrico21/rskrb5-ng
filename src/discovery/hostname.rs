@@ -398,9 +398,11 @@ where
     /// At most [`MAX_HOSTS_READS`] reads of the hosts file for calls polled in a runtime run at
     /// once in the process, whatever the number of calls and of runtimes: a call that has to read
     /// waits for one of the permits of [`HOSTS_READS`] before it asks the pool for a thread, and
-    /// the permit stays with the read until it has ended ([`table_on_pool`]). A call polled with no
-    /// runtime reads on its own thread, which bounds it, and takes no permit and is not counted, so
-    /// it is never made to wait.
+    /// the permit stays with the read until it has ended ([`table_on_pool`]). A call whose pool has
+    /// no free thread holds its permit while its read waits in the queue of that pool, so the calls
+    /// of other runtimes can wait for that pool too. A call polled with no runtime reads on its own
+    /// thread, which bounds it, and takes no permit and is not counted, so it is never made to
+    /// wait.
     ///
     /// # Cancel safety
     ///
@@ -501,7 +503,9 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 /// the pool (512 at most, shared with every other user of `spawn_blocking`), and it travels with
 /// the read: it is released by the code that ran the reader, when the reader has ended. A permit
 /// held by the future of the call would be released at its drop while the closure that the pool
-/// runs went on, so a call that is dropped mid-read would make the bound false.
+/// runs went on, so a call that is dropped mid-read would make the bound false. A read that waits
+/// in the queue of a pool with no free thread holds its permit while it waits, so the reads of
+/// other runtimes can wait for that pool.
 ///
 /// `spawn_blocking` of tokio 1.54.1 panics when the OS refuses the pool a thread and the pool has
 /// no thread or the refusal is not a temporary one (`OS can't spawn worker thread`,
@@ -744,34 +748,39 @@ impl CanonicalizationPolicy {
     /// file stalls the other tasks of the worker for that long, not for the whole read. At most 4
     /// reads of the file by calls polled in a Tokio runtime run at once in a process: a further
     /// call waits for a permit before it asks the pool for a thread, and a permit stays with its
-    /// read until the read ends, also when its call is dropped, so 4 reads that never end (a hosts
-    /// file whose open or read blocks) make every later call polled in a runtime that has to read
-    /// the file wait. Where the OS refuses the pool a thread while the pool has no thread at that
-    /// moment (none started yet, or all ended after their keep-alive), or for a reason that is not
-    /// temporary, the spawn panics; the call catches any panic of the spawn, that one and a panic
-    /// of the runtime's own thread-name callback (`thread_name_fn`, called when the pool starts a
-    /// thread), and reads the file on the polling thread (the default panic hook still prints the
-    /// message of that panic, and a build that aborts on a panic cannot catch it); where the pool
-    /// has a thread at that moment, a temporary refusal panics nothing and the read waits in the
-    /// queue of the pool until that thread is free. A call polled outside a Tokio runtime reads the
-    /// file on the polling thread and takes no permit, and a read that the pool does not complete
-    /// is an empty table. A host that it lists is named by the first name of the first line that
-    /// lists it and, with `rdns`, by the first name of the first line that lists the address of
-    /// that line; an address that it lists is named, with `rdns`, by the first name of the first
-    /// line that lists the address, not by a PTR question; and no DNS question is sent for either.
-    /// The resolver is made by the first lookup that has use for it, so a call that has no use for
-    /// the resolver builds none and cannot fail for want of one: where the system resolver cannot
-    /// be built (on Linux, where `/etc/resolv.conf` is missing or lists no name server), a host
-    /// that the hosts file lists, an address that it lists, an IP literal that `rdns` does not look
-    /// up (and `::`, which is named by nothing) and a name that forms no DNS name are still
-    /// answered, and a lookup that has use for the resolver, whether DNS or the resolver's own
-    /// zones (below) answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address
-    /// and the IPv4 address that it maps are one address in the file, and for an IPv4 address a
-    /// `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for
-    /// the family of the query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor
-    /// a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of
-    /// its own in the file. The PTR question for an address that the file does not list is asked
-    /// for the IPv4 address of a mapped address and of an IPv4-compatible one other than `::1`
+    /// read until the read ends, also when its call is dropped while the read runs, so 4 reads that
+    /// never end (a hosts file whose open or read blocks) make every later call polled in a runtime
+    /// that has to read the file wait. A call whose runtime's blocking pool has no free thread
+    /// holds its permit while its read waits in the queue of that pool, so the calls of other
+    /// runtimes can wait for that pool too, and a call dropped before a thread of the pool has
+    /// taken its read gives its permit back at once, and that read is not made. Where the OS
+    /// refuses the pool a thread while the pool has no thread at that moment (none started yet, or
+    /// all ended after their keep-alive), or for a reason that is not temporary, the spawn panics;
+    /// the call catches any panic of the spawn, that one and a panic of the runtime's own
+    /// thread-name callback (`thread_name_fn`, called when the pool starts a thread), and reads the
+    /// file on the polling thread, unless a thread of the pool has already taken the read from the
+    /// queue, whose table the call then answers (the default panic hook still prints the message of
+    /// that panic, and a build that aborts on a panic cannot catch it); where the pool has a thread
+    /// at that moment, a temporary refusal panics nothing and the read waits in the queue of the
+    /// pool until that thread is free. A call polled outside a Tokio runtime reads the file on the
+    /// polling thread and takes no permit, and a read that the pool does not complete is an empty
+    /// table. A host that it lists is named by the first name of the first line that lists it and,
+    /// with `rdns`, by the first name of the first line that lists the address of that line; an
+    /// address that it lists is named, with `rdns`, by the first name of the first line that lists
+    /// the address, not by a PTR question; and no DNS question is sent for either. The resolver is
+    /// made by the first lookup that has use for it, so a call that has no use for the resolver
+    /// builds none and cannot fail for want of one: where the system resolver cannot be built (on
+    /// Linux, where `/etc/resolv.conf` is missing or lists no name server), a host that the hosts
+    /// file lists, an address that it lists, an IP literal that `rdns` does not look up (and `::`,
+    /// which is named by nothing) and a name that forms no DNS name are still answered, and a
+    /// lookup that has use for the resolver, whether DNS or the resolver's own zones (below) answer
+    /// it, ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4 address
+    /// that it maps are one address in the file, and for an IPv4 address a `::1` line (in any
+    /// spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
+    /// query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
+    /// `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of its own in
+    /// the file. The PTR question for an address that the file does not list is asked for the IPv4
+    /// address of a mapped address and of an IPv4-compatible one other than `::1`
     /// (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it;
     /// `::` is named by nothing: no line and no question. A first name that is no host name leaves
     /// the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is none. A
