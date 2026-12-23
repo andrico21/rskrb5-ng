@@ -473,8 +473,9 @@ pub trait CacheSelector: Send + Sync {
 /// The file is read on every selection (as MIT does), bounded by
 /// [`MAX_K5IDENTITY_BYTES`]; a line whose text before its trailing blanks is
 /// longer than 255 bytes never matches, where MIT's `fgets` would split it into
-/// pieces it parses as lines. No environment variable is read: the caller names
-/// the file.
+/// pieces it parses as lines. A principal whose realm or a component is not
+/// UTF-8 never matches, where MIT accepts any bytes. No environment variable is
+/// read: the caller names the file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct K5Identity {
