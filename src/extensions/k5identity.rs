@@ -4,11 +4,13 @@
 use super::checks;
 use crate::ccache::Principal;
 
+/// The longest line text, before trailing blanks, that can match.
+///
 /// MIT reads lines with `fgets` into a 256-byte buffer
-/// (`ccselect_k5identity.c:158,177`), so a line whose text before its trailing
-/// blanks fits this many bytes is read whole. MIT parses each 255-byte piece of
-/// a longer line as a line of its own, which can drop the constraints of the
-/// first piece; here such a line never matches and the next line is read.
+/// (`ccselect_k5identity.c:158,177`), so such a line is read whole. MIT parses
+/// each 255-byte piece of a longer line as a line of its own, which can drop
+/// the constraints of the first piece; here such a line never matches and the
+/// next line is read.
 const MAX_LINE_BYTES: usize = 255;
 /// MIT `KRB5_NT_PRINCIPAL`, the name type `krb5_parse_name` assigns.
 const NT_PRINCIPAL: i32 = 1;
