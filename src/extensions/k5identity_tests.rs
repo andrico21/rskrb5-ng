@@ -226,11 +226,13 @@ mod tests {
         Ok(())
     }
 
+    /// A line MIT reads whole matches; a longer one never does.
+    ///
     /// MIT reads a line with `fgets` into a 256-byte buffer
     /// (`ccselect_k5identity.c:158,177`): a line whose text before its trailing
-    /// blanks fits 255 bytes is read whole and matches; a longer one, which MIT
-    /// splits into pieces it parses as lines, never matches here, nor does any
-    /// piece of it, and the next line is read.
+    /// blanks fits 255 bytes is read whole; a longer one, which MIT splits into
+    /// pieces it parses as lines, never matches here, nor does any piece of it,
+    /// and the next line is read.
     #[test]
     fn overlong_lines_never_match() {
         let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
@@ -244,10 +246,7 @@ mod tests {
                 ("\r\n", whole.clone()),
                 (" \t\r \n", whole.clone()),
                 (" carol@R\n", None),
-                (
-                    "\nalice@R\n",
-                    whole.clone().or_else(|| Some(user("alice", "R"))),
-                ),
+                ("\nalice@R\n", whole.or_else(|| Some(user("alice", "R")))),
             ] {
                 let line = format!("{text}{ending}");
                 assert_eq!(
