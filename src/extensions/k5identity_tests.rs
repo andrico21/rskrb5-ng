@@ -184,12 +184,14 @@ mod tests {
     #[test]
     fn missed_bracket_items_fall_through_as_in_glibc() -> Result<(), Box<dyn Error>> {
         for (pattern, text, expected) in [
-            ("[a-c]", "[", false),
+            ("x][![.a.]]", "x]b", true),
+            ("x][![=a=]]", "x]b", true),
             ("x[a-c]", "x[", false),
-            ("[[.a.]]", "[", false),
             ("x[[.a.]]", "x[", false),
-            ("[[=a=]]", "[", false),
             ("x[[=a=]]", "x[", false),
+            ("[a-c]", "[", false),
+            ("[[.a.]]", "[", false),
+            ("[[=a=]]", "[", false),
             ("[]a[.b.]]", "]", true),
             ("[[=a=]]", "b", false),
             ("[![=a=]]", "b", true),
