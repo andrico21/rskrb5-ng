@@ -163,6 +163,9 @@ pub(super) fn realm(request: &SelectionRequest<'_>) -> Selection {
 /// The `hostname` choice (MIT `ccselect_hostname.c:58-122`): the cache whose
 /// realm is the longest domain tail of the upper-cased host; an earlier cache
 /// keeps an equal match.
+///
+/// An empty realm is no tail after a trailing dot, where MIT's walk reaches it
+/// (`ccselect_hostname.c:101`).
 pub(super) fn hostname(request: &SelectionRequest<'_>) -> Selection {
     let server = request.server;
     let Some(host) = server

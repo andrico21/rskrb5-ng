@@ -471,8 +471,10 @@ pub trait CacheSelector: Send + Sync {
 /// # Security
 ///
 /// The file is read on every selection (as MIT does), bounded by
-/// [`MAX_K5IDENTITY_BYTES`]; a line longer than 255 bytes never matches, where
-/// MIT's `fgets` would split it into several lines. No environment variable is
+/// [`MAX_K5IDENTITY_BYTES`]; a line whose text before its trailing blanks is
+/// longer than 255 bytes never matches, where MIT's `fgets` would split it into
+/// pieces it parses as lines. A principal whose realm or a component is not
+/// UTF-8 never matches, where MIT accepts any bytes. No environment variable is
 /// read: the caller names the file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
@@ -563,6 +565,13 @@ impl CacheSelector for RealmSelector {
 /// The built-in `hostname` selector: for a two-component host-based server,
 /// the cache whose realm is the longest upper-cased domain tail of the host
 /// (MIT `ccselect_hostname.c`).
+///
+/// # Security
+///
+/// A cache whose realm is empty is never chosen for a host that ends in a dot.
+/// MIT chooses it there when no other cache matches, as its domain walk
+/// reaches the empty tail after the last dot (`ccselect_hostname.c:98-111`);
+/// here an empty realm stays a referral marker.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct HostnameSelector;

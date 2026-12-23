@@ -88,6 +88,176 @@ mod tests {
         }
     }
 
+    /// An unknown class name makes the bracket match nothing, as in glibc.
+    ///
+    /// The name is one glibc's `wctype` does not know in the C locale; a
+    /// bracket that matched before it skips it, and a text that is not a name
+    /// (`z`, upper case) is a set of bytes.
+    #[test]
+    fn unknown_class_names_match_nothing() -> Result<(), Box<dyn Error>> {
+        for (pattern, text, expected) in [
+            ("[[:foo:]]", "[]", false),
+            ("[[:foo:]]", "f", false),
+            ("[[:foo:]]", ":]", false),
+            ("X[[:foo:]]Y", "XfY", false),
+            ("*[[:foo:]]", "a", false),
+            ("[![:foo:]]", "a", false),
+            ("[[::]]", "a", false),
+            ("[b[:foo:]]", "a", false),
+            ("[a[:foo:]]", "a", true),
+            ("[[:z:]]", "z]", true),
+            ("[[:Alpha:]]", "A]", true),
+            ("[[:alpha:]]", "a", true),
+            ("[[:alpha:]", "a", false),
+        ] {
+            assert_eq!(
+                fnmatch(pattern.as_bytes(), text.as_bytes()),
+                expected,
+                "{pattern} against {text}"
+            );
+        }
+        // Every constraint that matches a pattern refuses the unknown class,
+        // over texts that its bytes, read as a set, would match.
+        let bracketed = server("o]", "f]", "[]");
+        for constraint in ["realm", "service", "host"] {
+            let unknown = format!("bob@R {constraint}=[[:foo:]]\n");
+            assert_eq!(
+                choose(unknown.as_bytes(), &bracketed, None),
+                None,
+                "{unknown}"
+            );
+            let known = format!("bob@R {constraint}=[[:graph:]]]\n");
+            assert_eq!(
+                chosen(known.as_bytes(), &bracketed, None)?,
+                user("bob", "R"),
+                "{known}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Collating symbols, equivalence classes and malformed brackets follow glibc.
+    ///
+    /// A single-byte collating symbol `[.c.]` and an equivalence class `[=c=]`
+    /// stand for their byte, as in glibc's C locale; a longer or unterminated
+    /// symbol, a range with no end and a bracket glibc refuses match nothing,
+    /// and a text that is not one of them is a set of bytes.
+    #[test]
+    fn collating_symbols_and_malformed_brackets_follow_glibc() {
+        for case in [
+            ("[[.a.]]", "a", true),
+            ("[[.a.]]", "[]", false),
+            ("[[=a=]]", "a", true),
+            ("[[=a=]]", "=]", false),
+            ("EXAMPLE.[[.O.]]RG", "EXAMPLE.ORG", true),
+            ("[![.a.]]", "b", true),
+            ("[[.-.]]", "-", true),
+            ("[a-[.c.]]", "b", true),
+            ("[[.a.]-c]", "b", true),
+            ("[[.a.]-]", "a", false),
+            ("[[.ab.]]", "a", false),
+            ("[[..]]", ".", false),
+            ("[a[..]]", "a", true),
+            ("[[.]", "[", false),
+            ("[*-", "[-", false),
+            ("[a-", "[a-", false),
+            ("[a-\\", "a", false),
+            ("[a[=]", "a", false),
+            ("[[=]", "[", true),
+            ("[[=ab=]]", "a]", true),
+        ] {
+            assert_eq!(
+                fnmatch(case.0.as_bytes(), case.1.as_bytes()),
+                case.2,
+                "{} against {}",
+                case.0,
+                case.1
+            );
+        }
+    }
+
+    /// A class or equivalence class that misses lets the next item decide.
+    ///
+    /// The byte outside `[:digit:]` or `[=a=]` falls through to the items
+    /// after it, a negated bracket matches when every item missed, and a `[`
+    /// that opens no class, symbol or equivalence class is a byte, as in
+    /// glibc's C locale. A reversed range matches nothing, also from its
+    /// first byte, and a `-` before `]` is a byte.
+    #[test]
+    fn missed_bracket_items_fall_through_as_in_glibc() {
+        for case in [
+            ("x][![.a.]]", "x]b", true),
+            ("x][![=a=]]", "x]b", true),
+            ("x[a-c]", "x[", false),
+            ("x[[.a.]]", "x[", false),
+            ("x[[=a=]]", "x[", false),
+            ("[a-c]", "[", false),
+            ("[[.a.]]", "[", false),
+            ("[[=a=]]", "[", false),
+            ("[]a[.b.]]", "]", true),
+            ("[[=a=]]", "b", false),
+            ("[![=a=]]", "b", true),
+            ("[![=a=]]", "a", false),
+            ("[[=a=]b]", "b", true),
+            ("[[=a=][:digit:]]", "5", true),
+            ("[[:digit:]a]", "a", true),
+            ("[[:digit:]a]", "1", true),
+            ("[[:digit:]]", "a", false),
+            ("[![:digit:]]", "a", true),
+            ("[![:digit:]]", "1", false),
+            ("[[]", "[", true),
+            ("[a[]", "[", true),
+            ("[[a]", "a", true),
+            ("[![]", "a", true),
+            ("[a-]", "a", true),
+            ("[a-]]", "a]", true),
+            ("[c-a]", "c", false),
+            ("[c-a]", "a", false),
+            ("[!c-a]", "c", true),
+            ("[[.c.]-a]", "c", false),
+            ("[[.a.]-]", "-", true),
+            ("[[.a.]-]", "]", false),
+            ("[Z-[]", "[", true),
+            ("[A-[]", "B", true),
+            ("[A-[]", "\\", false),
+        ] {
+            assert_eq!(
+                fnmatch(case.0.as_bytes(), case.1.as_bytes()),
+                case.2,
+                "{} against {}",
+                case.0,
+                case.1
+            );
+        }
+    }
+
+    /// The items after a matched one are skipped as glibc's `matched:` loop does.
+    ///
+    /// A `[` that opens nothing is a byte, a class name ends at its first byte
+    /// outside `a`..`y` and an equivalence class must be one byte closed by
+    /// `=]`, else the bracket matches nothing.
+    #[test]
+    fn items_after_a_match_are_skipped_as_in_glibc() {
+        for case in [
+            ("[a[]", "a", true),
+            ("[a[:b:]]", "a", true),
+            ("[a[:b]x]", "ax]", true),
+            ("[a[:b]x]", "a", false),
+            ("[a[=x=]]", "a", true),
+            ("[a[=xy]]", "a", false),
+            ("[a[=xy]]", "a]", false),
+            ("[a[.b.]]", "a", true),
+        ] {
+            assert_eq!(
+                fnmatch(case.0.as_bytes(), case.1.as_bytes()),
+                case.2,
+                "{} against {}",
+                case.0,
+                case.1
+            );
+        }
+    }
+
     /// The first line whose constraints the server satisfies wins.
     #[test]
     fn first_matching_line_wins() -> Result<(), Box<dyn Error>> {
@@ -226,19 +396,40 @@ mod tests {
         Ok(())
     }
 
-    /// A line MIT's 256-byte `fgets` buffer would split never matches here.
+    /// A line MIT reads whole matches; a longer one never does.
+    ///
+    /// MIT reads a line with `fgets` into a 256-byte buffer
+    /// (`ccselect_k5identity.c:158,177`): a line whose text before its trailing
+    /// blanks fits 255 bytes is read whole; a longer one, which MIT splits into
+    /// pieces it parses as lines, never matches here, nor does any piece of it,
+    /// and the next line is read.
     #[test]
     fn overlong_lines_never_match() -> Result<(), Box<dyn Error>> {
         let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
-        let fits = format!("bob@R realm={}\n", "*".repeat(242));
-        assert_eq!(fits.trim_end().len(), 254, "boundary line");
-        assert_eq!(
-            chosen(fits.as_bytes(), &web, None)?,
-            user("bob", "R"),
-            "fits"
-        );
-        let long = format!("bob@R realm={}\n", "*".repeat(243));
-        assert_eq!(choose(long.as_bytes(), &web, None), None, "too long");
+        for length in [254_usize, 255, 256] {
+            let text = format!("bob@R realm={}", "*".repeat(length.saturating_sub(12)));
+            assert_eq!(text.len(), length, "{length}-byte text");
+            let whole = (length <= 255).then(|| user("bob", "R"));
+            for (ending, expected) in [
+                ("", whole.clone()),
+                ("\n", whole.clone()),
+                ("\r\n", whole.clone()),
+                (" \t\r \n", whole.clone()),
+                (" carol@R\n", None),
+                ("\nalice@R\n", whole.or_else(|| Some(user("alice", "R")))),
+            ] {
+                let line = format!("{text}{ending}");
+                let context = format!("{length} bytes, ending {ending:?}");
+                match expected {
+                    Some(principal) => assert_eq!(
+                        chosen(line.as_bytes(), &web, Some("D"))?,
+                        principal,
+                        "{context}"
+                    ),
+                    None => assert_eq!(choose(line.as_bytes(), &web, Some("D")), None, "{context}"),
+                }
+            }
+        }
         Ok(())
     }
 }

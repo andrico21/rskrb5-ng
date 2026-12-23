@@ -2390,6 +2390,15 @@ mod tests {
                 ),
                 (
                     &[BOUNDED],
+                    [
+                        vec![(BOUNDED, huge.clone())],
+                        vec![(BOUNDED, small.clone()); 16],
+                    ]
+                    .concat(),
+                    Verdict::TooLarge,
+                ),
+                (
+                    &[BOUNDED],
                     vec![(BOUNDED, small.clone()), (BOUNDED, huge.clone())],
                     Verdict::TooLarge,
                 ),
@@ -2431,7 +2440,7 @@ mod tests {
                         refuses_output(&failure, Interface::ClientPreauth, "bounded"),
                         "{row}: {failure}"
                     ),
-                    // Both causes name MAX_PADATA_BYTES; only the size cause pins it.
+                    // Each cause names the bound it exceeded; the count is checked first.
                     (Verdict::TooLarge, Err(failure)) => assert!(
                         matches!(
                             &failure,
@@ -2440,7 +2449,11 @@ mod tests {
                                 id,
                                 limit
                             } if id == "bounded"
-                                && (*limit == MAX_PADATA_BYTES || count > MAX_PADATA_OUTPUTS)
+                                && *limit == if count > MAX_PADATA_OUTPUTS {
+                                    MAX_PADATA_OUTPUTS
+                                } else {
+                                    MAX_PADATA_BYTES
+                                }
                         ),
                         "{row}: {failure}"
                     ),

@@ -103,16 +103,20 @@ pub(super) fn respond(
                 source,
             }
         })?;
-    let oversized = output.len() > MAX_PADATA_OUTPUTS
-        || output
+    let exceeded = if output.len() > MAX_PADATA_OUTPUTS {
+        Some(MAX_PADATA_OUTPUTS)
+    } else {
+        output
             .iter()
-            .any(|entry| entry.value.len() > MAX_PADATA_BYTES);
-    if oversized {
+            .any(|entry| entry.value.len() > MAX_PADATA_BYTES)
+            .then_some(MAX_PADATA_BYTES)
+    };
+    if let Some(limit) = exceeded {
         refused(Refusal::TooLarge);
         return Err(Error::OutputTooLarge {
             interface,
             id: id.to_owned(),
-            limit: MAX_PADATA_BYTES,
+            limit,
         });
     }
     if output
