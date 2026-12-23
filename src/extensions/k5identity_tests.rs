@@ -174,6 +174,39 @@ mod tests {
         Ok(())
     }
 
+    /// A class or equivalence class that misses lets the next item decide.
+    ///
+    /// The byte outside `[:digit:]` or `[=a=]` falls through to the items
+    /// after it, a negated bracket matches when every item missed, and a `[`
+    /// that opens no class, symbol or equivalence class is a byte, as in
+    /// glibc's C locale.
+    #[test]
+    fn missed_bracket_items_fall_through_as_in_glibc() -> Result<(), Box<dyn Error>> {
+        for (pattern, text, expected) in [
+            ("[[=a=]]", "b", false),
+            ("[![=a=]]", "b", true),
+            ("[![=a=]]", "a", false),
+            ("[[=a=]b]", "b", true),
+            ("[[=a=][:digit:]]", "5", true),
+            ("[[:digit:]a]", "a", true),
+            ("[[:digit:]a]", "1", true),
+            ("[[:digit:]]", "a", false),
+            ("[![:digit:]]", "a", true),
+            ("[![:digit:]]", "1", false),
+            ("[[]", "[", true),
+            ("[a[]", "[", true),
+            ("[[a]", "a", true),
+            ("[![]", "a", true),
+        ] {
+            assert_eq!(
+                fnmatch(pattern.as_bytes(), text.as_bytes()),
+                expected,
+                "{pattern} against {text}"
+            );
+        }
+        Ok(())
+    }
+
     /// The first line whose constraints the server satisfies wins.
     #[test]
     fn first_matching_line_wins() -> Result<(), Box<dyn Error>> {
