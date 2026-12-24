@@ -235,7 +235,8 @@ mod tests {
     ///
     /// A `[` that opens nothing is a byte, a class name ends at its first byte
     /// outside `a`..`y` and an equivalence class must be one byte closed by
-    /// `=]`, else the bracket matches nothing.
+    /// `=]`, else the bracket matches nothing; a bracket left unclosed after
+    /// the match is a literal `[`.
     #[test]
     fn items_after_a_match_are_skipped_as_in_glibc() {
         for case in [
@@ -243,6 +244,15 @@ mod tests {
             ("[a[:b:]]", "a", true),
             ("[a[:b]x]", "ax]", true),
             ("[a[:b]x]", "a", false),
+            ("[a[:y:]]", "a", true),
+            ("[a[:y:]]", "a]", false),
+            ("[a[:z:]]", "a", false),
+            ("[a[:z:]]", "a]", true),
+            ("[a[:yz:]]", "a]", true),
+            ("[[", "[[", true),
+            ("[[a", "[[a", true),
+            ("[a[:b:]", "a", false),
+            ("[a[:alpha:]", "a", false),
             ("[a[=x=]]", "a", true),
             ("[a[=xy]]", "a", false),
             ("[a[=xy]]", "a]", false),
