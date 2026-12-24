@@ -29,9 +29,10 @@ use crate::ccache::Principal;
 pub const MAX_FILE_BYTES: usize = 0x10_0000;
 /// The most lines in a `.k5login` file.
 pub const MAX_LINES: usize = 0x4000;
-/// The longest line of a `.k5login` file, newline excluded. MIT reads with a
-/// `BUFSIZ` (8192) buffer, so it compares only the first 8,191 bytes of a
-/// longer line and matches it when they are the principal
+/// The longest line of a `.k5login` file, newline excluded.
+///
+/// MIT reads with a `BUFSIZ` (8192) buffer, so it compares only the first
+/// 8,191 bytes of a longer line and matches it when they are the principal
 /// (`localauth_k5login.c:89,138-148`); here such a line is
 /// [`Fault::LineTooLong`].
 pub const MAX_LINE_BYTES: usize = 8191;
