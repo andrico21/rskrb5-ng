@@ -695,13 +695,13 @@ mod tests {
     /// discovery with the system resolver survived the whole tree (FU-TST-P91). A comparison of
     /// four options (`ndots`, `timeout`, `attempts`, `edns0`) did not see a configuration that
     /// ignores the machine's where the machine's options are the defaults, as those of the stub
-    /// file of systemd-resolved are (`options edns0 trust-ad`, FU-TST-P101). This test compares
-    /// the whole configuration and every option (their `Debug` text: the name servers, the search
-    /// list and the domain too) with the dependency's own read, which is the read that
+    /// file of systemd-resolved are (`options edns0 trust-ad`, FU-TST-P101). This test compares the
+    /// whole configuration and every option (their `Debug` text: the name servers, the search list
+    /// and the domain too) with the dependency's own read, which is the read that
     /// `Resolver::builder` makes, so that it holds on a machine whose configuration can be read and
     /// on one whose cannot (a missing, empty or nameserver-less `/etc/resolv.conf`, a last `search`
-    /// directive with an entry that the resolver refuses): both are `Ok` with the same text, or both
-    /// are `Err` and the `DnsResolverConfig` of ours holds the text of the error of
+    /// directive with an entry that the resolver refuses): both are `Ok` with the same text, or
+    /// both are `Err` and the `DnsResolverConfig` of ours holds the text of the error of
     /// `TokioResolver::builder_tokio`. The stand-in is a thread-local, empty on a test's own thread
     /// (`libtest` gives every test a thread of its own, measured with the toolchain 1.100.0,
     /// `--test-threads=1` included), so a stand-in that leaked into production (one name server,
@@ -822,8 +822,9 @@ mod tests {
     ///
     /// The differential above reaches the error only on a machine whose configuration cannot be
     /// read, so where it can be read no other test reaches the conversion (a mutant of it survived
-    /// the whole lib binary on such a machine); it is pinned here for both types that `read_system_conf` of `hickory-resolver` 0.26.3 returns: a `ProtoError`
-    /// (Windows, Apple systems, Android) becomes the `Proto` variant of `NetError`, as the `?` of
+    /// the whole lib binary on such a machine); it is pinned here for both types that
+    /// `read_system_conf` of `hickory-resolver` 0.26.3 returns: a `ProtoError` (Windows, Apple
+    /// systems, Android) becomes the `Proto` variant of `NetError`, as the `?` of
     /// `Resolver::builder` makes it, and a `NetError` (the other Unix systems) stays as it is.
     #[test]
     fn the_text_of_an_unreadable_system_configuration_is_the_builders_own() {

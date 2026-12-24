@@ -484,9 +484,9 @@ where
 /// permit until it has ended.
 struct Reclaim<H>(Arc<Mutex<Option<Read<H>>>>);
 
-// Drop audit: the lock is held for one `Option::take` (the work of the pool holds it no longer), and
-// what is taken, the reader closure and the permit, is dropped with no I/O and no wait; a poisoned
-// lock is read as it is, so nothing panics.
+// Drop audit: the lock is held for one `Option::take` (the work of the pool holds it no longer),
+// and what is taken, the reader closure and the permit, is dropped with no I/O and no wait; a
+// poisoned lock is read as it is, so nothing panics.
 impl<H> Drop for Reclaim<H> {
     fn drop(&mut self) {
         drop(take(&self.0));
@@ -2264,11 +2264,11 @@ mod tests {
     ///
     /// It is deterministic: the runtime of `#[tokio::test]` has one thread, which is the polling
     /// thread, so the task can run only there and only when the call yields, at the latest at its
-    /// await of the read; nothing about scheduling decides it. A read that holds the polling thread (inline, or
-    /// on a thread that the polling thread joins) never lets the task run. The call may wait for a
-    /// permit of the process-wide bound, which the other tests of the binary hold while they read;
-    /// the task has run by then, at the first yield of the call, and the channel keeps its message
-    /// until the reader takes it, so that wait cannot change the outcome.
+    /// await of the read; nothing about scheduling decides it. A read that holds the polling thread
+    /// (inline, or on a thread that the polling thread joins) never lets the task run. The call may
+    /// wait for a permit of the process-wide bound, which the other tests of the binary hold while
+    /// they read; the task has run by then, at the first yield of the call, and the channel keeps
+    /// its message until the reader takes it, so that wait cannot change the outcome.
     #[tokio::test]
     async fn the_polling_thread_stays_free_while_the_table_is_read() -> Result<(), Box<dyn Error>> {
         let (sender, receiver) = mpsc::channel::<()>();
@@ -2597,8 +2597,8 @@ mod tests {
     /// FU-DSC-P73 (C30-U3-01): a call whose spawn panicked after a thread of the pool took the
     /// queued read answers the table of that read.
     ///
-    /// `spawn_blocking` of tokio 1.54.1 puts the task in the queue of the pool before it panics on a
-    /// refused thread, and a thread of the pool that is already running can take it before the
+    /// `spawn_blocking` of tokio 1.54.1 puts the task in the queue of the pool before it panics on
+    /// a refused thread, and a thread of the pool that is already running can take it before the
     /// call's arm for the refusal runs. The spawner of this test makes the pool always win: a
     /// thread runs the work, the spawner joins it and then unwinds (`resume_unwind` runs no panic
     /// hook). The call must answer the table that the work read, which it read once, and the permit
@@ -2668,12 +2668,12 @@ mod tests {
     /// FU-DSC-P74 (C30-U4-01): a call dropped before its queued read has started gives its permit
     /// back, and the queued work then reads nothing.
     ///
-    /// A pool whose threads are all busy keeps the work in its queue. The spawner of this test keeps
-    /// it, as that queue does, and hands back a task that never ends. The call is polled once, so
-    /// that it holds the permit and waits for the table, and is then dropped. A permit that stayed
-    /// with the queued read would be held until a thread of that pool is free, by a read that no
-    /// one waits for. Running the queued work afterwards, as a thread that becomes free would, must
-    /// not read.
+    /// A pool whose threads are all busy keeps the work in its queue. The spawner of this test
+    /// keeps it, as that queue does, and hands back a task that never ends. The call is polled
+    /// once, so that it holds the permit and waits for the table, and is then dropped. A permit
+    /// that stayed with the queued read would be held until a thread of that pool is free, by a
+    /// read that no one waits for. Running the queued work afterwards, as a thread that becomes
+    /// free would, must not read.
     #[tokio::test]
     async fn a_cancelled_call_whose_read_has_not_started_gives_its_permit_back()
     -> Result<(), Box<dyn Error>> {
