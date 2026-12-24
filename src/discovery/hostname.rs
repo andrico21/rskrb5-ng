@@ -518,10 +518,12 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 /// the table it read to the call through a channel whose sender only the work holds, and the call
 /// waits for it after a spawn that returned, and after a spawn that panicked when it finds the slot
 /// empty: a thread of the pool has then taken the read, and its table is the answer, not an empty
-/// one. That wait ends: the work that emptied the slot is running, and it sends the table or, when
-/// the reader unwinds, drops the sender, which ends the wait with an empty table; a read that no
-/// thread took is still in the slot and is read by the call itself, so the call never waits for a
-/// thread that may never come. A read that the pool does not complete (its task panicked or was
+/// one. That wait ends when the read ends: the work that emptied the slot is running, and it sends
+/// the table when the reader returns or, when the reader unwinds, drops the sender, which ends the
+/// wait with an empty table; a reader that never returns (a hosts file whose open or read blocks)
+/// keeps the call waiting, as it does after a spawn that returned. A read that no thread took is
+/// still in the slot and is read by the call itself, so the call never waits for a thread that may
+/// never come. A read that the pool does not complete (its task panicked or was
 /// cancelled by a shutdown of the runtime, which drops the work and its sender) is an empty table.
 ///
 /// # Cancel safety
