@@ -424,10 +424,12 @@ mod tests {
         Ok(())
     }
 
-    /// A line that holds a NUL byte never matches, also when the NUL is
-    /// inside a pattern that would match the server here. MIT's pattern
-    /// ends at the NUL (`ccselect_k5identity.c:96-125`), so `[!\0]*` is the
-    /// malformed `[!`, which matches nothing in glibc.
+    /// A line that holds a NUL byte never matches.
+    ///
+    /// This holds also when the NUL is inside a pattern that would match the
+    /// server here. MIT's pattern ends at the NUL
+    /// (`ccselect_k5identity.c:96-125`), so `[!\0]*` is the malformed `[!`,
+    /// which matches nothing in glibc.
     #[test]
     fn a_line_with_a_nul_byte_never_matches() -> Result<(), Box<dyn Error>> {
         let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
