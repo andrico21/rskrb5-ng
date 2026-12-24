@@ -164,8 +164,9 @@ pub(super) fn realm(request: &SelectionRequest<'_>) -> Selection {
 /// realm is the longest domain tail of the upper-cased host; an earlier cache
 /// keeps an equal match.
 ///
-/// An empty realm is no tail after a trailing dot, where MIT's walk reaches it
-/// (`ccselect_hostname.c:101`).
+/// An empty realm is no tail of any host. MIT's walk reaches it for an empty
+/// host and after a trailing dot (`ccselect_hostname.c:98-111`, `data_eq` at
+/// `:101`).
 pub(super) fn hostname(request: &SelectionRequest<'_>) -> Selection {
     let server = request.server;
     let Some(host) = server
@@ -187,10 +188,12 @@ pub(super) fn hostname(request: &SelectionRequest<'_>) -> Selection {
     best.map_or(Selection::NoHandle, |(index, _)| Selection::Cache(index))
 }
 
-/// Whether `realm` is `host` or a suffix of it that starts after a `.`.
+/// Whether `realm` is `host` or a suffix of it that starts after a `.`; an
+/// empty realm is neither.
 fn domain_tail(host: &str, realm: &str) -> bool {
-    host == realm
-        || host
-            .strip_suffix(realm)
-            .is_some_and(|prefix| !realm.is_empty() && prefix.ends_with('.'))
+    !realm.is_empty()
+        && (host == realm
+            || host
+                .strip_suffix(realm)
+                .is_some_and(|prefix| prefix.ends_with('.')))
 }

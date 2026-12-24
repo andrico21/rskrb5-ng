@@ -568,10 +568,11 @@ impl CacheSelector for RealmSelector {
 ///
 /// # Security
 ///
-/// A cache whose realm is empty is never chosen for a host that ends in a dot.
-/// MIT chooses it there when no other cache matches, as its domain walk
-/// reaches the empty tail after the last dot (`ccselect_hostname.c:98-111`);
-/// here an empty realm stays a referral marker.
+/// A cache whose realm is empty is never chosen. MIT chooses it for an empty
+/// host, and for a host that ends in a dot when no other cache matches, as its
+/// domain walk compares the empty host or the empty tail after the last dot
+/// with the realm (`ccselect_hostname.c:98-111`); here an empty realm stays a
+/// referral marker.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct HostnameSelector;
