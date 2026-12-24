@@ -536,8 +536,8 @@ mod tests {
         }
         // Realms are compared exactly (MIT `ccselect_realm.c:65`, `data_eq`); an empty server realm
         // is a referral realm and gets no answer (`ccselect_realm.c:53`); a cache with an empty
-        // realm is no domain tail of a host that ends in a dot (stricter than
-        // `ccselect_hostname.c:101`, which matches the empty tail).
+        // realm is no domain tail of any host, also an empty one or one that ends in a dot (stricter
+        // than `ccselect_hostname.c:101`, which matches the empty tail in both).
         let empty = [cache("a", "")];
         let lower = [cache("a", "example.org")];
         for (server, candidates, row) in [
@@ -556,6 +556,17 @@ mod tests {
                 &empty,
                 "an empty cache realm after a dot",
             ),
+            (
+                web("", ""),
+                &empty,
+                "an empty cache realm for an empty host",
+            ),
+            (
+                web("", "R"),
+                &empty,
+                "an empty cache realm for an empty host in a realm",
+            ),
+            (web(".", ""), &empty, "an empty cache realm for a lone dot"),
         ] {
             assert_eq!(
                 registry.select_cache(&config, &server, candidates)?,

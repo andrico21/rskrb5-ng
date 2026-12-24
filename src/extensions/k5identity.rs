@@ -8,9 +8,11 @@ use crate::ccache::Principal;
 ///
 /// MIT reads lines with `fgets` into a 256-byte buffer
 /// (`ccselect_k5identity.c:158,177`), so such a line is read whole. MIT parses
-/// each 255-byte piece of a longer line as a line of its own, which can drop
-/// the constraints of the first piece; here such a line never matches and the
-/// next line is read.
+/// each 255-byte piece of a longer line as a line of its own, so the first
+/// piece is parsed without the text after it, which drops the constraints
+/// there, and a later piece can match as a line of its own; here such a line
+/// never matches and the next line is read. A NUL byte and the bytes after it count toward this
+/// length here, where MIT's parser stops reading the piece at the NUL.
 const MAX_LINE_BYTES: usize = 255;
 /// MIT `KRB5_NT_PRINCIPAL`, the name type `krb5_parse_name` assigns.
 const NT_PRINCIPAL: i32 = 1;
@@ -57,23 +59,30 @@ fn parse_line(line: &[u8], server: &Principal, default_realm: Option<&str>) -> O
 fn constraint(name: &[u8], pattern: &[u8], server: &Principal) -> bool {
     let host_based = server.name_type == NT_SRV_HST && server.components.len() >= 2;
     match name {
-        b"realm" => fnmatch(pattern, server.realm.as_bytes()),
+        b"realm" => text_matches(pattern, server.realm.as_bytes()),
         b"service" => {
             host_based
                 && server
                     .components
                     .first()
-                    .is_some_and(|service| fnmatch(pattern, service.as_bytes()))
+                    .is_some_and(|service| text_matches(pattern, service.as_bytes()))
         }
         b"host" => {
             host_based
                 && server
                     .components
                     .get(1)
-                    .is_some_and(|host| fnmatch(pattern, host.to_ascii_lowercase().as_bytes()))
+                    .is_some_and(|host| text_matches(pattern, host.to_ascii_lowercase().as_bytes()))
         }
         _ => false,
     }
+}
+
+/// Whether a server text matches `pattern`; a text with a NUL byte matches
+/// none. MIT matches a copy of it as a C string (`k5memdup0`,
+/// `ccselect_k5identity.c:53,64`), which ends at the NUL.
+fn text_matches(pattern: &[u8], text: &[u8]) -> bool {
+    !text.contains(&0) && fnmatch(pattern, text)
 }
 
 /// `krb5_parse_name` for the principal field (MIT `parse.c:43-118,128-170`).
@@ -140,7 +149,8 @@ fn parse_principal(field: &[u8], default_realm: Option<&str>) -> Option<Principa
 /// `*`, `?`, `\` quoting and bracket expressions ([`bracket`]); `^` negates
 /// as `!` does, as in glibc without `POSIXLY_CORRECT`. `*` and `?` match `/`
 /// and a leading `.`, as with flags 0. A NUL byte is an ordinary byte here,
-/// where glibc ends its C string at it. One backtracking point keeps the
+/// where glibc ends its C string at it; a server text with one never reaches
+/// this function ([`text_matches`]). One backtracking point keeps the
 /// steps at `pattern.len() * text.len()`, and a bracket is read in time
 /// linear in the pattern.
 pub(super) fn fnmatch(pattern: &[u8], text: &[u8]) -> bool {
@@ -251,9 +261,11 @@ enum Item {
 /// It knows the twelve classes of `wctype`, a single-byte collating symbol
 /// `[.c.]` and an equivalence class `[=c=]` (in the C locale each byte is its
 /// own collating element and class), and gives glibc's answer for a malformed
-/// expression: an unknown class name, a multi-byte or unterminated collating
-/// symbol and a range with no end refuse the alignment; an unterminated
-/// bracket matches a literal `[`.
+/// expression: before an earlier item matched, an unknown class name, an
+/// empty, multi-byte or unterminated collating symbol and a range with no end
+/// refuse the alignment, and an equivalence class that is not one byte closed
+/// by `=]` is a `[` byte; after a match [`matched`] skips the rest by glibc's
+/// own rules; an unterminated bracket matches a literal `[`.
 fn bracket(pattern: &[u8], start: usize, byte: u8) -> Bracket {
     let get = |index: usize| pattern.get(index).copied();
     let negated = matches!(get(start), Some(b'!' | b'^'));

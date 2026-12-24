@@ -474,8 +474,14 @@ pub trait CacheSelector: Send + Sync {
 /// [`MAX_K5IDENTITY_BYTES`]; a line whose text before its trailing blanks is
 /// longer than 255 bytes never matches, where MIT's `fgets` would split it into
 /// pieces it parses as lines. A principal whose realm or a component is not
-/// UTF-8 never matches, where MIT accepts any bytes. No environment variable is
-/// read: the caller names the file.
+/// UTF-8 never matches, where MIT accepts any bytes. A constraint on a server
+/// realm, service or host that holds a NUL byte never matches, where MIT
+/// matches the text before the NUL (`ccselect_k5identity.c:53,64`). A NUL
+/// byte in the file is a byte of its line and of the field that holds it,
+/// where MIT's reader ends the line, and so a pattern, at the first NUL
+/// (`fgets` keeps it and `parse_line` reads a C string,
+/// `ccselect_k5identity.c:96-125,177`). No environment variable is read: the
+/// caller names the file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct K5Identity {
@@ -568,10 +574,11 @@ impl CacheSelector for RealmSelector {
 ///
 /// # Security
 ///
-/// A cache whose realm is empty is never chosen for a host that ends in a dot.
-/// MIT chooses it there when no other cache matches, as its domain walk
-/// reaches the empty tail after the last dot (`ccselect_hostname.c:98-111`);
-/// here an empty realm stays a referral marker.
+/// A cache whose realm is empty is never chosen. MIT chooses it for an empty
+/// host, and for a host that ends in a dot when no other cache matches, as its
+/// domain walk compares the empty host or the empty tail after the last dot
+/// with the realm (`ccselect_hostname.c:98-111`); here an empty realm stays a
+/// referral marker.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct HostnameSelector;

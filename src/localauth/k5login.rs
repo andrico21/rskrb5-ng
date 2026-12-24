@@ -6,6 +6,10 @@
 //! module also refuses a symbolic link, a file that is not regular, one that
 //! its group or others can write, one that is replaced between the check and
 //! the open, and one past the bounds below.
+//!
+//! A NUL byte is a byte of its line here. MIT compares only the bytes before
+//! the first NUL (`strcmp`, `localauth_k5login.c:142`), and as its `strrchr`
+//! then finds no newline it also discards the line after it (`:139-148`).
 
 use std::io;
 #[cfg(unix)]

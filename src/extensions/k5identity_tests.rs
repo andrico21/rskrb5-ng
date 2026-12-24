@@ -88,13 +88,14 @@ mod tests {
         }
     }
 
-    /// An unknown class name makes the bracket match nothing, as in glibc.
+    /// An unknown class name makes the bracket match nothing until an item
+    /// matched, as in glibc.
     ///
     /// The name is one glibc's `wctype` does not know in the C locale; a
     /// bracket that matched before it skips it, and a text that is not a name
     /// (`z`, upper case) is a set of bytes.
     #[test]
-    fn unknown_class_names_match_nothing() -> Result<(), Box<dyn Error>> {
+    fn unknown_class_names_refuse_until_an_item_matches() -> Result<(), Box<dyn Error>> {
         for (pattern, text, expected) in [
             ("[[:foo:]]", "[]", false),
             ("[[:foo:]]", "f", false),
@@ -139,8 +140,9 @@ mod tests {
     /// Collating symbols, equivalence classes and malformed brackets follow glibc.
     ///
     /// A single-byte collating symbol `[.c.]` and an equivalence class `[=c=]`
-    /// stand for their byte, as in glibc's C locale; a longer or unterminated
-    /// symbol, a range with no end and a bracket glibc refuses match nothing,
+    /// stand for their byte, as in glibc's C locale; before an earlier item
+    /// matched, an empty, longer or unterminated symbol and a range with no
+    /// end make the bracket match nothing, as does a bracket glibc refuses,
     /// and a text that is not one of them is a set of bytes.
     #[test]
     fn collating_symbols_and_malformed_brackets_follow_glibc() {
@@ -235,7 +237,8 @@ mod tests {
     ///
     /// A `[` that opens nothing is a byte, a class name ends at its first byte
     /// outside `a`..`y` and an equivalence class must be one byte closed by
-    /// `=]`, else the bracket matches nothing.
+    /// `=]`, else the bracket matches nothing; a bracket left unclosed after
+    /// the match is a literal `[`.
     #[test]
     fn items_after_a_match_are_skipped_as_in_glibc() {
         for case in [
@@ -243,6 +246,15 @@ mod tests {
             ("[a[:b:]]", "a", true),
             ("[a[:b]x]", "ax]", true),
             ("[a[:b]x]", "a", false),
+            ("[a[:y:]]", "a", true),
+            ("[a[:y:]]", "a]", false),
+            ("[a[:z:]]", "a", false),
+            ("[a[:z:]]", "a]", true),
+            ("[a[:yz:]]", "a]", true),
+            ("[[", "[[", true),
+            ("[[a", "[[a", true),
+            ("[a[:b:]", "a", false),
+            ("[a[:alpha:]", "a", false),
             ("[a[=x=]]", "a", true),
             ("[a[=xy]]", "a", false),
             ("[a[=xy]]", "a]", false),
@@ -337,6 +349,78 @@ mod tests {
             chosen(b"bob@R realm=EXAMPLE.ORG\n", &plain, None)?,
             user("bob", "R"),
             "realm applies to any server"
+        );
+        Ok(())
+    }
+
+    /// A server text with a NUL byte matches no pattern.
+    ///
+    /// MIT matches a copy of the text as a C string (`k5memdup0`,
+    /// `ccselect_k5identity.c:53,64`), which ends at the NUL. Here the
+    /// constraint on that text never matches, wherever the NUL is, and the
+    /// constraints on the other texts still do.
+    #[test]
+    fn a_server_text_with_a_nul_byte_matches_no_pattern() -> Result<(), Box<dyn Error>> {
+        for text in ["\0AB", "A\0B", "AB\0"] {
+            for (name, target, others) in [
+                ("realm", server("HTTP", "h", text), "service=HTTP host=h"),
+                ("service", server(text, "h", "R"), "realm=R host=h"),
+                ("host", server("HTTP", text, "R"), "realm=R service=HTTP"),
+            ] {
+                for pattern in ["*", "???", "[!x]*"] {
+                    let line = format!("bob@R {name}={pattern}\n");
+                    assert_eq!(
+                        choose(line.as_bytes(), &target, None),
+                        None,
+                        "{line} {text:?}"
+                    );
+                }
+                let line = format!("bob@R {others}\n");
+                assert_eq!(
+                    chosen(line.as_bytes(), &target, None)?,
+                    user("bob", "R"),
+                    "{line} {text:?}"
+                );
+            }
+        }
+        for (name, target) in [
+            ("realm", server("HTTP", "h", "AxB")),
+            ("service", server("AxB", "h", "R")),
+            ("host", server("HTTP", "axb", "R")),
+        ] {
+            let line = format!("bob@R {name}=???\n");
+            assert_eq!(
+                chosen(line.as_bytes(), &target, None)?,
+                user("bob", "R"),
+                "{line}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A NUL byte in the file is a byte of its line and of its field.
+    ///
+    /// MIT's `parse_line` reads the line as a C string, which ends at the NUL
+    /// (`ccselect_k5identity.c:96-125,177`), and chooses `bob@R` for each line
+    /// below; here the NUL stays in the principal, a field or the line length,
+    /// so none matches.
+    #[test]
+    fn a_nul_byte_is_a_byte_of_its_line() -> Result<(), Box<dyn Error>> {
+        let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
+        let long = format!("bob@R\0{}\n", "x".repeat(300));
+        for line in [
+            &b"bob@R realm=EXAMPLE.ORG\0junk\n"[..],
+            b"bob@R realm=EXAMPLE.ORG\0 host=nomatch\n",
+            b"bob@R\0 realm=NOPE\n",
+            b"bob@R realm=EXAMPLE.ORG \0\n",
+            long.as_bytes(),
+        ] {
+            assert_eq!(choose(line, &web, Some("D")), None, "{line:?}");
+        }
+        assert_eq!(
+            chosen(b"bob@R realm=EXAMPLE.ORG\n", &web, Some("D"))?,
+            user("bob", "R"),
+            "the line without a NUL"
         );
         Ok(())
     }
