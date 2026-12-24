@@ -58,16 +58,22 @@ fn identity_bounds_are_enforced() -> Result<(), TestError> {
     let realmless = CertificateIdentity::new(vec![0x30], "")
         .err()
         .ok_or("empty realm accepted")?;
-    // Then each is refused by name.
+    // Then each is refused by the bound it broke.
+    assert!(matches!(empty, Routing::EmptyCertificate), "{empty:?}");
     assert!(
-        matches!(empty, Routing::CertificateSize { max } if max == CertificateIdentity::MAX_CERTIFICATE_BYTES),
-        "{empty:?}"
-    );
-    assert!(
-        matches!(oversized, Routing::CertificateSize { max: _ }),
+        matches!(oversized, Routing::CertificateTooLarge { max } if max == CertificateIdentity::MAX_CERTIFICATE_BYTES),
         "{oversized:?}"
     );
     assert!(matches!(realmless, Routing::EmptyRealm), "{realmless:?}");
+    // And a certificate of exactly the bound is accepted.
+    let at_bound = CertificateIdentity::new(
+        vec![0x30; CertificateIdentity::MAX_CERTIFICATE_BYTES],
+        "USER.TEST",
+    )?;
+    assert_eq!(
+        at_bound.certificate().len(),
+        CertificateIdentity::MAX_CERTIFICATE_BYTES
+    );
     Ok(())
 }
 
