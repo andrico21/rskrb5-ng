@@ -711,8 +711,8 @@ mod tests {
     /// FU-TST-P102 (C30-U3-01, C30-U4-01): the comparison of the read does not see what the
     /// builder does with it, and the explicit-server arm passes the default options, under which a
     /// builder that keeps only the use of the hosts file changes nothing. Where the read is `Ok`,
-    /// this test also builds the system resolver for each use of the hosts file that a call site
-    /// asks for and compares the options of the resolver it gets (their `Debug` text) with the
+    /// this test also builds the system resolver for each use of the hosts file of `HOSTS_USES`
+    /// and compares the options of the resolver it gets (their `Debug` text) with the
     /// options read, with that use of the hosts file. On a machine whose configuration sets the
     /// options that the defaults hold, that comparison sees nothing either: the test below stands
     /// in options that differ from the defaults.
@@ -763,8 +763,12 @@ mod tests {
         Ok(())
     }
 
-    /// The uses of the hosts file that the call sites ask for of the system resolver: `Auto` on
-    /// Unix only (`locate_resolver`).
+    /// The uses of the hosts file that the tests build the system resolver with. Every call site
+    /// asks the system resolver for `Never` (`txt_resolver`, `locate_resolver` without a server,
+    /// `expand_resolver` of `discovery::hostname`); `Auto` is the use that `locate_resolver` asks
+    /// for with an explicit server, off Windows, and is built here too, so that a builder that
+    /// sets `Never` whatever use it is given fails the test below (on Windows the builder takes the
+    /// path of the hosts file for `Auto` from `SystemRoot` and panics without it).
     const HOSTS_USES: &[ResolveHosts] = if cfg!(windows) {
         &[ResolveHosts::Never]
     } else {
@@ -778,7 +782,7 @@ mod tests {
     }
 
     /// FU-TST-P102 (C30-U3-01, C30-U4-01): the system resolver takes every option that the system
-    /// configuration sets, with the use of the hosts file that its caller asks for, on every
+    /// configuration sets, with the use of the hosts file that its caller passes, on every
     /// machine.
     ///
     /// The stand-in's options differ from the defaults in each option that the Unix reader of
