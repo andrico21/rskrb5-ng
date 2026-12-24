@@ -417,6 +417,11 @@ mod tests {
         ] {
             assert_eq!(choose(line, &web, Some("D")), None, "{line:?}");
         }
+        assert_eq!(
+            chosen(b"bob@R realm=EXAMPLE.ORG\n", &web, Some("D"))?,
+            user("bob", "R"),
+            "the line without a NUL"
+        );
         Ok(())
     }
 
