@@ -31,7 +31,8 @@ impl CertificateIdentity {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::CertificateSize`] for an empty certificate or one past
+    /// Returns [`Error::EmptyCertificate`] for an empty certificate,
+    /// [`Error::CertificateTooLarge`] for one past
     /// [`Self::MAX_CERTIFICATE_BYTES`], and [`Error::EmptyRealm`] for an empty
     /// realm.
     #[inline]
@@ -39,8 +40,11 @@ impl CertificateIdentity {
     where
         R: Into<String>,
     {
-        if certificate.is_empty() || certificate.len() > Self::MAX_CERTIFICATE_BYTES {
-            return Err(Error::CertificateSize {
+        if certificate.is_empty() {
+            return Err(Error::EmptyCertificate);
+        }
+        if certificate.len() > Self::MAX_CERTIFICATE_BYTES {
+            return Err(Error::CertificateTooLarge {
                 max: Self::MAX_CERTIFICATE_BYTES,
             });
         }
@@ -105,8 +109,7 @@ impl CertificateIdentity {
 impl fmt::Debug for CertificateIdentity {
     #[inline]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f
-            .debug_struct("CertificateIdentity")
+        f.debug_struct("CertificateIdentity")
             .field(
                 "certificate",
                 &format_args!("{} bytes", self.certificate.len()),
