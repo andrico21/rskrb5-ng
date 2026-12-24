@@ -252,9 +252,9 @@ fn invalid_public_values_are_refused() -> Result<(), TestError> {
 /// The RSA bound counts the bits of the modulus, not its bytes.
 ///
 /// A key of 2,041 to 2,047 bits is refused like a shorter one, and a key of `MIN_RSA_BITS` bits
-/// reaches the signature check. A modulus or a public exponent the `rsa` crate refuses (fewer
-/// than 1,024 or more than 8,192 bits; an exponent that is even, below 2 or above 2^33 - 1) is
-/// no RSA key to the verifier.
+/// reaches the signature check. A modulus or a public exponent the `rsa` crate refuses (an even
+/// modulus or one of fewer than 1,024 or more than 8,192 bits; an exponent that is even, below 2
+/// or above 2^33 - 1) is no RSA key to the verifier.
 #[test]
 fn rsa_keys_are_bounded_by_the_bits_of_the_modulus() -> Result<(), TestError> {
     use rsa::pkcs8::EncodePublicKey as _;
@@ -310,6 +310,36 @@ fn rsa_keys_are_bounded_by_the_bits_of_the_modulus() -> Result<(), TestError> {
             other => return Err(format!("{bits} bits, e {exponent}: unexpected {other:?}").into()),
         };
         assert_eq!((bits, exponent, got), (bits, exponent, expected));
+    }
+    // An even modulus: `new_unchecked` panics on one, so the low bit of an odd modulus of
+    // `MIN_RSA_BITS` bits is cleared in its encoding, in the byte before the exponent 65,537.
+    let odd = rsa_spki(super::MIN_RSA_BITS, f4)?.to_der()?;
+    let exponent_at = odd
+        .len()
+        .checked_sub(5)
+        .ok_or("key shorter than its exponent")?;
+    assert_eq!(
+        odd.get(exponent_at..),
+        Some(&[0x02_u8, 0x03, 0x01, 0x00, 0x01][..])
+    );
+    let mut even = odd.clone();
+    let last = exponent_at.checked_sub(1).ok_or("no modulus byte")?;
+    *even.get_mut(last).ok_or("no modulus byte")? &= 0xFE;
+    for (der, odd_modulus) in [(odd, true), (even, false)] {
+        let result = keys::verify(
+            &spki::SubjectPublicKeyInfoOwned::from_der(&der)?,
+            (keys::Kind::Rsa, keys::Hash::Sha256),
+            b"message",
+            &[1_u8; 256],
+            "CMS",
+        );
+        let refused_as_no_key = matches!(result, Err(Error::UnsupportedAlgorithm { algorithm: _ }));
+        let failed_as_signature = matches!(result, Err(Error::Signature { what: "CMS" }));
+        assert_eq!(
+            (odd_modulus, refused_as_no_key, failed_as_signature),
+            (odd_modulus, !odd_modulus, odd_modulus),
+            "{result:?}"
+        );
     }
     Ok(())
 }
