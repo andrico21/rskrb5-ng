@@ -492,10 +492,11 @@ impl HostRealm for Anyone {
     }
 }
 
-/// FU-CFG-P07: a host that holds a NUL byte, wherever it is, gets no realm from a registered
-/// mapper, `[domain_realm]`, a TXT record or the domain heuristic, and asks nothing; the service
-/// realm is the default realm. MIT takes the host as a C string, which ends at the NUL
-/// (`hostrealm.c:361-398,400-418`).
+/// FU-CFG-P07: a host that holds a NUL byte gets no realm and asks nothing.
+///
+/// Wherever the NUL is, neither a registered mapper, `[domain_realm]`, a TXT record nor the domain
+/// heuristic answers, and the service realm is the default realm. MIT takes the host as a C string,
+/// which ends at the NUL (`hostrealm.c:361-398,400-418`).
 #[tokio::test]
 async fn a_host_that_holds_a_nul_gets_no_realm() -> Result<(), TestError> {
     // Given a mapper that answers every host, a `[domain_realm]` domain and TXT lookups.

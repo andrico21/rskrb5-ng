@@ -51,9 +51,11 @@ const fn too_long(what: &'static str) -> Error {
 }
 
 impl Compiled {
-    /// `an2ln_rule` (`localauth_rule.c:272-302`); a selection string that
-    /// holds a NUL byte does not apply, where MIT matches and edits the C
-    /// string, which ends at the NUL (`localauth_rule.c:99-100,264`).
+    /// `an2ln_rule` (`localauth_rule.c:272-302`).
+    ///
+    /// A selection string that holds a NUL byte does not apply, where MIT
+    /// matches and edits the C string, which ends at the NUL
+    /// (`localauth_rule.c:99-100,264`).
     ///
     /// # Errors
     ///

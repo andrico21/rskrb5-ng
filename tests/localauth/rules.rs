@@ -211,11 +211,12 @@ fn unusable_translations_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
-/// FU-CFG-P07: a selection string that holds a NUL byte, at its first, a
-/// middle or its last byte, gives no translation, also when an edit would
-/// remove the NUL; a NUL in a component the selection does not use changes
-/// nothing. MIT matches and edits the C string, which ends at the NUL
-/// (`localauth_rule.c:98-100,262`).
+/// FU-CFG-P07: a selection string that holds a NUL byte gives no translation.
+///
+/// The NUL is at its first, a middle or its last byte, also when an edit would
+/// remove it; a NUL in a component the selection does not use changes nothing.
+/// MIT matches and edits the C string, which ends at the NUL
+/// (`localauth_rule.c:99-100,264`).
 #[test]
 fn a_selection_string_with_a_nul_never_matches() -> Result<(), TestError> {
     let one = |name: &str, realm: &str| Principal::new(realm, 1, vec![name.to_owned()]);
@@ -225,7 +226,7 @@ fn a_selection_string_with_a_nul_never_matches() -> Result<(), TestError> {
         ("RULE:[1:$1]", one("bob\0", "R")),
         (r"RULE:[1:$1]s/\x00//g", one("b\0ob", "R")),
         (r"RULE:[1:$1](.*)s/\x00.*//", one("bob\0x", "R")),
-        (r"RULE:[1:$1@$0](bob@R.*)s/@.*//", one("bob", "R\0X")),
+        ("RULE:[1:$1@$0](bob@R.*)s/@.*//", one("bob", "R\0X")),
     ] {
         let result = principal_to_local_name(&only(rule)?, &principal);
         assert!(

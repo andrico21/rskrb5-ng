@@ -374,9 +374,10 @@ impl<'config> HostRealmResolver<'config> {
     }
 }
 
-/// `host` folded to lower case without a trailing dot (MIT `clean_hostname`), or `None` when it is
-/// empty, holds a NUL byte (MIT takes the text before it, `hostrealm.c:361-418`) or has more than
-/// `MAX_HOST_BYTES` (253) bytes of UTF-8 text, the root dot not counted.
+/// `host` folded to lower case without a trailing dot (MIT `clean_hostname`).
+///
+/// `None` when it is empty, holds a NUL byte (MIT takes the text before it, `hostrealm.c:361-418`)
+/// or has more than `MAX_HOST_BYTES` (253) bytes of UTF-8 text, the root dot not counted.
 fn clean(host: &str) -> Option<String> {
     let bare = host.strip_suffix('.').unwrap_or(host);
     (!bare.is_empty() && bare.len() <= MAX_HOST_BYTES && !bare.contains('\0'))

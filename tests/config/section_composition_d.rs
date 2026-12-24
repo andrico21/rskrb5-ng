@@ -80,10 +80,11 @@ mod tests {
         Ok(())
     }
 
-    /// FU-CFG-P07: a host that holds a NUL byte, at its first, a middle or its
-    /// last byte, gets no `[domain_realm]` realm, also from a suffix after the
-    /// NUL; `realm_for_host` then gives the default realm. MIT looks up the C
-    /// string, which ends at the NUL (`hostrealm_profile.c:63-74`).
+    /// FU-CFG-P07: a host that holds a NUL byte has no `[domain_realm]` realm.
+    ///
+    /// The NUL is at its first, a middle or its last byte, and no suffix after
+    /// it maps either; `realm_for_host` then gives the default realm. MIT looks
+    /// up the C string, which ends at the NUL (`hostrealm_profile.c:63-74`).
     #[test]
     fn a_host_that_holds_a_nul_has_no_domain_realm() -> Result<(), Box<dyn Error>> {
         let config = Config::parse(
