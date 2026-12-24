@@ -3253,10 +3253,9 @@ mod tests {
                 let (prefix, word) = octets.split_at(12);
                 if prefix == MAPPED {
                     word == wanted.octets()
-                } else if octets == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] {
-                    wanted.octets() == [127, 0, 0, 1]
                 } else {
-                    false
+                    octets == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+                        && wanted.octets() == [127, 0, 0, 1]
                 }
             }
             (IpAddr::V6(wanted), IpAddr::V4(listed)) => {
