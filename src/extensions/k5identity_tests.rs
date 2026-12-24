@@ -351,6 +351,51 @@ mod tests {
         Ok(())
     }
 
+    /// A server text with a NUL byte matches no pattern.
+    ///
+    /// MIT matches a copy of the text as a C string (`k5memdup0`,
+    /// `ccselect_k5identity.c:53,64`), which ends at the NUL. Here the
+    /// constraint on that text never matches, wherever the NUL is, and the
+    /// constraints on the other texts still do.
+    #[test]
+    fn a_server_text_with_a_nul_byte_matches_no_pattern() -> Result<(), Box<dyn Error>> {
+        for text in ["\0AB", "A\0B", "AB\0"] {
+            for (name, target, others) in [
+                ("realm", server("HTTP", "h", text), "service=HTTP host=h"),
+                ("service", server(text, "h", "R"), "realm=R host=h"),
+                ("host", server("HTTP", text, "R"), "realm=R service=HTTP"),
+            ] {
+                for pattern in ["*", "???", "[!x]*"] {
+                    let line = format!("bob@R {name}={pattern}\n");
+                    assert_eq!(
+                        choose(line.as_bytes(), &target, None),
+                        None,
+                        "{line} {text:?}"
+                    );
+                }
+                let line = format!("bob@R {others}\n");
+                assert_eq!(
+                    chosen(line.as_bytes(), &target, None)?,
+                    user("bob", "R"),
+                    "{line} {text:?}"
+                );
+            }
+        }
+        for (name, target) in [
+            ("realm", server("HTTP", "h", "AxB")),
+            ("service", server("AxB", "h", "R")),
+            ("host", server("HTTP", "axb", "R")),
+        ] {
+            let line = format!("bob@R {name}=???\n");
+            assert_eq!(
+                chosen(line.as_bytes(), &target, None)?,
+                user("bob", "R"),
+                "{line}"
+            );
+        }
+        Ok(())
+    }
+
     /// `krb5_parse_name` rules: escapes, components, default realm.
     #[test]
     fn principal_field_parses_like_krb5_parse_name() -> Result<(), Box<dyn Error>> {

@@ -474,8 +474,10 @@ pub trait CacheSelector: Send + Sync {
 /// [`MAX_K5IDENTITY_BYTES`]; a line whose text before its trailing blanks is
 /// longer than 255 bytes never matches, where MIT's `fgets` would split it into
 /// pieces it parses as lines. A principal whose realm or a component is not
-/// UTF-8 never matches, where MIT accepts any bytes. No environment variable is
-/// read: the caller names the file.
+/// UTF-8 never matches, where MIT accepts any bytes. A constraint on a server
+/// realm, service or host that holds a NUL byte never matches, where MIT
+/// matches the text before the NUL (`ccselect_k5identity.c:53,64`). No
+/// environment variable is read: the caller names the file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct K5Identity {
