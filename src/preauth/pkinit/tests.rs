@@ -718,11 +718,12 @@ fn anonymous_key_exchange_must_match_the_session_key() -> Result<(), TestError> 
         EncryptionKey::new(17, exchanged.value().to_vec()),
     );
     let not_der = Encode::to_der(&DerUint::new(&[0])?)?;
+    let good_cipher = rasn::der::decode::<EncryptedData>(&good)?.cipher.to_vec();
     let rows: [(Option<&[u8]>, &EncryptionKey, &EncryptionKey, &str); 15] = [
         (None, &reply, &exchanged, "anonymous"),
         (Some(&not_der), &reply, &exchanged, "anonymous"),
         (
-            Some(&sealed_kx(17_i32, vec![0; 32])?),
+            Some(&sealed_kx(17_i32, good_cipher)?),
             &reply,
             &exchanged,
             "anonymous",
