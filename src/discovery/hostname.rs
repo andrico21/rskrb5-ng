@@ -380,20 +380,23 @@ where
     /// would stall every other task of the worker. The lookups in the table and its drop still run
     /// on the polling thread ([`CanonicalizationPolicy::expand`] gives the figures). A call polled
     /// with no runtime, which can still be answered by the table alone, reads on the polling
-    /// thread. A read that the pool does not complete (its task panicked or was cancelled by a
-    /// shutdown of the runtime) is an empty table, as a file that cannot be read is, and every
-    /// lookup then goes to DNS. When the OS refuses the pool a new thread, `spawn_blocking` panics
-    /// (`OS can't spawn worker thread`, tokio 1.54.1 `runtime/blocking/pool.rs:385-386`) only where
-    /// the pool has no thread at that moment (none started yet, or all ended after their
-    /// keep-alive) or the refusal is not a temporary one (`WouldBlock`, `:488-499` and `:752-754`);
-    /// it also panics when the runtime's thread-name callback (`thread_name_fn`, `:514`) panics as
-    /// the pool starts a thread. The call catches any panic of the spawn and reads on the polling
-    /// thread, as it does with no runtime, unless a thread of the pool has already taken the read
-    /// from the queue, whose table the call then answers ([`table_on_pool`]), so no panic reaches
-    /// the caller (a build with `panic = "abort"` cannot catch it, as no panic can be caught there;
-    /// the default panic hook still prints its message). Where the pool has a thread at that moment
-    /// and the refusal is temporary, nothing panics: the read waits in the queue of the pool until
-    /// a thread of the pool is free.
+    /// thread. A read that the pool does not complete (its task panicked, or a shutdown of the
+    /// runtime cancelled it while it still waited in the queue of the pool) is an empty table, as a
+    /// file that cannot be read is, and every lookup then goes to DNS. A read that has started runs
+    /// to its end: dropping the runtime waits for it, and `shutdown_background` and
+    /// `shutdown_timeout` return without it, which keeps its permit until it ends. When the OS
+    /// refuses the pool a new thread, `spawn_blocking` panics (`OS can't spawn worker thread`,
+    /// tokio 1.54.1 `runtime/blocking/pool.rs:385-386`) only where the pool has no thread at that
+    /// moment (none started yet, or all ended after their keep-alive) or the refusal is not a
+    /// temporary one (`WouldBlock`, `:488-499` and `:752-754`); it also panics when the runtime's
+    /// thread-name callback (`thread_name_fn`, `:514`) panics as the pool starts a thread. The call
+    /// catches any panic of the spawn and reads on the polling thread, as it does with no runtime,
+    /// unless a thread of the pool has already taken the read from the queue, whose table the call
+    /// then answers ([`table_on_pool`]), so no panic reaches the caller (a build with
+    /// `panic = "abort"` cannot catch it, as no panic can be caught there; the default panic hook
+    /// still prints its message). Where the pool has a thread at that moment and the refusal is
+    /// temporary, nothing panics: the read waits in the queue of the pool until a thread of the
+    /// pool is free.
     ///
     /// At most [`MAX_HOSTS_READS`] reads of the hosts file for calls polled in a runtime run at
     /// once in the process, whatever the number of calls and of runtimes: a call that has to read
@@ -523,8 +526,11 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 /// wait with an empty table; a reader that never returns (a hosts file whose open or read blocks)
 /// keeps the call waiting, as it does after a spawn that returned. A read that no thread took is
 /// still in the slot and is read by the call itself, so the call never waits for a thread that may
-/// never come. A read that the pool does not complete (its task panicked or was
-/// cancelled by a shutdown of the runtime, which drops the work and its sender) is an empty table.
+/// never come. A read that the pool does not complete (its task panicked, or a shutdown of the
+/// runtime cancelled it while it still waited in the queue of the pool, which drops the work and
+/// its sender) is an empty table. A read that has started runs to its end: dropping the runtime
+/// waits for it (tokio joins the threads of the pool), and `shutdown_background` and
+/// `shutdown_timeout` return without it, which keeps its permit until it ends.
 ///
 /// # Cancel safety
 ///
@@ -766,19 +772,23 @@ impl CanonicalizationPolicy {
     /// at that moment, a temporary refusal panics nothing and the read waits in the queue of the
     /// pool until that thread is free. A call polled outside a Tokio runtime reads the file on the
     /// polling thread and takes no permit, and a read that the pool does not complete is an empty
-    /// table. A host that it lists is named by the first name of the first line that lists it and,
-    /// with `rdns`, by the first name of the first line that lists the address of that line; an
-    /// address that it lists is named, with `rdns`, by the first name of the first line that lists
-    /// the address, not by a PTR question; and no DNS question is sent for either. The resolver is
-    /// made by the first lookup that has use for it, so a call that has no use for the resolver
-    /// builds none and cannot fail for want of one: where the system resolver cannot be built (on
-    /// Linux, where `/etc/resolv.conf` is missing or lists no name server), a host that the hosts
-    /// file lists, an address that it lists, an IP literal that `rdns` does not look up (and `::`,
-    /// which is named by nothing) and a name that forms no DNS name are still answered, and a
-    /// lookup that has use for the resolver, whether DNS or the resolver's own zones (below) answer
-    /// it, ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4 address
-    /// that it maps are one address in the file, and for an IPv4 address a `::1` line (in any
-    /// spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
+    /// table. A shutdown of the runtime cancels a read that still waits in the queue of the pool,
+    /// whose permit is then given back, and a read that has started runs to its end: dropping the
+    /// runtime waits for it, so a read that never ends makes the drop of the runtime never end, and
+    /// `shutdown_background` and `shutdown_timeout` return without it, which keeps its permit until
+    /// it ends. A host that it lists is named by the first name of the first line that lists it
+    /// and, with `rdns`, by the first name of the first line that lists the address of that line;
+    /// an address that it lists is named, with `rdns`, by the first name of the first line that
+    /// lists the address, not by a PTR question; and no DNS question is sent for either. The
+    /// resolver is made by the first lookup that has use for it, so a call that has no use for the
+    /// resolver builds none and cannot fail for want of one: where the system resolver cannot be
+    /// built (on Linux, where `/etc/resolv.conf` is missing or lists no name server), a host that
+    /// the hosts file lists, an address that it lists, an IP literal that `rdns` does not look up
+    /// (and `::`, which is named by nothing) and a name that forms no DNS name are still answered,
+    /// and a lookup that has use for the resolver, whether DNS or the resolver's own zones (below)
+    /// answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4
+    /// address that it maps are one address in the file, and for an IPv4 address a `::1` line (in
+    /// any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the
     /// query; the rule is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
     /// `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address of its own in
     /// the file. The PTR question for an address that the file does not list is asked for the IPv4
