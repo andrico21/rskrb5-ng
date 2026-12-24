@@ -191,7 +191,9 @@ pub(crate) mod system_stand_in {
 
     impl StandIn {
         /// A stand-in whose one name server is `server`, over UDP and TCP, with the default
-        /// options, as a configuration file that sets none gives them.
+        /// options of the resolver (`ResolverOpts::default()`): those that a configuration file
+        /// that sets `options edns0` and no other option gives (one that sets no option gives
+        /// `edns0` false).
         ///
         /// Nothing is sent to it unless the test asks a question.
         pub(crate) fn serving(server: SocketAddr) -> Self {
