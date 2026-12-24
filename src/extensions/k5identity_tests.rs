@@ -396,6 +396,27 @@ mod tests {
         Ok(())
     }
 
+    /// A NUL byte in the file is a byte of its line and of its field.
+    ///
+    /// MIT's `parse_line` reads the line as a C string, which ends at the NUL
+    /// (`ccselect_k5identity.c:96-125,177`), and chooses `bob@R` for each line
+    /// below; here the NUL stays in the principal, a field or the line length,
+    /// so none matches.
+    #[test]
+    fn a_nul_byte_is_a_byte_of_its_line() {
+        let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
+        let long = format!("bob@R\0{}\n", "x".repeat(300));
+        for line in [
+            &b"bob@R realm=EXAMPLE.ORG\0junk\n"[..],
+            b"bob@R realm=EXAMPLE.ORG\0 host=nomatch\n",
+            b"bob@R\0 realm=NOPE\n",
+            b"bob@R realm=EXAMPLE.ORG \0\n",
+            long.as_bytes(),
+        ] {
+            assert_eq!(choose(line, &web, Some("D")), None, "{line:?}");
+        }
+    }
+
     /// `krb5_parse_name` rules: escapes, components, default realm.
     #[test]
     fn principal_field_parses_like_krb5_parse_name() -> Result<(), Box<dyn Error>> {
