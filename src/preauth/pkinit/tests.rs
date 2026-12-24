@@ -16,7 +16,7 @@ use der::{
     asn1::{Any, BitString, Uint as DerUint},
     pem,
 };
-use rasn::der::encode as rasn_der_encode;
+use rasn::der::{decode as rasn_der_decode, encode as rasn_der_encode};
 use rasn_kerberos::{EncryptedData, EncryptionKey as KeyBlock};
 use x509_cert::{Certificate, crl::CertificateList};
 
@@ -748,7 +748,7 @@ fn anonymous_key_exchange_must_match_the_session_key() -> Result<(), TestError> 
         EncryptionKey::new(17, exchanged.value().to_vec()),
     );
     let not_der = Encode::to_der(&DerUint::new(&[0])?)?;
-    let good_cipher = rasn::der::decode::<EncryptedData>(&good)?.cipher.to_vec();
+    let good_cipher = rasn_der_decode::<EncryptedData>(&good)?.cipher.to_vec();
     let rows: [(Option<&[u8]>, &EncryptionKey, &EncryptionKey, &str); 15] = [
         (None, &reply, &exchanged, "anonymous"),
         (Some(&not_der), &reply, &exchanged, "anonymous"),
