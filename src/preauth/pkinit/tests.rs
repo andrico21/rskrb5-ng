@@ -344,6 +344,74 @@ fn rsa_keys_are_bounded_by_the_bits_of_the_modulus() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A key verifies only under the SPKI algorithm of its scheme: RSA under `rsaEncryption` with
+/// NULL parameters, EC under `id-ecPublicKey`. A key its owner restricted to another use (RSA to
+/// `id-RSASSA-PSS` or `id-RSAES-OAEP` (RFC 4055 section 1.2), EC to `id-ecDH` or `id-ecMQV`
+/// (RFC 5480 section 2.1.2)) does not verify a real certificate signature it otherwise verifies.
+#[test]
+fn spki_algorithms_that_restrict_a_key_do_not_verify() -> Result<(), TestError> {
+    let parameters = |spki: &spki::SubjectPublicKeyInfoOwned| spki.algorithm.parameters.clone();
+    let mut outcomes = Vec::new();
+    for (subject, issuer, oids) in [
+        (
+            fixture!("kdc-rsachain.pem").as_slice(),
+            fixture!("ca-rsa.pem").as_slice(),
+            [
+                "1.2.840.113549.1.1.1",
+                "1.2.840.113549.1.1.10",
+                "1.2.840.113549.1.1.7",
+            ],
+        ),
+        (
+            fixture!("kdc.pem").as_slice(),
+            fixture!("ca-ec.pem").as_slice(),
+            ["1.2.840.10045.2.1", "1.3.132.1.12", "1.3.132.1.13"],
+        ),
+    ] {
+        let subject = certificate(subject)?;
+        let issuer = certificate(issuer)?;
+        let tbs = subject.tbs_certificate().to_der()?;
+        let signature = subject.signature().as_bytes().ok_or("unused bits")?;
+        let algorithm = keys::signature_algorithm(&subject.signature_algorithm().oid)?;
+        let original = issuer.tbs_certificate().subject_public_key_info();
+        for oid in oids {
+            for with_parameters in [true, false] {
+                let mut spki = original.clone();
+                spki.algorithm.oid = der::oid::ObjectIdentifier::new(oid)?;
+                spki.algorithm.parameters = if with_parameters {
+                    parameters(original)
+                } else {
+                    None
+                };
+                let got = match keys::verify(&spki, algorithm, &tbs, signature, "certificate") {
+                    Ok(()) => "verified",
+                    Err(Error::UnsupportedAlgorithm { algorithm: _ }) => "unsupported",
+                    other => return Err(format!("{oid} {with_parameters}: {other:?}").into()),
+                };
+                outcomes.push((oid, with_parameters, got));
+            }
+        }
+    }
+    assert_eq!(
+        outcomes,
+        [
+            ("1.2.840.113549.1.1.1", true, "verified"),
+            ("1.2.840.113549.1.1.1", false, "unsupported"),
+            ("1.2.840.113549.1.1.10", true, "unsupported"),
+            ("1.2.840.113549.1.1.10", false, "unsupported"),
+            ("1.2.840.113549.1.1.7", true, "unsupported"),
+            ("1.2.840.113549.1.1.7", false, "unsupported"),
+            ("1.2.840.10045.2.1", true, "verified"),
+            ("1.2.840.10045.2.1", false, "unsupported"),
+            ("1.3.132.1.12", true, "unsupported"),
+            ("1.3.132.1.12", false, "unsupported"),
+            ("1.3.132.1.13", true, "unsupported"),
+            ("1.3.132.1.13", false, "unsupported"),
+        ]
+    );
+    Ok(())
+}
+
 /// An EC signer key whose point does not decode fails as a signature, like a signature that
 /// does not verify; the same signature verifies under the certificate's own point.
 #[test]
