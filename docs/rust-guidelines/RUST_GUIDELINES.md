@@ -1637,7 +1637,7 @@ callers.
   - every Cargo lint (Cargo 1.100+): the groups `default` and `pedantic`, plus one side of
     each mutually exclusive `restriction` pair.
 
-  In numbers: 12 rustc lint groups and 61 individual rustc lints, rustdoc `all`, 4 Clippy groups and 120 of 135 `restriction` lints, 2 Cargo groups and 2 of 4 Cargo `restriction` lints at `deny`, plus `unsafe_code = "forbid"`. 27 lints are excluded and two lints are overridden (one contradiction, one temporary upstream-bug exemption), each with its reason below.
+  In numbers: 12 rustc lint groups and 61 individual rustc lints, rustdoc `all`, 4 Clippy groups and 121 of 137 `restriction` lints, 2 Cargo groups and 2 of 4 Cargo `restriction` lints at `deny`, plus `unsafe_code = "forbid"`. 29 lints are excluded and two lints are overridden (one contradiction, one temporary upstream-bug exemption), each with its reason below.
 - **A lint is left out only for a stated reason.** It must be (a) unstable (nightly-only),
   (b) one half of a mutually exclusive pair (Clippy ships several; one side is chosen),
   (c) in contradiction with a rule of this guide, or (d) documented by its own authors as
@@ -1763,7 +1763,7 @@ all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
 cargo = { level = "deny", priority = -1 }
-# Every `restriction` lint except the documented exclusions (120 of 135)
+# Every `restriction` lint except the documented exclusions (121 of 137)
 absolute_paths = "deny"
 alloc_instead_of_core = "deny"
 allow_attributes = "deny"
@@ -1782,6 +1782,7 @@ decimal_literal_representation = "deny"
 default_numeric_fallback = "deny"
 default_union_representation = "deny"
 definition_in_module_root = "deny"
+deprecated_attributes_without_note = "deny"
 deref_by_slicing = "deny"
 disallowed_script_idents = "deny"
 doc_include_without_cfg = "deny"
@@ -1976,12 +1977,14 @@ doc-valid-idents = [".."]             # ".." keeps Clippy's defaults; append pro
 | `unqualified_local_imports` | rustc | unstable on Rust 1.100 (nightly-only); stable rustc reports it as an unknown lint |
 | `linker_info` | rustc | informational by design; the actionable lint is `linker_messages` (denied below) |
 | `unused_crate_dependencies` | rustc | per-compilation-unit false positives in multi-target packages; use `cargo machete` (and Cargo 1.100's `cargo::unused_dependencies`) |
+| `unmarked_unchecked_type_aliases` | rustc | it asks for `#[rustc_unchecked_type_aliases]`, a rustc-internal attribute; and Rust 1.100, the declared `rust-version`, does not know the lint, so denying it fails that build under `unknown_lints` |
 | `clippy::arbitrary_source_item_ordering` | restriction | it demands alphabetical enum variants; reordering changes implicit discriminants and derived `Ord` |
 | `clippy::big_endian_bytes` | restriction | endianness is protocol-defined; the guide mandates explicit `from_be_bytes`/`from_le_bytes` |
 | `clippy::implicit_return` | restriction | contradicts `needless_return` (style); explicit `return` is non-idiomatic |
 | `clippy::inline_asm_x86_intel_syntax` | restriction | mutually exclusive with `inline_asm_x86_att_syntax` (chosen: Intel, Rust's default) |
 | `clippy::little_endian_bytes` | restriction | endianness is protocol-defined; the guide mandates explicit `from_be_bytes`/`from_le_bytes` |
 | `clippy::missing_trait_methods` | restriction | its docs: enable on a specific `impl`, not globally (Section 9 shows per-impl use) |
+| `clippy::must_use_without_reason` | restriction | contradicts this guide's bare `#[must_use]` examples (Section 3) and `must_use_candidate` (pedantic, denied), which suggests a bare attribute; a project has about 1,500 of them |
 | `clippy::pattern_type_mismatch` | restriction | requires `ref` bindings, which `ref_patterns` (denied) forbids |
 | `clippy::pub_with_shorthand` | restriction | mutually exclusive with `pub_without_shorthand` (kept). Despite its name it rejects the shorthand `pub(crate)` and asks for `pub(in crate)`, which rustfmt rewrites back to `pub(crate)` |
 | `clippy::question_mark_used` | restriction | contradicts the core rule "propagate errors with `?`" and `question_mark` (style) |
