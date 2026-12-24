@@ -385,8 +385,9 @@ where
     /// thread. A read that the pool does not complete (its task panicked, or a shutdown of the
     /// runtime cancelled it while it still waited in the queue of the pool) is an empty table, as a
     /// file that cannot be read is, and every lookup then goes to DNS. A read that has started runs
-    /// to its end: dropping the runtime waits for it, and `shutdown_background` and
-    /// `shutdown_timeout` return without it, which keeps its permit until it ends. When the OS
+    /// to its end: dropping the runtime waits for it, `shutdown_background` returns without it,
+    /// and `shutdown_timeout` waits for it at most for its duration; a read that outlives the
+    /// return keeps its permit until it ends. When the OS
     /// refuses the pool a new thread, `spawn_blocking` panics (`OS can't spawn worker thread`,
     /// tokio 1.54.1 `runtime/blocking/pool.rs:385-386`) only where the pool has no thread at that
     /// moment (none started yet, or all ended after their keep-alive) or the refusal is not a
@@ -545,8 +546,9 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 /// never come. A read that the pool does not complete (its task panicked, or a shutdown of the
 /// runtime cancelled it while it still waited in the queue of the pool, which drops the work and
 /// its sender) is an empty table. A read that has started runs to its end: dropping the runtime
-/// waits for it (tokio joins the threads of the pool), and `shutdown_background` and
-/// `shutdown_timeout` return without it, which keeps its permit until it ends.
+/// waits for it (tokio joins the threads of the pool), `shutdown_background` returns without it,
+/// and `shutdown_timeout` waits for it at most for its duration; a read that outlives the return
+/// keeps its permit until it ends.
 ///
 /// # Cancel safety
 ///
@@ -805,8 +807,9 @@ impl CanonicalizationPolicy {
     /// does not complete is an empty table. A shutdown of the runtime cancels a read that still
     /// waits in the queue of the pool, whose permit is then given back, and a read that has started
     /// runs to its end: dropping the runtime waits for it, so a read that never ends makes the drop
-    /// of the runtime never end, and `shutdown_background` and `shutdown_timeout` return without
-    /// it, which keeps its permit until it ends. A host that it lists is named by the first name of
+    /// of the runtime never end, `shutdown_background` returns without it, and `shutdown_timeout`
+    /// waits for it at most for its duration; a read that outlives the return keeps its permit
+    /// until it ends. A host that it lists is named by the first name of
     /// the first line that lists it and, with `rdns`, by the first name of the first line that
     /// lists the address of that line; an address that it lists is named, with `rdns`, by the first
     /// name of the first line that lists the address, not by a PTR question; and no DNS question is
