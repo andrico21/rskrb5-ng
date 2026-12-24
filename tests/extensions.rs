@@ -591,9 +591,10 @@ mod tests {
         Ok(())
     }
 
-    /// The `hostname` built-in chooses no cache for a host that holds a NUL
-    /// byte, wherever the NUL is. MIT upper-cases only the bytes before the
-    /// NUL and compares the rest as they are (`ccselect_hostname.c:74-80`).
+    /// The `hostname` built-in chooses no cache for a host with a NUL byte.
+    ///
+    /// This holds wherever the NUL is. MIT upper-cases only the bytes before
+    /// the NUL and compares the rest as they are (`ccselect_hostname.c:74-80`).
     #[test]
     fn hostname_builtin_refuses_a_host_with_a_nul() -> Result<(), Box<dyn Error>> {
         let registry = Registry::with_builtins(None);
