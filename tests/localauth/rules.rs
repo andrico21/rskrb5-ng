@@ -211,6 +211,36 @@ fn unusable_translations_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
+/// FU-CFG-P07: a selection string that holds a NUL byte, at its first, a
+/// middle or its last byte, gives no translation, also when an edit would
+/// remove the NUL; a NUL in a component the selection does not use changes
+/// nothing. MIT matches and edits the C string, which ends at the NUL
+/// (`localauth_rule.c:98-100,262`).
+#[test]
+fn a_selection_string_with_a_nul_never_matches() -> Result<(), TestError> {
+    let one = |name: &str, realm: &str| Principal::new(realm, 1, vec![name.to_owned()]);
+    for (rule, principal) in [
+        ("RULE:[1:$1]", one("\0bob", "R")),
+        ("RULE:[1:$1]", one("b\0ob", "R")),
+        ("RULE:[1:$1]", one("bob\0", "R")),
+        (r"RULE:[1:$1]s/\x00//g", one("b\0ob", "R")),
+        (r"RULE:[1:$1](.*)s/\x00.*//", one("bob\0x", "R")),
+        (r"RULE:[1:$1@$0](bob@R.*)s/@.*//", one("bob", "R\0X")),
+    ] {
+        let result = principal_to_local_name(&only(rule)?, &principal);
+        assert!(
+            matches!(result, Err(LocalAuth::NoTranslation)),
+            "{rule} {principal:?}: {result:?}"
+        );
+    }
+    let host = Principal::new("R", 1, vec!["bob".to_owned(), "x\0y".to_owned()]);
+    assert_eq!(
+        principal_to_local_name(&only("RULE:[2:$1]")?, &host)?,
+        "bob"
+    );
+    Ok(())
+}
+
 /// A component that holds `@` makes the name without realm ambiguous: the
 /// explicit mapping never matches it and the unselected rule refuses it.
 #[test]

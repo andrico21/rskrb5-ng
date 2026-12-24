@@ -2828,10 +2828,11 @@ missing = ""
 rust_symbols = ["config::Config::resolve_realm"]
 test_names = [
   "tests/config/section_composition_d.rs::domain_realm",
+  "tests/config/section_composition_d.rs::a_host_that_holds_a_nul_has_no_domain_realm",
   "tests/config/name_case.rs::upper_domain_realm_key_never_matches",
 ]
 feature_flags = []
-security_divergence = "The host name is folded to lower case and a key with an upper-case letter never matches, as in MIT (hostrealm.c:300-305); such a key is an unknown relation. Exact host first, then the longest dotted suffix; a dotted suffix does not match the apex."
+security_divergence = "The host name is folded to lower case and a key with an upper-case letter never matches, as in MIT (hostrealm.c:300-305); such a key is an unknown relation. Exact host first, then the longest dotted suffix; a dotted suffix does not match the apex. A host that holds a NUL byte has no `[domain_realm]` realm, where MIT looks up the text before the NUL (`hostrealm_profile.c:63-74`)."
 disposition = "ALREADY"
 contributors = []
 
@@ -4195,10 +4196,11 @@ test_names = [
   "tests/localauth/rules.rs::catastrophic_patterns_run_in_linear_time",
   "tests/localauth/rules.rs::empty_matches_terminate",
   "tests/localauth/rules.rs::unusable_translations_are_refused",
+  "tests/localauth/rules.rs::a_selection_string_with_a_nul_never_matches",
   "tests/interop_localauth/scenarios.rs::verified_client_is_authorized_as_mit_authorizes_it",
 ]
 feature_flags = ["localauth"]
-security_divergence = "Linear-time `regex` (Pike VM, Unicode) instead of POSIX ERE: no back-references or look-around, and an alternation takes the first branch that matches, not the longest (MIT regcomp/regexec). Bounded: 2,048 bytes per rule, 512 per pattern, 256 per replacement, 16 substitutions, 256 replacements and 1,024 bytes of selection per rule; an empty match is replaced once and the scan moves one character on (MIT's do_replacement loops forever); `$` must be followed by digits (MIT reads `$x` as the realm); an empty, NUL-holding or over-64-byte translation, and a component holding `@` in a selection without a selector, are refused."
+security_divergence = "Linear-time `regex` (Pike VM, Unicode) instead of POSIX ERE: no back-references or look-around, and an alternation takes the first branch that matches, not the longest (MIT regcomp/regexec). Bounded: 2,048 bytes per rule, 512 per pattern, 256 per replacement, 16 substitutions, 256 replacements and 1,024 bytes of selection per rule; an empty match is replaced once and the scan moves one character on (MIT's do_replacement loops forever); `$` must be followed by digits (MIT reads `$x` as the realm); an empty, NUL-holding or over-64-byte translation, and a component holding `@` in a selection without a selector, are refused. A `RULE` whose selection string holds a NUL byte does not apply, where MIT matches and edits the text before the NUL (`localauth_rule.c:99-100,264`)."
 disposition = "WP-17"
 closing_plan = 2
 closing_todo = 25
@@ -4397,9 +4399,10 @@ test_names = [
   "tests/client/registry_routes.rs::failing_hostrealm_stops_ticket_acquisition",
   "tests/client/registry_routes.rs::explicit_service_realm_is_not_remapped",
   "tests/discovery/realms.rs::disabled_builtin_hostrealm_is_not_consulted",
+  "tests/discovery/realms.rs::a_host_that_holds_a_nul_gets_no_realm",
 ]
 feature_flags = []
-security_divergence = ""
+security_divergence = "A host that holds a NUL byte gets no realm from any module (registered mappers, `[domain_realm]`, TXT records, the domain heuristic) and no module is asked, where MIT uses the text before the NUL (`hostrealm.c:361-418`); the service realm is then the default realm."
 disposition = "WP-16"
 closing_plan = 2
 closing_todo = 15

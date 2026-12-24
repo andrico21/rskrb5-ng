@@ -155,6 +155,10 @@ impl AuthToLocalRule {
     /// Apply the rule to `principal` of a configuration whose default realm
     /// is `default_realm`.
     ///
+    /// A `RULE` whose selection string holds a NUL byte does not apply, where
+    /// MIT matches and edits the text before the NUL
+    /// (`localauth_rule.c:99-100,264`).
+    ///
     /// # Errors
     ///
     /// [`Error::NoTranslation`] when the rule does not apply to the principal
