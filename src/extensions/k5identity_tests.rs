@@ -405,7 +405,7 @@ mod tests {
     /// below; here the NUL stays in the principal, a field or the line length,
     /// so none matches.
     #[test]
-    fn a_nul_byte_is_a_byte_of_its_line() {
+    fn a_nul_byte_is_a_byte_of_its_line() -> Result<(), Box<dyn Error>> {
         let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
         let long = format!("bob@R\0{}\n", "x".repeat(300));
         for line in [
@@ -417,6 +417,7 @@ mod tests {
         ] {
             assert_eq!(choose(line, &web, Some("D")), None, "{line:?}");
         }
+        Ok(())
     }
 
     /// `krb5_parse_name` rules: escapes, components, default realm.
