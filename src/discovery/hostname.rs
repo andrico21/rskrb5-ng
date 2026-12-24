@@ -154,7 +154,8 @@ const MAX_HOSTS_READS: usize = 4;
 /// that runtime is asked for a thread, so a call whose pool has no free thread holds its permit
 /// while its read waits in the queue of that pool, and the calls of every other runtime that have
 /// to read wait for the permits that such calls hold; a call that is dropped before its read has
-/// started gives its permit back ([`table_on_pool`]).
+/// started gives its permit back and leaves one empty task in the queue of the pool until a thread
+/// of the pool is free ([`table_on_pool`]).
 static HOSTS_READS: Semaphore = Semaphore::const_new(MAX_HOSTS_READS);
 
 /// The system hosts file, at the path that `Hosts::from_system` of `hickory-resolver` 0.26.3
@@ -416,7 +417,9 @@ where
     /// reader is taken before it runs, so a `Sources` that outlived a dropped `hosts` future would
     /// hold an empty table; no caller does that, because one `expand_with_hosts` makes its sources
     /// and drops them with its own future. Waiting for a permit is cancel-safe, a call dropped
-    /// while its read waits in the queue of the pool takes the read back and gives the permit back,
+    /// while its read waits in the queue of the pool takes the read back and gives the permit back
+    /// (it leaves one empty task in the queue of the pool until a thread of the pool is free, so
+    /// calls that are dropped and retried while the pool stays busy grow that queue without bound),
     /// and a call dropped while its read runs on the pool leaves the permit with the read, which
     /// gives it back when it has ended, so the bound holds under cancellation too.
     async fn hosts(&mut self) -> &HostsTable {
@@ -476,8 +479,9 @@ where
 ///
 /// Its drop takes back a read that no thread of the pool has taken, so that the permit of a call
 /// that is dropped while its read waits in the queue of the pool is given back at once, and the
-/// queued work finds nothing and reads nothing. A read that a thread of the pool has taken is no
-/// longer in the slot and keeps its permit until it has ended.
+/// queued work finds nothing and reads nothing (it stays in the queue until a thread of the pool
+/// takes it). A read that a thread of the pool has taken is no longer in the slot and keeps its
+/// permit until it has ended.
 struct Reclaim<H>(Arc<Mutex<Option<Read<H>>>>);
 
 // Drop audit: the lock is held for one `Option::take` (the work of the pool holds it no longer), and
@@ -541,8 +545,9 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 ///
 /// cancel-safe: a call dropped while it waits for the permit holds none; a call dropped while its
 /// read waits in the queue of the pool takes the read back from the slot, which gives the permit
-/// back, and the queued work then reads nothing; a call dropped after a thread of the pool has
-/// taken the read leaves the read to end on its own, with its permit.
+/// back, and the queued work then reads nothing but stays in the queue of the pool until a thread
+/// of the pool is free, one empty task for each such call, without bound; a call dropped after a
+/// thread of the pool has taken the read leaves the read to end on its own, with its permit.
 async fn table_on_pool<H, S>(reads: &'static Semaphore, reader: H, spawn: S) -> HostsTable
 where
     H: FnOnce() -> HostsTable + Send + 'static,
@@ -766,7 +771,10 @@ impl CanonicalizationPolicy {
     /// that has to read the file wait. A call whose runtime's blocking pool has no free thread
     /// holds its permit while its read waits in the queue of that pool, so the calls of other
     /// runtimes can wait for that pool too, and a call dropped before a thread of the pool has
-    /// taken its read gives its permit back at once, and that read is not made. A call made through
+    /// taken its read gives its permit back at once, and that read is not made, but such a call
+    /// leaves one empty task in the queue of that pool until a thread of the pool is free (about
+    /// 500 bytes, measured in a debug build on Linux), so a caller that drops and retries calls
+    /// while the pool stays busy grows that queue without bound. A call made through
     /// `Handle::block_on` on a thread of the blocking pool of the runtime that polls it (in a
     /// `spawn_blocking` task, for example), while that pool has no other free thread, waits for
     /// itself: its read waits in the queue, with its permit, until another thread of the pool is
