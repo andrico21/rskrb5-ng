@@ -591,6 +591,47 @@ mod tests {
         Ok(())
     }
 
+    /// The `hostname` built-in chooses no cache for a host that holds a NUL
+    /// byte, wherever the NUL is. MIT upper-cases only the bytes before the
+    /// NUL and compares the rest as they are (`ccselect_hostname.c:74-80`).
+    #[test]
+    fn hostname_builtin_refuses_a_host_with_a_nul() -> Result<(), Box<dyn Error>> {
+        let registry = Registry::with_builtins(None);
+        let config = Config::parse("")?;
+        for (host, realm) in [
+            ("\0.example.org", "EXAMPLE.ORG"),
+            ("a\0b.example.org", "EXAMPLE.ORG"),
+            ("a\0b.example.org", "example.org"),
+            ("a.b\0c.example.org", "EXAMPLE.ORG"),
+            ("a.b\0c.example.org", "B\0C.EXAMPLE.ORG"),
+            ("h.example.org\0", "EXAMPLE.ORG\0"),
+            ("\0", "\0"),
+        ] {
+            let server = web(host, "OTHER");
+            let caches = [cache("c", realm)];
+            assert_eq!(
+                registry.select_cache(&config, &server, &caches)?,
+                Selection::NoHandle,
+                "{host:?} {realm:?}"
+            );
+            assert!(
+                matches!(
+                    HostnameSelector::new().choose(&request(&server, &caches)),
+                    Ok(Selection::NoHandle)
+                ),
+                "{host:?} {realm:?}"
+            );
+        }
+        // The same host without its NUL still chooses its realm.
+        let caches = [cache("c", "EXAMPLE.ORG")];
+        assert_eq!(
+            registry.select_cache(&config, &web("ab.example.org", "OTHER"), &caches)?,
+            Selection::Cache(0),
+            "control"
+        );
+        Ok(())
+    }
+
     /// `[plugins] ccselect` controls are effective over the built-in selectors
     /// (MIT-config-54): Strict mode accepts them, a disabled `realm` selector
     /// is not consulted, and `enable_only` keeps only `hostname`.

@@ -578,7 +578,9 @@ impl CacheSelector for RealmSelector {
 /// host, and for a host that ends in a dot when no other cache matches, as its
 /// domain walk compares the empty host or the empty tail after the last dot
 /// with the realm (`ccselect_hostname.c:98-111`); here an empty realm stays a
-/// referral marker.
+/// referral marker. A host that holds a NUL byte chooses no cache, where MIT
+/// upper-cases only the bytes before the NUL and compares the rest as they are
+/// (`ccselect_hostname.c:74-80,98-111`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct HostnameSelector;

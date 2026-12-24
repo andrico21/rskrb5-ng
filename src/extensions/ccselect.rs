@@ -166,13 +166,14 @@ pub(super) fn realm(request: &SelectionRequest<'_>) -> Selection {
 ///
 /// An empty realm is no tail of any host. MIT's walk reaches it for an empty
 /// host and after a trailing dot (`ccselect_hostname.c:98-111`, `data_eq` at
-/// `:101`).
+/// `:101`). A host that holds a NUL byte chooses no cache; MIT upper-cases
+/// only the bytes before the NUL (`ccselect_hostname.c:74-80`).
 pub(super) fn hostname(request: &SelectionRequest<'_>) -> Selection {
     let server = request.server;
     let Some(host) = server
         .components
         .get(1)
-        .filter(|_| server.name_type == NT_SRV_HST)
+        .filter(|name| server.name_type == NT_SRV_HST && !name.contains('\0'))
         .map(|name| name.to_ascii_uppercase())
     else {
         return Selection::NoHandle;
