@@ -151,11 +151,12 @@ const MAX_HOSTS_READS: usize = 4;
 ///
 /// One for the whole process, not one per runtime or per call: the memory and the cores that a read
 /// takes do not depend on the runtime that polls the call. A permit is taken before the pool of
-/// that runtime is asked for a thread, so a call whose pool has no free thread holds its permit
-/// while its read waits in the queue of that pool, and the calls of every other runtime that have
-/// to read wait for the permits that such calls hold; a call that is dropped before its read has
-/// started gives its permit back and leaves one empty task in the queue of the pool until a thread
-/// of the pool is free ([`table_on_pool`]).
+/// that runtime is asked for a thread, so a call whose pool has no free thread (none of its threads
+/// is idle and it already runs `max_blocking_threads` of them, so that it queues the read instead
+/// of starting a thread) holds its permit while its read waits in the queue of that pool, and the
+/// calls of every other runtime that have to read wait for the permits that such calls hold; a
+/// call that is dropped before its read has started gives its permit back and leaves one empty task
+/// in the queue of the pool until a thread of the pool is free ([`table_on_pool`]).
 static HOSTS_READS: Semaphore = Semaphore::const_new(MAX_HOSTS_READS);
 
 /// The system hosts file, at the path that `Hosts::from_system` of `hickory-resolver` 0.26.3
@@ -403,12 +404,16 @@ where
     /// once in the process, whatever the number of calls and of runtimes: a call that has to read
     /// waits for one of the permits of [`HOSTS_READS`] before it asks the pool for a thread, and
     /// the permit stays with the read until it has ended ([`table_on_pool`]). A call whose pool has
-    /// no free thread holds its permit while its read waits in the queue of that pool, so the calls
-    /// of other runtimes can wait for that pool too. A call made through `Handle::block_on` on a
-    /// thread of that pool, while the pool has no other free thread, waits for itself: its read
-    /// waits in the queue, with its permit, until another thread of the pool is free, and where
-    /// none ever is, the call never ends. A call polled with no runtime reads on its own thread,
-    /// which bounds it, and takes no permit and is not counted, so it is never made to wait.
+    /// no free thread (as [`HOSTS_READS`] says: none idle and `max_blocking_threads` of them
+    /// running) holds its permit while its read waits in the queue of that pool, so the calls of
+    /// other runtimes can wait for that pool too. A call made through `Handle::block_on` on a
+    /// thread of that pool, while every other thread of the pool is busy and the pool already runs
+    /// `max_blocking_threads` threads, waits for itself: its read waits in the queue, with its
+    /// permit, until another thread of the pool is free, and where none ever is, the call never
+    /// ends; a pool that runs fewer threads than its `max_blocking_threads` starts another thread
+    /// for the read where the OS gives it one, and the call ends. A call polled with no runtime
+    /// reads on its own thread, which bounds it, and takes no permit and is not counted, so it is
+    /// never made to wait.
     ///
     /// # Cancel safety
     ///
@@ -513,11 +518,13 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 /// the read: it is released by the code that ran the reader, when the reader has ended. A permit
 /// held by the future of the call would be released at its drop while the closure that the pool
 /// runs went on, so a call that is dropped mid-read would make the bound false. A read that waits
-/// in the queue of a pool with no free thread holds its permit while it waits, so the reads of
-/// other runtimes can wait for that pool. When the caller blocks a thread of that same pool
-/// (`Handle::block_on` in a `spawn_blocking` task) and the pool has no other free thread, the read
-/// waits in the queue until another thread of the pool is free, and where none ever is, the call
-/// never ends and never gives its permit back.
+/// in the queue of a pool with no free thread (as [`HOSTS_READS`] says) holds its permit while it
+/// waits, so the reads of other runtimes can wait for that pool. When the caller blocks a thread of
+/// that same pool (`Handle::block_on` in a `spawn_blocking` task) while every other thread of the
+/// pool is busy and the pool already runs `max_blocking_threads` threads, the read waits in the
+/// queue until another thread of the pool is free, and where none ever is, the call never ends and
+/// never gives its permit back; a pool that runs fewer threads than its `max_blocking_threads`
+/// starts another thread for the read where the OS gives it one, and the call ends.
 ///
 /// `spawn_blocking` of tokio 1.54.1 panics when the OS refuses the pool a thread and the pool has
 /// no thread or the refusal is not a temporary one (`OS can't spawn worker thread`,
@@ -769,20 +776,24 @@ impl CanonicalizationPolicy {
     /// read until the read ends, also when its call is dropped while the read runs, so 4 reads that
     /// never end (a hosts file whose open or read blocks) make every later call polled in a runtime
     /// that has to read the file wait. A call whose runtime's blocking pool has no free thread
-    /// holds its permit while its read waits in the queue of that pool, so the calls of other
-    /// runtimes can wait for that pool too, and a call dropped before a thread of the pool has
-    /// taken its read gives its permit back at once, and that read is not made, but such a call
-    /// leaves one empty task in the queue of that pool until a thread of the pool is free (about
-    /// 500 bytes, measured in a debug build on Linux), so a caller that drops and retries calls
-    /// while the pool stays busy grows that queue without bound. A call made through
-    /// `Handle::block_on` on a thread of the blocking pool of the runtime that polls it (in a
-    /// `spawn_blocking` task, for example), while that pool has no other free thread, waits for
+    /// (none of its threads is idle and it already runs `max_blocking_threads` of them, so that it
+    /// queues the read instead of starting a thread) holds its permit while its read waits in the
+    /// queue of that pool, so the calls of other runtimes can wait for that pool too, and a call
+    /// dropped before a thread of the pool has taken its read gives its permit back at once, and
+    /// that read is not made, but such a call leaves one empty task in the queue of that pool until
+    /// a thread of the pool is free (about 500 bytes, measured in a debug build on Linux), so a
+    /// caller that drops and retries calls while the pool stays busy grows that queue without
+    /// bound. A call made through `Handle::block_on` on a thread of the blocking pool of the
+    /// runtime that polls it (in a `spawn_blocking` task, for example), while every other thread of
+    /// that pool is busy and the pool already runs `max_blocking_threads` threads, waits for
     /// itself: its read waits in the queue, with its permit, until another thread of the pool is
     /// free, and where none ever is (a pool of one thread, as `max_blocking_threads(1)` makes it,
-    /// or other threads that never end), the call never ends and holds one of the 4 permits for
-    /// ever, so 4 such calls make every later call polled in a runtime that has to read the file
-    /// wait. Where the OS refuses the pool a thread while the pool has no thread at that moment
-    /// (none started yet, or all ended after their keep-alive), or for a reason that is not
+    /// or one whose other threads, up to its `max_blocking_threads`, never end), the call never
+    /// ends and holds one of the 4 permits for ever, so 4 such calls make every later call polled
+    /// in a runtime that has to read the file wait; a pool that runs fewer threads than its
+    /// `max_blocking_threads` starts another thread for the read where the OS gives it one, and
+    /// the call ends. Where the OS refuses the pool a thread while the pool has no thread at that
+    /// moment (none started yet, or all ended after their keep-alive), or for a reason that is not
     /// temporary, the spawn panics; the call catches any panic of the spawn, that one and a panic
     /// of the runtime's own thread-name callback (`thread_name_fn`, called when the pool starts a
     /// thread), and reads the file on the polling thread, unless a thread of the pool has already
