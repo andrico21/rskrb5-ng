@@ -8,9 +8,10 @@ use crate::ccache::Principal;
 ///
 /// MIT reads lines with `fgets` into a 256-byte buffer
 /// (`ccselect_k5identity.c:158,177`), so such a line is read whole. MIT parses
-/// each 255-byte piece of a longer line as a line of its own, which can drop
-/// the constraints of the first piece; here such a line never matches and the
-/// next line is read. A NUL byte and the bytes after it count toward this
+/// each 255-byte piece of a longer line as a line of its own, so the first
+/// piece is parsed without the text after it, which drops the constraints
+/// there, and a later piece can match as a line of its own; here such a line
+/// never matches and the next line is read. A NUL byte and the bytes after it count toward this
 /// length here, where MIT's parser stops reading the piece at the NUL.
 const MAX_LINE_BYTES: usize = 255;
 /// MIT `KRB5_NT_PRINCIPAL`, the name type `krb5_parse_name` assigns.
@@ -260,9 +261,11 @@ enum Item {
 /// It knows the twelve classes of `wctype`, a single-byte collating symbol
 /// `[.c.]` and an equivalence class `[=c=]` (in the C locale each byte is its
 /// own collating element and class), and gives glibc's answer for a malformed
-/// expression: an unknown class name, a multi-byte or unterminated collating
-/// symbol and a range with no end refuse the alignment; an unterminated
-/// bracket matches a literal `[`.
+/// expression: before an earlier item matched, an unknown class name, an
+/// empty, multi-byte or unterminated collating symbol and a range with no end
+/// refuse the alignment, and an equivalence class that is not one byte closed
+/// by `=]` is a `[` byte; after a match [`matched`] skips the rest by glibc's
+/// own rules; an unterminated bracket matches a literal `[`.
 fn bracket(pattern: &[u8], start: usize, byte: u8) -> Bracket {
     let get = |index: usize| pattern.get(index).copied();
     let negated = matches!(get(start), Some(b'!' | b'^'));

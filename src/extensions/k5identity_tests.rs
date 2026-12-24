@@ -88,13 +88,14 @@ mod tests {
         }
     }
 
-    /// An unknown class name makes the bracket match nothing, as in glibc.
+    /// An unknown class name makes the bracket match nothing until an item
+    /// matched, as in glibc.
     ///
     /// The name is one glibc's `wctype` does not know in the C locale; a
     /// bracket that matched before it skips it, and a text that is not a name
     /// (`z`, upper case) is a set of bytes.
     #[test]
-    fn unknown_class_names_match_nothing() -> Result<(), Box<dyn Error>> {
+    fn unknown_class_names_refuse_until_an_item_matches() -> Result<(), Box<dyn Error>> {
         for (pattern, text, expected) in [
             ("[[:foo:]]", "[]", false),
             ("[[:foo:]]", "f", false),
@@ -139,8 +140,9 @@ mod tests {
     /// Collating symbols, equivalence classes and malformed brackets follow glibc.
     ///
     /// A single-byte collating symbol `[.c.]` and an equivalence class `[=c=]`
-    /// stand for their byte, as in glibc's C locale; a longer or unterminated
-    /// symbol, a range with no end and a bracket glibc refuses match nothing,
+    /// stand for their byte, as in glibc's C locale; before an earlier item
+    /// matched, an empty, longer or unterminated symbol and a range with no
+    /// end make the bracket match nothing, as does a bracket glibc refuses,
     /// and a text that is not one of them is a set of bytes.
     #[test]
     fn collating_symbols_and_malformed_brackets_follow_glibc() {
