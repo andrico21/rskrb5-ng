@@ -114,12 +114,13 @@ Extension points and exchanges:
   cache selectors and local-authorization modules, ordered by the profile's
   `[plugins]` `module` entries (FU-EXT-P03, FU-EXT-P06). The built-in
   `k5identity` cache selector reads a `.k5identity` line of at most 255 bytes
-  before its trailing blanks and matches its patterns as glibc `fnmatch` does in
-  the C locale: a single-byte collating symbol or equivalence class matches its
-  byte, and a bracket that reaches an unknown character class, a collating
-  symbol that is longer than one byte or not closed, or a range with no end
-  before it has matched a byte matches nothing (FU-EXT-P12, FU-EXT-P14,
-  FU-EXT-P15). A preauthentication mechanism answer with more than 16 entries
+  before its trailing blanks and matches a pattern without a NUL byte as glibc
+  `fnmatch` does in the C locale, a malformed bracket included: a single-byte
+  collating symbol or equivalence class matches its byte (FU-EXT-P12,
+  FU-EXT-P14, FU-EXT-P15, FU-DOC-P176). Its realm, service or host constraint
+  never matches a server text that holds a NUL byte (FU-EXT-P17), and the
+  built-in `hostname` selector never chooses a cache whose realm is empty
+  (FU-EXT-P16). A preauthentication mechanism answer with more than 16 entries
   (`MAX_PADATA_OUTPUTS`) is `OutputTooLarge` naming that bound (FU-EXT-P10).
 - The stepwise exchange engine `client::stepwise` (`InitCreds`, `TicketCreds`,
   `Responder`, `drive`, `drive_tokio`) runs every login, with prompts through a
@@ -394,6 +395,11 @@ These are breaking; the migration guide maps each one.
   is the response body type the new variant carries.
 - New public fields: `LibDefaults.permitted_enctypes_explicit` and
   `InitiatorContext.context_flags`.
+- `routing::CertificateIdentity::new` refuses an empty certificate as
+  `error::Routing::EmptyCertificate` and one larger than
+  `CertificateIdentity::MAX_CERTIFICATE_BYTES` (65,536 bytes) as
+  `error::Routing::CertificateTooLarge { max }`, which carries that bound
+  (FU-RTE-P05).
 
 ### Dependencies and toolchain
 
@@ -2302,40 +2308,56 @@ Further behaviour changes of this release:
   blocking pool has no free thread holds its permit while its read waits in the
   queue of that pool, so the calls of other runtimes can wait for that pool
   too, and a call dropped before a thread of the pool has taken its read gives
-  its permit back at once, and that read is not made. Where the OS refuses the
-  pool a thread while the pool has no thread at that moment (none started yet,
-  or all ended after their keep-alive), or for a reason that is not temporary,
-  the spawn panics; the call catches any panic of the spawn, that one and a
-  panic of the runtime's own thread-name callback (`thread_name_fn`, called
-  when the pool starts a thread), and reads the file on the polling thread,
-  unless a thread of the pool has already taken the read from the queue, whose
-  table the call then answers (the default panic hook still prints the message
-  of that panic, and a build that aborts on a panic cannot catch it); where the
-  pool has a thread at that moment, a temporary refusal panics nothing and the
-  read waits in the queue of the pool until that thread is free. A call polled
-  outside a Tokio runtime reads the file on the polling thread and takes no
-  permit, and a read that the pool does not complete is an empty table. A host
-  that it lists is named by the first name of the first line that lists it and,
-  with `rdns`, by the first name of the first line that lists the address of
-  that line; an address that it lists is named, with `rdns`, by the first name
-  of the first line that lists the address, not by a PTR question; and no DNS
-  question is sent for either. The resolver is made by the first lookup that
-  has use for it, so a call that has no use for the resolver builds none and
-  cannot fail for want of one: where the system resolver cannot be built (on
-  Linux, where `/etc/resolv.conf` is missing or lists no name server), a host
-  that the hosts file lists, an address that it lists, an IP literal that
-  `rdns` does not look up (and `::`, which is named by nothing) and a name that
-  forms no DNS name are still answered, and a lookup that has use for the
-  resolver, whether DNS or the resolver's own zones (below) answer it, ends
-  with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4
-  address that it maps are one address in the file, and for an IPv4 address a
-  `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc`
-  reads a line for the family of the query; the rule is one way, so a
-  `127.0.0.1` line does not list `::1`, nor a `::1` line `::ffff:127.0.0.1`; an
-  IPv4-compatible address (`::10.0.0.4`) is an address of its own in the file.
-  The PTR question for an address that the file does not list is asked for the
-  IPv4 address of a mapped address and of an IPv4-compatible one other than
-  `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as
+  its permit back at once, and that read is not made, but such a call leaves
+  one empty task in the queue of that pool until a thread of the pool is free
+  (about 500 bytes, measured in a debug build on Linux), so a caller that drops
+  and retries calls while the pool stays busy grows that queue without bound. A
+  call made through `Handle::block_on` on a thread of the blocking pool of the
+  runtime that polls it (in a `spawn_blocking` task, for example), while that
+  pool has no other free thread, waits for itself: its read waits in the queue,
+  with its permit, until another thread of the pool is free, and where none
+  ever is (a pool of one thread, as `max_blocking_threads(1)` makes it, or
+  other threads that never end), the call never ends and holds one of the 4
+  permits for ever, so 4 such calls make every later call polled in a runtime
+  that has to read the file wait. Where the OS refuses the pool a thread while
+  the pool has no thread at that moment (none started yet, or all ended after
+  their keep-alive), or for a reason that is not temporary, the spawn panics;
+  the call catches any panic of the spawn, that one and a panic of the
+  runtime's own thread-name callback (`thread_name_fn`, called when the pool
+  starts a thread), and reads the file on the polling thread, unless a thread
+  of the pool has already taken the read from the queue, whose table the call
+  then answers (the default panic hook still prints the message of that panic,
+  and a build that aborts on a panic cannot catch it); where the pool has a
+  thread at that moment, a temporary refusal panics nothing and the read waits
+  in the queue of the pool until that thread is free. A call polled outside a
+  Tokio runtime reads the file on the polling thread and takes no permit, and a
+  read that the pool does not complete is an empty table. A shutdown of the
+  runtime cancels a read that still waits in the queue of the pool, whose
+  permit is then given back, and a read that has started runs to its end:
+  dropping the runtime waits for it, so a read that never ends makes the drop
+  of the runtime never end, and `shutdown_background` and `shutdown_timeout`
+  return without it, which keeps its permit until it ends. A host that it lists
+  is named by the first name of the first line that lists it and, with `rdns`,
+  by the first name of the first line that lists the address of that line; an
+  address that it lists is named, with `rdns`, by the first name of the first
+  line that lists the address, not by a PTR question; and no DNS question is
+  sent for either. The resolver is made by the first lookup that has use for
+  it, so a call that has no use for the resolver builds none and cannot fail
+  for want of one: where the system resolver cannot be built (on Linux, where
+  `/etc/resolv.conf` is missing or lists no name server), a host that the hosts
+  file lists, an address that it lists, an IP literal that `rdns` does not look
+  up (and `::`, which is named by nothing) and a name that forms no DNS name
+  are still answered, and a lookup that has use for the resolver, whether DNS
+  or the resolver's own zones (below) answer it, ends with
+  `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4 address
+  that it maps are one address in the file, and for an IPv4 address a `::1`
+  line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a
+  line for the family of the query; the rule is one way, so a `127.0.0.1` line
+  does not list `::1`, nor a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible
+  address (`::10.0.0.4`) is an address of its own in the file. The PTR question
+  for an address that the file does not list is asked for the IPv4 address of a
+  mapped address and of an IPv4-compatible one other than `::1`
+  (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as
   `glibc` asks it; `::` is named by nothing: no line and no question. A first
   name that is no host name leaves the host as it is, and so does a CNAME
   target or a PTR name of a DNS answer that is none. A name is a host name when
@@ -2426,7 +2448,8 @@ Further behaviour changes of this release:
   FU-DOC-P126, FU-DOC-P127, FU-TST-P84, FU-DOC-P128, FU-DOC-P129, FU-DOC-P130,
   FU-DOC-P131, FU-DSC-P70, FU-DOC-P144, FU-DOC-P145, FU-DOC-P143, FU-DSC-P71,
   FU-DSC-P72, FU-TST-P92, FU-DOC-P142, FU-DOC-P146, FU-TST-P91, FU-TST-P93,
-  FU-DSC-P73, FU-DSC-P74, FU-DOC-P158, FU-DOC-P160).
+  FU-DSC-P73, FU-DSC-P74, FU-DOC-P158, FU-DOC-P160, FU-DOC-P169, FU-DOC-P170,
+  FU-DOC-P173).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).
