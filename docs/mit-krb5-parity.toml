@@ -1310,7 +1310,7 @@ upstream_ref = "krb5-1.22.2-final"
 capability = "Windows API cache"
 implementation_status = "omitted"
 evidence_status = "unit"
-missing = "Omitted by owner decision D13: the legacy KfW API: cache is not provided. On Windows an API: name that no installed store provider claims fails on every cache-name route (CCache::load_name, file_store::resolve and collection, the client lookups) with the typed error::Ccache::UnsupportedWindowsApi, which names D13 and its anchor; other systems report UnsupportedCacheType (macOS API: is the separate Kerberos.framework store of rskrb5-ng-os)."
+missing = "Omitted by owner decision D13: the legacy KfW API: cache is not provided. On Windows an API: name that no installed store provider claims fails on every cache-name route (CCache::load_name, file_store::resolve and collection, the client lookups) with the typed error::Ccache::UnsupportedWindowsApi, which names D13 and its anchor; other systems report UnsupportedCacheType (macOS API: is the separate Kerberos.framework store of rskrb5-ng-os). That macOS store refuses a cache name, a default principal or a credential's client or server name that is not UTF-8 as rskrb5_ng_os::error::Platform::Ccapi with code -1 (rskrb5-ng-os/src/macos/ccapi.rs `take_string`, rskrb5-ng-os/src/macos/ccapi/cache.rs `principal`), where MIT's macOS API: cache reads the bytes (`cc_api_macos.c:269,626` `make_cache` of the name, `cc_api_macos.c:389` and `ccapi_util.c:221,224` `krb5_parse_name` of the principals)."
 rust_symbols = [
   "ccache::CacheName",
   "ccache::file_store::resolve",
