@@ -134,8 +134,7 @@ pub(crate) fn dns_resolver_with_hosts(
 /// `system_conf::read_system_conf`, builds with that configuration (`builder_with_config`) and
 /// sets those options, and so does the caller here. Reading the configuration apart from the
 /// builder lets a test compare the whole of it with the dependency's own read. Under test, the
-/// configuration that a test stands in for (`system_stand_in`) replaces the read, with the default
-/// options, as `builder_with_config` gives them.
+/// configuration and the options that a test stands in for (`system_stand_in`) replace the read.
 ///
 /// # Errors
 ///
@@ -143,8 +142,8 @@ pub(crate) fn dns_resolver_with_hosts(
 /// the error that `Resolver::builder` would return.
 fn system_config() -> Result<(ResolverConfig, ResolverOpts), Error> {
     #[cfg(test)]
-    if let Some(config) = system_stand_in::current() {
-        return Ok((config, ResolverOpts::default()));
+    if let Some(read) = system_stand_in::current() {
+        return Ok(read);
     }
     system_conf::read_system_conf().map_err(|source| Error::DnsResolverConfig(net_text(source)))
 }
@@ -176,11 +175,14 @@ where
 pub(crate) mod system_stand_in {
     use core::{cell::RefCell, net::SocketAddr};
 
-    use hickory_resolver::config::{ConnectionConfig, NameServerConfig, ResolverConfig};
+    use hickory_resolver::config::{
+        ConnectionConfig, NameServerConfig, ResolverConfig, ResolverOpts,
+    };
 
     std::thread_local! {
-        /// The configuration that stands for the system's on this thread.
-        static CONFIG: RefCell<Option<ResolverConfig>> = const { RefCell::new(None) };
+        /// The configuration and the options that stand for the system's on this thread.
+        static CONFIG: RefCell<Option<(ResolverConfig, ResolverOpts)>> =
+            const { RefCell::new(None) };
     }
 
     /// The system configuration of this thread until it is dropped: one name server.
@@ -188,17 +190,24 @@ pub(crate) mod system_stand_in {
     pub(crate) struct StandIn;
 
     impl StandIn {
-        /// A stand-in whose one name server is `server`, over UDP and TCP.
+        /// A stand-in whose one name server is `server`, over UDP and TCP, with the default
+        /// options, as a configuration file that sets none gives them.
         ///
         /// Nothing is sent to it unless the test asks a question.
         pub(crate) fn serving(server: SocketAddr) -> Self {
+            Self::serving_with(server, ResolverOpts::default())
+        }
+
+        /// A stand-in whose one name server is `server`, over UDP and TCP, with `options` as the
+        /// options that the configuration sets.
+        pub(crate) fn serving_with(server: SocketAddr, options: ResolverOpts) -> Self {
             let mut udp = ConnectionConfig::udp();
             udp.port = server.port();
             let mut tcp = ConnectionConfig::tcp();
             tcp.port = server.port();
             let mut config = ResolverConfig::default();
             config.name_servers = vec![NameServerConfig::new(server.ip(), true, vec![udp, tcp])];
-            CONFIG.with(|cell| *cell.borrow_mut() = Some(config));
+            CONFIG.with(|cell| *cell.borrow_mut() = Some((config, options)));
             Self
         }
     }
@@ -209,8 +218,9 @@ pub(crate) mod system_stand_in {
         }
     }
 
-    /// The configuration that stands for the system's on this thread, if a test set one.
-    pub(super) fn current() -> Option<ResolverConfig> {
+    /// The configuration and the options that stand for the system's on this thread, if a test
+    /// set them.
+    pub(super) fn current() -> Option<(ResolverConfig, ResolverOpts)> {
         CONFIG.with(|cell| cell.borrow().clone())
     }
 }
@@ -493,18 +503,19 @@ mod tests {
     use core::{
         error::Error,
         net::{IpAddr, Ipv4Addr, SocketAddr},
+        time::Duration,
     };
 
     use hickory_resolver::{
         TokioResolver,
-        config::ResolveHosts,
+        config::{ResolveHosts, ResolverOpts},
         net::NetError,
         proto::{ProtoError, rr::Name},
         system_conf,
     };
 
     use super::{
-        locate_resolver, net_text, owner_name, system_config,
+        dns_resolver_with_hosts, locate_resolver, net_text, owner_name, system_config,
         system_stand_in::{self, StandIn},
         txt_resolver,
     };
@@ -695,8 +706,16 @@ mod tests {
     /// (`libtest` gives every test a thread of its own, measured with the toolchain 1.100.0,
     /// `--test-threads=1` included), so a stand-in that leaked into production (one name server,
     /// 127.0.0.1 port 5300 in these tests) would be seen here on every machine whose configuration
-    /// is not that one server with the default options and no search list or domain. The builder
-    /// made from the configuration and the options is the code that the explicit-server arm shares.
+    /// is not that one server with the default options and no search list or domain.
+    ///
+    /// FU-TST-P102 (C30-U3-01, C30-U4-01): the comparison of the read does not see what the
+    /// builder does with it, and the explicit-server arm passes the default options, under which a
+    /// builder that keeps only the use of the hosts file changes nothing. Where the read is `Ok`,
+    /// this test also builds the system resolver for each use of the hosts file that a call site
+    /// asks for and compares the options of the resolver it gets (their `Debug` text) with the
+    /// options read, with that use of the hosts file. On a machine whose configuration sets the
+    /// options that the defaults hold, that comparison sees nothing either: the test below stands
+    /// in options that differ from the defaults.
     ///
     /// On Windows and on macOS the two reads read the same system source within one test (the
     /// adapters and the registry, the System Configuration store: `system_conf/windows.rs` and
@@ -718,7 +737,8 @@ mod tests {
                     "an error of another variant than DnsResolverConfig".to_owned()
                 }
             });
-        let theirs = match system_conf::read_system_conf() {
+        let machine = system_conf::read_system_conf();
+        let theirs = match &machine {
             Ok(read) => Ok(format!("{read:?}")),
             Err(_unreadable) => Err(TokioResolver::builder_tokio().err().map_or_else(
                 || "builder_tokio succeeded where read_system_conf failed".to_owned(),
@@ -730,6 +750,69 @@ mod tests {
                 "the system configuration is not the dependency's own: {ours:?} against {theirs:?}"
             )
             .into());
+        }
+        if let Ok((_config, options)) = machine {
+            for &hosts in HOSTS_USES {
+                assert_eq!(
+                    format!("{:?}", dns_resolver_with_hosts(None, hosts)?.options()),
+                    with_hosts(options.clone(), hosts),
+                    "{hosts:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The uses of the hosts file that the call sites ask for of the system resolver: `Auto` on
+    /// Unix only (`locate_resolver`).
+    const HOSTS_USES: &[ResolveHosts] = if cfg!(windows) {
+        &[ResolveHosts::Never]
+    } else {
+        &[ResolveHosts::Never, ResolveHosts::Auto]
+    };
+
+    /// The `Debug` text of `options` with `hosts` as the use of the hosts file.
+    fn with_hosts(mut options: ResolverOpts, hosts: ResolveHosts) -> String {
+        options.use_hosts_file = hosts;
+        format!("{options:?}")
+    }
+
+    /// FU-TST-P102 (C30-U3-01, C30-U4-01): the system resolver takes every option that the system
+    /// configuration sets, with the use of the hosts file that its caller asks for, on every
+    /// machine.
+    ///
+    /// The stand-in's options differ from the defaults in each option that the Unix reader of
+    /// `hickory-resolver` 0.26.3 takes from `/etc/resolv.conf` (`ndots`, `timeout`, `attempts`,
+    /// `edns0`: `system_conf/unix.rs`) and in the use of the hosts file, so a builder that drops
+    /// any of them, or keeps only the use of the hosts file, fails here whatever the machine's
+    /// configuration sets.
+    #[test]
+    fn the_system_resolver_takes_the_options_of_the_system_configuration()
+    -> Result<(), Box<dyn Error>> {
+        let mut options = ResolverOpts::default();
+        options.ndots = 4;
+        options.timeout = Duration::from_secs(1);
+        options.attempts = 1;
+        options.edns0 = !options.edns0;
+        options.use_hosts_file = ResolveHosts::Always;
+        let defaults = ResolverOpts::default();
+        assert!(
+            options.ndots != defaults.ndots
+                && options.timeout != defaults.timeout
+                && options.attempts != defaults.attempts
+                && options.edns0 != defaults.edns0,
+            "an option of the stand-in is the default: {options:?}"
+        );
+        let _system = StandIn::serving_with(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 5300)),
+            options.clone(),
+        );
+        for &hosts in HOSTS_USES {
+            assert_eq!(
+                format!("{:?}", dns_resolver_with_hosts(None, hosts)?.options()),
+                with_hosts(options.clone(), hosts),
+                "{hosts:?}"
+            );
         }
         Ok(())
     }
