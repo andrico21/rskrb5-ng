@@ -476,12 +476,11 @@ pub trait CacheSelector: Send + Sync {
 /// pieces it parses as lines. A principal whose realm or a component is not
 /// UTF-8 never matches, where MIT accepts any bytes. A constraint on a server
 /// realm, service or host that holds a NUL byte never matches, where MIT
-/// matches the text before the NUL (`ccselect_k5identity.c:53,64`). A NUL
-/// byte in the file is a byte of its line and of the field that holds it,
-/// where MIT's reader ends the line, and so a pattern, at the first NUL
-/// (`fgets` keeps it and `parse_line` reads a C string,
-/// `ccselect_k5identity.c:96-125,177`). No environment variable is read: the
-/// caller names the file.
+/// matches the text before the NUL (`ccselect_k5identity.c:53,64`). A line
+/// that holds a NUL byte never matches, where MIT's reader ends the line, and
+/// so a pattern, at the first NUL (`fgets` keeps it and `parse_line` reads a
+/// C string, `ccselect_k5identity.c:96-125,177`). No environment variable is
+/// read: the caller names the file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct K5Identity {
