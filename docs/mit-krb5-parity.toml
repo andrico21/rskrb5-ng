@@ -646,6 +646,7 @@ test_names = [
   "src/preauth/pkinit/tests.rs::p256_agreement_matches_openssl",
   "src/preauth/pkinit/tests.rs::invalid_public_values_are_refused",
   "src/preauth/pkinit/tests.rs::openssl_cms_signed_data_verifies",
+  "src/preauth/pkinit/tests.rs::spki_algorithms_that_restrict_a_key_do_not_verify",
   "src/preauth/pkinit/tests.rs::chain_validation_rules",
   "src/preauth/pkinit/tests.rs::kdc_identity_rules",
   "src/preauth/pkinit/tests.rs::software_identities_and_outgoing_requests",
@@ -657,7 +658,7 @@ test_names = [
   "tests/interop_pkinit/scenarios.rs::certificate_login_earns_the_pkinit_indicator",
 ]
 feature_flags = ["pkinit"]
-security_divergence = "Stricter than MIT 1.22.2: the KDC certificate must carry the EKU pkinit_eku_checking asks for (and digitalSignature) also when its id-pkinit-san names the TGS (MIT skips the EKU check then, pkinit_clnt.c:395-399,584-601); finite-field groups below 2048 bits are refused (pkinit_dh_min_bits = 1024 is DhGroupTooSmall); SHA-1 signatures and RSA keys below 2048 bits are refused on certificates and CMS; a stale CRL fails as RevocationUnknown; the bounded in-crate path validator replaces OpenSSL X509_verify_cert (rules in src/preauth/pkinit/chain.rs). Built-in software identities sign with EC keys (P-256, P-384); RSA client keys sign through the Signer trait (D8). RSA key transport (encKeyPack) stays rejected (D2). The TD-DH-PARAMETERS retry with another group (pkinit_client_tryagain) is not implemented: the KDC refusal is returned as the KDC error."
+security_divergence = "Stricter than MIT 1.22.2: the KDC certificate must carry the EKU pkinit_eku_checking asks for (and digitalSignature) also when its id-pkinit-san names the TGS (MIT skips the EKU check then, pkinit_clnt.c:395-399,584-601); finite-field groups below 2048 bits are refused (pkinit_dh_min_bits = 1024 is DhGroupTooSmall); SHA-1 signatures and RSA keys below 2048 bits are refused on certificates and CMS; an `rsaEncryption` key whose parameters are not NULL (absent included) is refused on certificates, CRLs and CMS (a CMS signer with such a key is `UnsupportedAlgorithm`, a certificate or CRL that such a key signed has no path to an anchor or is not used), where MIT through OpenSSL accepts it (OpenSSL decodes key parameters for RSA-PSS keys only, `rsa_backend.c`; source-read, not run; register FU-DOC-P189); a stale CRL fails as RevocationUnknown; the bounded in-crate path validator replaces OpenSSL X509_verify_cert (rules in src/preauth/pkinit/chain.rs). Built-in software identities sign with EC keys (P-256, P-384); RSA client keys sign through the Signer trait (D8). RSA key transport (encKeyPack) stays rejected (D2). The TD-DH-PARAMETERS retry with another group (pkinit_client_tryagain) is not implemented: the KDC refusal is returned as the KDC error."
 disposition = "WP-06"
 closing_plan = 2
 closing_todo = 8
