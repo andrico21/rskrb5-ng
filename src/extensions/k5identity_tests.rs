@@ -430,8 +430,9 @@ mod tests {
     ///
     /// This holds also when the NUL is inside a pattern that would match the
     /// server here. MIT's pattern ends at the NUL
-    /// (`ccselect_k5identity.c:96-125`), so `[!\0]*` is the malformed `[!`,
-    /// which matches nothing in glibc.
+    /// (`ccselect_k5identity.c:96-125`), so `[!\0]*` is the unterminated `[!`,
+    /// which glibc's `fnmatch` matches only as the literal text `[!`, so it
+    /// does not match `EXAMPLE.ORG`.
     #[test]
     fn a_line_with_a_nul_byte_never_matches() -> Result<(), Box<dyn Error>> {
         let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
