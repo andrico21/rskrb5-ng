@@ -366,8 +366,10 @@ fn certificate_rules_ignore_dns_names() -> Result<(), TestError> {
     Ok(())
 }
 
-/// `bob`'s certificate with the UTF8String `value` (the subject CN `bob` or
-/// the issuer CN `match CA`) replaced by `patched`, of the same length.
+/// `bob`'s certificate with the UTF8String `value` replaced by `patched`.
+///
+/// The value is the subject CN `bob` or the issuer CN `match CA`; `patched`
+/// has the same length.
 fn bob_with(value: &[u8], patched: &[u8]) -> Result<Vec<u8>, TestError> {
     let mut der = der_of("bob")?;
     let needle = [&[0x0c, u8::try_from(value.len())?], value].concat();
@@ -386,8 +388,7 @@ fn bob_with(value: &[u8], patched: &[u8]) -> Result<Vec<u8>, TestError> {
     Ok(der)
 }
 
-/// FU-PKI-P14: a `<SUBJECT>` or `<ISSUER>` component never matches a name
-/// text that holds a NUL byte.
+/// FU-PKI-P14: a `<SUBJECT>` or `<ISSUER>` component never matches a name holding a NUL.
 ///
 /// MIT matches the C string, which ends at the NUL (`pkinit_matching.c:454`
 /// over `rfc2253_name`, `pkinit_crypto_openssl.c:4769-4791`), so a pattern
