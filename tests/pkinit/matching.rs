@@ -404,7 +404,12 @@ fn a_name_that_holds_a_nul_never_matches() -> Result<(), TestError> {
     };
     for patched in [b"\0ob", b"b\0b", b"bo\0"] {
         let der = bob_with(b"bob", patched)?;
-        for rule in ["<SUBJECT>.", "<SUBJECT>KRBTEST", "<SUBJECT>CN=b.b$", "||<SUBJECT>."] {
+        for rule in [
+            "<SUBJECT>.",
+            "<SUBJECT>KRBTEST",
+            "<SUBJECT>CN=b.b$",
+            "||<SUBJECT>.",
+        ] {
             let result = select(&der, rule)?;
             assert!(
                 matches!(result, Err(Pkinit::NoMatchingCertificate { candidates: 1 })),
@@ -416,14 +421,22 @@ fn a_name_that_holds_a_nul_never_matches() -> Result<(), TestError> {
     }
     for patched in [b"\0atch CA", b"match\0CA", b"match C\0"] {
         let der = bob_with(b"match CA", patched)?;
-        for rule in ["<ISSUER>.", "<ISSUER>MIT", "<ISSUER>CN=match.CA$", "<SUBJECT>bob<ISSUER>."] {
+        for rule in [
+            "<ISSUER>.",
+            "<ISSUER>MIT",
+            "<ISSUER>CN=match.CA$",
+            "<SUBJECT>bob<ISSUER>.",
+        ] {
             let result = select(&der, rule)?;
             assert!(
                 matches!(result, Err(Pkinit::NoMatchingCertificate { candidates: 1 })),
                 "{patched:?} {rule}: {result:?}"
             );
         }
-        assert_eq!(select(&der, "<SUBJECT>^O=KRBTEST.COM,CN=bob$")?.ok(), Some(0));
+        assert_eq!(
+            select(&der, "<SUBJECT>^O=KRBTEST.COM,CN=bob$")?.ok(),
+            Some(0)
+        );
     }
     Ok(())
 }
