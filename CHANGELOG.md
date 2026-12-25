@@ -157,7 +157,11 @@ Pre-authentication and tickets:
   the KDC's SignedData under a signer key restricted to RSASSA-PSS
   (`id-RSASSA-PSS`) or to another use is `UnsupportedAlgorithm`, a certificate
   issued under such a key has no path to an anchor, and a CRL signed under it
-  is not used, as MIT krb5 through OpenSSL refuses such a key (FU-PKI-P13).
+  is not used, as MIT krb5 through OpenSSL refuses such a key (FU-PKI-P13). A
+  `pkinit_cert_match` `<SUBJECT>` component never matches a certificate whose
+  subject name holds a NUL byte, and an `<ISSUER>` component never matches one
+  whose issuer name holds one, where MIT matches the text before the NUL
+  (FU-PKI-P14).
 - `[realms] disable_encrypted_timestamp` is honoured by every exchange
   (FU-SPK-P01).
 - KDC discovery: DNS URI and SRV records, sites, TXT realm lookup and
@@ -2503,10 +2507,14 @@ Further behaviour changes of this release:
   `KrbFastResponse`). The raw `messages::decode_der` keeps its documented
   contract and returns the first value of a longer input (FU-DEP-P02).
 - `Config::resolve_realm` gives no `[domain_realm]` realm for a host that holds
-  a NUL byte, `discovery::realm::HostRealmResolver` asks no module for such a
-  host, and an `auth_to_local` `RULE` whose selection string holds a NUL byte
-  does not apply, like a rule whose regular expression does not match (alone it
-  gives `NoTranslation`); MIT uses the text before the NUL (FU-CFG-P07).
+  a NUL byte; the `host_realm`, `fallback_realm` and `service_realm` methods of
+  `discovery::realm::HostRealmResolver` ask no module for such a host
+  (`service_realm` then gives only the default realm), and `default_realm`
+  refuses a local host name that holds a NUL byte with `DnsSrvLookup` when it
+  asks the `dns` module, sending no question; an `auth_to_local` `RULE` whose
+  selection string holds a NUL byte gives `InvalidLocalName` whatever its
+  pattern, so no later rule or localauth module maps the principal; MIT uses
+  the text before the NUL (FU-CFG-P07, FU-DSC-P75, FU-CFG-P08).
 
 ### Lint compliance
 
