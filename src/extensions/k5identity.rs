@@ -11,8 +11,7 @@ use crate::ccache::Principal;
 /// each 255-byte piece of a longer line as a line of its own, so the first
 /// piece is parsed without the text after it, which drops the constraints
 /// there, and a later piece can match as a line of its own; here such a line
-/// never matches and the next line is read. A NUL byte and the bytes after it count toward this
-/// length here, where MIT's parser stops reading the piece at the NUL.
+/// never matches and the next line is read.
 const MAX_LINE_BYTES: usize = 255;
 /// MIT `KRB5_NT_PRINCIPAL`, the name type `krb5_parse_name` assigns.
 const NT_PRINCIPAL: i32 = 1;
@@ -23,6 +22,10 @@ const BLANKS: [u8; 4] = *b" \t\r\n";
 
 /// The client principal of the first line whose constraints `server`
 /// satisfies (MIT `k5identity_choose`, `ccselect_k5identity.c:176-183`).
+///
+/// A line that holds a NUL byte never matches. MIT's reader ends the line,
+/// and so a pattern, at the first NUL (`fgets` keeps it and `parse_line`
+/// reads a C string, `ccselect_k5identity.c:96-125,177`).
 pub(super) fn choose(
     bytes: &[u8],
     server: &Principal,
@@ -32,7 +35,7 @@ pub(super) fn choose(
         .split(|byte| *byte == b'\n')
         .filter(|line| {
             let text = line.iter().rposition(|byte| !BLANKS.contains(byte));
-            text.is_none_or(|last| last < MAX_LINE_BYTES)
+            text.is_none_or(|last| last < MAX_LINE_BYTES) && !line.contains(&0)
         })
         .find_map(|line| parse_line(line, server, default_realm))
 }
@@ -149,10 +152,10 @@ fn parse_principal(field: &[u8], default_realm: Option<&str>) -> Option<Principa
 /// `*`, `?`, `\` quoting and bracket expressions ([`bracket`]); `^` negates
 /// as `!` does, as in glibc without `POSIXLY_CORRECT`. `*` and `?` match `/`
 /// and a leading `.`, as with flags 0. A NUL byte is an ordinary byte here,
-/// where glibc ends its C string at it; a server text with one never reaches
-/// this function ([`text_matches`]). One backtracking point keeps the
-/// steps at `pattern.len() * text.len()`, and a bracket is read in time
-/// linear in the pattern.
+/// where glibc ends its C string at it; neither a pattern ([`choose`]) nor a
+/// server text ([`text_matches`]) with one reaches this function. One
+/// backtracking point keeps the steps at `pattern.len() * text.len()`, and a
+/// bracket is read in time linear in the pattern.
 pub(super) fn fnmatch(pattern: &[u8], text: &[u8]) -> bool {
     let mut position = 0_usize;
     let mut cursor = 0_usize;

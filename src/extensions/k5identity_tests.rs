@@ -398,12 +398,11 @@ mod tests {
         Ok(())
     }
 
-    /// A NUL byte in the file is a byte of its line and of its field.
+    /// A line that holds a NUL byte never matches.
     ///
     /// MIT's `parse_line` reads the line as a C string, which ends at the NUL
     /// (`ccselect_k5identity.c:96-125,177`), and chooses `bob@R` for each line
-    /// below; here the NUL stays in the principal, a field or the line length,
-    /// so none matches.
+    /// below; here none matches.
     #[test]
     fn a_nul_byte_is_a_byte_of_its_line() -> Result<(), Box<dyn Error>> {
         let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
@@ -421,6 +420,37 @@ mod tests {
             chosen(b"bob@R realm=EXAMPLE.ORG\n", &web, Some("D"))?,
             user("bob", "R"),
             "the line without a NUL"
+        );
+        Ok(())
+    }
+
+    /// A line that holds a NUL byte never matches.
+    ///
+    /// This holds also when the NUL is inside a pattern that would match the
+    /// server here. MIT's pattern ends at the NUL
+    /// (`ccselect_k5identity.c:96-125`), so `[!\0]*` is the malformed `[!`,
+    /// which matches nothing in glibc.
+    #[test]
+    fn a_line_with_a_nul_byte_never_matches() -> Result<(), Box<dyn Error>> {
+        let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
+        for line in [
+            &b"bob@R realm=[!\0]*\n"[..],
+            b"bob@R realm=[\0-Z]*\n",
+            b"bob@R realm=[\0E]XAMPLE.ORG\n",
+            b"bob@R realm=*\0\n",
+            b"bob@R service=[!\0]*\n",
+            b"bob@R service=\0*\n",
+            b"bob@R host=[\0w]ww.example.org\n",
+            b"bob@R host=*[!\0]\n",
+            b"\0bob@R realm=*\n",
+            b"bob@R realm=*\0",
+        ] {
+            assert_eq!(choose(line, &web, Some("D")), None, "{line:?}");
+        }
+        assert_eq!(
+            chosen(b"bob@R realm=[!x]* service=* host=*\n", &web, Some("D"))?,
+            user("bob", "R"),
+            "the patterns without a NUL"
         );
         Ok(())
     }

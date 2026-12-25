@@ -472,3 +472,79 @@ async fn a_host_that_holds_a_backslash_sends_no_txt_question() -> Result<(), Tes
     }
     Ok(())
 }
+
+/// A mapper that answers every host question and counts them.
+struct Anyone(Mutex<usize>);
+
+impl HostRealm for Anyone {
+    fn id(&self) -> &'static str {
+        "anyone"
+    }
+
+    fn realms(&self, query: &RealmQuery<'_>) -> Result<Option<Vec<String>>, ProviderError> {
+        if matches!(query, RealmQuery::Default) {
+            return Ok(None);
+        }
+        let mut asked = self.0.lock().map_err(|_poisoned| "poisoned")?;
+        *asked = asked.saturating_add(1);
+        drop(asked);
+        Ok(Some(vec!["ANY.REALM".to_owned()]))
+    }
+}
+
+/// FU-CFG-P07: a host that holds a NUL byte gets no realm and asks nothing.
+///
+/// Wherever the NUL is, neither a registered mapper, `[domain_realm]`, a TXT record nor the domain
+/// heuristic answers, and the service realm is the default realm. MIT takes the host as a C string,
+/// which ends at the NUL (`hostrealm.c:361-398,400-418`).
+#[tokio::test]
+async fn a_host_that_holds_a_nul_gets_no_realm() -> Result<(), TestError> {
+    // Given a mapper that answers every host, a `[domain_realm]` domain and TXT lookups.
+    let anyone = Arc::new(Anyone(Mutex::new(0)));
+    let mut registry = Registry::new();
+    let mapper: Arc<dyn HostRealm> = Arc::<Anyone>::clone(&anyone);
+    registry.register(Extension::HostRealm(mapper))?;
+    let config = profile(
+        "default_realm = DEFAULT.TEST\ndns_lookup_realm = true",
+        "[domain_realm]\n.example.com = EXAMPLE.COM\n",
+    )?;
+    for host in ["\0.example.com", "www\0.example.com", "www.example.com\0"] {
+        let dns = Dns::start([]).await?;
+        let resolver = via(&dns)?;
+        let realms = resolver.host_realms(&config);
+        // When each realm of the host is asked, with and without the mapper.
+        // Then none is found and nothing is asked.
+        assert_eq!(realms.host_realm(None, host)?, None, "{host:?}");
+        assert_eq!(realms.host_realm(Some(&registry), host)?, None, "{host:?}");
+        assert_eq!(realms.fallback_realm(None, host).await?, None, "{host:?}");
+        assert_eq!(
+            realms.fallback_realm(Some(&registry), host).await?,
+            None,
+            "{host:?}"
+        );
+        assert_eq!(
+            realms
+                .service_realm(Some(&registry), host)
+                .await?
+                .as_deref(),
+            Some("DEFAULT.TEST"),
+            "{host:?}"
+        );
+        assert_eq!(dns.questions()?, Vec::<String>::new(), "{host:?}");
+        assert_eq!(
+            *anyone.0.lock().map_err(|_poisoned| "poisoned")?,
+            0,
+            "{host:?}"
+        );
+    }
+    // The same host without its NUL is mapped.
+    let dns = Dns::start([]).await?;
+    assert_eq!(
+        via(&dns)?
+            .host_realms(&config)
+            .host_realm(None, "www.example.com")?
+            .as_deref(),
+        Some("EXAMPLE.COM")
+    );
+    Ok(())
+}

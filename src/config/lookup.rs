@@ -57,11 +57,15 @@ pub(super) fn realm<'config>(this: &'config Config, realm: &str) -> Option<&'con
     this.realms.iter().find(|entry| entry.name == realm)
 }
 
-/// Resolve a DNS name to a Kerberos realm using `[domain_realm]`.
+/// Resolve a DNS name to a Kerberos realm using `[domain_realm]`; a name that holds a NUL byte
+/// has none.
 pub(super) fn resolve_realm<'config>(
     this: &'config Config,
     dns_name: &str,
 ) -> Option<&'config str> {
+    if dns_name.contains('\0') {
+        return None;
+    }
     let folded = dns_name.trim_end_matches('.').to_ascii_lowercase();
     let domain_name = folded.as_str();
     if let Some(realm) = this.domain_realm.get(domain_name) {

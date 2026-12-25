@@ -53,15 +53,20 @@ const fn too_long(what: &'static str) -> Error {
 impl Compiled {
     /// `an2ln_rule` (`localauth_rule.c:272-302`).
     ///
+    /// A selection string that holds a NUL byte does not apply, where MIT
+    /// matches and edits the C string, which ends at the NUL
+    /// (`localauth_rule.c:99-100,264`).
+    ///
     /// # Errors
     ///
     /// [`Error::NoTranslation`] or [`Error::LimitExceeded`].
     fn apply(&self, principal: &Principal) -> Result<String, Error> {
         let selection = self.selection(principal)?;
-        if self
-            .matcher
-            .as_ref()
-            .is_some_and(|matcher| !matcher.is_match(&selection))
+        if selection.contains('\0')
+            || self
+                .matcher
+                .as_ref()
+                .is_some_and(|matcher| !matcher.is_match(&selection))
         {
             return Err(Error::NoTranslation);
         }
