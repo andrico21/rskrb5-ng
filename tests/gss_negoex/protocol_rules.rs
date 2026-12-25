@@ -242,11 +242,12 @@ fn refused_optimistic_tokens_are_forgotten() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A non-optimistic `AP_REQUEST` the acceptor's mechanism refuses with an
-/// error token skips the `VERIFY` message that came with it (MIT
-/// `negoex_ctx.c:764-769` verifies only after `GSS_S_COMPLETE`): the answer
-/// is the mechanism's error token alone, with no ALERT for the acceptor's
-/// missing verify key.
+/// A refused non-optimistic `AP_REQUEST` skips the `VERIFY` message it carries.
+///
+/// The acceptor's mechanism refuses with an error token. MIT verifies only
+/// after `GSS_S_COMPLETE` (`negoex_ctx.c:764-769`): the answer is the
+/// mechanism's error token alone, with no ALERT for the acceptor's missing
+/// verify key.
 #[test]
 fn failing_mechanism_with_an_error_token_skips_the_verify_message() -> Result<(), TestError> {
     let refusing = Knobs {
