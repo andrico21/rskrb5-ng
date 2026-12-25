@@ -365,3 +365,78 @@ fn certificate_rules_ignore_dns_names() -> Result<(), TestError> {
     );
     Ok(())
 }
+
+/// `bob`'s certificate with the `UTF8String` `value` replaced by `patched`.
+///
+/// The value is the subject CN `bob` or the issuer CN `match CA`; `patched`
+/// has the same length.
+fn bob_with(value: &[u8], patched: &[u8]) -> Result<Vec<u8>, TestError> {
+    let mut der = der_of("bob")?;
+    let needle = [&[0x0c, u8::try_from(value.len())?], value].concat();
+    let mut found = der
+        .windows(needle.len())
+        .enumerate()
+        .filter(|(_, window)| *window == needle.as_slice())
+        .map(|(index, _)| index);
+    let at = found.next().ok_or("the value is not in the certificate")?;
+    if found.next().is_some() {
+        return Err("the value is in the certificate twice".into());
+    }
+    let start = at.checked_add(2).ok_or("offset")?;
+    let end = start.checked_add(patched.len()).ok_or("offset")?;
+    der.get_mut(start..end)
+        .ok_or("the patch is longer than the certificate")?
+        .copy_from_slice(patched);
+    Ok(der)
+}
+
+/// FU-PKI-P14: a `<SUBJECT>` or `<ISSUER>` component never matches a name holding a NUL.
+///
+/// MIT matches the C string, which ends at the NUL (`pkinit_matching.c:454`
+/// over `rfc2253_name`, `pkinit_crypto_openssl.c:4769-4791`), so a pattern
+/// that reaches past the NUL matches here only. The NUL is at the first, a
+/// middle and the last byte of the value; the other name of the same
+/// certificate still matches.
+#[test]
+fn a_name_that_holds_a_nul_never_matches() -> Result<(), TestError> {
+    let select = |der: &[u8], rule: &str| -> Result<Result<usize, Pkinit>, TestError> {
+        Ok(CertificateRules::parse(&[rule])?.select(&[der]))
+    };
+    for patched in [b"\0ob", b"b\0b", b"bo\0"] {
+        let der = bob_with(b"bob", patched)?;
+        for rule in [
+            "<SUBJECT>.",
+            "<SUBJECT>KRBTEST",
+            "<SUBJECT>CN=b.b$",
+            "||<SUBJECT>.",
+        ] {
+            let result = select(&der, rule)?;
+            assert!(
+                matches!(result, Err(Pkinit::NoMatchingCertificate { candidates: 1 })),
+                "{patched:?} {rule}: {result:?}"
+            );
+        }
+        assert_eq!(select(&der, "<ISSUER>^O=MIT,CN=match CA$")?.ok(), Some(0));
+        assert_eq!(select(&der, "||<SUBJECT>.<ISSUER>MIT")?.ok(), Some(0));
+    }
+    for patched in [b"\0atch CA", b"match\0CA", b"match C\0"] {
+        let der = bob_with(b"match CA", patched)?;
+        for rule in [
+            "<ISSUER>.",
+            "<ISSUER>MIT",
+            "<ISSUER>CN=match.CA$",
+            "<SUBJECT>bob<ISSUER>.",
+        ] {
+            let result = select(&der, rule)?;
+            assert!(
+                matches!(result, Err(Pkinit::NoMatchingCertificate { candidates: 1 })),
+                "{patched:?} {rule}: {result:?}"
+            );
+        }
+        assert_eq!(
+            select(&der, "<SUBJECT>^O=KRBTEST.COM,CN=bob$")?.ok(),
+            Some(0)
+        );
+    }
+    Ok(())
+}

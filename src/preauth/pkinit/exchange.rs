@@ -119,9 +119,10 @@ pub(crate) fn request(
 /// that the scheme does not use, for a signer key the scheme cannot use (under an ECDSA algorithm a
 /// key whose SPKI algorithm is not `id-ecPublicKey` or that is no P-256 or P-384 EC key; under an
 /// RSA one a key whose SPKI algorithm is not `rsaEncryption` (an `id-RSASSA-PSS` key included) or
-/// that the `rsa` crate does not take: no RSA key, a modulus that is even or has fewer than 1,024
-/// or more than 8,192 bits, or a public exponent that is even, below 2 or above 2^33 - 1), for an
-/// unknown KDF and for an unimplemented enctype.
+/// that the `rsa` crate does not take: an `rsaEncryption` key whose parameters are not NULL (absent
+/// included), no RSA key, a modulus that is even or has fewer than 1,024 or more than 8,192 bits,
+/// or a public exponent that is even, below 2 or above 2^33 - 1), for an unknown KDF and for an
+/// unimplemented enctype.
 /// [`Error::TooMany`] is returned for more than [`MAX_CERTIFICATES`](super::MAX_CERTIFICATES)
 /// certificates in the signed set and for more than 1,024 configured anchors or intermediates, and
 /// [`Error::Signature`] for a content whose digest differs from the signed one, a content-type
