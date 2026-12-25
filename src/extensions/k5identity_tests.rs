@@ -398,13 +398,15 @@ mod tests {
         Ok(())
     }
 
-    /// A line that holds a NUL byte never matches.
+    /// A line whose text up to its NUL byte would match never matches.
     ///
-    /// MIT's `parse_line` reads the line as a C string, which ends at the NUL
+    /// The NUL ends a pattern, follows the principal or a blank, or comes
+    /// before the tail of a line longer than 255 bytes. MIT's `parse_line`
+    /// reads the line as a C string, which ends at the NUL
     /// (`ccselect_k5identity.c:96-125,177`), and chooses `bob@R` for each line
     /// below; here none matches.
     #[test]
-    fn a_nul_byte_is_a_byte_of_its_line() -> Result<(), Box<dyn Error>> {
+    fn a_line_that_matches_up_to_its_nul_byte_never_matches() -> Result<(), Box<dyn Error>> {
         let web = server("HTTP", "www.example.org", "EXAMPLE.ORG");
         let long = format!("bob@R\0{}\n", "x".repeat(300));
         for line in [
