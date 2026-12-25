@@ -61,6 +61,257 @@ impl Drop for SecretBytes {
     }
 }
 
+/// Why a credential file name could not be resolved to a path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Error {
+    /// The name, or the residual after its type prefix, is empty.
+    Empty,
+    /// Process identities are unavailable on this platform or from procfs.
+    IdentityUnavailable,
+    /// The name carries a type prefix that the caller does not accept.
+    UnsupportedType {
+        /// The rejected type prefix as written in the name.
+        name_type: String,
+    },
+}
+
+/// Resolve a `TYPE:residual` credential file name to a filesystem path.
+///
+/// A name without a type prefix, or one that looks like a Windows drive path
+/// such as `C:\\krb5cc`, is taken as a path as written. Path tokens such as
+/// `%{uid}` are expanded in the resulting path.
+///
+/// # Errors
+///
+/// Returns [`Error::Empty`] when `name` or its residual is empty, and
+/// [`Error::UnsupportedType`] when the prefix is not one of `allowed_types`
+/// (compared case-insensitively). [`Error::IdentityUnavailable`] means identity
+/// tokens cannot read Linux procfs or are unsupported on this platform.
+pub(crate) fn file_path_from_name(name: &str, allowed_types: &[&str]) -> Result<PathBuf, Error> {
+    let path = literal_file_path(name, allowed_types)?;
+    expand_path_tokens(&path.to_string_lossy()).map(PathBuf::from)
+}
+
+/// Interpret a resolved store name without rescanning replacement data.
+///
+/// # Errors
+/// Rejects empty names and unsupported store prefixes.
+pub(crate) fn literal_file_path(name: &str, allowed_types: &[&str]) -> Result<PathBuf, Error> {
+    if name.is_empty() {
+        return Err(Error::Empty);
+    }
+
+    let Some((prefix, path)) = name.split_once(':') else {
+        return Ok(PathBuf::from(name));
+    };
+
+    if is_windows_drive_path(prefix, path) {
+        return Ok(PathBuf::from(name));
+    }
+
+    if allowed_types
+        .iter()
+        .any(|allowed| prefix.eq_ignore_ascii_case(allowed))
+    {
+        if path.is_empty() {
+            return Err(Error::Empty);
+        }
+        Ok(PathBuf::from(path))
+    } else {
+        Err(Error::UnsupportedType {
+            name_type: prefix.to_owned(),
+        })
+    }
+}
+
+/// Whether `prefix:path` is a Windows drive path such as `C:\\krb5cc` rather
+/// than a typed name.
+fn is_windows_drive_path(prefix: &str, path: &str) -> bool {
+    prefix.len() == 1
+        && prefix
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphabetic)
+        && (path.starts_with('\\') || path.starts_with('/'))
+}
+
+/// Expand the `%{uid}` and `%{euid}` tokens in a credential file path.
+///
+/// Linux and Android read real/effective identities from `/proc/self/status`.
+/// Other platforms reject these tokens; no environment variable supplies identity.
+///
+/// # Errors
+///
+/// Returns [`Error::IdentityUnavailable`] when process identity cannot be read.
+pub(crate) fn expand_path_tokens(value: &str) -> Result<String, Error> {
+    if !value.contains("%{uid}") && !value.contains("%{euid}") {
+        return Ok(value.to_owned());
+    }
+    let (real, effective) = process_identity()?;
+    Ok(value
+        .replace("%{uid}", &real.to_string())
+        .replace("%{euid}", &effective.to_string()))
+}
+
+/// Real and effective Linux and Android identities, without consulting ambient UID text.
+///
+/// # Errors
+///
+/// Returns [`Error::IdentityUnavailable`] for unsupported or unavailable procfs.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn process_identity() -> Result<(u32, u32), Error> {
+    let status =
+        fs::read_to_string("/proc/self/status").map_err(|_io| Error::IdentityUnavailable)?;
+    let mut ids = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))
+        .ok_or(Error::IdentityUnavailable)?
+        .split_whitespace();
+    let real = ids
+        .next()
+        .ok_or(Error::IdentityUnavailable)?
+        .parse()
+        .map_err(|_parse| Error::IdentityUnavailable)?;
+    let effective = ids
+        .next()
+        .ok_or(Error::IdentityUnavailable)?
+        .parse()
+        .map_err(|_parse| Error::IdentityUnavailable)?;
+    Ok((real, effective))
+}
+
+/// Platforms other than Linux and Android cannot infer identities for token expansion.
+///
+/// # Errors
+///
+/// Always returns [`Error::IdentityUnavailable`].
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(crate) const fn process_identity() -> Result<(u32, u32), Error> {
+    Err(Error::IdentityUnavailable)
+}
+
+/// Replace a credential file using an exclusively created same-directory stage.
+///
+/// Unix staging is owner-only before the first write and never widens the
+/// destination's existing owner permissions. Windows callers must provide a
+/// directory with an owner-only ACL; std does not expose ACL construction.
+///
+/// # Errors
+///
+/// Returns filesystem errors from staging, writing, syncing or renaming.
+/// A Unix directory-sync error can occur after replacement has completed.
+/// Cleanup failures never replace the original error.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    reject_symlink(path)?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut random = [0_u8; 16];
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
+    let suffix = u128::from_be_bytes(random);
+    let temporary = parent.join(format!(".rskrb5-{suffix:032x}.tmp"));
+    let mut options = OpenOptions::new();
+    let _: &mut OpenOptions = options.write(true).create_new(true);
+    #[cfg(unix)]
+    let _: &mut OpenOptions = options.mode(0o600);
+    let mut file = options.open(&temporary)?;
+    let result = (|| {
+        #[cfg(unix)]
+        if let Ok(metadata) = fs::metadata(path) {
+            let mode = metadata.permissions().mode() & 0o600;
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        reject_symlink(path)?;
+        fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    finish_private_stage(result, &temporary)?;
+    #[cfg(unix)]
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
+/// Clean up a failed stage, preserving the primary error if removal also fails.
+///
+/// # Errors
+/// Returns the original staging result, never a secondary cleanup error.
+fn finish_private_stage(result: io::Result<()>, temporary: &Path) -> io::Result<()> {
+    if result.is_err() {
+        let _cleanup = fs::remove_file(temporary);
+    }
+    result
+}
+
+/// Reject only a final-component symlink; parent aliases remain supported.
+///
+/// # Errors
+///
+/// Returns `InvalidInput` for a symlink and propagates metadata errors except
+/// an absent final entry, which is admissible for exclusive creation.
+pub(crate) fn reject_symlink(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "credential destination is a symlink",
+        )),
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Initialize a missing DIR primary without following or replacing an entry.
+///
+/// # Errors
+///
+/// Returns stage/write/sync or publication errors. An existing regular primary
+/// wins without replacement; existing symlinks are rejected.
+pub(crate) fn create_primary(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    create_primary_with(path, |file| file.write_all(bytes))
+}
+
+/// Stage a primary using the same fallible write boundary as production.
+///
+/// # Errors
+/// Returns write, sync, publication or cleanup errors, preserving the write cause.
+fn create_primary_with<F>(path: &Path, write: F) -> io::Result<()>
+where
+    F: FnOnce(&mut fs::File) -> io::Result<()>,
+{
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut random = [0_u8; 16];
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
+    let temporary = parent.join(format!(
+        ".rskrb5-primary-{:032x}.tmp",
+        u128::from_be_bytes(random)
+    ));
+    let mut options = OpenOptions::new();
+    let _: &mut OpenOptions = options.write(true).create_new(true);
+    #[cfg(unix)]
+    let _: &mut OpenOptions = options.mode(0o600);
+    let mut file = options.open(&temporary)?;
+    let result = (|| {
+        write(&mut file)?;
+        file.sync_all()?;
+        drop(file);
+        match fs::hard_link(&temporary, path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => reject_symlink(path),
+            Err(error) => Err(error),
+        }
+    })();
+    let cleanup = fs::remove_file(&temporary);
+    result?;
+    cleanup?;
+    #[cfg(unix)]
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
 #[cfg(test)]
 #[expect(
     clippy::missing_errors_doc,
@@ -319,255 +570,4 @@ pub(crate) mod tests {
         fs::remove_dir_all(directory)?;
         Ok(())
     }
-}
-
-/// Why a credential file name could not be resolved to a path.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Error {
-    /// The name, or the residual after its type prefix, is empty.
-    Empty,
-    /// Process identities are unavailable on this platform or from procfs.
-    IdentityUnavailable,
-    /// The name carries a type prefix that the caller does not accept.
-    UnsupportedType {
-        /// The rejected type prefix as written in the name.
-        name_type: String,
-    },
-}
-
-/// Resolve a `TYPE:residual` credential file name to a filesystem path.
-///
-/// A name without a type prefix, or one that looks like a Windows drive path
-/// such as `C:\\krb5cc`, is taken as a path as written. Path tokens such as
-/// `%{uid}` are expanded in the resulting path.
-///
-/// # Errors
-///
-/// Returns [`Error::Empty`] when `name` or its residual is empty, and
-/// [`Error::UnsupportedType`] when the prefix is not one of `allowed_types`
-/// (compared case-insensitively). [`Error::IdentityUnavailable`] means identity
-/// tokens cannot read Linux procfs or are unsupported on this platform.
-pub(crate) fn file_path_from_name(name: &str, allowed_types: &[&str]) -> Result<PathBuf, Error> {
-    let path = literal_file_path(name, allowed_types)?;
-    expand_path_tokens(&path.to_string_lossy()).map(PathBuf::from)
-}
-
-/// Interpret a resolved store name without rescanning replacement data.
-///
-/// # Errors
-/// Rejects empty names and unsupported store prefixes.
-pub(crate) fn literal_file_path(name: &str, allowed_types: &[&str]) -> Result<PathBuf, Error> {
-    if name.is_empty() {
-        return Err(Error::Empty);
-    }
-
-    let Some((prefix, path)) = name.split_once(':') else {
-        return Ok(PathBuf::from(name));
-    };
-
-    if is_windows_drive_path(prefix, path) {
-        return Ok(PathBuf::from(name));
-    }
-
-    if allowed_types
-        .iter()
-        .any(|allowed| prefix.eq_ignore_ascii_case(allowed))
-    {
-        if path.is_empty() {
-            return Err(Error::Empty);
-        }
-        Ok(PathBuf::from(path))
-    } else {
-        Err(Error::UnsupportedType {
-            name_type: prefix.to_owned(),
-        })
-    }
-}
-
-/// Whether `prefix:path` is a Windows drive path such as `C:\\krb5cc` rather
-/// than a typed name.
-fn is_windows_drive_path(prefix: &str, path: &str) -> bool {
-    prefix.len() == 1
-        && prefix
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphabetic)
-        && (path.starts_with('\\') || path.starts_with('/'))
-}
-
-/// Expand the `%{uid}` and `%{euid}` tokens in a credential file path.
-///
-/// Linux and Android read real/effective identities from `/proc/self/status`.
-/// Other platforms reject these tokens; no environment variable supplies identity.
-///
-/// # Errors
-///
-/// Returns [`Error::IdentityUnavailable`] when process identity cannot be read.
-pub(crate) fn expand_path_tokens(value: &str) -> Result<String, Error> {
-    if !value.contains("%{uid}") && !value.contains("%{euid}") {
-        return Ok(value.to_owned());
-    }
-    let (real, effective) = process_identity()?;
-    Ok(value
-        .replace("%{uid}", &real.to_string())
-        .replace("%{euid}", &effective.to_string()))
-}
-
-/// Real and effective Linux and Android identities, without consulting ambient UID text.
-///
-/// # Errors
-///
-/// Returns [`Error::IdentityUnavailable`] for unsupported or unavailable procfs.
-#[cfg(any(target_os = "linux", target_os = "android"))]
-pub(crate) fn process_identity() -> Result<(u32, u32), Error> {
-    let status =
-        fs::read_to_string("/proc/self/status").map_err(|_io| Error::IdentityUnavailable)?;
-    let mut ids = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Uid:"))
-        .ok_or(Error::IdentityUnavailable)?
-        .split_whitespace();
-    let real = ids
-        .next()
-        .ok_or(Error::IdentityUnavailable)?
-        .parse()
-        .map_err(|_parse| Error::IdentityUnavailable)?;
-    let effective = ids
-        .next()
-        .ok_or(Error::IdentityUnavailable)?
-        .parse()
-        .map_err(|_parse| Error::IdentityUnavailable)?;
-    Ok((real, effective))
-}
-
-/// Platforms other than Linux and Android cannot infer identities for token expansion.
-///
-/// # Errors
-///
-/// Always returns [`Error::IdentityUnavailable`].
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-pub(crate) const fn process_identity() -> Result<(u32, u32), Error> {
-    Err(Error::IdentityUnavailable)
-}
-
-/// Replace a credential file using an exclusively created same-directory stage.
-///
-/// Unix staging is owner-only before the first write and never widens the
-/// destination's existing owner permissions. Windows callers must provide a
-/// directory with an owner-only ACL; std does not expose ACL construction.
-///
-/// # Errors
-///
-/// Returns filesystem errors from staging, writing, syncing or renaming.
-/// A Unix directory-sync error can occur after replacement has completed.
-/// Cleanup failures never replace the original error.
-pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    reject_symlink(path)?;
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut random = [0_u8; 16];
-    getrandom::fill(&mut random).map_err(io::Error::other)?;
-    let suffix = u128::from_be_bytes(random);
-    let temporary = parent.join(format!(".rskrb5-{suffix:032x}.tmp"));
-    let mut options = OpenOptions::new();
-    let _: &mut OpenOptions = options.write(true).create_new(true);
-    #[cfg(unix)]
-    let _: &mut OpenOptions = options.mode(0o600);
-    let mut file = options.open(&temporary)?;
-    let result = (|| {
-        #[cfg(unix)]
-        if let Ok(metadata) = fs::metadata(path) {
-            let mode = metadata.permissions().mode() & 0o600;
-            file.set_permissions(fs::Permissions::from_mode(mode))?;
-        }
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        reject_symlink(path)?;
-        fs::rename(&temporary, path)?;
-        Ok(())
-    })();
-    finish_private_stage(result, &temporary)?;
-    #[cfg(unix)]
-    fs::File::open(parent)?.sync_all()?;
-    Ok(())
-}
-
-/// Clean up a failed stage, preserving the primary error if removal also fails.
-///
-/// # Errors
-/// Returns the original staging result, never a secondary cleanup error.
-fn finish_private_stage(result: io::Result<()>, temporary: &Path) -> io::Result<()> {
-    if result.is_err() {
-        let _cleanup = fs::remove_file(temporary);
-    }
-    result
-}
-
-/// Reject only a final-component symlink; parent aliases remain supported.
-///
-/// # Errors
-///
-/// Returns `InvalidInput` for a symlink and propagates metadata errors except
-/// an absent final entry, which is admissible for exclusive creation.
-pub(crate) fn reject_symlink(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "credential destination is a symlink",
-        )),
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-/// Initialize a missing DIR primary without following or replacing an entry.
-///
-/// # Errors
-///
-/// Returns stage/write/sync or publication errors. An existing regular primary
-/// wins without replacement; existing symlinks are rejected.
-pub(crate) fn create_primary(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_primary_with(path, |file| file.write_all(bytes))
-}
-
-/// Stage a primary using the same fallible write boundary as production.
-///
-/// # Errors
-/// Returns write, sync, publication or cleanup errors, preserving the write cause.
-fn create_primary_with<F>(path: &Path, write: F) -> io::Result<()>
-where
-    F: FnOnce(&mut fs::File) -> io::Result<()>,
-{
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut random = [0_u8; 16];
-    getrandom::fill(&mut random).map_err(io::Error::other)?;
-    let temporary = parent.join(format!(
-        ".rskrb5-primary-{:032x}.tmp",
-        u128::from_be_bytes(random)
-    ));
-    let mut options = OpenOptions::new();
-    let _: &mut OpenOptions = options.write(true).create_new(true);
-    #[cfg(unix)]
-    let _: &mut OpenOptions = options.mode(0o600);
-    let mut file = options.open(&temporary)?;
-    let result = (|| {
-        write(&mut file)?;
-        file.sync_all()?;
-        drop(file);
-        match fs::hard_link(&temporary, path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => reject_symlink(path),
-            Err(error) => Err(error),
-        }
-    })();
-    let cleanup = fs::remove_file(&temporary);
-    result?;
-    cleanup?;
-    #[cfg(unix)]
-    fs::File::open(parent)?.sync_all()?;
-    Ok(())
 }

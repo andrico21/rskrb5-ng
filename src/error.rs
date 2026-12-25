@@ -1162,7 +1162,7 @@ pub enum Extensions {
         interface: Interface,
         /// The provider id.
         id: String,
-        /// The bound.
+        /// The bound that was exceeded: a number of entries or of bytes.
         limit: usize,
     },
     /// A preauthentication session ran out of rounds.
@@ -3430,9 +3430,12 @@ pub enum Routing {
         /// What is wrong with it.
         reason: &'static str,
     },
-    /// A certificate identity is empty or larger than the bound.
-    #[error("a certificate identity holds 1 to {max} DER bytes")]
-    CertificateSize {
+    /// A certificate identity is empty.
+    #[error("a certificate identity is empty")]
+    EmptyCertificate,
+    /// A certificate identity is larger than the bound.
+    #[error("a certificate identity exceeds {max} DER bytes")]
+    CertificateTooLarge {
         /// The bound in bytes.
         max: usize,
     },

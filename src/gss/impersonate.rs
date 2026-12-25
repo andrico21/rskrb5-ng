@@ -104,9 +104,12 @@ pub(super) async fn acquire(
     user: &Name,
     config: &Config,
 ) -> Result<Credential, Error> {
-    use crate::routing::{
-        CertificateIdentity,
-        impersonation::{DelegationOptions, S4uIdentity},
+    use crate::{
+        error::Routing,
+        routing::{
+            CertificateIdentity,
+            impersonation::{DelegationOptions, S4uIdentity},
+        },
     };
 
     let mut client = impersonator_client(impersonator, config)?;
@@ -117,8 +120,12 @@ pub(super) async fn acquire(
                 .as_ref()
                 .map_or_else(String::new, |name| name.principal().realm.clone());
             S4uIdentity::Certificate(
-                CertificateIdentity::new(certificate.to_vec(), realm).map_err(|_invalid| {
-                    Error::BadName("a certificate an S4U2Self request cannot carry")
+                CertificateIdentity::new(certificate.to_vec(), realm).map_err(|invalid| {
+                    if matches!(invalid, Routing::EmptyRealm) {
+                        Error::NoCredential("the impersonator's name has no realm")
+                    } else {
+                        Error::BadName("a certificate an S4U2Self request cannot carry")
+                    }
                 })?,
             )
         }

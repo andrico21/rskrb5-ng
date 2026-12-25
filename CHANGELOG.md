@@ -112,7 +112,18 @@ Extension points and exchanges:
 - `extensions::Registry`: registered pre-authentication mechanisms, credential
   stores (`Registry::install_stores`), KDC locators, host-to-realm mappers,
   cache selectors and local-authorization modules, ordered by the profile's
-  `[plugins]` `module` entries (FU-EXT-P03, FU-EXT-P06).
+  `[plugins]` `module` entries (FU-EXT-P03, FU-EXT-P06). The built-in
+  `k5identity` cache selector reads a `.k5identity` line of at most 255 bytes
+  before its trailing blanks, never matches a line that holds a NUL byte
+  (FU-EXT-P19), and matches a pattern as glibc `fnmatch` does in the C locale,
+  a malformed bracket included: a single-byte collating symbol or equivalence
+  class matches its byte (FU-EXT-P12, FU-EXT-P14, FU-EXT-P15, FU-DOC-P176). Its
+  realm, service or host constraint never matches a server text that holds a
+  NUL byte (FU-EXT-P17), and the built-in `hostname` selector never chooses a
+  cache whose realm is empty (FU-EXT-P16), nor any cache for a host that holds
+  a NUL byte (FU-EXT-P18). A preauthentication mechanism answer with more than
+  16 entries (`MAX_PADATA_OUTPUTS`) is `OutputTooLarge` naming that bound
+  (FU-EXT-P10).
 - The stepwise exchange engine `client::stepwise` (`InitCreds`, `TicketCreds`,
   `Responder`, `drive`, `drive_tokio`) runs every login, with prompts through a
   responder (FU-CLI-P01, FU-CLI-P02).
@@ -139,7 +150,14 @@ Pre-authentication and tickets:
   FU-PKI-P01). `pkinit_cert_match` is effective under the `pkinit` leaf with a
   bounded `regex` engine: a malformed rule is an error, more than one matching
   identity is `AmbiguousCertificates`, and without rules exactly one identity
-  must be configured (FU-PKI-P04, FU-PKI-P05).
+  must be configured (FU-PKI-P04, FU-PKI-P05). An RSA certificate or CMS signer
+  key whose modulus has fewer than 2,048 bits (`MIN_RSA_BITS`) is refused
+  (FU-PKI-P12). PKINIT verifies an RSA signature on a certificate, a CRL or the
+  KDC's SignedData only under a key whose SPKI algorithm is `rsaEncryption`:
+  the KDC's SignedData under a signer key restricted to RSASSA-PSS
+  (`id-RSASSA-PSS`) or to another use is `UnsupportedAlgorithm`, a certificate
+  issued under such a key has no path to an anchor, and a CRL signed under it
+  is not used, as MIT krb5 through OpenSSL refuses such a key (FU-PKI-P13).
 - `[realms] disable_encrypted_timestamp` is honoured by every exchange
   (FU-SPK-P01).
 - KDC discovery: DNS URI and SRV records, sites, TXT realm lookup and
@@ -157,6 +175,12 @@ Pre-authentication and tickets:
   resource-based constrained delegation (`client::Tokio::delegate`,
   `s4u2self_identity`), and `verify_init_creds`
   (`routing::init_creds::VerifyOptions`; FU-RTE-P01, FU-IOP-P11, FU-IOP-P12).
+  `routing::CertificateIdentity::new`, the certificate form of an S4U2Self
+  identity, refuses an empty certificate as
+  `error::Routing::EmptyCertificate` and one larger than
+  `CertificateIdentity::MAX_CERTIFICATE_BYTES` (65,536 bytes) as
+  `error::Routing::CertificateTooLarge { max }`, which carries that bound
+  (FU-RTE-P05).
 - Host-name canonicalization is an explicit operation:
   `CanonicalizationPolicy::acquire` with a `HostNamePolicy` that approves each
   canonical name, used by `client::Tokio::get_host_service_ticket`,
@@ -196,7 +220,10 @@ GSS-API, service and messages:
   IOV header, trailer, padding, stream or MIC buffers are refused with
   `Gss::BadIov`. A desired name selects its cache from the collection, also
   under an explicit `ccache` store key, where MIT reads only the named cache
-  (FU-GSX-P03, FU-GSX-P06).
+  (FU-GSX-P03, FU-GSX-P06). `gss::Credential::acquire_impersonate_name`
+  refuses a certificate name that an `S4U2Self` request cannot carry (an empty
+  one) with `BadName`, and another certificate name with `NoCredential` when
+  the impersonator's name has an empty realm (FU-GSS-P15).
 - Verified AD-CAMMAC authentication indicators: the `auth-indicators` name
   attribute, `ValidatedApReq::auth_indicators` and the multivalue
   `NameAttribute::values`. A CAMMAC whose service verifier is absent or does not
@@ -2286,103 +2313,132 @@ Further behaviour changes of this release:
   not for the whole read. At most 4 reads of the file by calls polled in a
   Tokio runtime run at once in a process: a further call waits for a permit
   before it asks the pool for a thread, and a permit stays with its read until
-  the read ends, also when its call is dropped, so 4 reads that never end (a
-  hosts file whose open or read blocks) make every later call polled in a
-  runtime that has to read the file wait. Where the OS refuses the pool a
-  thread while the pool has none yet (or for a reason that is not temporary),
-  the spawn panics, and the call catches that panic and reads the file on the
-  polling thread (the default panic hook still prints the message of that
-  panic, and a build that aborts on a panic cannot catch it); where the pool
-  already has a thread, a temporary refusal panics nothing and the read waits
-  in the queue of the pool until that thread is free. A call polled outside a
-  Tokio runtime reads the file on the polling thread and takes no permit, and a
-  read that the pool does not complete is an empty table. A host that it lists
-  is named by the first name of the first line that lists it and, with `rdns`,
-  by the first name of the first line that lists the address of that line; an
-  address that it lists is named, with `rdns`, by the first name of the first
-  line that lists the address, not by a PTR question; and no DNS question is
-  sent for either. The resolver is made by the first lookup that has use for
-  it, so a call that has no use for the resolver builds none and cannot fail
-  for want of one: where the system resolver cannot be built (on Linux, where
-  `/etc/resolv.conf` is missing or lists no name server), a host that the hosts
-  file lists, an address that it lists, an IP literal that `rdns` does not look
-  up (and `::`, which is named by nothing) and a name that forms no DNS name
-  are still answered, and a lookup that has use for the resolver, whether DNS
-  or the resolver's own zones (below) answer it, ends with
-  `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4 address
-  that it maps are one address in the file, and for an IPv4 address a `::1`
-  line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a
-  line for the family of the query; the rule is one way, so a `127.0.0.1` line
-  does not list `::1`, nor a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible
-  address (`::10.0.0.4`) is an address of its own in the file. The PTR question
-  for an address that the file does not list is asked for the IPv4 address of a
-  mapped address and of an IPv4-compatible one other than `::1`
-  (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as
-  `glibc` asks it; `::` is named by nothing: no line and no question. A first
-  name that is no host name leaves the host as it is, and so does a CNAME
-  target or a PTR name of a DNS answer that is none. A name is a host name when
-  no label is empty or holds a byte other than a letter, a digit, a hyphen or
-  an underscore, and the first label does not start with a hyphen: `glibc`
-  refuses the same DNS names (`res_hnok`), and it gives a hosts-table name
-  whatever it is. A hosts-table name must also have no label that starts with a
-  hyphen: it is read by the rule that forms the names this crate asks. Any
-  other address is named by the first PTR record of the DNS answer.
-  `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed
-  address on the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD,
-  SUSE, Docker, Kubernetes, WSL and cloud-init and on the file of the Gentoo
-  handbook, and for a listed host on all of them except the cloud-init SUSE
-  template, which lists `localhost` under `127.0.0.1` and `::1`; and they
-  compare a host written with its root dot (`kdc.`) as text, so that it finds
-  no entry, as here. A host of more than 253 bytes of text (the root dot not
-  counted) is never looked up, and a host of 253 bytes written with its root
-  dot is, as for `glibc`; the bytes are those of the UTF-8 text, not the
-  characters of the host and not the wire bytes of its DNS name after IDNA, so
-  a host of 95 characters (90 CJK characters and 5 dots: 275 bytes of text) is
-  never looked up even when its DNS name is under 255 wire bytes (215 for the
-  one measured), and a non-ASCII host of at most 253 bytes is looked up in its
-  `xn--` form, for which `glibc` sends no question. The names differ where the
-  file lists a host under several addresses: this takes the first line of the
-  file, `glibc` sorts the addresses by RFC 6724 and takes the first, `::1`
-  before `127.0.0.1` on the host measured, which with `rdns` can name the host
-  by another line; a name has several address records: this names it by the
-  first address of the resolver's answer (AAAA before A, then the order of the
-  answer) and, with `rdns`, asks the PTR question of that address, `glibc`
-  sorts the addresses by RFC 6724 (an address with no route last, then the
-  longest matching prefix) and names the host by the first, so with `rdns` the
-  PTR question can be about another address; the first line of the file starts
-  with a byte-order mark: this reads it, `glibc` does not; a host name is
-  purely numeric (`456`): `glibc` reads it as an address; the first name of a
-  line is no host name (`10.0.0.13 *.wild.example plain`, a first name that
-  holds a backslash, a first name with a label that starts with a hyphen):
-  `glibc` gives its bytes, this leaves the host as it is; a line lists an
-  address without a name: `glibc` names the address by the empty name with
-  `rdns`, this ignores the line; a name holds non-ASCII text: it is named as
-  the resolver's name type maps it, in its `xn--` form or in ASCII where the
-  mapping gives ASCII, as for the Kelvin sign U+212A, which gives `k`, where
-  `glibc` gives the bytes; the host forms no DNS name (for example a label that
-  starts with a hyphen): it is never looked up, so the file is not consulted
-  for it; a CNAME target or a PTR name is the root: `glibc` gives the root name
-  `.`, which MIT's trailing-dot removal turns into the empty name
-  (`sn2princ.c:139-143`), and this leaves the host or the address as it is; a
-  loopback address that the file does not list (127/8, `::1`, and the mapped
-  and compatible forms of a 127/8 address) or a host that is `localhost` or
-  below `.localhost` and is not listed (`localhost.`, `foo.localhost`) is
-  looked up with `rdns`: the resolver's own special-use zones (RFC 6761) answer
-  it from the resolver, with no packet on the network, whatever the file says
-  (the resolver is still built, for a host with or without `rdns`, so this ends
-  with `Error::DnsResolverConfig` where none can be built): the address is
-  named `localhost` (`127.0.0.2`) and the host by the file's name for `::1`,
-  the first address of the zone's answer (`localhost` on the Debian file,
-  `ip6-localhost` on the Ubuntu and WSL files, the host's own name on a
-  cloud-init file whose `::1` line starts with it), where `glibc` keeps the
-  address or the host or asks DNS; the file cannot be read, is not UTF-8 or is
-  larger than 16 MiB: this takes an empty table (a Latin-1 comment is enough to
-  make a file not UTF-8, and `glibc` reads such a file), and every lookup goes
-  to DNS; and the order of the sources is fixed, the file and then DNS:
-  `getaddrinfo` takes it from `/etc/nsswitch.conf` (`hosts: dns` ignores the
-  file), and `host.conf` and `HOSTALIASES` are not read. The DNS questions of
-  `CanonicalizationPolicy::expand` (and so of `candidates` and `acquire`) go to
-  the explicit DNS server of the `Tokio` transport that is passed
+  the read ends, also when its call is dropped while the read runs, so 4 reads
+  that never end (a hosts file whose open or read blocks) make every later call
+  polled in a runtime that has to read the file wait. A call whose runtime's
+  blocking pool has no free thread (none of its threads is idle and it already
+  runs `max_blocking_threads` of them, so that it queues the read instead of
+  starting a thread) holds its permit while its read waits in the queue of that
+  pool, so the calls of other runtimes can wait for that pool too, and a call
+  dropped before a thread of the pool has taken its read gives its permit back
+  at once, and that read is not made, but such a call leaves one empty task in
+  the queue of that pool until a thread of the pool is free (about 500 bytes,
+  measured in a debug build on Linux), so a caller that drops and retries calls
+  while the pool stays busy grows that queue without bound. A call made through
+  `Handle::block_on` on a thread of the blocking pool of the runtime that polls
+  it (in a `spawn_blocking` task, for example), while every other thread of
+  that pool is busy and the pool already runs `max_blocking_threads` threads,
+  waits for itself: its read waits in the queue, with its permit, until another
+  thread of the pool is free, and where none ever is (a pool of one thread, as
+  `max_blocking_threads(1)` makes it, or one whose other threads, up to its
+  `max_blocking_threads`, never end), the call never ends and holds one of the
+  4 permits for ever, so 4 such calls make every later call polled in a runtime
+  that has to read the file wait; a pool that runs fewer threads than its
+  `max_blocking_threads` starts another thread for the read where the OS gives
+  it one, and the call ends. Where the OS refuses the pool a thread while the
+  pool has no thread at that moment (none started yet, or all ended after their
+  keep-alive), or for a reason that is not temporary, the spawn panics; the
+  call catches any panic of the spawn, that one and a panic of the runtime's
+  own thread-name callback (`thread_name_fn`, called when the pool starts a
+  thread), and reads the file on the polling thread, unless a thread of the
+  pool has already taken the read from the queue, whose table the call then
+  answers (the default panic hook still prints the message of that panic, and a
+  build that aborts on a panic cannot catch it); where the pool has a thread at
+  that moment, a temporary refusal panics nothing and the read waits in the
+  queue of the pool until that thread is free. A call polled outside a Tokio
+  runtime reads the file on the polling thread and takes no permit, and a read
+  that the pool does not complete is an empty table. A shutdown of the runtime
+  cancels a read that still waits in the queue of the pool, whose permit is
+  then given back, and a read that has started runs to its end: dropping the
+  runtime waits for it, so a read that never ends makes the drop of the runtime
+  never end, `shutdown_background` returns without it, and `shutdown_timeout`
+  waits for it at most for its duration; a read that outlives the return keeps
+  its permit until it ends. A host that it lists is named by the first name of
+  the first line that lists it and, with `rdns`, by the first name of the first
+  line that lists the address of that line; an address that it lists is named,
+  with `rdns`, by the first name of the first line that lists the address, not
+  by a PTR question; and no DNS question is sent for either. The resolver is
+  made by the first lookup that has use for it, so a call that has no use for
+  the resolver builds none and cannot fail for want of one: where the system
+  resolver cannot be built (on Linux, where `/etc/resolv.conf` is missing or
+  lists no name server), a host that the hosts file lists, an address that it
+  lists, an IP literal that `rdns` does not look up (and `::`, which is named
+  by nothing) and a name that forms no DNS name are still answered, and a
+  lookup that has use for the resolver, whether DNS or the resolver's own zones
+  (below) answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped IPv6
+  address and the IPv4 address that it maps are one address in the file, and
+  for an IPv4 address a `::1` line (in any spelling of `::1`) also lists
+  `127.0.0.1`, as `glibc` reads a line for the family of the query; the rule is
+  one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line
+  `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an address
+  of its own in the file. The PTR question for an address that the file does
+  not list is asked for the IPv4 address of a mapped address and of an
+  IPv4-compatible one other than `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`:
+  `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it; `::` is named by
+  nothing: no line and no question. A first name that is no host name leaves
+  the host as it is, and so does a CNAME target or a PTR name of a DNS answer
+  that is none. A name is a host name when no label is empty or holds a byte
+  other than a letter, a digit, a hyphen or an underscore, and the first label
+  does not start with a hyphen: `glibc` refuses the same DNS names
+  (`res_hnok`), and it gives a hosts-table name whatever it is. A hosts-table
+  name must also have no label that starts with a hyphen: it is read by the
+  rule that forms the names this crate asks. Any other address is named by the
+  first PTR record of the DNS answer. `getaddrinfo` and `getnameinfo` of
+  `glibc` give the same names for a listed address on the stock hosts files of
+  Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes, WSL and
+  cloud-init and on the file of the Gentoo handbook, and for a listed host on
+  all of them except the cloud-init SUSE template, which lists `localhost`
+  under `127.0.0.1` and `::1`; and they compare a host written with its root
+  dot (`kdc.`) as text, so that it finds no entry, as here. A host of more than
+  253 bytes of text (the root dot not counted) is never looked up, and a host
+  of 253 bytes written with its root dot is, as for `glibc`; the bytes are
+  those of the UTF-8 text, not the characters of the host and not the wire
+  bytes of its DNS name after IDNA, so a host of 95 characters (90 CJK
+  characters and 5 dots: 275 bytes of text) is never looked up even when its
+  DNS name is under 255 wire bytes (215 for the one measured), and a non-ASCII
+  host of at most 253 bytes is looked up in its `xn--` form, for which `glibc`
+  sends no question. The names differ where the file lists a host under several
+  addresses: this takes the first line of the file, `glibc` sorts the addresses
+  by RFC 6724 and takes the first, `::1` before `127.0.0.1` on the host
+  measured, which with `rdns` can name the host by another line; a name has
+  several address records: this names it by the first address of the resolver's
+  answer (AAAA before A, then the order of the answer) and, with `rdns`, asks
+  the PTR question of that address, `glibc` sorts the addresses by RFC 6724 (an
+  address with no route last, then the longest matching prefix) and names the
+  host by the first, so with `rdns` the PTR question can be about another
+  address; the first line of the file starts with a byte-order mark: this reads
+  it, `glibc` does not; a host name is purely numeric (`456`): `glibc` reads it
+  as an address; the first name of a line is no host name (`10.0.0.13
+  *.wild.example plain`, a first name that holds a backslash, a first name with
+  a label that starts with a hyphen): `glibc` gives its bytes, this leaves the
+  host as it is; a line lists an address without a name: `glibc` names the
+  address by the empty name with `rdns`, this ignores the line; a name holds
+  non-ASCII text: it is named as the resolver's name type maps it, in its
+  `xn--` form or in ASCII where the mapping gives ASCII, as for the Kelvin sign
+  U+212A, which gives `k`, where `glibc` gives the bytes; the host forms no DNS
+  name (for example a label that starts with a hyphen): it is never looked up,
+  so the file is not consulted for it; a CNAME target or a PTR name is the
+  root: `glibc` gives the root name `.`, which MIT's trailing-dot removal turns
+  into the empty name (`sn2princ.c:139-143`), and this leaves the host or the
+  address as it is; a loopback address that the file does not list (127/8,
+  `::1`, and the mapped and compatible forms of a 127/8 address) or a host that
+  is `localhost` or below `.localhost` and is not listed (`localhost.`,
+  `foo.localhost`) is looked up with `rdns`: the resolver's own special-use
+  zones (RFC 6761) answer it from the resolver, with no packet on the network,
+  whatever the file says (the resolver is still built, for a host with or
+  without `rdns`, so this ends with `Error::DnsResolverConfig` where none can
+  be built): the address is named `localhost` (`127.0.0.2`) and the host by the
+  file's name for `::1`, the first address of the zone's answer (`localhost` on
+  the Debian file, `ip6-localhost` on the Ubuntu and WSL files, the host's own
+  name on a cloud-init file whose `::1` line starts with it), where `glibc`
+  keeps the address or the host or asks DNS; the file cannot be read, is not
+  UTF-8 or is larger than 16 MiB: this takes an empty table (a Latin-1 comment
+  is enough to make a file not UTF-8, and `glibc` reads such a file), and every
+  lookup goes to DNS; and the order of the sources is fixed, the file and then
+  DNS: `getaddrinfo` takes it from `/etc/nsswitch.conf` (`hosts: dns` ignores
+  the file), and `host.conf` and `HOSTALIASES` are not read. The DNS questions
+  of `CanonicalizationPolicy::expand` (and so of `candidates` and `acquire`) go
+  to the explicit DNS server of the `Tokio` transport that is passed
   (`Tokio::with_dns_server`) when one is set, and to the system's name servers
   when it is not. The resolver of the discovery of servers (URI and SRV
   records) reads the file too, without a bound, and takes an empty table when
@@ -2407,7 +2463,9 @@ Further behaviour changes of this release:
   FU-DOC-P120, FU-DOC-P121, FU-DOC-P122, FU-DOC-P123, FU-DOC-P124, FU-DOC-P125,
   FU-DOC-P126, FU-DOC-P127, FU-TST-P84, FU-DOC-P128, FU-DOC-P129, FU-DOC-P130,
   FU-DOC-P131, FU-DSC-P70, FU-DOC-P144, FU-DOC-P145, FU-DOC-P143, FU-DSC-P71,
-  FU-DSC-P72, FU-TST-P92, FU-DOC-P142, FU-DOC-P146, FU-TST-P91, FU-TST-P93).
+  FU-DSC-P72, FU-TST-P92, FU-DOC-P142, FU-DOC-P146, FU-TST-P91, FU-TST-P93,
+  FU-DSC-P73, FU-DSC-P74, FU-DOC-P158, FU-DOC-P160, FU-DOC-P169, FU-DOC-P170,
+  FU-DOC-P173, FU-DOC-P180, FU-DOC-P181).
 - Password-server discovery propagates SRV lookup errors other than absence,
   so a resolver failure no longer selects the `_kerberos-adm` hosts; MIT
   swallows every SRV error there (FU-DSC-P04).
@@ -2444,6 +2502,11 @@ Further behaviour changes of this release:
   replies (AS-REP, TGS-REP, KRB-ERROR, its METHOD-DATA, `PA-FX-FAST` reply and
   `KrbFastResponse`). The raw `messages::decode_der` keeps its documented
   contract and returns the first value of a longer input (FU-DEP-P02).
+- `Config::resolve_realm` gives no `[domain_realm]` realm for a host that holds
+  a NUL byte, `discovery::realm::HostRealmResolver` asks no module for such a
+  host, and an `auth_to_local` `RULE` whose selection string holds a NUL byte
+  does not apply, like a rule whose regular expression does not match (alone it
+  gives `NoTranslation`); MIT uses the text before the NUL (FU-CFG-P07).
 
 ### Lint compliance
 

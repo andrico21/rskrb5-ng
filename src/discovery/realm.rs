@@ -57,7 +57,9 @@ impl<'config> HostRealmResolver<'config> {
     ///
     /// The modules are asked in `[plugins] hostrealm` order: the registered
     /// mappers, then the built-in `profile` module (`[domain_realm]`); the
-    /// built-in `dns` and `domain` modules map no host here.
+    /// built-in `dns` and `domain` modules map no host here. A host that holds
+    /// a NUL byte has no realm and no module is asked, where MIT uses the text
+    /// before the NUL (`hostrealm.c:361-398`).
     ///
     /// # Errors
     ///
@@ -94,7 +96,9 @@ impl<'config> HostRealmResolver<'config> {
     /// of `n` (default `-1`, off), the domain of the host and `n` of its parents
     /// that are realms (a realm is a name that has servers), and in any case the
     /// host's parent domain in upper case. The modules are asked in
-    /// `[plugins] hostrealm` order.
+    /// `[plugins] hostrealm` order. A host that holds a NUL byte has no realm
+    /// and no module is asked, where MIT uses the text before the NUL
+    /// (`hostrealm.c:400-418`).
     ///
     /// # Security
     ///
@@ -107,12 +111,13 @@ impl<'config> HostRealmResolver<'config> {
     /// that fails other than by finding no record, and [`Error::DnsResolverConfig`] when the TXT
     /// lookup (only with `dns_lookup_realm`, and never for an address literal) needs the system
     /// resolver and it cannot be built (without an explicit DNS server: the system resolver reads
-    /// `/etc/resolv.conf` on Linux and the other Unix systems but macOS and Android, the System
-    /// Configuration store on macOS and the network adapters on Windows, and cannot be built when
-    /// that configuration cannot be read, when the file lists no name server or the store has no
-    /// list of name servers or lists one that is no IP address, or when the last `search` or
-    /// `domain` directive of the file, a search domain of the store or the search list or the
-    /// domain of the adapters holds a name that the resolver refuses as a DNS name).
+    /// `/etc/resolv.conf` on Unix systems other than Apple's and Android, the System Configuration
+    /// store on Apple systems, the active network's link properties on Android, and on Windows the
+    /// adapters plus the computer's search list and domain, and cannot be built when that
+    /// configuration cannot be read, when the file lists no name server or the store has no list of
+    /// name servers or lists one that is no IP address, or when the last `search` or `domain`
+    /// directive of the file, a search domain of the store or the computer's search list or domain
+    /// on Windows holds a name that the resolver refuses as a DNS name).
     ///
     /// # Cancel safety
     ///
@@ -156,7 +161,8 @@ impl<'config> HostRealmResolver<'config> {
     /// Without those opt-ins this is the lookup the transport always made:
     /// `[domain_realm]`, then `default_realm`. A module that `[plugins] hostrealm`
     /// disables takes no part: `dns` (the TXT record), `domain` (the domain
-    /// search) and `profile` (`[domain_realm]` and `default_realm`).
+    /// search) and `profile` (`[domain_realm]` and `default_realm`). A host that
+    /// holds a NUL byte gets the default realm only.
     ///
     /// # Errors
     ///
@@ -209,15 +215,16 @@ impl<'config> HostRealmResolver<'config> {
     /// Returns [`Error::Locate`] for a failing mapper, [`Error::DnsSrvLookup`] for a TXT lookup
     /// that fails other than by finding no record, and [`Error::DnsResolverConfig`] when the `dns`
     /// module is asked (`dns_lookup_realm`) and the system resolver cannot be built (without an
-    /// explicit DNS server: the system resolver reads `/etc/resolv.conf` on Linux and the other
-    /// Unix systems but macOS and Android, the System Configuration store on macOS and the network
-    /// adapters on Windows, and cannot be built when that configuration cannot be read, when the
-    /// file lists no name server or the store has no list of name servers or lists one that is no
-    /// IP address, or when the last `search` or `domain` directive of the file, a search domain of
-    /// the store or the search list or the domain of the adapters holds a name that the resolver
-    /// refuses as a DNS name). The global `_kerberos` lookup builds the resolver whatever
-    /// `local_fqdn` is, so this arises for an address literal `local_fqdn` and for none as well,
-    /// where [`Self::fallback_realm`] never builds it for an address literal.
+    /// explicit DNS server: the system resolver reads `/etc/resolv.conf` on Unix systems other than
+    /// Apple's and Android, the System Configuration store on Apple systems, the active network's
+    /// link properties on Android, and on Windows the adapters plus the computer's search list and
+    /// domain, and cannot be built when that configuration cannot be read, when the file lists no
+    /// name server or the store has no list of name servers or lists one that is no IP address, or
+    /// when the last `search` or `domain` directive of the file, a search domain of the store or
+    /// the computer's search list or domain on Windows holds a name that the resolver refuses as a
+    /// DNS name). The global `_kerberos` lookup builds the resolver whatever `local_fqdn` is, so
+    /// this arises for an address literal `local_fqdn` and for none as well, where
+    /// [`Self::fallback_realm`] never builds it for an address literal.
     ///
     /// # Cancel safety
     ///
@@ -367,11 +374,14 @@ impl<'config> HostRealmResolver<'config> {
     }
 }
 
-/// `host` folded to lower case without a trailing dot (MIT `clean_hostname`), or `None` when it is
-/// empty or has more than `MAX_HOST_BYTES` (253) bytes of UTF-8 text, the root dot not counted.
+/// `host` folded to lower case without a trailing dot (MIT `clean_hostname`).
+///
+/// `None` when it is empty, holds a NUL byte (MIT takes the text before it, `hostrealm.c:361-418`)
+/// or has more than `MAX_HOST_BYTES` (253) bytes of UTF-8 text, the root dot not counted.
 fn clean(host: &str) -> Option<String> {
     let bare = host.strip_suffix('.').unwrap_or(host);
-    (!bare.is_empty() && bare.len() <= MAX_HOST_BYTES).then(|| bare.to_ascii_lowercase())
+    (!bare.is_empty() && bare.len() <= MAX_HOST_BYTES && !bare.contains('\0'))
+        .then(|| bare.to_ascii_lowercase())
 }
 
 /// Whether `name` looks like an IPv4 or IPv6 address (MIT `k5_is_numeric_address`,

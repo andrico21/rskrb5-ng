@@ -40,4 +40,11 @@ fn anonymous_reply_check_is_unavailable_without_the_leaf() {
         ),
         "an anonymous reply was accepted without the leaf"
     );
+    assert!(
+        matches!(
+            verify_anonymous(None, &key(), &key()),
+            Err(Error::Anonymous { reason: _ })
+        ),
+        "a reply without PA-PKINIT-KX was not refused as such without the leaf"
+    );
 }

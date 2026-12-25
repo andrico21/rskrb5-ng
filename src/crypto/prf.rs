@@ -10,6 +10,8 @@
 //! enctype, so the key bytes are never copied into a long-lived owner here.
 //! Returned values are [`Zeroizing`] owners. Like the rest of [`crate::crypto`],
 //! these primitives are policy-free: availability is not permission.
+//!
+//! [`Key`]: crate::crypto::prf::Key
 
 use core::fmt;
 

@@ -106,7 +106,7 @@ all = { level = "deny", priority = -1 }
 pedantic = { level = "deny", priority = -1 }
 nursery = { level = "deny", priority = -1 }
 cargo = { level = "deny", priority = -1 }
-# Every `restriction` lint except the documented exclusions (120 of 135)
+# Every `restriction` lint except the documented exclusions (120 of 137)
 absolute_paths = "deny"
 alloc_instead_of_core = "deny"
 allow_attributes = "deny"

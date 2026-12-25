@@ -22,7 +22,7 @@ use std::{
 use hickory_resolver::{TokioResolver, config::ResolveHosts, proto::rr};
 use tokio::{
     runtime::Handle,
-    sync::{Semaphore, SemaphorePermit},
+    sync::{Semaphore, SemaphorePermit, oneshot},
     task::JoinHandle,
 };
 
@@ -150,7 +150,13 @@ const MAX_HOSTS_READS: usize = 4;
 /// The permits of the reads of the hosts file, [`MAX_HOSTS_READS`] of them.
 ///
 /// One for the whole process, not one per runtime or per call: the memory and the cores that a read
-/// takes do not depend on the runtime that polls the call.
+/// takes do not depend on the runtime that polls the call. A permit is taken before the pool of
+/// that runtime is asked for a thread, so a call whose pool has no free thread (none of its threads
+/// is idle and it already runs `max_blocking_threads` of them, so that it queues the read instead
+/// of starting a thread) holds its permit while its read waits in the queue of that pool, and the
+/// calls of every other runtime that have to read wait for the permits that such calls hold; a
+/// call that is dropped before its read has started gives its permit back and leaves one empty task
+/// in the queue of the pool until a thread of the pool is free ([`table_on_pool`]).
 static HOSTS_READS: Semaphore = Semaphore::const_new(MAX_HOSTS_READS);
 
 /// The system hosts file, at the path that `Hosts::from_system` of `hickory-resolver` 0.26.3
@@ -376,23 +382,39 @@ where
     /// would stall every other task of the worker. The lookups in the table and its drop still run
     /// on the polling thread ([`CanonicalizationPolicy::expand`] gives the figures). A call polled
     /// with no runtime, which can still be answered by the table alone, reads on the polling
-    /// thread. A read that the pool does not complete (its task panicked or was cancelled by a
-    /// shutdown of the runtime) is an empty table, as a file that cannot be read is, and every
-    /// lookup then goes to DNS. When the OS refuses the pool a new thread, `spawn_blocking` panics
-    /// (`OS can't spawn worker thread`, tokio 1.54.1 `runtime/blocking/pool.rs:385-386`) only where
-    /// the pool has no thread yet or the refusal is not a temporary one (`WouldBlock`, `:488-499`
-    /// and `:752-754`): the call catches that panic and reads on the polling thread, as it does
-    /// with no runtime, so no panic reaches the caller (a build with `panic = "abort"` cannot catch
-    /// it, as no panic can be caught there; the default panic hook still prints its message). Where
-    /// the pool already has a thread and the refusal is temporary, nothing panics: the read waits
-    /// in the queue of the pool until a thread of the pool is free.
+    /// thread. A read that the pool does not complete (its task panicked, or a shutdown of the
+    /// runtime cancelled it while it still waited in the queue of the pool) is an empty table, as a
+    /// file that cannot be read is, and every lookup then goes to DNS. A read that has started runs
+    /// to its end: dropping the runtime waits for it, `shutdown_background` returns without it,
+    /// and `shutdown_timeout` waits for it at most for its duration; a read that outlives the
+    /// return keeps its permit until it ends. When the OS
+    /// refuses the pool a new thread, `spawn_blocking` panics (`OS can't spawn worker thread`,
+    /// tokio 1.54.1 `runtime/blocking/pool.rs:385-386`) only where the pool has no thread at that
+    /// moment (none started yet, or all ended after their keep-alive) or the refusal is not a
+    /// temporary one (`WouldBlock`, `:488-499` and `:752-754`); it also panics when the runtime's
+    /// thread-name callback (`thread_name_fn`, `:514`) panics as the pool starts a thread. The call
+    /// catches any panic of the spawn and reads on the polling thread, as it does with no runtime,
+    /// unless a thread of the pool has already taken the read from the queue, whose table the call
+    /// then answers ([`table_on_pool`]), so no panic reaches the caller (a build with
+    /// `panic = "abort"` cannot catch it, as no panic can be caught there; the default panic hook
+    /// still prints its message). Where the pool has a thread at that moment and the refusal is
+    /// temporary, nothing panics: the read waits in the queue of the pool until a thread of the
+    /// pool is free.
     ///
     /// At most [`MAX_HOSTS_READS`] reads of the hosts file for calls polled in a runtime run at
     /// once in the process, whatever the number of calls and of runtimes: a call that has to read
     /// waits for one of the permits of [`HOSTS_READS`] before it asks the pool for a thread, and
-    /// the permit stays with the read until it has ended ([`table_on_pool`]). A call polled with no
-    /// runtime reads on its own thread, which bounds it, and takes no permit and is not counted, so
-    /// it is never made to wait.
+    /// the permit stays with the read until it has ended ([`table_on_pool`]). A call whose pool has
+    /// no free thread (as [`HOSTS_READS`] says: none idle and `max_blocking_threads` of them
+    /// running) holds its permit while its read waits in the queue of that pool, so the calls of
+    /// other runtimes can wait for that pool too. A call made through `Handle::block_on` on a
+    /// thread of that pool, while every other thread of the pool is busy and the pool already runs
+    /// `max_blocking_threads` threads, waits for itself: its read waits in the queue, with its
+    /// permit, until another thread of the pool is free, and where none ever is, the call never
+    /// ends; a pool that runs fewer threads than its `max_blocking_threads` starts another thread
+    /// for the read where the OS gives it one, and the call ends. A call polled with no runtime
+    /// reads on its own thread, which bounds it, and takes no permit and is not counted, so it is
+    /// never made to wait.
     ///
     /// # Cancel safety
     ///
@@ -400,9 +422,12 @@ where
     /// while the read runs leaves no state behind and the result of the read is discarded. The
     /// reader is taken before it runs, so a `Sources` that outlived a dropped `hosts` future would
     /// hold an empty table; no caller does that, because one `expand_with_hosts` makes its sources
-    /// and drops them with its own future. Waiting for a permit is cancel-safe, and a call dropped
-    /// while its read runs on the pool leaves the permit with the read, which gives it back when
-    /// it has ended, so the bound holds under cancellation too.
+    /// and drops them with its own future. Waiting for a permit is cancel-safe, a call dropped
+    /// while its read waits in the queue of the pool takes the read back and gives the permit back
+    /// (it leaves one empty task in the queue of the pool until a thread of the pool is free, so
+    /// calls that are dropped and retried while the pool stays busy grow that queue without bound),
+    /// and a call dropped while its read runs on the pool leaves the permit with the read, which
+    /// gives it back when it has ended, so the bound holds under cancellation too.
     async fn hosts(&mut self) -> &HostsTable {
         if let Some(read) = self.table.take() {
             self.hosts = match Handle::try_current() {
@@ -429,12 +454,14 @@ where
     }
 }
 
-/// What the blocking pool is asked to run.
-type Work = Box<dyn FnOnce() -> HostsTable + Send>;
+/// What the blocking pool is asked to run: the read, if no one has taken it, whose table it sends
+/// to the call.
+type Work = Box<dyn FnOnce() + Send>;
 
 /// The reader of one call and the permit that bounds it: they travel together.
 struct Read<H> {
-    /// The permit of [`HOSTS_READS`], held until the read has ended; `None` only when the
+    /// The permit of [`HOSTS_READS`], held until the read has ended, or until its call is dropped
+    /// before a thread of the pool has taken the read ([`Reclaim`]); `None` only when the
     /// semaphore has been closed, which nothing does.
     permit: Option<SemaphorePermit<'static>>,
     /// Makes the table.
@@ -454,6 +481,24 @@ where
     }
 }
 
+/// The slot of the read of one call, held by that call.
+///
+/// Its drop takes back a read that no thread of the pool has taken, so that the permit of a call
+/// that is dropped while its read waits in the queue of the pool is given back at once, and the
+/// queued work finds nothing and reads nothing (it stays in the queue until a thread of the pool
+/// takes it). A read that a thread of the pool has taken is no longer in the slot and keeps its
+/// permit until it has ended.
+struct Reclaim<H>(Arc<Mutex<Option<Read<H>>>>);
+
+// Drop audit: the lock is held for one `Option::take` (the work of the pool holds it no longer),
+// and what is taken, the reader closure and the permit, is dropped with no I/O and no wait; a
+// poisoned lock is read as it is, so nothing panics.
+impl<H> Drop for Reclaim<H> {
+    fn drop(&mut self) {
+        drop(take(&self.0));
+    }
+}
+
 /// The read, once, out of `slot`; `None` when another holder of the slot took it first.
 fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
     slot.lock().unwrap_or_else(PoisonError::into_inner).take()
@@ -462,46 +507,76 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 /// The table that `reader` makes, on the pool that `spawn` hands the work to, under the bound of
 /// `reads`.
 ///
-/// When the spawn panics because the OS refuses the pool a thread (where the pool has no thread
-/// yet, or the refusal is not temporary), the table is made on the polling thread instead; where
-/// the pool already has a thread, a temporary refusal does not panic and the read waits in the
-/// queue of the pool for that thread. At most [`MAX_HOSTS_READS`] of the reads that `reads` counts
-/// run at once. The permit is taken BEFORE the pool is asked for a thread, so a burst of calls
-/// waits on the semaphore and holds no thread of the pool (512 at most, shared with every other
-/// user of `spawn_blocking`), and it travels with the read: it is released by the code that ran the
-/// reader, when the reader has ended. A permit held by the future of the call would be released at
-/// its drop while the closure that the pool runs went on, so a call that is dropped mid-read would
-/// make the bound false.
+/// When the spawn panics, because the OS refuses the pool a thread (where the pool has no thread at
+/// that moment, none started yet or all ended after their keep-alive, or the refusal is not
+/// temporary) or for another reason (a panic of the runtime's thread-name callback), the table is
+/// made on the polling thread instead, unless a thread of the pool has taken the queued read first,
+/// whose table is then the answer; where the pool has a thread at that moment, a temporary refusal
+/// does not panic and the read waits in the queue of the pool for that thread. At most
+/// [`MAX_HOSTS_READS`] of the reads that `reads` counts run at once. The permit is taken BEFORE the
+/// pool is asked for a thread, so a burst of calls waits on the semaphore and holds no thread of
+/// the pool (512 at most, shared with every other user of `spawn_blocking`), and it travels with
+/// the read: it is released by the code that ran the reader, when the reader has ended. A permit
+/// held by the future of the call would be released at its drop while the closure that the pool
+/// runs went on, so a call that is dropped mid-read would make the bound false. A read that waits
+/// in the queue of a pool with no free thread (as [`HOSTS_READS`] says) holds its permit while it
+/// waits, so the reads of other runtimes can wait for that pool. When the caller blocks a thread of
+/// that same pool (`Handle::block_on` in a `spawn_blocking` task) while every other thread of the
+/// pool is busy and the pool already runs `max_blocking_threads` threads, the read waits in the
+/// queue until another thread of the pool is free, and where none ever is, the call never ends and
+/// never gives its permit back; a pool that runs fewer threads than its `max_blocking_threads`
+/// starts another thread for the read where the OS gives it one, and the call ends.
 ///
 /// `spawn_blocking` of tokio 1.54.1 panics when the OS refuses the pool a thread and the pool has
 /// no thread or the refusal is not a temporary one (`OS can't spawn worker thread`,
-/// `runtime/blocking/pool.rs:381-388` and `:488-499`), and it does so after the task has been put
-/// in the queue of the pool, where it stays and runs when a thread of the pool becomes free. So the
-/// reader and its permit are not given to the pool: they stay in a slot that the pool's work
-/// empties when it runs, and the call empties when the spawn panicked, whichever comes first runs
-/// the reader and the other finds nothing (the queued work then neither reads nor holds a permit).
-/// A read that the pool does not complete (its task panicked or was cancelled by a shutdown of the
-/// runtime) is an empty table.
+/// `runtime/blocking/pool.rs:381-388` and `:488-499`), and when the runtime's thread-name callback
+/// panics as the pool starts a thread (`:514`), and it does so after the task has been put in the
+/// queue of the pool, where it stays and runs when a thread of the pool becomes free. So the reader
+/// and its permit are not given to the pool: they stay in a slot that the pool's work empties when
+/// it runs, and the call empties when the spawn panicked, whichever comes first runs the reader and
+/// the other finds nothing (the queued work then neither reads nor holds a permit). The work sends
+/// the table it read to the call through a channel whose sender only the work holds, and the call
+/// waits for it after a spawn that returned, and after a spawn that panicked when it finds the slot
+/// empty: a thread of the pool has then taken the read, and its table is the answer, not an empty
+/// one. That wait ends when the read ends: the work that emptied the slot is running, and it sends
+/// the table when the reader returns or, when the reader unwinds, drops the sender, which ends the
+/// wait with an empty table; a reader that never returns (a hosts file whose open or read blocks)
+/// keeps the call waiting, as it does after a spawn that returned. A read that no thread took is
+/// still in the slot and is read by the call itself, so the call never waits for a thread that may
+/// never come. A read that the pool does not complete (its task panicked, or a shutdown of the
+/// runtime cancelled it while it still waited in the queue of the pool, which drops the work and
+/// its sender) is an empty table. A read that has started runs to its end: dropping the runtime
+/// waits for it (tokio joins the threads of the pool), `shutdown_background` returns without it,
+/// and `shutdown_timeout` waits for it at most for its duration; a read that outlives the return
+/// keeps its permit until it ends.
 ///
 /// # Cancel safety
 ///
-/// cancel-safe: a call dropped while it waits for the permit holds none, and a call dropped after
-/// the pool has the work leaves the work to end on its own, with its permit.
+/// cancel-safe: a call dropped while it waits for the permit holds none; a call dropped while its
+/// read waits in the queue of the pool takes the read back from the slot, which gives the permit
+/// back, and the queued work then reads nothing but stays in the queue of the pool until a thread
+/// of the pool is free, one empty task for each such call, without bound; a call dropped after a
+/// thread of the pool has taken the read leaves the read to end on its own, with its permit.
 async fn table_on_pool<H, S>(reads: &'static Semaphore, reader: H, spawn: S) -> HostsTable
 where
     H: FnOnce() -> HostsTable + Send + 'static,
-    S: FnOnce(Work) -> JoinHandle<HostsTable>,
+    S: FnOnce(Work) -> JoinHandle<()>,
 {
     let permit = reads.acquire().await.ok();
-    let slot = Arc::new(Mutex::new(Some(Read { permit, reader })));
-    let pooled = Arc::clone(&slot);
-    let work: Work = Box::new(move || take(&pooled).map_or_else(HostsTable::default, Read::run));
-    match catch_unwind(AssertUnwindSafe(|| spawn(work))) {
-        Ok(handle) => {
-            drop(slot);
-            handle.await.unwrap_or_default()
+    let slot = Reclaim(Arc::new(Mutex::new(Some(Read { permit, reader }))));
+    let pooled = Arc::clone(&slot.0);
+    let (sender, table) = oneshot::channel();
+    let work: Work = Box::new(move || {
+        if let Some(read) = take(&pooled) {
+            let _unwaited = sender.send(read.run());
         }
-        Err(_refused) => take(&slot).map_or_else(HostsTable::default, Read::run),
+    });
+    match catch_unwind(AssertUnwindSafe(|| spawn(work))) {
+        Ok(_detached) => table.await.unwrap_or_default(),
+        Err(_refused) => match take(&slot.0) {
+            Some(read) => read.run(),
+            None => table.await.unwrap_or_default(),
+        },
     }
 }
 
@@ -700,52 +775,77 @@ impl CanonicalizationPolicy {
     /// file stalls the other tasks of the worker for that long, not for the whole read. At most 4
     /// reads of the file by calls polled in a Tokio runtime run at once in a process: a further
     /// call waits for a permit before it asks the pool for a thread, and a permit stays with its
-    /// read until the read ends, also when its call is dropped, so 4 reads that never end (a hosts
-    /// file whose open or read blocks) make every later call polled in a runtime that has to read
-    /// the file wait. Where the OS refuses the pool a thread while the pool has none yet (or for a
-    /// reason that is not temporary), the spawn panics, and the call catches that panic and reads
-    /// the file on the polling thread (the default panic hook still prints the message of that
-    /// panic, and a build that aborts on a panic cannot catch it); where the pool already has a
-    /// thread, a temporary refusal panics nothing and the read waits in the queue of the pool until
-    /// that thread is free. A call polled outside a Tokio runtime reads the file on the polling
-    /// thread and takes no permit, and a read that the pool does not complete is an empty table. A
-    /// host that it lists is named by the first name of the first line that lists it and, with
-    /// `rdns`, by the first name of the first line that lists the address of that line; an address
-    /// that it lists is named, with `rdns`, by the first name of the first line that lists the
-    /// address, not by a PTR question; and no DNS question is sent for either. The resolver is made
-    /// by the first lookup that has use for it, so a call that has no use for the resolver builds
-    /// none and cannot fail for want of one: where the system resolver cannot be built (on Linux,
-    /// where `/etc/resolv.conf` is missing or lists no name server), a host that the hosts file
-    /// lists, an address that it lists, an IP literal that `rdns` does not look up (and `::`, which
-    /// is named by nothing) and a name that forms no DNS name are still answered, and a lookup that
-    /// has use for the resolver, whether DNS or the resolver's own zones (below) answer it, ends
-    /// with `Error::DnsResolverConfig`. An IPv4-mapped IPv6 address and the IPv4 address that it
-    /// maps are one address in the file, and for an IPv4 address a `::1` line (in any spelling of
-    /// `::1`) also lists `127.0.0.1`, as `glibc` reads a line for the family of the query; the rule
-    /// is one way, so a `127.0.0.1` line does not list `::1`, nor a `::1` line `::ffff:127.0.0.1`;
-    /// an IPv4-compatible address (`::10.0.0.4`) is an address of its own in the file. The PTR
-    /// question for an address that the file does not list is asked for the IPv4 address of a
-    /// mapped address and of an IPv4-compatible one other than `::1` (`::ffff:10.0.0.1`,
-    /// `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks it; `::` is named by
-    /// nothing: no line and no question. A first name that is no host name leaves the host as it
-    /// is, and so does a CNAME target or a PTR name of a DNS answer that is none. A name is a host
-    /// name when no label is empty or holds a byte other than a letter, a digit, a hyphen or an
-    /// underscore, and the first label does not start with a hyphen: `glibc` refuses the same DNS
-    /// names (`res_hnok`), and it gives a hosts-table name whatever it is. A hosts-table name must
-    /// also have no label that starts with a hyphen: it is read by the rule that forms the names
-    /// this crate asks. Any other address is named by the first PTR record of the DNS answer.
-    /// `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed address on the
-    /// stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker, Kubernetes, WSL
-    /// and cloud-init and on the file of the Gentoo handbook, and for a listed host on all of them
-    /// except the cloud-init SUSE template, which lists `localhost` under `127.0.0.1` and `::1`;
-    /// and they compare a host written with its root dot (`kdc.`) as text, so that it finds no
-    /// entry, as here. A host of more than 253 bytes of text (the root dot not counted) is never
-    /// looked up, and a host of 253 bytes written with its root dot is, as for `glibc`; the bytes
-    /// are those of the UTF-8 text, not the characters of the host and not the wire bytes of its
-    /// DNS name after IDNA, so a host of 95 characters (90 CJK characters and 5 dots: 275 bytes of
-    /// text) is never looked up even when its DNS name is under 255 wire bytes (215 for the one
-    /// measured), and a non-ASCII host of at most 253 bytes is looked up in its `xn--` form, for
-    /// which `glibc` sends no question. The names differ where
+    /// read until the read ends, also when its call is dropped while the read runs, so 4 reads that
+    /// never end (a hosts file whose open or read blocks) make every later call polled in a runtime
+    /// that has to read the file wait. A call whose runtime's blocking pool has no free thread
+    /// (none of its threads is idle and it already runs `max_blocking_threads` of them, so that it
+    /// queues the read instead of starting a thread) holds its permit while its read waits in the
+    /// queue of that pool, so the calls of other runtimes can wait for that pool too, and a call
+    /// dropped before a thread of the pool has taken its read gives its permit back at once, and
+    /// that read is not made, but such a call leaves one empty task in the queue of that pool until
+    /// a thread of the pool is free (about 500 bytes, measured in a debug build on Linux), so a
+    /// caller that drops and retries calls while the pool stays busy grows that queue without
+    /// bound. A call made through `Handle::block_on` on a thread of the blocking pool of the
+    /// runtime that polls it (in a `spawn_blocking` task, for example), while every other thread of
+    /// that pool is busy and the pool already runs `max_blocking_threads` threads, waits for
+    /// itself: its read waits in the queue, with its permit, until another thread of the pool is
+    /// free, and where none ever is (a pool of one thread, as `max_blocking_threads(1)` makes it,
+    /// or one whose other threads, up to its `max_blocking_threads`, never end), the call never
+    /// ends and holds one of the 4 permits for ever, so 4 such calls make every later call polled
+    /// in a runtime that has to read the file wait; a pool that runs fewer threads than its
+    /// `max_blocking_threads` starts another thread for the read where the OS gives it one, and
+    /// the call ends. Where the OS refuses the pool a thread while the pool has no thread at that
+    /// moment (none started yet, or all ended after their keep-alive), or for a reason that is not
+    /// temporary, the spawn panics; the call catches any panic of the spawn, that one and a panic
+    /// of the runtime's own thread-name callback (`thread_name_fn`, called when the pool starts a
+    /// thread), and reads the file on the polling thread, unless a thread of the pool has already
+    /// taken the read from the queue, whose table the call then answers (the default panic hook
+    /// still prints the message of that panic, and a build that aborts on a panic cannot catch it);
+    /// where the pool has a thread at that moment, a temporary refusal panics nothing and the read
+    /// waits in the queue of the pool until that thread is free. A call polled outside a Tokio
+    /// runtime reads the file on the polling thread and takes no permit, and a read that the pool
+    /// does not complete is an empty table. A shutdown of the runtime cancels a read that still
+    /// waits in the queue of the pool, whose permit is then given back, and a read that has started
+    /// runs to its end: dropping the runtime waits for it, so a read that never ends makes the drop
+    /// of the runtime never end, `shutdown_background` returns without it, and `shutdown_timeout`
+    /// waits for it at most for its duration; a read that outlives the return keeps its permit
+    /// until it ends. A host that it lists is named by the first name of
+    /// the first line that lists it and, with `rdns`, by the first name of the first line that
+    /// lists the address of that line; an address that it lists is named, with `rdns`, by the first
+    /// name of the first line that lists the address, not by a PTR question; and no DNS question is
+    /// sent for either. The resolver is made by the first lookup that has use for it, so a call
+    /// that has no use for the resolver builds none and cannot fail for want of one: where the
+    /// system resolver cannot be built (on Linux, where `/etc/resolv.conf` is missing or lists no
+    /// name server), a host that the hosts file lists, an address that it lists, an IP literal that
+    /// `rdns` does not look up (and `::`, which is named by nothing) and a name that forms no DNS
+    /// name are still answered, and a lookup that has use for the resolver, whether DNS or the
+    /// resolver's own zones (below) answer it, ends with `Error::DnsResolverConfig`. An IPv4-mapped
+    /// IPv6 address and the IPv4 address that it maps are one address in the file, and for an IPv4
+    /// address a `::1` line (in any spelling of `::1`) also lists `127.0.0.1`, as `glibc` reads a
+    /// line for the family of the query; the rule is one way, so a `127.0.0.1` line does not list
+    /// `::1`, nor a `::1` line `::ffff:127.0.0.1`; an IPv4-compatible address (`::10.0.0.4`) is an
+    /// address of its own in the file. The PTR question for an address that the file does not list
+    /// is asked for the IPv4 address of a mapped address and of an IPv4-compatible one other than
+    /// `::1` (`::ffff:10.0.0.1`, `::10.0.0.4`: `in-addr.arpa`, never `ip6.arpa`), as `glibc` asks
+    /// it; `::` is named by nothing: no line and no question. A first name that is no host name
+    /// leaves the host as it is, and so does a CNAME target or a PTR name of a DNS answer that is
+    /// none. A name is a host name when no label is empty or holds a byte other than a letter, a
+    /// digit, a hyphen or an underscore, and the first label does not start with a hyphen: `glibc`
+    /// refuses the same DNS names (`res_hnok`), and it gives a hosts-table name whatever it is. A
+    /// hosts-table name must also have no label that starts with a hyphen: it is read by the rule
+    /// that forms the names this crate asks. Any other address is named by the first PTR record of
+    /// the DNS answer. `getaddrinfo` and `getnameinfo` of `glibc` give the same names for a listed
+    /// address on the stock hosts files of Debian, Ubuntu, RHEL, Alpine, FreeBSD, SUSE, Docker,
+    /// Kubernetes, WSL and cloud-init and on the file of the Gentoo handbook, and for a listed host
+    /// on all of them except the cloud-init SUSE template, which lists `localhost` under
+    /// `127.0.0.1` and `::1`; and they compare a host written with its root dot (`kdc.`) as text,
+    /// so that it finds no entry, as here. A host of more than 253 bytes of text (the root dot not
+    /// counted) is never looked up, and a host of 253 bytes written with its root dot is, as for
+    /// `glibc`; the bytes are those of the UTF-8 text, not the characters of the host and not the
+    /// wire bytes of its DNS name after IDNA, so a host of 95 characters (90 CJK characters and 5
+    /// dots: 275 bytes of text) is never looked up even when its DNS name is under 255 wire bytes
+    /// (215 for the one measured), and a non-ASCII host of at most 253 bytes is looked up in its
+    /// `xn--` form, for which `glibc` sends no question. The names differ where
     ///
     /// - the file lists a host under several addresses: this takes the first line of the file,
     ///   `glibc` sorts the addresses by RFC 6724 and takes the first, `::1` before `127.0.0.1` on
@@ -824,12 +924,13 @@ impl CanonicalizationPolicy {
     /// # Errors
     ///
     /// Returns [`Error::DnsResolverConfig`] when a lookup has use for the resolver of `transport`
-    /// and it cannot be built (the system resolver reads `/etc/resolv.conf` on Linux and the other
-    /// Unix systems but macOS and Android, the System Configuration store on macOS and the network
-    /// adapters on Windows, and cannot be built when that configuration cannot be read, when the
-    /// file lists no name server or the store has no list of name servers or lists one that is no
-    /// IP address, or when the last `search` or `domain` directive of the file, a search domain of
-    /// the store or the search list or the domain of the adapters holds a name that the resolver
+    /// and it cannot be built (the system resolver reads `/etc/resolv.conf` on Unix systems other
+    /// than Apple's and Android, the System Configuration store on Apple systems, the active
+    /// network's link properties on Android, and on Windows the adapters plus the computer's search
+    /// list and domain, and cannot be built when that configuration cannot be read, when the file
+    /// lists no name server or the store has no list of name servers or lists one that is no IP
+    /// address, or when the last `search` or `domain` directive of the file, a search domain of the
+    /// store or the computer's search list or domain on Windows holds a name that the resolver
     /// refuses as a DNS name); no other failure is reported. The resolver is built by the first
     /// lookup that has use for it, so a call that has no use for the resolver builds none and
     /// cannot fail: a host that the hosts table lists, an address that it lists (with `rdns`), an
@@ -1021,6 +1122,7 @@ mod tests {
     use core::{
         cell::RefCell,
         error::Error,
+        future,
         net::{IpAddr, Ipv4Addr, SocketAddr},
         pin::{Pin, pin},
         sync::atomic::{AtomicUsize, Ordering},
@@ -1039,7 +1141,7 @@ mod tests {
     use hickory_resolver::proto::rr::Name;
     use tokio::{
         net::UdpSocket,
-        runtime::Handle,
+        runtime::{Builder, Handle},
         sync::{Semaphore, oneshot},
         task::JoinHandle,
         time::timeout,
@@ -2175,11 +2277,12 @@ mod tests {
     /// (reached only on failure), and an empty table is its answer when the message never comes.
     ///
     /// It is deterministic: the runtime of `#[tokio::test]` has one thread, which is the polling
-    /// thread, so the task can run only there and only when the call yields at its await of the
-    /// read; nothing about scheduling decides it. A read that holds the polling thread (inline, or
-    /// on a thread that the polling thread joins) never lets the task run. The reader holds a
-    /// permit of the bound for as long as the task needs to run; it waits for nothing that another
-    /// test could hold back.
+    /// thread, so the task can run only there and only when the call yields, at the latest at its
+    /// await of the read; nothing about scheduling decides it. A read that holds the polling thread
+    /// (inline, or on a thread that the polling thread joins) never lets the task run. The call may
+    /// wait for a permit of the process-wide bound, which the other tests of the binary hold while
+    /// they read; the task has run by then, at the first yield of the call, and the channel keeps
+    /// its message until the reader takes it, so that wait cannot change the outcome.
     #[tokio::test]
     async fn the_polling_thread_stays_free_while_the_table_is_read() -> Result<(), Box<dyn Error>> {
         let (sender, receiver) = mpsc::channel::<()>();
@@ -2278,11 +2381,12 @@ mod tests {
     ///
     /// `spawn_blocking` of tokio 1.54.1 (`runtime/blocking/pool.rs`, `spawn_blocking`) panics `OS
     /// can't spawn worker thread` when the OS refuses a thread (a process at its `RLIMIT_NPROC`, a
-    /// cgroup `pids.max`) and the pool has no thread yet, or the refusal is not a temporary one,
-    /// and the task is then still in the queue of the pool. The spawner of this test does the same:
-    /// it keeps the work, as the queue does, and unwinds (`resume_unwind` runs no panic hook). The
-    /// answer is the table of the file, read on the polling thread, and the work that a thread of
-    /// the pool runs later finds the read taken and reads nothing.
+    /// cgroup `pids.max`) and the pool has no thread at that moment (none started yet, or all ended
+    /// after their keep-alive), or the refusal is not a temporary one, and the task is then still
+    /// in the queue of the pool. The spawner of this test does the same: it keeps the work, as the
+    /// queue does, and unwinds (`resume_unwind` runs no panic hook). The answer is the table of the
+    /// file, read on the polling thread, and the work that a thread of the pool runs later finds
+    /// the read taken and reads nothing.
     #[tokio::test]
     async fn a_refused_pool_thread_reads_the_table_inline() -> Result<(), Box<dyn Error>> {
         static LOCAL: Semaphore = Semaphore::const_new(1);
@@ -2332,7 +2436,7 @@ mod tests {
         let queued_work: Vec<Work> = locked(&queue).drain(..).collect();
         assert_eq!(queued_work.len(), 1, "the work was not queued");
         for work in queued_work {
-            assert_eq!(work(), HostsTable::default(), "the queued work read again");
+            work();
         }
         assert_eq!(
             reads.load(Ordering::SeqCst),
@@ -2493,6 +2597,192 @@ mod tests {
             1,
             "the permit of a read that unwound was not given back"
         );
+        Ok(())
+    }
+
+    /// A reader that counts its runs in `reads` and lists `kdc` at 10.0.0.5.
+    fn counted_reader(reads: Arc<AtomicUsize>) -> impl FnOnce() -> HostsTable + Send + 'static {
+        move || {
+            let _before = reads.fetch_add(1, Ordering::SeqCst);
+            HostsTable::parse("10.0.0.5 kdc.example.com kdc\n")
+        }
+    }
+
+    /// FU-DSC-P73 (C30-U3-01): a call whose spawn panicked after a thread of the pool took the
+    /// queued read answers the table of that read.
+    ///
+    /// `spawn_blocking` of tokio 1.54.1 puts the task in the queue of the pool before it panics on
+    /// a refused thread, and a thread of the pool that is already running can take it before the
+    /// call's arm for the refusal runs. The spawner of this test makes the pool always win: a
+    /// thread runs the work, the spawner joins it and then unwinds (`resume_unwind` runs no panic
+    /// hook). The call must answer the table that the work read, which it read once, and the permit
+    /// must be back.
+    #[tokio::test]
+    async fn a_refused_pool_thread_that_loses_the_race_keeps_the_read() -> Result<(), Box<dyn Error>>
+    {
+        static LOCAL: Semaphore = Semaphore::const_new(1);
+        let reads = Arc::new(AtomicUsize::new(0));
+        let table = tokio::spawn(table_on_pool(
+            &LOCAL,
+            counted_reader(Arc::clone(&reads)),
+            |work| {
+                let _ran = thread::spawn(work).join();
+                resume_unwind(Box::new(
+                    "OS can't spawn worker thread: Out of memory (os error 12)".to_owned(),
+                ))
+            },
+        ))
+        .await
+        .map_err(|error| format!("the refusal of the pool escaped the call: {error}"))?;
+        assert_eq!(
+            table.hosts_address("kdc").map(|line| line.address),
+            Some("10.0.0.5".parse()?),
+            "the table that the pool read was lost"
+        );
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            1,
+            "the table was not read once"
+        );
+        assert_eq!(LOCAL.available_permits(), 1, "the permit was kept");
+        Ok(())
+    }
+
+    /// FU-DSC-P73 (C30-U3-01): when the read that a thread of the pool took before the refused
+    /// spawn unwinds, the call's wait for its table ends with an empty table.
+    ///
+    /// The call waits for the table of the work that took the read, and only that work holds the
+    /// sender of the table, so the unwind of its reader drops the sender and ends the wait. A
+    /// sender that anything else kept alive would make the call wait forever: the wait of 5 s is
+    /// reached only then.
+    #[tokio::test]
+    async fn a_read_that_wins_the_race_and_unwinds_ends_the_wait_with_an_empty_table()
+    -> Result<(), Box<dyn Error>> {
+        static LOCAL: Semaphore = Semaphore::const_new(1);
+        let table = timeout(
+            Duration::from_secs(5),
+            tokio::spawn(table_on_pool(
+                &LOCAL,
+                || resume_unwind(Box::new("the reader ended without a table")),
+                |work| {
+                    let _ran = thread::spawn(work).join();
+                    resume_unwind(Box::new(
+                        "OS can't spawn worker thread: Out of memory (os error 12)".to_owned(),
+                    ))
+                },
+            )),
+        )
+        .await?
+        .map_err(|error| format!("the refusal of the pool escaped the call: {error}"))?;
+        assert_eq!(table, HostsTable::default());
+        assert_eq!(LOCAL.available_permits(), 1, "the permit was kept");
+        Ok(())
+    }
+
+    /// FU-DSC-P74 (C30-U4-01): a call dropped before its queued read has started gives its permit
+    /// back, and the queued work then reads nothing.
+    ///
+    /// A pool whose threads are all busy keeps the work in its queue. The spawner of this test
+    /// keeps it, as that queue does, and hands back a task that never ends. The call is polled
+    /// once, so that it holds the permit and waits for the table, and is then dropped. A permit
+    /// that stayed with the queued read would be held until a thread of that pool is free, by a
+    /// read that no one waits for. Running the queued work afterwards, as a thread that becomes
+    /// free would, must not read.
+    #[tokio::test]
+    async fn a_cancelled_call_whose_read_has_not_started_gives_its_permit_back()
+    -> Result<(), Box<dyn Error>> {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let reads = Arc::new(AtomicUsize::new(0));
+        let queue: Arc<Mutex<Vec<Work>>> = Arc::default();
+        let queued = Arc::clone(&queue);
+        let mut call = Box::pin(table_on_pool(
+            &ONE,
+            counted_reader(Arc::clone(&reads)),
+            move |work| {
+                locked(&queued).push(work);
+                tokio::spawn(future::pending())
+            },
+        ));
+        assert!(
+            poll_once(call.as_mut()).is_pending(),
+            "the call ended before the read"
+        );
+        assert_eq!(
+            ONE.available_permits(),
+            0,
+            "the queued read holds no permit"
+        );
+        drop(call);
+        assert_eq!(
+            ONE.available_permits(),
+            1,
+            "the dropped call left its permit with a read that had not started"
+        );
+        let queued_work: Vec<Work> = locked(&queue).drain(..).collect();
+        assert_eq!(queued_work.len(), 1, "the work was not queued");
+        for work in queued_work {
+            work();
+        }
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            0,
+            "the queued work of the dropped call read"
+        );
+        assert_eq!(ONE.available_permits(), 1, "the queued work took a permit");
+        Ok(())
+    }
+
+    /// FU-DSC-P74 (C30-U4-01): the same on a real pool of one thread that is busy.
+    ///
+    /// The runtime's blocking pool has one thread, held by a task that waits for the release of
+    /// this test, so the read of the call waits in the queue of the pool. The call is polled once
+    /// and dropped: the permit must be free while the pool is still busy. Then the busy task is
+    /// released, and a task queued after the read is awaited: the pool's one thread takes its queue
+    /// first in, first out, so the queued work of the dropped call has run by then, and it must
+    /// not have read. The waits (5 s) are reached only on failure.
+    #[test]
+    fn a_cancelled_call_queued_behind_a_busy_pool_gives_its_permit_back()
+    -> Result<(), Box<dyn Error>> {
+        static ONE: Semaphore = Semaphore::const_new(1);
+        let runtime = Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()?;
+        let (release, held) = mpsc::channel::<()>();
+        let busy =
+            runtime.spawn_blocking(move || held.recv_timeout(Duration::from_secs(5)).is_ok());
+        let reads = Arc::new(AtomicUsize::new(0));
+        let mut call = Box::pin(table_on_pool(
+            &ONE,
+            counted_reader(Arc::clone(&reads)),
+            |work| runtime.spawn_blocking(work),
+        ));
+        assert!(
+            poll_once(call.as_mut()).is_pending(),
+            "the call ended before the read"
+        );
+        assert_eq!(
+            ONE.available_permits(),
+            0,
+            "the queued read holds no permit"
+        );
+        drop(call);
+        assert_eq!(
+            ONE.available_permits(),
+            1,
+            "the dropped call left its permit with the read queued in the busy pool"
+        );
+        release.send(())?;
+        assert!(
+            runtime.block_on(busy)?,
+            "the busy task ended before its release"
+        );
+        runtime.block_on(runtime.spawn_blocking(|| ()))?;
+        assert_eq!(
+            reads.load(Ordering::SeqCst),
+            0,
+            "the queued work of the dropped call read"
+        );
+        assert_eq!(ONE.available_permits(), 1, "the queued work took a permit");
         Ok(())
     }
 
@@ -2977,10 +3267,9 @@ mod tests {
                 let (prefix, word) = octets.split_at(12);
                 if prefix == MAPPED {
                     word == wanted.octets()
-                } else if octets == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] {
-                    wanted.octets() == [127, 0, 0, 1]
                 } else {
-                    false
+                    octets == [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+                        && wanted.octets() == [127, 0, 0, 1]
                 }
             }
             (IpAddr::V6(wanted), IpAddr::V4(listed)) => {

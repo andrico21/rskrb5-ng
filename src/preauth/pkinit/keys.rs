@@ -131,9 +131,13 @@ pub(super) fn signature_algorithm(oid: &ObjectIdentifier) -> Result<(Kind, Hash)
 /// Verify `signature` over `message` with the key of `spki`.
 ///
 /// # Errors
-/// Returns [`Error::Signature`] for a signature that does not verify,
-/// [`Error::UnsupportedAlgorithm`] for a key the scheme cannot use, and
-/// [`Error::Certificate`] for an RSA key below [`MIN_RSA_BITS`].
+/// Returns [`Error::Signature`] for a signature that does not verify and for an EC key whose
+/// point does not decode, [`Error::UnsupportedAlgorithm`] for a key the scheme cannot use (under
+/// ECDSA a key whose SPKI algorithm is not `id-ecPublicKey` or that is no P-256 or P-384 EC key;
+/// under RSA a key whose SPKI algorithm is not `rsaEncryption` (an `id-RSASSA-PSS` key included) or
+/// that the `rsa` crate does not take: no RSA key, a modulus that is even or has fewer than 1,024
+/// or more than 8,192 bits, or a public exponent that is even, below 2 or above 2^33 - 1), and
+/// [`Error::Certificate`] for an RSA modulus of 1,024 bits or more but fewer than [`MIN_RSA_BITS`].
 pub(super) fn verify(
     spki: &SubjectPublicKeyInfoOwned,
     (kind, hash): (Kind, Hash),
@@ -164,13 +168,18 @@ pub(super) fn verify(
             }
         }
         Kind::Rsa => {
+            if spki.algorithm.oid != RSA_ENCRYPTION {
+                return Err(Error::UnsupportedAlgorithm {
+                    algorithm: spki.algorithm.oid.to_string(),
+                });
+            }
             let der = spki.to_der().map_err(|_detail| Error::Signature { what })?;
             let key = rsa::PublicKey::from_public_key_der(&der).map_err(|_detail| {
                 Error::UnsupportedAlgorithm {
                     algorithm: "the key is not an RSA public key".to_owned(),
                 }
             })?;
-            if key.size().saturating_mul(8) < MIN_RSA_BITS {
+            if usize::try_from(key.n().bit_width()).unwrap_or(0) < MIN_RSA_BITS {
                 return Err(Error::Certificate {
                     reason: "an RSA key is shorter than 2048 bits",
                 });

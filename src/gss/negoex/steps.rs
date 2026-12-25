@@ -5,7 +5,9 @@
 /// Returns the errors of [`Context::step`].
 fn initiate(context: &mut Context, input: Option<&[u8]>) -> Result<Step, Negoex> {
     if context.step == 0 && input.is_some() {
-        return Err(Negoex::UnexpectedStep("the first initiator step takes no token"));
+        return Err(Negoex::UnexpectedStep(
+            "the first initiator step takes no token",
+        ));
     }
     context.step = context.step.saturating_add(1);
     let messages = match input {
@@ -52,8 +54,8 @@ fn accept(context: &mut Context, input: Option<&[u8]>) -> Result<Step, Negoex> {
     let messages = context.conversation.parse(token)?;
     process_alerts(context, &messages);
     if context.step == 1 {
-        let nego = find_nego(&messages, MessageType::InitiatorNego)
-            .ok_or(Negoex::MissingNegoMessage)?;
+        let nego =
+            find_nego(&messages, MessageType::InitiatorNego).ok_or(Negoex::MissingNegoMessage)?;
         restrict_auth_schemes(context, nego.schemes());
         exchange_meta_data(context, &messages);
         query_meta_data(context);
@@ -62,11 +64,7 @@ fn accept(context: &mut Context, input: Option<&[u8]>) -> Result<Step, Negoex> {
         }
     }
     let outcome = mech_accept(context, &messages)?;
-    let send_alert = if outcome.succeeded {
-        verify_checksum(context, &messages, input)?
-    } else {
-        false
-    };
+    let send_alert = outcome.succeeded && verify_checksum(context, &messages, input)?;
     context.transcript.extend_from_slice(token);
     let output = make_output_token(context, outcome.output, send_alert)?;
     Ok(finish(context, output))
@@ -87,10 +85,7 @@ fn finish(context: &Context, token: Vec<u8>) -> Step {
 ///
 /// Returns [`Negoex::NoAvailableMechs`] with no mechanism left, and the first
 /// failure as [`Negoex::Provider`] when every mechanism failed.
-fn mech_init(
-    context: &mut Context,
-    messages: &[Message],
-) -> Result<Option<Vec<u8>>, Negoex> {
+fn mech_init(context: &mut Context, messages: &[Message]) -> Result<Option<Vec<u8>>, Negoex> {
     if context.step == 1 && !context.optimistic {
         return Ok(None);
     }
@@ -103,7 +98,10 @@ fn mech_init(
     }
     let mut first_failure: Option<ProviderFailure> = None;
     while let Some(entry) = context.entries.first_mut() {
-        match entry.session(context.role).init_sec_context(&context.request, input) {
+        match entry
+            .session(context.role)
+            .init_sec_context(&context.request, input)
+        {
             Ok(step) => {
                 entry.record(step.is_complete());
                 entry.refresh_keys();
@@ -127,10 +125,7 @@ fn mech_init(
 ///
 /// Returns [`Negoex::MissingApRequestMessage`], [`Negoex::NoAvailableMechs`]
 /// and a mechanism failure without an error token as [`Negoex::Provider`].
-fn mech_accept(
-    context: &mut Context,
-    messages: &[Message],
-) -> Result<AcceptOutcome, Negoex> {
+fn mech_accept(context: &mut Context, messages: &[Message]) -> Result<AcceptOutcome, Negoex> {
     let nothing = AcceptOutcome {
         output: None,
         succeeded: true,
@@ -158,7 +153,10 @@ fn mech_accept(
         context.entries.push(chosen);
     }
     let optimistic = context.step == 1;
-    let entry = context.entries.first_mut().ok_or(Negoex::NoAvailableMechs)?;
+    let entry = context
+        .entries
+        .first_mut()
+        .ok_or(Negoex::NoAvailableMechs)?;
     if entry.is_complete() {
         return Ok(nothing);
     }

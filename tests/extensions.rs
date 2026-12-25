@@ -536,8 +536,8 @@ mod tests {
         }
         // Realms are compared exactly (MIT `ccselect_realm.c:65`, `data_eq`); an empty server realm
         // is a referral realm and gets no answer (`ccselect_realm.c:53`); a cache with an empty
-        // realm is no domain tail of a host that ends in a dot (stricter than
-        // `ccselect_hostname.c:101`, which matches the empty tail).
+        // realm is no domain tail of any host, also an empty one or one that ends in a dot (stricter
+        // than `ccselect_hostname.c:101`, which matches the empty tail in both).
         let empty = [cache("a", "")];
         let lower = [cache("a", "example.org")];
         for (server, candidates, row) in [
@@ -556,6 +556,17 @@ mod tests {
                 &empty,
                 "an empty cache realm after a dot",
             ),
+            (
+                web("", ""),
+                &empty,
+                "an empty cache realm for an empty host",
+            ),
+            (
+                web("", "R"),
+                &empty,
+                "an empty cache realm for an empty host in a realm",
+            ),
+            (web(".", ""), &empty, "an empty cache realm for a lone dot"),
         ] {
             assert_eq!(
                 registry.select_cache(&config, &server, candidates)?,
@@ -576,6 +587,48 @@ mod tests {
                 Ok(Selection::Cache(0))
             ),
             "host itself"
+        );
+        Ok(())
+    }
+
+    /// The `hostname` built-in chooses no cache for a host with a NUL byte.
+    ///
+    /// This holds wherever the NUL is. MIT upper-cases only the bytes before
+    /// the NUL and compares the rest as they are (`ccselect_hostname.c:74-80`).
+    #[test]
+    fn hostname_builtin_refuses_a_host_with_a_nul() -> Result<(), Box<dyn Error>> {
+        let registry = Registry::with_builtins(None);
+        let config = Config::parse("")?;
+        for (host, realm) in [
+            ("\0.example.org", "EXAMPLE.ORG"),
+            ("a\0b.example.org", "EXAMPLE.ORG"),
+            ("a\0b.example.org", "example.org"),
+            ("a.b\0c.example.org", "EXAMPLE.ORG"),
+            ("a.b\0c.example.org", "B\0C.EXAMPLE.ORG"),
+            ("h.example.org\0", "EXAMPLE.ORG\0"),
+            ("\0", "\0"),
+        ] {
+            let server = web(host, "OTHER");
+            let caches = [cache("c", realm)];
+            assert_eq!(
+                registry.select_cache(&config, &server, &caches)?,
+                Selection::NoHandle,
+                "{host:?} {realm:?}"
+            );
+            assert!(
+                matches!(
+                    HostnameSelector::new().choose(&request(&server, &caches)),
+                    Ok(Selection::NoHandle)
+                ),
+                "{host:?} {realm:?}"
+            );
+        }
+        // The same host without its NUL still chooses its realm.
+        let caches = [cache("c", "EXAMPLE.ORG")];
+        assert_eq!(
+            registry.select_cache(&config, &web("ab.example.org", "OTHER"), &caches)?,
+            Selection::Cache(0),
+            "control"
         );
         Ok(())
     }
@@ -2390,6 +2443,15 @@ mod tests {
                 ),
                 (
                     &[BOUNDED],
+                    [
+                        vec![(BOUNDED, huge.clone())],
+                        vec![(BOUNDED, small.clone()); 16],
+                    ]
+                    .concat(),
+                    Verdict::TooLarge,
+                ),
+                (
+                    &[BOUNDED],
                     vec![(BOUNDED, small.clone()), (BOUNDED, huge.clone())],
                     Verdict::TooLarge,
                 ),
@@ -2431,7 +2493,7 @@ mod tests {
                         refuses_output(&failure, Interface::ClientPreauth, "bounded"),
                         "{row}: {failure}"
                     ),
-                    // Both causes name MAX_PADATA_BYTES; only the size cause pins it.
+                    // Each cause names the bound it exceeded; the count is checked first.
                     (Verdict::TooLarge, Err(failure)) => assert!(
                         matches!(
                             &failure,
@@ -2440,7 +2502,11 @@ mod tests {
                                 id,
                                 limit
                             } if id == "bounded"
-                                && (*limit == MAX_PADATA_BYTES || count > MAX_PADATA_OUTPUTS)
+                                && *limit == if count > MAX_PADATA_OUTPUTS {
+                                    MAX_PADATA_OUTPUTS
+                                } else {
+                                    MAX_PADATA_BYTES
+                                }
                         ),
                         "{row}: {failure}"
                     ),

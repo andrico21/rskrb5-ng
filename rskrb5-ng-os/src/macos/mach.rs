@@ -7,6 +7,8 @@
 //! Each call allocates its own reply port and destroys it afterwards, so a
 //! timed-out call never leaves a late reply for the next one, and both the
 //! send and the receive are bounded by [`TIMEOUT_MS`] (MIT waits forever).
+//!
+//! [`TIMEOUT_MS`]: crate::macos::mach::TIMEOUT_MS
 
 use alloc::ffi::CString;
 use core::{cell::Cell, ffi::c_char, ptr, slice};

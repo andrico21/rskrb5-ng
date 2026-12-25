@@ -80,6 +80,34 @@ mod tests {
         Ok(())
     }
 
+    /// FU-CFG-P07: a host that holds a NUL byte has no `[domain_realm]` realm.
+    ///
+    /// The NUL is at its first, a middle or its last byte, and no suffix after
+    /// it maps either; `realm_for_host` then gives the default realm. MIT looks
+    /// up the C string, which ends at the NUL (`hostrealm_profile.c:63-74`).
+    #[test]
+    fn a_host_that_holds_a_nul_has_no_domain_realm() -> Result<(), Box<dyn Error>> {
+        let config = Config::parse(
+            "[libdefaults]\n default_realm = DEFAULT\n[domain_realm]\n www = WWW\n \
+             .other.example = OTHER\n other.example = APEX\n",
+        )?;
+        for host in [
+            "\0www.other.example",
+            "www\0.other.example",
+            "www.other\0.example",
+            "\0.other.example",
+            "www.other.example\0",
+            "www\0",
+            "\0",
+        ] {
+            assert_eq!(config.resolve_realm(host), None, "{host:?}");
+            assert_eq!(config.realm_for_host(host), Some("DEFAULT"), "{host:?}");
+        }
+        assert_eq!(config.resolve_realm("www.other.example"), Some("OTHER"));
+        assert_eq!(config.resolve_realm("www"), Some("WWW"));
+        Ok(())
+    }
+
     /// Plugin values accumulate as individual names, never whitespace token lists.
     ///
     /// The control of a client interface (`ccselect`) is effective, so Strict

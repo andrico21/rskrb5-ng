@@ -6,6 +6,10 @@
 //! module also refuses a symbolic link, a file that is not regular, one that
 //! its group or others can write, one that is replaced between the check and
 //! the open, and one past the bounds below.
+//!
+//! A NUL byte is a byte of its line here. MIT compares only the bytes before
+//! the first NUL (`strcmp`, `localauth_k5login.c:142`), and as its `strrchr`
+//! then finds no newline it also discards the line after it (`:139-148`).
 
 use std::io;
 #[cfg(unix)]
@@ -25,8 +29,12 @@ use crate::ccache::Principal;
 pub const MAX_FILE_BYTES: usize = 0x10_0000;
 /// The most lines in a `.k5login` file.
 pub const MAX_LINES: usize = 0x4000;
-/// The longest line of a `.k5login` file, newline excluded: MIT reads with a
-/// `BUFSIZ` (8192) buffer and cannot match a longer line.
+/// The longest line of a `.k5login` file, newline excluded.
+///
+/// MIT reads with a `BUFSIZ` (8192) buffer, so it compares only the first
+/// 8,191 bytes of a longer line and matches it when they are the principal
+/// (`localauth_k5login.c:89,138-148`); here such a line is
+/// [`Fault::LineTooLong`].
 pub const MAX_LINE_BYTES: usize = 8191;
 
 /// Why the `.k5login` module refused.

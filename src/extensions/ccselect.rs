@@ -163,12 +163,17 @@ pub(super) fn realm(request: &SelectionRequest<'_>) -> Selection {
 /// The `hostname` choice (MIT `ccselect_hostname.c:58-122`): the cache whose
 /// realm is the longest domain tail of the upper-cased host; an earlier cache
 /// keeps an equal match.
+///
+/// An empty realm is no tail of any host. MIT's walk reaches it for an empty
+/// host and after a trailing dot (`ccselect_hostname.c:98-111`, `data_eq` at
+/// `:101`). A host that holds a NUL byte chooses no cache; MIT upper-cases
+/// only the bytes before the NUL (`ccselect_hostname.c:74-80`).
 pub(super) fn hostname(request: &SelectionRequest<'_>) -> Selection {
     let server = request.server;
     let Some(host) = server
         .components
         .get(1)
-        .filter(|_| server.name_type == NT_SRV_HST)
+        .filter(|name| server.name_type == NT_SRV_HST && !name.contains('\0'))
         .map(|name| name.to_ascii_uppercase())
     else {
         return Selection::NoHandle;
@@ -184,10 +189,12 @@ pub(super) fn hostname(request: &SelectionRequest<'_>) -> Selection {
     best.map_or(Selection::NoHandle, |(index, _)| Selection::Cache(index))
 }
 
-/// Whether `realm` is `host` or a suffix of it that starts after a `.`.
+/// Whether `realm` is `host` or a suffix of it that starts after a `.`; an
+/// empty realm is neither.
 fn domain_tail(host: &str, realm: &str) -> bool {
-    host == realm
-        || host
-            .strip_suffix(realm)
-            .is_some_and(|prefix| !realm.is_empty() && prefix.ends_with('.'))
+    !realm.is_empty()
+        && (host == realm
+            || host
+                .strip_suffix(realm)
+                .is_some_and(|prefix| prefix.ends_with('.')))
 }

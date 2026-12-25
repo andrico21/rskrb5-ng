@@ -520,7 +520,8 @@ impl Config {
     /// Lookup order: the exact hostname first, then the most specific suffix,
     /// where a leading-dot tag covers subdomains only and a bare tag covers the
     /// domain and its subdomains (MIT `krb5.conf(5)`); within one level the
-    /// leading-dot tag wins.
+    /// leading-dot tag wins. A host that holds a NUL byte has no realm here,
+    /// where MIT looks up the text before the NUL (`hostrealm_profile.c:63-74`).
     #[inline]
     #[must_use]
     pub fn resolve_realm(&self, dns_name: &str) -> Option<&str> {
