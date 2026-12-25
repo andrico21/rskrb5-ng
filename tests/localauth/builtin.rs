@@ -138,42 +138,46 @@ impl LocalAuth for Anyone {
 
 /// FU-CFG-P08: a NUL byte in a selection string stops the registry's localauth chain.
 ///
-/// The `auth_to_local` module fails with `InvalidLocalName`, so no module after it maps the
-/// principal; a principal the rule does not select still reaches the later module.
+/// The `auth_to_local` module fails with `InvalidLocalName`, whether the rule's pattern matches
+/// or not, so no module after it maps the principal; a principal the rule does not select still
+/// reaches the later module.
 #[test]
 fn a_selection_string_with_a_nul_stops_the_registry() -> Result<(), TestError> {
     let home = Scratch::new("builtin-nul")?;
-    let config = config(" auth_to_local = RULE:[1:$1]")?;
-    let authorizer = LocalAuthorizer::from_config(&config, resolver("lauth", 0, home.path()))?;
-    let mut registry = Registry::new();
-    for module in builtin::modules(&authorizer) {
-        registry.register(module)?;
+    for rule in ["RULE:[1:$1]", "RULE:[1:$1](^x)"] {
+        let config = config(&format!(" auth_to_local = {rule}"))?;
+        let authorizer = LocalAuthorizer::from_config(&config, resolver("lauth", 0, home.path()))?;
+        let mut registry = Registry::new();
+        for module in builtin::modules(&authorizer) {
+            registry.register(module)?;
+        }
+        registry.register(Extension::LocalAuth(Arc::new(Anyone)))?;
+        let nul = Principal::new(REALM, 1, vec!["b\0ob".to_owned()]);
+        let found = registry.local_name(&config, &nul);
+        let Err(Extensions::CallFailed {
+            interface: Interface::LocalAuth,
+            id,
+            source,
+        }) = &found
+        else {
+            return Err(format!("{rule}: {found:?}").into());
+        };
+        assert_eq!(id, "auth_to_local", "{rule}");
+        assert!(
+            matches!(
+                source.downcast_ref::<LocalAuthError>(),
+                Some(LocalAuthError::InvalidLocalName { reason: _ })
+            ),
+            "{rule}: {source:?}"
+        );
+        assert_eq!(
+            registry
+                .local_name(&config, &principal("a/b@KRBTEST.COM"))?
+                .as_deref(),
+            Some("guest"),
+            "{rule}"
+        );
     }
-    registry.register(Extension::LocalAuth(Arc::new(Anyone)))?;
-    let nul = Principal::new(REALM, 1, vec!["b\0ob".to_owned()]);
-    let found = registry.local_name(&config, &nul);
-    let Err(Extensions::CallFailed {
-        interface: Interface::LocalAuth,
-        id,
-        source,
-    }) = &found
-    else {
-        return Err(format!("{found:?}").into());
-    };
-    assert_eq!(id, "auth_to_local");
-    assert!(
-        matches!(
-            source.downcast_ref::<LocalAuthError>(),
-            Some(LocalAuthError::InvalidLocalName { reason: _ })
-        ),
-        "{source:?}"
-    );
-    assert_eq!(
-        registry
-            .local_name(&config, &principal("a/b@KRBTEST.COM"))?
-            .as_deref(),
-        Some("guest")
-    );
     Ok(())
 }
 
