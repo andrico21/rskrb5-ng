@@ -242,6 +242,43 @@ fn refused_optimistic_tokens_are_forgotten() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A refused non-optimistic `AP_REQUEST` skips the `VERIFY` message it carries.
+///
+/// The acceptor's mechanism refuses with an error token. MIT verifies only
+/// after `GSS_S_COMPLETE` (`negoex_ctx.c:764-769`): the answer is the
+/// mechanism's error token alone, with no ALERT for the acceptor's missing
+/// verify key.
+#[test]
+fn failing_mechanism_with_an_error_token_skips_the_verify_message() -> Result<(), TestError> {
+    let refusing = Knobs {
+        accept_fail: Some(0x66),
+        ..Knobs::default()
+    };
+    let mut initiator =
+        context_of(true, &[OID_FIRST], &Knobs::default())?.with_optimistic_token(false);
+    let mut acceptor = context_of(false, &[OID_FIRST], &refusing)?;
+    let first = initiator
+        .step(None)?
+        .into_token()
+        .context("a first token")?;
+    let answer = acceptor
+        .step(Some(&first))?
+        .into_token()
+        .context("an answer")?;
+    let request = initiator
+        .step(Some(&answer))?
+        .into_token()
+        .context("the AP_REQUEST")?;
+    assert_eq!(message_types(&request)?, [5, 6]);
+    let refusal = acceptor
+        .step(Some(&request))?
+        .into_token()
+        .context("the error token")?;
+    assert_eq!(message_types(&refusal)?, [CHALLENGE]);
+    assert!(refusal.ends_with(b"fail"), "{refusal:02x?}");
+    Ok(())
+}
+
 /// A mechanism whose acceptor refuses every token with an empty output token.
 struct Refusing;
 

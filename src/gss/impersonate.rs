@@ -115,10 +115,7 @@ pub(super) async fn acquire(
     let mut client = impersonator_client(impersonator, config)?;
     let identity = match user.certificate() {
         Some(certificate) => {
-            let realm = impersonator
-                .name
-                .as_ref()
-                .map_or_else(String::new, |name| name.principal().realm.clone());
+            let realm = client.client_principal().realm.clone();
             S4uIdentity::Certificate(
                 CertificateIdentity::new(certificate.to_vec(), realm).map_err(|invalid| {
                     if matches!(invalid, Routing::EmptyRealm) {
