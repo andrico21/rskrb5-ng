@@ -211,8 +211,9 @@ fn unusable_translations_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
-/// FU-CFG-P07, FU-CFG-P08: a selection string that holds a NUL byte stops the rules with
-/// `InvalidLocalName`, as the `DEFAULT` rule does for such a name.
+/// FU-CFG-P07, FU-CFG-P08: a selection string that holds a NUL byte is `InvalidLocalName`.
+///
+/// The `DEFAULT` rule gives the same for such a name.
 ///
 /// The NUL is at its first, a middle or its last byte, also when an edit would remove it or the
 /// pattern does not match; a NUL in a component the selection does not use changes nothing. MIT
@@ -246,8 +247,9 @@ fn a_selection_string_with_a_nul_never_matches() -> Result<(), TestError> {
     Ok(())
 }
 
-/// FU-CFG-P08: a rule whose selection string holds a NUL byte never lets a later rule map the
-/// principal, whether its pattern matches or not.
+/// FU-CFG-P08: a NUL byte in a selection string never lets a later rule map the principal.
+///
+/// This holds whether the rule's pattern matches or not.
 ///
 /// A rule that forms no selection string (another component count) still passes the principal
 /// on, and a later rule maps a principal without a NUL.

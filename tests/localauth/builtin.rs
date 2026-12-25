@@ -136,9 +136,10 @@ impl LocalAuth for Anyone {
     }
 }
 
-/// FU-CFG-P08: through the registry, a rule whose selection string holds a NUL byte fails the
-/// `auth_to_local` module with `InvalidLocalName`, so no module after it maps the principal; a
-/// principal the rule does not select still reaches the later module.
+/// FU-CFG-P08: a NUL byte in a selection string stops the registry's localauth chain.
+///
+/// The `auth_to_local` module fails with `InvalidLocalName`, so no module after it maps the
+/// principal; a principal the rule does not select still reaches the later module.
 #[test]
 fn a_selection_string_with_a_nul_stops_the_registry() -> Result<(), TestError> {
     let home = Scratch::new("builtin-nul")?;
