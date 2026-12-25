@@ -14,6 +14,7 @@ use ::cms::{content_info::ContentInfo, signed_data::SignedData};
 use der::{
     Decode as _, Encode,
     asn1::{Any, BitString, Uint as DerUint},
+    oid::ObjectIdentifier,
     pem,
 };
 use rasn::der::{decode as rasn_der_decode, encode as rasn_der_encode};
@@ -344,15 +345,17 @@ fn rsa_keys_are_bounded_by_the_bits_of_the_modulus() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A key verifies only under the SPKI algorithm of its scheme: RSA under `rsaEncryption` with
-/// NULL parameters, EC under `id-ecPublicKey`. A key its owner restricted to another use (RSA to
-/// `id-RSASSA-PSS` or `id-RSAES-OAEP` (RFC 4055 section 1.2), EC to `id-ecDH` or `id-ecMQV`
-/// (RFC 5480 section 2.1.2)) does not verify a real certificate signature it otherwise verifies.
+/// A key verifies only under the SPKI algorithm of its scheme.
+///
+/// RSA verifies under `rsaEncryption` with NULL parameters, EC under `id-ecPublicKey`. A key its
+/// owner restricted to another use (RSA to `id-RSASSA-PSS` or `id-RSAES-OAEP` (RFC 4055 section
+/// 1.2), EC to `id-ecDH` or `id-ecMQV` (RFC 5480 section 2.1.2)) does not verify a real
+/// certificate signature it otherwise verifies.
 #[test]
 fn spki_algorithms_that_restrict_a_key_do_not_verify() -> Result<(), TestError> {
     let parameters = |spki: &spki::SubjectPublicKeyInfoOwned| spki.algorithm.parameters.clone();
     let mut outcomes = Vec::new();
-    for (subject, issuer, oids) in [
+    for (subject_pem, issuer_pem, oids) in [
         (
             fixture!("kdc-rsachain.pem").as_slice(),
             fixture!("ca-rsa.pem").as_slice(),
@@ -368,8 +371,8 @@ fn spki_algorithms_that_restrict_a_key_do_not_verify() -> Result<(), TestError> 
             ["1.2.840.10045.2.1", "1.3.132.1.12", "1.3.132.1.13"],
         ),
     ] {
-        let subject = certificate(subject)?;
-        let issuer = certificate(issuer)?;
+        let subject = certificate(subject_pem)?;
+        let issuer = certificate(issuer_pem)?;
         let tbs = subject.tbs_certificate().to_der()?;
         let signature = subject.signature().as_bytes().ok_or("unused bits")?;
         let algorithm = keys::signature_algorithm(&subject.signature_algorithm().oid)?;
@@ -377,7 +380,7 @@ fn spki_algorithms_that_restrict_a_key_do_not_verify() -> Result<(), TestError> 
         for oid in oids {
             for with_parameters in [true, false] {
                 let mut spki = original.clone();
-                spki.algorithm.oid = der::oid::ObjectIdentifier::new(oid)?;
+                spki.algorithm.oid = ObjectIdentifier::new(oid)?;
                 spki.algorithm.parameters = if with_parameters {
                     parameters(original)
                 } else {

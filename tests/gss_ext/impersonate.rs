@@ -12,7 +12,10 @@
 use std::{env, fs, path::PathBuf, process};
 
 #[cfg(feature = "tokio")]
-use rskrb5_ng::config::Config;
+use rskrb5_ng::{
+    ccache::{CCache, Principal as CachePrincipal},
+    config::Config,
+};
 use rskrb5_ng::{
     error::Gss,
     gss::{
@@ -145,10 +148,12 @@ fn impersonation_needs_an_initiator_credential() -> Result<(), TestError> {
 }
 
 #[cfg(feature = "tokio")]
+/// An impersonator without a realm is not blamed on the certificate.
+///
 /// A certificate name is impersonated in the impersonator's realm: an
 /// impersonator whose name has an empty realm is refused as a credential
-/// without a realm, not as a bad certificate, and a certificate the request
-/// cannot carry stays a bad name; no KDC is reached.
+/// without a realm, and a certificate the request cannot carry stays a bad
+/// name; no KDC is reached.
 #[test]
 fn a_realmless_impersonator_is_not_blamed_on_the_certificate() -> Result<(), TestError> {
     let runtime = Builder::new_current_thread().enable_all().build()?;
@@ -165,12 +170,7 @@ fn a_realmless_impersonator_is_not_blamed_on_the_certificate() -> Result<(), Tes
     let mut outcomes = Vec::new();
     for realm in ["", REALM] {
         let cache = directory.join(format!("impersonator-{}.ccache", realm.len()));
-        rskrb5_ng::ccache::CCache::new(rskrb5_ng::ccache::Principal::new(
-            realm,
-            1,
-            vec!["alice".into()],
-        ))
-        .save(&cache)?;
+        CCache::new(CachePrincipal::new(realm, 1, vec!["alice".into()])).save(&cache)?;
         let store = CredStore::new()
             .with("ccache", &format!("FILE:{}", cache.display()))?
             .with("keytab", &file)?;
