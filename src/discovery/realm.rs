@@ -208,23 +208,27 @@ impl<'config> HostRealmResolver<'config> {
     ///
     /// The library has no source for the local host name (reading it is an
     /// ambient input), so the caller supplies `local_fqdn` when it wants DNS. The
-    /// modules are asked in `[plugins] hostrealm` order.
+    /// modules are asked in `[plugins] hostrealm` order. When the `dns` module is
+    /// asked, a `local_fqdn` that holds a NUL byte is an error and nothing is asked,
+    /// as a name that forms no TXT name: it never falls back to the global record.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Locate`] for a failing mapper, [`Error::DnsSrvLookup`] for a TXT lookup
-    /// that fails other than by finding no record, and [`Error::DnsResolverConfig`] when the `dns`
-    /// module is asked (`dns_lookup_realm`) and the system resolver cannot be built (without an
-    /// explicit DNS server: the system resolver reads `/etc/resolv.conf` on Unix systems other than
-    /// Apple's and Android, the System Configuration store on Apple systems, the active network's
-    /// link properties on Android, and on Windows the adapters plus the computer's search list and
-    /// domain, and cannot be built when that configuration cannot be read, when the file lists no
-    /// name server or the store has no list of name servers or lists one that is no IP address, or
-    /// when the last `search` or `domain` directive of the file, a search domain of the store or
-    /// the computer's search list or domain on Windows holds a name that the resolver refuses as a
-    /// DNS name). The global `_kerberos` lookup builds the resolver whatever `local_fqdn` is, so
-    /// this arises for an address literal `local_fqdn` and for none as well, where
-    /// [`Self::fallback_realm`] never builds it for an address literal.
+    /// that fails other than by finding no record or a `local_fqdn` that forms no TXT name (one
+    /// that holds a NUL byte included; no question is sent), and [`Error::DnsResolverConfig`] when
+    /// the `dns` module is asked (`dns_lookup_realm`) and the system resolver cannot be built
+    /// (without an explicit DNS server: the system resolver reads `/etc/resolv.conf` on Unix
+    /// systems other than Apple's and Android, the System Configuration store on Apple systems, the
+    /// active network's link properties on Android, and on Windows the adapters plus the computer's
+    /// search list and domain, and cannot be built when that configuration cannot be read, when the
+    /// file lists no name server or the store has no list of name servers or lists one that is no
+    /// IP address, or when the last `search` or `domain` directive of the file, a search domain of
+    /// the store or the computer's search list or domain on Windows holds a name that the resolver
+    /// refuses as a DNS name). The global `_kerberos` lookup builds the resolver whatever
+    /// `local_fqdn` is, unless it holds a NUL byte, so this arises for an address literal
+    /// `local_fqdn` and for none as well, where [`Self::fallback_realm`] never builds it for an
+    /// address literal.
     ///
     /// # Cancel safety
     ///
@@ -257,12 +261,20 @@ impl<'config> HostRealmResolver<'config> {
     ///
     /// # Errors
     ///
-    /// The errors of [`txt_realm`], and [`Error::DnsResolverConfig`].
+    /// [`Error::DnsSrvLookup`] for a `local_fqdn` that holds a NUL byte (nothing is asked), the
+    /// errors of [`txt_realm`], and [`Error::DnsResolverConfig`].
     ///
     /// # Cancel safety
     ///
     /// cancel-safe: DNS lookups change no state.
     async fn dns_default_realm(&self, local_fqdn: Option<&str>) -> Result<Option<String>, Error> {
+        if let Some(local) = local_fqdn.filter(|local| local.contains('\0')) {
+            return Err(Error::DnsSrvLookup {
+                realm: local.to_owned(),
+                protocol: KdcProtocol::Auto,
+                message: "the local host name holds a NUL byte and forms no TXT name".to_owned(),
+            });
+        }
         if let Some(local) = local_fqdn.and_then(clean)
             && let Some(realm) = self.txt_for_host(&local).await?
         {

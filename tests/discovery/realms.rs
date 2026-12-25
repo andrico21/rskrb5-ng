@@ -548,3 +548,75 @@ async fn a_host_that_holds_a_nul_gets_no_realm() -> Result<(), TestError> {
     );
     Ok(())
 }
+
+/// FU-DSC-P75: a local host name that holds a NUL byte is a lookup error of the default realm
+/// that asks nothing, as a host that forms no TXT name (FU-DSC-P35); it never falls back to the
+/// global `_kerberos` record.
+///
+/// The NUL is at the first, a middle and the last byte, before the root dot and in a name that
+/// looks like an IPv6 address (which asks no TXT record of its own). The neighbours: another
+/// control byte is the same error, a clean name is asked and takes its parent's record, and no
+/// local name takes the global record.
+#[tokio::test]
+async fn a_local_name_that_holds_a_nul_is_a_default_realm_error() -> Result<(), TestError> {
+    let on = profile(
+        "dns_lookup_realm = true",
+        "[plugins]\nhostrealm = {\n enable_only = dns\n}\n",
+    )?;
+    let records = || {
+        [
+            (
+                "_kerberos.",
+                RecordType::TXT,
+                Reply::Records(vec![txt("GLOBAL.REALM")]),
+            ),
+            (
+                "_kerberos.example.com.",
+                RecordType::TXT,
+                Reply::Records(vec![txt("PARENT.REALM")]),
+            ),
+        ]
+    };
+    for local in [
+        "\0local.example.com",
+        "local\0.example.com",
+        "local.example.com\0",
+        "local.example.com\0.",
+        "\0",
+        "fe80::1\0",
+        "local\u{1}.example.com",
+    ] {
+        // Given a peer with a global and a parent record.
+        let dns = Dns::start(records()).await?;
+        // When the default realm is asked with the local name.
+        let found = via(&dns)?
+            .host_realms(&on)
+            .default_realm(None, Some(local))
+            .await;
+        // Then it is a lookup error and nothing was asked.
+        assert!(
+            matches!(
+                &found,
+                Err(ClientError::DnsSrvLookup {
+                    realm: _,
+                    protocol: _,
+                    message: _
+                })
+            ),
+            "{local:?}: {found:?}"
+        );
+        assert_eq!(dns.questions()?, Vec::<String>::new(), "{local:?}");
+    }
+    for (local, realm) in [
+        (Some("local.example.com"), "PARENT.REALM"),
+        (None, "GLOBAL.REALM"),
+    ] {
+        let dns = Dns::start(records()).await?;
+        let found = via(&dns)?
+            .host_realms(&on)
+            .default_realm(None, local)
+            .await?;
+        assert_eq!(found.as_deref(), Some(realm), "{local:?}");
+    }
+    Ok(())
+}
