@@ -232,10 +232,7 @@ fn a_selection_string_with_a_nul_never_matches() -> Result<(), TestError> {
     ] {
         let result = principal_to_local_name(&only(rule)?, &principal);
         assert!(
-            matches!(
-                result,
-                Err(LocalAuth::InvalidLocalName { reason: _ })
-            ),
+            matches!(result, Err(LocalAuth::InvalidLocalName { reason: _ })),
             "{rule} {principal:?}: {result:?}"
         );
     }
@@ -265,14 +262,14 @@ fn a_selection_string_with_a_nul_stops_the_rules() -> Result<(), TestError> {
     for first in ["RULE:[1:$1]", "RULE:[1:$1](^x)", "RULE:[1:$1](.*)s/\\x00//"] {
         let result = principal_to_local_name(&rules(first)?, &nul);
         assert!(
-            matches!(
-                result,
-                Err(LocalAuth::InvalidLocalName { reason: _ })
-            ),
+            matches!(result, Err(LocalAuth::InvalidLocalName { reason: _ })),
             "{first}: {result:?}"
         );
     }
-    assert_eq!(principal_to_local_name(&rules("RULE:[2:$1]")?, &nul)?, "guest");
+    assert_eq!(
+        principal_to_local_name(&rules("RULE:[2:$1]")?, &nul)?,
+        "guest"
+    );
     assert_eq!(
         principal_to_local_name(&rules("RULE:[1:$1](^x)")?, &principal("bob@R"))?,
         "guest"
