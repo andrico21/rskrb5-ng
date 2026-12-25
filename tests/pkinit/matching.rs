@@ -366,7 +366,7 @@ fn certificate_rules_ignore_dns_names() -> Result<(), TestError> {
     Ok(())
 }
 
-/// `bob`'s certificate with the UTF8String `value` replaced by `patched`.
+/// `bob`'s certificate with the `UTF8String` `value` replaced by `patched`.
 ///
 /// The value is the subject CN `bob` or the issuer CN `match CA`; `patched`
 /// has the same length.
@@ -382,7 +382,9 @@ fn bob_with(value: &[u8], patched: &[u8]) -> Result<Vec<u8>, TestError> {
     if found.next().is_some() {
         return Err("the value is in the certificate twice".into());
     }
-    der.get_mut(at + 2..at + 2 + patched.len())
+    let start = at.checked_add(2).ok_or("offset")?;
+    let end = start.checked_add(patched.len()).ok_or("offset")?;
+    der.get_mut(start..end)
         .ok_or("the patch is longer than the certificate")?
         .copy_from_slice(patched);
     Ok(der)
