@@ -549,8 +549,9 @@ async fn a_host_that_holds_a_nul_gets_no_realm() -> Result<(), TestError> {
     Ok(())
 }
 
-/// FU-DSC-P75: a local host name that holds a NUL byte is a lookup error of the default realm
-/// that asks nothing, as a host that forms no TXT name (FU-DSC-P35); it never falls back to the
+/// FU-DSC-P75: a local host name that holds a NUL byte is a default-realm lookup error.
+///
+/// It asks nothing, as a host that forms no TXT name (FU-DSC-P35), and never falls back to the
 /// global `_kerberos` record.
 ///
 /// The NUL is at the first, a middle and the last byte, before the root dot and in a name that
