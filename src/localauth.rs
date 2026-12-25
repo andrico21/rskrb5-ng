@@ -155,15 +155,17 @@ impl AuthToLocalRule {
     /// Apply the rule to `principal` of a configuration whose default realm
     /// is `default_realm`.
     ///
-    /// A `RULE` whose selection string holds a NUL byte does not apply, where
-    /// MIT matches and edits the text before the NUL
-    /// (`localauth_rule.c:99-100,264`).
+    /// A `RULE` whose selection string holds a NUL byte is
+    /// [`Error::InvalidLocalName`] whatever its pattern, so a mapper stops at
+    /// it and asks no later rule, where MIT matches and edits the text before
+    /// the NUL (`localauth_rule.c:99-100,264`).
     ///
     /// # Errors
     ///
-    /// [`Error::NoTranslation`] when the rule does not apply to the principal
-    /// and [`Error::LimitExceeded`] when its selection string or a result
-    /// grows past [`MAX_SELECTION_BYTES`] or a substitution past
+    /// [`Error::NoTranslation`] when the rule does not apply to the principal,
+    /// [`Error::InvalidLocalName`] when the selection string of a `RULE` holds
+    /// a NUL byte and [`Error::LimitExceeded`] when its selection string or a
+    /// result grows past [`MAX_SELECTION_BYTES`] or a substitution past
     /// [`MAX_MATCHES`] replacements.
     #[inline]
     pub fn apply(&self, principal: &Principal, default_realm: &str) -> Result<String, Error> {
@@ -275,7 +277,8 @@ pub fn authorize_local(
 /// [`error::LocalAuth::NoTranslation`](crate::error::LocalAuth::NoTranslation)
 /// when nothing translates, and
 /// [`error::LocalAuth::InvalidLocalName`](crate::error::LocalAuth::InvalidLocalName)
-/// for an empty, over-long or NUL-containing result.
+/// for an empty, over-long or NUL-containing result and for a `RULE` whose
+/// selection string holds a NUL byte (no later rule is asked).
 #[inline]
 pub fn principal_to_local_name(
     mapper: &LocalNameMapper,
