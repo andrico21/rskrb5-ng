@@ -1455,7 +1455,7 @@ test_names = [
   "tests/keytab.rs::rejects_empty_key_entries",
 ]
 feature_flags = []
-security_divergence = "Saved keytabs are private to the owner and symlinked destinations are rejected. An entry with no principal name components, a zero-length name component, an empty realm or a zero-length key ends the table in MIT (`kt_file.c:949-950`, `:973-975`, `:1003`, `:1065-1067`); this crate rejects it as malformed (`InvalidPrincipalName`, `EmptyRealm`, `EmptyKey`) on read and refuses to write it, so the entries after it are never silently dropped. `Keytab::load_from_env` and `Keytab::save_to_env` ignore KRB5_KTNAME in a process the secure-environment decision restricts (set-id), as MIT does through `secure_getenv` (ktdefname.c:45)."
+security_divergence = "Saved keytabs are private to the owner and symlinked destinations are rejected. An entry with no principal name components, a zero-length name component, an empty realm or a zero-length key ends the table in MIT (`kt_file.c:949-950`, `:973-975`, `:1003`, `:1065-1067`); this crate rejects it as malformed (`InvalidPrincipalName`, `EmptyRealm`, `EmptyKey`) on read and refuses to write it, so the entries after it are never silently dropped. An entry whose realm or a name component is not UTF-8 (a Latin-1 byte, for example) fails the whole parse as `keytab::Error::InvalidString` (src/keytab.rs `read_counted_string`), where MIT reads the bytes (`kt_file.c:979-993`, `:1008-1019`), so no key of such a keytab is usable. `Keytab::load_from_env` and `Keytab::save_to_env` ignore KRB5_KTNAME in a process the secure-environment decision restricts (set-id), as MIT does through `secure_getenv` (ktdefname.c:45)."
 disposition = "ALREADY"
 contributors = []
 
@@ -1470,7 +1470,7 @@ missing = ""
 rust_symbols = ["keytab::Name", "keytab::Keytab::load_name"]
 test_names = ["tests/keytab.rs::parses_typed_file_keytab_names"]
 feature_flags = []
-security_divergence = ""
+security_divergence = "A WRFILE keytab is read by the FILE parser (`Keytab::parse`), as in MIT-keytab-1: an entry whose realm or a name component is not UTF-8 fails the whole parse as `keytab::Error::InvalidString`, where MIT reads the bytes (`kt_file.c:979-993`, `:1008-1019`)."
 disposition = "ALREADY"
 contributors = []
 
