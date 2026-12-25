@@ -145,7 +145,10 @@ impl fmt::Debug for Credential {
             .field("verify", &self.verify_keytab.is_some())
             .field(
                 "impersonator",
-                &self.impersonator.as_ref().and_then(|cred| cred.name.as_ref()),
+                &self
+                    .impersonator
+                    .as_ref()
+                    .and_then(|cred| cred.name.as_ref()),
             )
             .finish_non_exhaustive()
     }
@@ -424,15 +427,22 @@ impl Credential {
     /// # Errors
     ///
     /// Returns [`Error::WrongCredentialUsage`] for a credential that cannot
-    /// initiate, [`Error::NoCredential`] without the impersonator's keytab,
-    /// and the errors of the `S4U2Self` exchange.
+    /// initiate, [`Error::NoCredential`] for a credential without a name,
+    /// without the impersonator's keytab, or (for a certificate `user`) whose
+    /// name has an empty realm, [`Error::BadName`] for a certificate `user`
+    /// that an `S4U2Self` request cannot carry (an empty certificate), and the
+    /// errors of the `S4U2Self` exchange.
     ///
     /// # Cancel safety
     ///
     /// cancel-safe: nothing changes until the exchange completes.
     #[cfg(feature = "tokio")]
     #[inline]
-    pub async fn acquire_impersonate_name(&self, user: &Name, config: &Config) -> Result<Self, Error> {
+    pub async fn acquire_impersonate_name(
+        &self,
+        user: &Name,
+        config: &Config,
+    ) -> Result<Self, Error> {
         impersonate::acquire(self, user, config).await
     }
 

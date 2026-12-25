@@ -168,6 +168,12 @@ Pre-authentication and tickets:
   resource-based constrained delegation (`client::Tokio::delegate`,
   `s4u2self_identity`), and `verify_init_creds`
   (`routing::init_creds::VerifyOptions`; FU-RTE-P01, FU-IOP-P11, FU-IOP-P12).
+  `routing::CertificateIdentity::new`, the certificate form of an S4U2Self
+  identity, refuses an empty certificate as
+  `error::Routing::EmptyCertificate` and one larger than
+  `CertificateIdentity::MAX_CERTIFICATE_BYTES` (65,536 bytes) as
+  `error::Routing::CertificateTooLarge { max }`, which carries that bound
+  (FU-RTE-P05).
 - Host-name canonicalization is an explicit operation:
   `CanonicalizationPolicy::acquire` with a `HostNamePolicy` that approves each
   canonical name, used by `client::Tokio::get_host_service_ticket`,
@@ -395,11 +401,6 @@ These are breaking; the migration guide maps each one.
   is the response body type the new variant carries.
 - New public fields: `LibDefaults.permitted_enctypes_explicit` and
   `InitiatorContext.context_flags`.
-- `routing::CertificateIdentity::new` refuses an empty certificate as
-  `error::Routing::EmptyCertificate` and one larger than
-  `CertificateIdentity::MAX_CERTIFICATE_BYTES` (65,536 bytes) as
-  `error::Routing::CertificateTooLarge { max }`, which carries that bound
-  (FU-RTE-P05).
 
 ### Dependencies and toolchain
 
