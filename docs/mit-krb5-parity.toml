@@ -4405,9 +4405,10 @@ test_names = [
   "tests/discovery/realms.rs::disabled_builtin_hostrealm_is_not_consulted",
   "tests/discovery/realms.rs::a_host_that_holds_a_nul_gets_no_realm",
   "tests/discovery/realms.rs::a_local_name_that_holds_a_nul_is_a_default_realm_error",
+  "tests/discovery/realms.rs::a_local_name_that_forms_no_txt_name_is_a_default_realm_error",
 ]
 feature_flags = []
-security_divergence = "A host that holds a NUL byte gets no realm from any module (registered mappers, `[domain_realm]`, TXT records, the domain heuristic) and no module is asked, where MIT uses the text before the NUL (`hostrealm.c:361-418`); the service realm is then the default realm. A local host name that holds a NUL byte, given to the default-realm lookup of the `dns` module, is the `DnsSrvLookup` error and nothing is asked, as for a local name that forms no TXT name: it never falls back to the global `_kerberos` record (MIT reads the local name from the system itself)."
+security_divergence = "A host that holds a NUL byte gets no realm from any module (registered mappers, `[domain_realm]`, TXT records, the domain heuristic) and no module is asked, where MIT uses the text before the NUL (`hostrealm.c:361-418`); the service realm is then the default realm. A local host name given to the default-realm lookup of the `dns` module that forms no TXT name (an empty or root-only name and one that holds a NUL byte, has more than 253 bytes or a label of more than 63 bytes included) is the `DnsSrvLookup` error and nothing is asked: it never falls back to the global `_kerberos` record, where MIT reads the local name from the system itself and falls back to the global record whenever the local name and its parents give no realm (`hostrealm_dns.c:97-102`)."
 disposition = "WP-16"
 closing_plan = 2
 closing_todo = 15
