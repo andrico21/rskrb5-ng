@@ -29,7 +29,10 @@
 //! - Differences from MIT: no `<KU>`/`<EKU>` keyword prefix is accepted
 //!   (MIT's `strncasecmp(value, keyword, len)` takes `pk` for `pkinit` and then
 //!   reads past the value), names are matched per Unicode scalar and not per
-//!   byte, and a name that OpenSSL cannot print fails the selection as in MIT.
+//!   byte, a name that OpenSSL cannot print fails the selection as in MIT, and
+//!   a `<SUBJECT>` or `<ISSUER>` component never matches a name whose text
+//!   holds a NUL byte, where MIT matches the text before the NUL
+//!   (`pkinit_matching.c:454`).
 
 use regex::Regex;
 
@@ -189,7 +192,8 @@ fn parse_rule(text: &str) -> Result<Rule, &'static str> {
     })
 }
 
-/// Match `regex` against `text`, spending its length from `budget`.
+/// Match `regex` against `text`, spending its length from `budget`; a text
+/// that holds a NUL byte never matches.
 ///
 /// # Errors
 /// Returns [`Error::TooLarge`] when the work budget is spent.
@@ -198,7 +202,7 @@ fn is_match(regex: &Regex, text: &str, budget: &mut usize) -> Result<bool, Error
         structure: "pkinit_cert_match matching work",
         limit: MAX_MATCH_BYTES,
     })?;
-    Ok(regex.is_match(text))
+    Ok(!text.contains('\0') && regex.is_match(text))
 }
 
 impl Component {

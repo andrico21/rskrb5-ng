@@ -135,8 +135,9 @@ pub(super) fn signature_algorithm(oid: &ObjectIdentifier) -> Result<(Kind, Hash)
 /// point does not decode, [`Error::UnsupportedAlgorithm`] for a key the scheme cannot use (under
 /// ECDSA a key whose SPKI algorithm is not `id-ecPublicKey` or that is no P-256 or P-384 EC key;
 /// under RSA a key whose SPKI algorithm is not `rsaEncryption` (an `id-RSASSA-PSS` key included) or
-/// that the `rsa` crate does not take: no RSA key, a modulus that is even or has fewer than 1,024
-/// or more than 8,192 bits, or a public exponent that is even, below 2 or above 2^33 - 1), and
+/// that the `rsa` crate does not take: an `rsaEncryption` key whose parameters are not NULL (absent
+/// included), no RSA key, a modulus that is even or has fewer than 1,024 or more than 8,192 bits,
+/// or a public exponent that is even, below 2 or above 2^33 - 1), and
 /// [`Error::Certificate`] for an RSA modulus of 1,024 bits or more but fewer than [`MIN_RSA_BITS`].
 pub(super) fn verify(
     spki: &SubjectPublicKeyInfoOwned,

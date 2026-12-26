@@ -211,12 +211,13 @@ fn unusable_translations_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
-/// FU-CFG-P07: a selection string that holds a NUL byte gives no translation.
+/// FU-CFG-P07, FU-CFG-P08: a selection string that holds a NUL byte is `InvalidLocalName`.
 ///
-/// The NUL is at its first, a middle or its last byte, also when an edit would
-/// remove it; a NUL in a component the selection does not use changes nothing.
-/// MIT matches and edits the C string, which ends at the NUL
-/// (`localauth_rule.c:99-100,264`).
+/// The `DEFAULT` rule gives the same for such a name.
+///
+/// The NUL is at its first, a middle or its last byte, also when an edit would remove it or the
+/// pattern does not match; a NUL in a component the selection does not use changes nothing. MIT
+/// matches and edits the C string, which ends at the NUL (`localauth_rule.c:99-100,264`).
 #[test]
 fn a_selection_string_with_a_nul_never_matches() -> Result<(), TestError> {
     let one = |name: &str, realm: &str| Principal::new(realm, 1, vec![name.to_owned()]);
@@ -227,10 +228,11 @@ fn a_selection_string_with_a_nul_never_matches() -> Result<(), TestError> {
         (r"RULE:[1:$1]s/\x00//g", one("b\0ob", "R")),
         (r"RULE:[1:$1](.*)s/\x00.*//", one("bob\0x", "R")),
         ("RULE:[1:$1@$0](bob@R.*)s/@.*//", one("bob", "R\0X")),
+        ("RULE:[1:$1](^x)", one("b\0ob", "R")),
     ] {
         let result = principal_to_local_name(&only(rule)?, &principal);
         assert!(
-            matches!(result, Err(LocalAuth::NoTranslation)),
+            matches!(result, Err(LocalAuth::InvalidLocalName { reason: _ })),
             "{rule} {principal:?}: {result:?}"
         );
     }
@@ -238,6 +240,39 @@ fn a_selection_string_with_a_nul_never_matches() -> Result<(), TestError> {
     assert_eq!(
         principal_to_local_name(&only("RULE:[2:$1]")?, &host)?,
         "bob"
+    );
+    Ok(())
+}
+
+/// FU-CFG-P08: a NUL byte in a selection string never lets a later rule map the principal.
+///
+/// This holds whether the rule's pattern matches or not.
+///
+/// A rule that forms no selection string (another component count) still passes the principal
+/// on, and a later rule maps a principal without a NUL.
+#[test]
+fn a_selection_string_with_a_nul_stops_the_rules() -> Result<(), TestError> {
+    let rules = |first: &str| -> Result<LocalNameMapper, TestError> {
+        Ok(LocalNameMapper::new(Some("R".to_owned())).with_rules(vec![
+            AuthToLocalRule::parse(first)?,
+            AuthToLocalRule::parse("RULE:[1:$0]s/.*/guest/")?,
+        ])?)
+    };
+    let nul = Principal::new("R", 1, vec!["b\0ob".to_owned()]);
+    for first in ["RULE:[1:$1]", "RULE:[1:$1](^x)", "RULE:[1:$1](.*)s/\\x00//"] {
+        let result = principal_to_local_name(&rules(first)?, &nul);
+        assert!(
+            matches!(result, Err(LocalAuth::InvalidLocalName { reason: _ })),
+            "{first}: {result:?}"
+        );
+    }
+    assert_eq!(
+        principal_to_local_name(&rules("RULE:[2:$1]")?, &nul)?,
+        "guest"
+    );
+    assert_eq!(
+        principal_to_local_name(&rules("RULE:[1:$1](^x)")?, &principal("bob@R"))?,
+        "guest"
     );
     Ok(())
 }
