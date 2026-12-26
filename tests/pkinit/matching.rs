@@ -463,12 +463,12 @@ fn bob_retagged(encoded: &[u8]) -> Result<Vec<u8>, TestError> {
     .concat())
 }
 
-/// FU-PKI-P15: a name value of any type that holds a NUL byte never matches.
+/// FU-PKI-P15: a name value of any type that prints a NUL never matches.
 ///
 /// The value is printed as OpenSSL's `do_print_ex` prints it with MIT's flags,
-/// so a NUL byte reaches the text whatever the type: a `GeneralString`, a
-/// `VideotexString`, a `RELATIVE-OID` (a tag OpenSSL knows no string type
-/// of), a `BIT STRING`, a `SEQUENCE` and an `OCTET STRING`.
+/// so a NUL that it prints reaches the text whatever the type: a
+/// `GeneralString`, a `VideotexString`, a `RELATIVE-OID` (a tag OpenSSL knows
+/// no string type of), a `BIT STRING`, a `SEQUENCE` and an `OCTET STRING`.
 #[test]
 fn a_name_value_of_any_type_that_holds_a_nul_never_matches() -> Result<(), TestError> {
     let rows: [(&[u8], [&str; 2]); 6] = [

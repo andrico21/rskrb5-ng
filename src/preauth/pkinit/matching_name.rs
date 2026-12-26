@@ -7,8 +7,11 @@
 //! are joined by `+`; each attribute is `short-name=value` (the OpenSSL short
 //! name, or the dotted OID when it has none). Nothing is escaped. A value is
 //! the code points OpenSSL prints for it (`code_points`): the characters of a
-//! `UTF8String`, the units of a `BMPString`, and one per byte for every other
-//! type, so a NUL byte reaches the text whatever the type. A code point below
+//! `UTF8String`, the units of a `BMPString`, and for every other type one per
+//! byte that OpenSSL prints (a `BIT STRING`'s unused-bits byte is not printed),
+//! so a NUL that OpenSSL prints reaches the text whatever the type, and a 0x00
+//! byte that it does not print (the unused-bits byte, the high byte of a
+//! `BMPString` unit) is no NUL in the text. A code point below
 //! U+0100 is the single character (OpenSSL writes the raw byte; here it is the
 //! Latin-1 character, so a pattern sees one character per byte as in the C
 //! locale), U+0100 to U+FFFF is `\UXXXX` and above is `\WXXXXXXXX`.
