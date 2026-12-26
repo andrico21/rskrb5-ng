@@ -68,7 +68,7 @@ impl Compiled {
         let selection = self.selection(principal)?;
         if selection.contains('\0') {
             return Err(Error::InvalidLocalName {
-                reason: "contains a NUL byte",
+                reason: "the selection string contains a NUL byte",
             });
         }
         if self
