@@ -560,3 +560,105 @@ fn name_values_of_other_types_render_like_openssl() -> Result<(), TestError> {
     );
     Ok(())
 }
+
+/// The tag, the header length and the total length of the DER element that
+/// starts `bytes`.
+fn element(bytes: &[u8]) -> Result<(u8, usize, usize), TestError> {
+    let tag = *bytes.first().ok_or("no tag")?;
+    let first = *bytes.get(1).ok_or("no length")?;
+    let (header, content) = if first < 0x80 {
+        (2, usize::from(first))
+    } else {
+        let header = usize::from(first & 0x7f).checked_add(2).ok_or("length")?;
+        let content = bytes
+            .get(2..header)
+            .ok_or("length")?
+            .iter()
+            .try_fold(0_usize, |sum, digit| {
+                sum.checked_mul(256)?.checked_add(usize::from(*digit))
+            })
+            .ok_or("length")?;
+        (header, content)
+    };
+    Ok((tag, header, header.checked_add(content).ok_or("length")?))
+}
+
+/// The DER length octets of `length`.
+fn length_octets(length: usize) -> Result<Vec<u8>, TestError> {
+    if let Ok(short @ 0..=0x7f) = u8::try_from(length) {
+        return Ok(vec![short]);
+    }
+    let digits: Vec<u8> = length
+        .to_be_bytes()
+        .into_iter()
+        .skip_while(|digit| *digit == 0)
+        .collect();
+    Ok([vec![0x80 | u8::try_from(digits.len())?], digits].concat())
+}
+
+/// The DER element that starts `bytes`, with the element of `old` bytes at
+/// offset `at` in it replaced by `new` and every enclosing length rewritten.
+fn spliced(bytes: &[u8], at: usize, old: usize, new: &[u8]) -> Result<Vec<u8>, TestError> {
+    let (tag, header, total) = element(bytes)?;
+    let whole = bytes.get(..total).ok_or("offset")?;
+    if at == 0 && old == total {
+        return Ok(new.to_vec());
+    }
+    if tag & 0x20 == 0 {
+        return Err("the replaced element is inside a primitive one".into());
+    }
+    let mut content = Vec::new();
+    let mut offset = header;
+    while offset < total {
+        let child = whole.get(offset..).ok_or("offset")?;
+        let (_, _, size) = element(child)?;
+        match at.checked_sub(offset) {
+            Some(relative) if relative < size => {
+                content.extend(spliced(child, relative, old, new)?);
+            }
+            _ => content.extend_from_slice(child.get(..size).ok_or("offset")?),
+        }
+        offset = offset.checked_add(size).ok_or("offset")?;
+    }
+    Ok([vec![tag], length_octets(content.len())?, content].concat())
+}
+
+/// `bob`'s certificate with the encoded subject CN `UTF8String "bob"` replaced
+/// by `encoded` of any length.
+fn bob_resized(encoded: &[u8]) -> Result<Vec<u8>, TestError> {
+    let der = der_of("bob")?;
+    let needle = [0x0c, 3, b'b', b'o', b'b'];
+    let at = der
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .ok_or("the value is not in the certificate")?;
+    spliced(&der, at, needle.len(), encoded)
+}
+
+/// FU-TST-P107: a `BIT STRING` value with no unused-bits byte fails the selection.
+///
+/// OpenSSL refuses it (`len < 1` in `ossl_c2i_ASN1_BIT_STRING`, `a_bitstr.c`
+/// at OpenSSL 3.0.15), so MIT cannot load the certificate. The neighbour, an
+/// unused-bits byte with no data, is the empty value as in OpenSSL.
+#[test]
+fn a_bit_string_with_no_unused_bits_byte_fails_the_selection() -> Result<(), TestError> {
+    let empty = bob_resized(&[0x03, 1, 0])?;
+    let selected =
+        CertificateRules::parse(&["<SUBJECT>^O=KRBTEST\\.COM,CN=$"])?.select(&[empty.as_slice()]);
+    assert_eq!(selected.ok(), Some(0), "an unused-bits byte with no data");
+    let der = bob_resized(&[0x03, 0])?;
+    for rule in ["<SUBJECT>.", "<SUBJECT>^O=KRBTEST\\.COM,CN=$"] {
+        let result = CertificateRules::parse(&[rule])?.select(&[der.as_slice()]);
+        assert!(
+            matches!(
+                result,
+                Err(Pkinit::Malformed {
+                    structure: "certificate name",
+                    reason: _
+                })
+            ),
+            "{rule}: {result:?}"
+        );
+    }
+    Ok(())
+}
