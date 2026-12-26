@@ -141,6 +141,12 @@ pub(super) async fn acquire(
 
 /// The `S4U2Proxy` ticket of a proxy credential for `service`.
 ///
+/// The impersonator's client is built before the evidence is looked up, so an
+/// impersonator that is acceptor-only, has no name or has no keytab (only an
+/// imported credential can hold one) is refused for that, not for missing
+/// evidence; MIT refuses a nameless or acceptor-only impersonator first
+/// (`s4u_gss_glue.c:226-231`).
+///
 /// # Errors
 ///
 /// Returns [`Error::NoCredential`] without the evidence ticket, and the
