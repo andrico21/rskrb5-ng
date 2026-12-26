@@ -2513,8 +2513,9 @@ Further behaviour changes of this release:
   refuses a local host name that holds a NUL byte with `DnsSrvLookup` when it
   asks the `dns` module, sending no question; an `auth_to_local` `RULE` whose
   selection string holds a NUL byte gives `InvalidLocalName` whatever its
-  pattern, so no later rule or localauth module maps the principal; MIT uses
-  the text before the NUL (FU-CFG-P07, FU-DSC-P75, FU-CFG-P08).
+  pattern, so no later rule or localauth module maps the principal. MIT uses
+  the text before the NUL of a host and of a selection string, and reads the
+  local host name from the system itself (FU-CFG-P07, FU-DSC-P75, FU-CFG-P08).
 
 ### Lint compliance
 
