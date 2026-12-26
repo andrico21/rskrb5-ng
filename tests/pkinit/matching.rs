@@ -504,11 +504,12 @@ fn a_name_value_of_any_type_that_holds_a_nul_never_matches() -> Result<(), TestE
 /// prints for the same encodings: the content bytes of an unknown tag, the
 /// whole encoding of a `SEQUENCE` and the bits of a `BIT STRING` after its
 /// unused-bits byte with the unused bits cleared. OpenSSL refuses a
-/// certificate whose name holds a `GeneralString` or a `VideotexString`;
-/// `do_print_ex` prints their content bytes.
+/// certificate whose name holds a `GeneralString`, a `VideotexString` or a
+/// `SET`; `do_print_ex` prints the content bytes of the first two and, as the
+/// decoder keeps a `SET` encoded, the whole encoding of the third.
 #[test]
 fn name_values_of_other_types_render_like_openssl() -> Result<(), TestError> {
-    let rows: [(&[u8], &str); 6] = [
+    let rows: [(&[u8], &str); 7] = [
         (
             &[0x1b, 3, b'b', b'o', b'b'],
             "<SUBJECT>^O=KRBTEST\\.COM,CN=bob$",
@@ -524,6 +525,10 @@ fn name_values_of_other_types_render_like_openssl() -> Result<(), TestError> {
         (
             &[0x30, 3, 0x02, 1, b'A'],
             "<SUBJECT>^O=KRBTEST\\.COM,CN=0\u{3}\u{2}\u{1}A$",
+        ),
+        (
+            &[0x31, 3, 0x02, 1, b'A'],
+            "<SUBJECT>^O=KRBTEST\\.COM,CN=1\u{3}\u{2}\u{1}A$",
         ),
         (
             &[0x03, 3, 3, b'o', b'b'],
