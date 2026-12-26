@@ -277,6 +277,31 @@ fn a_selection_string_with_a_nul_stops_the_rules() -> Result<(), TestError> {
     Ok(())
 }
 
+/// FU-LAU-P10: the refusal of a selection string that holds a NUL byte has its own reason.
+///
+/// A rule whose selection string holds a NUL translates nothing, so its reason differs from the
+/// one of a translation whose result holds a NUL, by a `RULE` edit or by the `DEFAULT` rule.
+#[test]
+fn a_nul_selection_and_a_nul_translation_have_different_reasons() -> Result<(), TestError> {
+    let reason = |result: Result<String, LocalAuth>| match result {
+        Err(LocalAuth::InvalidLocalName { reason }) => Ok(reason),
+        other => Err(format!("{other:?}")),
+    };
+    let nul = Principal::new("R", 1, vec!["b\0ob".to_owned()]);
+    let selection = reason(principal_to_local_name(&only("RULE:[1:$1](^x)")?, &nul))?;
+    let edited = reason(principal_to_local_name(
+        &only("RULE:[1:$1]s/o/\0/")?,
+        &principal("bob@R"),
+    ))?;
+    let default = reason(principal_to_local_name(
+        &LocalNameMapper::new(Some("R".to_owned())),
+        &nul,
+    ))?;
+    assert_eq!(edited, default);
+    assert_ne!(selection, edited);
+    Ok(())
+}
+
 /// A component that holds `@` makes the name without realm ambiguous: the
 /// explicit mapping never matches it and the unselected rule refuses it.
 #[test]

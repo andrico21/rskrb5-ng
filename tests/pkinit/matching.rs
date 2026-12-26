@@ -440,3 +440,123 @@ fn a_name_that_holds_a_nul_never_matches() -> Result<(), TestError> {
     }
     Ok(())
 }
+
+/// `bob`'s certificate with the encoded subject CN `UTF8String "bob"`, or the
+/// issuer CN `UTF8String "match CA"`, replaced by `encoded` of the same length.
+fn bob_retagged(encoded: &[u8]) -> Result<Vec<u8>, TestError> {
+    let der = der_of("bob")?;
+    let needle: &[u8] = match encoded.len() {
+        5 => &[0x0c, 3, b'b', b'o', b'b'],
+        10 => &[0x0c, 8, b'm', b'a', b't', b'c', b'h', b' ', b'C', b'A'],
+        _ => return Err("no value of that length".into()),
+    };
+    let at = der
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .ok_or("the value is not in the certificate")?;
+    let end = at.checked_add(needle.len()).ok_or("offset")?;
+    Ok([
+        der.get(..at).ok_or("offset")?,
+        encoded,
+        der.get(end..).ok_or("offset")?,
+    ]
+    .concat())
+}
+
+/// FU-PKI-P15: a name value of any type that holds a NUL byte never matches.
+///
+/// The value is printed as OpenSSL's `do_print_ex` prints it with MIT's flags,
+/// so a NUL byte reaches the text whatever the type: a `GeneralString`, a
+/// `VideotexString`, a `RELATIVE-OID` (a tag OpenSSL knows no string type
+/// of), a `BIT STRING`, a `SEQUENCE` and an `OCTET STRING`.
+#[test]
+fn a_name_value_of_any_type_that_holds_a_nul_never_matches() -> Result<(), TestError> {
+    let rows: [(&[u8], [&str; 2]); 6] = [
+        (&[0x1b, 3, b'b', 0, b'b'], ["<SUBJECT>.", "<SUBJECT>CN=#"]),
+        (&[0x15, 3, b'b', 0, b'b'], ["<SUBJECT>.", "<SUBJECT>CN=#"]),
+        (&[0x0d, 3, b'b', 0, b'b'], ["<SUBJECT>.", "<SUBJECT>CN=#"]),
+        (&[0x03, 3, 0, 0, b'b'], ["<SUBJECT>.", "<SUBJECT>CN=#"]),
+        (&[0x30, 3, 0x04, 1, 0], ["<SUBJECT>.", "<SUBJECT>CN=#"]),
+        (
+            &[0x04, 8, b'm', b'a', b't', 0, b'h', b' ', b'C', b'A'],
+            ["<ISSUER>.", "<ISSUER>CN=#"],
+        ),
+    ];
+    for (encoded, rules) in rows {
+        let der = bob_retagged(encoded)?;
+        for rule in rules {
+            let result = CertificateRules::parse(&[rule])?.select(&[der.as_slice()]);
+            assert!(
+                matches!(result, Err(Pkinit::NoMatchingCertificate { candidates: 1 })),
+                "{encoded:02x?} {rule}: {result:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// FU-PKI-P15: a name value that is not a character string renders as OpenSSL prints it.
+///
+/// MIT's flags are `X509_NAME_print_ex(.., 0, XN_FLAG_SEP_COMMA_PLUS)`
+/// (`a_strex.c` `do_print_ex` at OpenSSL 3.0.15).
+///
+/// What `openssl x509 -noout -subject -nameopt sep_comma_plus` (OpenSSL 3.5.5)
+/// prints for the same encodings: the content bytes of an unknown tag, the
+/// whole encoding of a `SEQUENCE` and the bits of a `BIT STRING` after its
+/// unused-bits byte with the unused bits cleared. OpenSSL refuses a
+/// certificate whose name holds a `GeneralString`, a `VideotexString` or a
+/// `SET`; `do_print_ex` prints the content bytes of the first two and, as the
+/// decoder keeps a `SET` encoded, the whole encoding of the third.
+#[test]
+fn name_values_of_other_types_render_like_openssl() -> Result<(), TestError> {
+    let rows: [(&[u8], &str); 7] = [
+        (
+            &[0x1b, 3, b'b', b'o', b'b'],
+            "<SUBJECT>^O=KRBTEST\\.COM,CN=bob$",
+        ),
+        (
+            &[0x15, 3, b'b', b'o', b'b'],
+            "<SUBJECT>^O=KRBTEST\\.COM,CN=bob$",
+        ),
+        (
+            &[0x0d, 3, b'b', b'o', b'b'],
+            "<SUBJECT>^O=KRBTEST\\.COM,CN=bob$",
+        ),
+        (
+            &[0x30, 3, 0x02, 1, b'A'],
+            "<SUBJECT>^O=KRBTEST\\.COM,CN=0\u{3}\u{2}\u{1}A$",
+        ),
+        (
+            &[0x31, 3, 0x02, 1, b'A'],
+            "<SUBJECT>^O=KRBTEST\\.COM,CN=1\u{3}\u{2}\u{1}A$",
+        ),
+        (
+            &[0x03, 3, 3, b'o', b'b'],
+            "<SUBJECT>^O=KRBTEST\\.COM,CN=o`$",
+        ),
+        (
+            &[0x03, 3, 0, b'o', b'b'],
+            "<SUBJECT>^O=KRBTEST\\.COM,CN=ob$",
+        ),
+    ];
+    for (encoded, rule) in rows {
+        let der = bob_retagged(encoded)?;
+        let result = CertificateRules::parse(&[rule])?.select(&[der.as_slice()]);
+        assert_eq!(result.ok(), Some(0), "{encoded:02x?} {rule}");
+    }
+    // A BIT STRING with more than 7 unused bits, which OpenSSL cannot decode,
+    // fails the selection.
+    let der = bob_retagged(&[0x03, 3, 8, b'o', b'b'])?;
+    let result = CertificateRules::parse(&["<SUBJECT>."])?.select(&[der.as_slice()]);
+    assert!(
+        matches!(
+            result,
+            Err(Pkinit::Malformed {
+                structure: "certificate name",
+                reason: _
+            })
+        ),
+        "{result:?}"
+    );
+    Ok(())
+}

@@ -161,7 +161,12 @@ Pre-authentication and tickets:
   `pkinit_cert_match` `<SUBJECT>` component never matches a certificate whose
   subject name holds a NUL byte, and an `<ISSUER>` component never matches one
   whose issuer name holds one, where MIT matches the text before the NUL
-  (FU-PKI-P14).
+  (FU-PKI-P14). A name value that is not a `UTF8String` or a `BMPString` is
+  matched as OpenSSL prints it with MIT's flags, one character per byte (its
+  content, the whole encoding of a `SEQUENCE` or `SET`, the bits of a
+  `BIT STRING`), so this holds for a NUL byte in a value of any type, and a
+  `BIT STRING` value that OpenSSL cannot decode fails the selection
+  (FU-PKI-P15).
 - `[realms] disable_encrypted_timestamp` is honoured by every exchange
   (FU-SPK-P01).
 - KDC discovery: DNS URI and SRV records, sites, TXT realm lookup and
@@ -227,7 +232,10 @@ GSS-API, service and messages:
   (FU-GSX-P03, FU-GSX-P06). `gss::Credential::acquire_impersonate_name`
   refuses a certificate name that an `S4U2Self` request cannot carry (an empty
   one) with `BadName`, and another certificate name with `NoCredential` when
-  the impersonator's name has an empty realm (FU-GSS-P15).
+  the impersonator's name has an empty realm (FU-GSS-P15). A proxy credential
+  whose impersonator has no name (only an imported one can hold it) is refused
+  with `NoCredential` for that name before its evidence is looked up, as MIT
+  refuses it first (FU-GSS-P17).
 - Verified AD-CAMMAC authentication indicators: the `auth-indicators` name
   attribute, `ValidatedApReq::auth_indicators` and the multivalue
   `NameAttribute::values`. A CAMMAC whose service verifier is absent or does not
@@ -2511,10 +2519,13 @@ Further behaviour changes of this release:
   `discovery::realm::HostRealmResolver` ask no module for such a host
   (`service_realm` then gives only the default realm), and `default_realm`
   refuses a local host name that holds a NUL byte with `DnsSrvLookup` when it
-  asks the `dns` module, sending no question; an `auth_to_local` `RULE` whose
+  asks the `dns` module, sending no question, as it refuses an empty or
+  root-only local host name and one of more than 253 bytes, which never take
+  the global `_kerberos` record (FU-DSC-P76); an `auth_to_local` `RULE` whose
   selection string holds a NUL byte gives `InvalidLocalName` whatever its
-  pattern, so no later rule or localauth module maps the principal; MIT uses
-  the text before the NUL (FU-CFG-P07, FU-DSC-P75, FU-CFG-P08).
+  pattern, so no later rule or localauth module maps the principal. MIT uses
+  the text before the NUL of a host and of a selection string, and reads the
+  local host name from the system itself (FU-CFG-P07, FU-DSC-P75, FU-CFG-P08).
 
 ### Lint compliance
 

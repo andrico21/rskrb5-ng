@@ -159,10 +159,8 @@ pub(super) async fn proxy_ticket(
         .impersonator
         .as_deref()
         .ok_or(Error::NoCredential("not a proxy credential"))?;
-    let own = impersonator
-        .name
-        .as_ref()
-        .map_or_else(Vec::new, |name| name.principal().components.clone());
+    let mut client = impersonator_client(impersonator, config)?;
+    let own = client.client_principal().components.clone();
     let evidence = credential
         .cache
         .as_ref()
@@ -176,9 +174,45 @@ pub(super) async fn proxy_ticket(
         .ok_or(Error::NoCredential(
             "the proxy credential holds no evidence",
         ))?;
-    let mut client = impersonator_client(impersonator, config)?;
     client
         .s4u2proxy(&evidence, service)
         .await
         .map_err(Error::Client)
+}
+
+/// A proxy credential whose impersonator has no name.
+#[cfg(test)]
+#[cfg(feature = "tokio")]
+#[expect(
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    reason = "test code is not rendered API documentation"
+)]
+#[expect(clippy::panic_in_result_fn, reason = "a test fails by panicking")]
+mod tests {
+    use core::error::Error as StdError;
+
+    use super::{Config, CredentialUsage, Error, Principal, cred, proxy_ticket};
+
+    /// FU-GSS-P17: a proxy credential whose impersonator has no name is refused for that name.
+    ///
+    /// No crate path makes such a credential (an imported one can hold it). The impersonator's
+    /// client is built before the evidence is looked up, so the refusal names the missing name,
+    /// as MIT refuses a nameless impersonator first (`s4u_gss_glue.c:226-231`).
+    #[tokio::test]
+    async fn a_proxy_credential_with_a_nameless_impersonator_is_refused_for_its_name()
+    -> Result<(), Box<dyn StdError>> {
+        let mut credential = cred::empty(CredentialUsage::Initiate);
+        credential.impersonator = Some(Box::new(cred::empty(CredentialUsage::Initiate)));
+        let service = Principal::new("EXAMPLE.COM", 2, ["HTTP", "host"]);
+        let found = proxy_ticket(&credential, service, &Config::new()).await;
+        assert!(
+            matches!(
+                found,
+                Err(Error::NoCredential("the impersonator has no name"))
+            ),
+            "{found:?}"
+        );
+        Ok(())
+    }
 }

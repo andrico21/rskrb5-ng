@@ -3476,10 +3476,11 @@ pub enum LocalAuth {
     /// No mapping or rule produced a local name (MIT `KRB5_LNAME_NOTRANS`).
     #[error("no local name for the principal")]
     NoTranslation,
-    /// A translation is not a usable local account name.
-    #[error("translated local name is not usable: {reason}")]
+    /// A translation or a `RULE` selection string is not a usable account name.
+    #[error("local name is not usable: {reason}")]
     InvalidLocalName {
-        /// Why: empty, too long or containing NUL.
+        /// Why: an empty, too long or NUL-holding translation, or a NUL byte in
+        /// the selection string.
         reason: &'static str,
     },
 }

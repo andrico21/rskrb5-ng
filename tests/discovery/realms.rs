@@ -621,3 +621,85 @@ async fn a_local_name_that_holds_a_nul_is_a_default_realm_error() -> Result<(), 
     }
     Ok(())
 }
+
+/// FU-DSC-P76: every local host name that the host rule refuses is a default-realm lookup error.
+///
+/// An empty name, the root alone and a name of more than 253 bytes (the root dot not counted)
+/// form no TXT name, so they ask nothing and never fall back to the global `_kerberos` record,
+/// as a name with a NUL byte or a label of 64 bytes. The neighbours: a 253-byte name, with and
+/// without the root dot, is the same error, and no local name takes the global record.
+#[tokio::test]
+async fn a_local_name_that_forms_no_txt_name_is_a_default_realm_error() -> Result<(), TestError> {
+    let on = profile(
+        "dns_lookup_realm = true",
+        "[plugins]\nhostrealm = {\n enable_only = dns\n}\n",
+    )?;
+    let records = || {
+        [(
+            "_kerberos.",
+            RecordType::TXT,
+            Reply::Records(vec![txt("GLOBAL.REALM")]),
+        )]
+    };
+    let labels = |last: usize| {
+        format!(
+            "{}.{}.{}.{}",
+            "a".repeat(63),
+            "b".repeat(63),
+            "c".repeat(63),
+            "d".repeat(last)
+        )
+    };
+    let long = labels(62);
+    let longer = labels(63);
+    let limit = labels(61);
+    assert_eq!(
+        (long.len(), longer.len(), limit.len()),
+        (254, 255, 253),
+        "the generated names"
+    );
+    for local in [
+        String::new(),
+        ".".to_owned(),
+        long.clone(),
+        format!("{long}."),
+        longer,
+        limit.clone(),
+        format!("{limit}."),
+        "a".repeat(64),
+    ] {
+        // Given a peer with a global record.
+        let dns = Dns::start(records()).await?;
+        // When the default realm is asked with the local name.
+        let found = via(&dns)?
+            .host_realms(&on)
+            .default_realm(None, Some(&local))
+            .await;
+        // Then it is a lookup error and nothing was asked.
+        assert!(
+            matches!(
+                &found,
+                Err(ClientError::DnsSrvLookup {
+                    realm: _,
+                    protocol: _,
+                    message: _
+                })
+            ),
+            "{} bytes: {found:?}",
+            local.len()
+        );
+        assert_eq!(
+            dns.questions()?,
+            Vec::<String>::new(),
+            "{} bytes",
+            local.len()
+        );
+    }
+    let dns = Dns::start(records()).await?;
+    let found = via(&dns)?
+        .host_realms(&on)
+        .default_realm(None, None)
+        .await?;
+    assert_eq!(found.as_deref(), Some("GLOBAL.REALM"));
+    Ok(())
+}
