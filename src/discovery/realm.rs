@@ -225,9 +225,9 @@ impl<'config> HostRealmResolver<'config> {
     ///
     /// Returns [`Error::Locate`] for a failing mapper, [`Error::DnsSrvLookup`] for a TXT lookup
     /// that fails other than by finding no record or a `local_fqdn` that forms no TXT name (no
-    /// question is sent; such a name that the NUL, 253-byte, colon and digits-and-dots rules keep,
-    /// a label of more than 63 bytes for one, is [`Error::DnsResolverConfig`] instead when the
-    /// system resolver cannot be built), and [`Error::DnsResolverConfig`] when
+    /// question is sent; such a name that the empty-name, NUL, 253-byte, colon and digits-and-dots
+    /// rules all keep, a label of more than 63 bytes for one, is [`Error::DnsResolverConfig`]
+    /// instead when the system resolver cannot be built), and [`Error::DnsResolverConfig`] when
     /// the `dns` module is asked (`dns_lookup_realm`) and the system resolver cannot be built
     /// (without an explicit DNS server: the system resolver reads `/etc/resolv.conf` on Unix
     /// systems other than Apple's and Android, the System Configuration store on Apple systems, the
