@@ -3785,6 +3785,8 @@ rust_symbols = [
 test_names = [
   "tests/gss_ext/impersonate.rs::a_both_credential_composes_a_proxy_credential",
   "tests/gss_ext/transfer_state.rs::a_nameless_both_credential_composes_no_proxy_credential",
+  "tests/gss_ext/transfer_state.rs::a_nameless_both_credential_refuses_a_dce_style_accept",
+  "tests/gss/delegation.rs::a_nameless_both_credential_accepts_a_delegating_initiator",
   "tests/gss_ext/impersonate.rs::a_proxy_credential_transfers_with_its_impersonator",
   "tests/gss_ext/impersonate.rs::impersonation_needs_an_initiator_credential",
 ]

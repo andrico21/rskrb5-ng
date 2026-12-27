@@ -16,13 +16,57 @@ use std::{
 
 use rskrb5_ng::{
     ccache::CCache,
-    gss::{AcceptorOptions, ContextFlags, CredStore, Credential, InitiatorOptions},
+    crypto::AesSha2Etype,
+    gss::{
+        Acceptor, AcceptorOptions, ContextFlags, CredStore, Credential, CredentialUsage, InitStep,
+        Initiator, InitiatorOptions, MemoryTransferLedger, TransferBlob, TransferKey,
+    },
 };
 
 use super::{
     context::{Context as _, TestError},
-    support::{FORWARDABLE, HOST, OK_AS_DELEGATE, Pair, cache, cached, establish, tgt, ticket_for},
+    support::{
+        FORWARDABLE, HOST, OK_AS_DELEGATE, Pair, cache, cached, establish, keytab, target, tgt,
+        ticket_for,
+    },
 };
+
+/// The transfer key of the nameless credential below.
+const KEY: [u8; 32] = [0x42; 32];
+
+/// The key usage of the transfer blob encryption, "GSX1".
+const USAGE: u32 = 0x4753_5831;
+
+/// The clear header of a transfer blob.
+const HEADER: usize = 30;
+
+/// An acceptor credential that can also initiate and has no name.
+///
+/// Only an import makes one: the exported nameless acceptor credential is sealed again with the
+/// usage code of `GSS_C_BOTH` (3) after the absent name.
+fn nameless_both() -> Result<Credential, TestError> {
+    let key = TransferKey::new(KEY);
+    let blob = Credential::from_keytab(keytab(&[HOST])).export(&key)?;
+    let (header, ciphertext) = blob
+        .as_bytes()
+        .split_at_checked(HEADER)
+        .context("a blob header")?;
+    let plain = AesSha2Etype::Aes256.decrypt_message(&KEY, ciphertext, USAGE)?;
+    let mut payload = plain.get(HEADER..).context("a sealed header")?.to_vec();
+    *payload.get_mut(1).context("a usage code")? = 3;
+    let sealed = AesSha2Etype::Aes256.encrypt_message_with_confounder(
+        &KEY,
+        &[header, payload.as_slice()].concat(),
+        USAGE,
+        &[7; 16],
+    )?;
+    let resealed = TransferBlob::from_bytes([header, sealed.as_slice()].concat());
+    Ok(Credential::import(
+        &resealed,
+        &key,
+        &mut MemoryTransferLedger::new(),
+    )?)
+}
 
 /// A context whose initiator holds a TGT with `tgt_flags` and a service ticket
 /// with `ticket_flags`, asking for `flags`.
@@ -137,6 +181,51 @@ fn delegation_policy_follows_ok_as_delegate() -> Result<(), TestError> {
     // Without the policy, an OK-AS-DELEGATE-less ticket still gets the TGT.
     let open = delegate(&[FORWARDABLE], &[], asking(ContextFlags::DELEG))?;
     assert!(open.acceptor.delegated_credential().is_some());
+    Ok(())
+}
+
+/// FU-GSS-P19: a nameless credential that can also initiate accepts a delegating initiator.
+///
+/// With a delegated credential MIT composes no proxy credential (`accept_sec_context.c:944-946`),
+/// so the nameless impersonator fails nothing, in DCE style too; the DCE-style first leg returns
+/// no delegated credential (`accept_sec_context.c:349-351`).
+#[test]
+fn a_nameless_both_credential_accepts_a_delegating_initiator() -> Result<(), TestError> {
+    let both = nameless_both()?;
+    let inquiry = both.inquire();
+    assert_eq!(inquiry.usage(), CredentialUsage::Both);
+    assert!(inquiry.name().is_none());
+    let credential = Credential::from_ccache(cache(vec![
+        tgt(&[FORWARDABLE])?,
+        cached(&ticket_for(HOST, &[])?)?,
+    ]))?;
+    for dce in [false, true] {
+        let extra = if dce {
+            ContextFlags::DELEG | ContextFlags::DCE_STYLE
+        } else {
+            ContextFlags::DELEG
+        };
+        let mut init = Initiator::new(target(HOST)?, asking(extra));
+        let (InitStep::Continue(token) | InitStep::Complete(Some(token))) =
+            init.init_sec_context(&credential, None)?
+        else {
+            return Err("an initiator token".into());
+        };
+        let accepted = Acceptor::new(&both, AcceptorOptions::new())?.accept_sec_context(&token)?;
+        let context = accepted.context();
+        assert_eq!(
+            context.inquire().flags().contains(ContextFlags::DELEG),
+            !dce
+        );
+        let delegated = context.delegated_credential();
+        assert_eq!(delegated.is_some(), !dce);
+        if let Some(tgt) = delegated {
+            assert_eq!(
+                tgt.inquire().name().context("a name")?.display().0,
+                "alice@EXAMPLE.COM"
+            );
+        }
+    }
     Ok(())
 }
 

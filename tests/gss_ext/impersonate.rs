@@ -4,7 +4,7 @@
 //! credential for a user from the impersonator's `S4U2Self` evidence ticket,
 //! and an acceptor whose credential can also initiate composes such a proxy
 //! credential from the ticket it accepted (`kg_compose_deleg_cred`,
-//! `accept_sec_context.c:943-952`); a proxy credential gets its service tickets
+//! `accept_sec_context.c:944-957`); a proxy credential gets its service tickets
 //! by `S4U2Proxy`. The `verify` key (`acquire_cred.c:1298-1320`) verifies
 //! password-acquired initial credentials against a keytab and needs a password.
 //! The KDC exchanges are proven live in `tests/interop_gss_ext.rs`.
