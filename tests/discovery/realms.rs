@@ -708,8 +708,8 @@ async fn a_local_name_that_forms_no_txt_name_is_a_default_realm_error() -> Resul
 ///
 /// Such a name forms no TXT name, so it asks nothing and never takes the global `_kerberos`
 /// record: a host with a port, two names around a colon, a bracketed address and an address with
-/// a zone. An address literal (an IPv6 address, or four dot-separated digit groups) asks no record
-/// of its own and takes the global one.
+/// a zone. An address literal (an IPv6 address, or four dot-separated digit groups that form a TXT
+/// name) asks no record of its own and takes the global one.
 #[tokio::test]
 async fn a_local_name_with_a_colon_that_is_no_ipv6_address_is_a_default_realm_error()
 -> Result<(), TestError> {
@@ -772,6 +772,78 @@ async fn a_local_name_with_a_colon_that_is_no_ipv6_address_is_a_default_realm_er
         let found = via(&dns)?
             .host_realms(&on)
             .default_realm(None, Some(local))
+            .await?;
+        assert_eq!(found.as_deref(), Some("GLOBAL.REALM"), "{local:?}");
+        assert_eq!(
+            dns.questions()?,
+            vec!["TXT _kerberos.".to_owned()],
+            "{local:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A local name of digits and three dots that forms no TXT name (an empty label, a label of more
+/// than 63 bytes, a name too long with the `_kerberos.` prefix) is no address literal: it asks
+/// nothing and never takes the global `_kerberos` record. Its neighbours that do form a name
+/// still take the global record.
+#[tokio::test]
+async fn an_address_shaped_local_name_that_forms_no_txt_name_is_a_default_realm_error()
+-> Result<(), TestError> {
+    let on = profile(
+        "dns_lookup_realm = true",
+        "[plugins]\nhostrealm = {\n enable_only = dns\n}\n",
+    )?;
+    let records = || {
+        [(
+            "_kerberos.",
+            RecordType::TXT,
+            Reply::Records(vec![txt("GLOBAL.REALM")]),
+        )]
+    };
+    let digits = |count: usize| "1".repeat(count);
+    for local in [
+        "1..2.3".to_owned(),
+        "....".to_owned(),
+        "1.2.3..".to_owned(),
+        ".1.2.3".to_owned(),
+        "1.2.3...".to_owned(),
+        format!("1.2.3.{}", digits(64)),
+        format!("{}.1.2.3", digits(64)),
+        format!("{0}.{0}.{0}.{1}", digits(60), digits(61)),
+    ] {
+        // Given a peer with a global record.
+        let dns = Dns::start(records()).await?;
+        // When the default realm is asked with the local name.
+        let found = via(&dns)?
+            .host_realms(&on)
+            .default_realm(None, Some(&local))
+            .await;
+        // Then it is a lookup error and nothing was asked.
+        assert!(
+            matches!(
+                &found,
+                Err(ClientError::DnsSrvLookup {
+                    realm: _,
+                    protocol: _,
+                    message: _
+                })
+            ),
+            "{local:?}: {found:?}"
+        );
+        assert_eq!(dns.questions()?, Vec::<String>::new(), "{local:?}");
+    }
+    for local in [
+        "1.2.3.4".to_owned(),
+        "1.2.3.4.".to_owned(),
+        "0.0.0.01".to_owned(),
+        format!("1.2.3.{}", digits(63)),
+        format!("{0}.{0}.{0}.{1}", digits(60), digits(60)),
+    ] {
+        let dns = Dns::start(records()).await?;
+        let found = via(&dns)?
+            .host_realms(&on)
+            .default_realm(None, Some(&local))
             .await?;
         assert_eq!(found.as_deref(), Some("GLOBAL.REALM"), "{local:?}");
         assert_eq!(
