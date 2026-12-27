@@ -28,7 +28,8 @@
 //! `GraphicString` (a `BOOLEAN`, an `INTEGER`, an `OCTET STRING`, a `NULL`,
 //! an `OBJECT IDENTIFIER`, an `ENUMERATED`, a `SET`, a `VideotexString`, a
 //! `UTCTime`, a `GeneralizedTime`, a `VisibleString` and a `GeneralString`)
-//! and every value of the application, context-specific or private class, and
+//! and every value of the application, context-specific or private class
+//! whose tag number is below 2^32 (its DER parser refuses a larger one), and
 //! renders it as `do_print_ex` prints it. A universal tag number above 30 is
 //! refused by its DER parser, as OpenSSL refuses it (`ASN1_tag2bit`,
 //! `tasn_dec.c:87-92`).
