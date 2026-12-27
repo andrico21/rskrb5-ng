@@ -159,9 +159,9 @@ Pre-authentication and tickets:
   issued under such a key has no path to an anchor, and a CRL signed under it
   is not used, as MIT krb5 through OpenSSL refuses such a key (FU-PKI-P13). A
   `pkinit_cert_match` `<SUBJECT>` component never matches a certificate whose
-  subject name holds a NUL byte, and an `<ISSUER>` component never matches one
-  whose issuer name holds one, where MIT matches the text before the NUL
-  (FU-PKI-P14). A name value that is not a `UTF8String` or a `BMPString` is
+  subject name prints a NUL, and an `<ISSUER>` component never matches one
+  whose issuer name prints one, where MIT matches the text before the NUL
+  (FU-PKI-P14, FU-DOC-P201). A name value that is not a `UTF8String` or a `BMPString` is
   matched as OpenSSL prints it with MIT's flags, one character per byte (its
   content, the whole encoding of a `SEQUENCE` or `SET`, the bits of a
   `BIT STRING`), so this holds for a NUL character that a value of any type
