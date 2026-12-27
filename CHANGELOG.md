@@ -239,8 +239,10 @@ GSS-API, service and messages:
   MIT refuses a nameless or acceptor-only impersonator first (FU-GSS-P17,
   FU-DOC-P195, FU-DOC-P200). An acceptor whose credential can also initiate
   but has no name (only an imported one can lack it) composes no proxy
-  credential: `gss::Acceptor::accept_sec_context` fails with `NoCredential`,
-  as MIT fails the accept (FU-GSS-P18).
+  credential: when the initiator delegates no credential,
+  `gss::Acceptor::accept_sec_context` fails with `NoCredential`, DCE style
+  included, as MIT fails the accept; an initiator that delegates one is
+  accepted, as in MIT (FU-GSS-P18, FU-GSS-P19).
 - Verified AD-CAMMAC authentication indicators: the `auth-indicators` name
   attribute, `ValidatedApReq::auth_indicators` and the multivalue
   `NameAttribute::values`. A CAMMAC whose service verifier is absent or does not
