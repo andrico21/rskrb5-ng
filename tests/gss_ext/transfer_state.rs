@@ -297,20 +297,19 @@ fn certificate_names_survive_a_credential_transfer() -> Result<(), TestError> {
     Ok(())
 }
 
-/// FU-GSS-P18: an acceptor credential that can also initiate but has no name composes no proxy
-/// credential: the accept fails, as MIT's accept fails when `kg_compose_deleg_cred` refuses a
-/// nameless impersonator (`accept_sec_context.c:944-956`, `s4u_gss_glue.c:226-231`).
+/// FU-GSS-P18: a nameless acceptor credential that can also initiate composes no proxy credential.
 ///
-/// Only an import makes such a credential: the test seals an exported nameless acceptor
-/// credential again with the usage code of `GSS_C_BOTH`.
+/// The accept fails, as MIT's accept fails when `kg_compose_deleg_cred` refuses a nameless
+/// impersonator (`accept_sec_context.c:944-956`, `s4u_gss_glue.c:226-231`). Only an import makes
+/// such a credential: the test seals an exported nameless acceptor credential again with the
+/// usage code of `GSS_C_BOTH`.
 #[test]
 fn a_nameless_both_credential_composes_no_proxy_credential() -> Result<(), TestError> {
     let blob = Credential::from_keytab(keytab()).export(&TransferKey::new(KEY))?;
     let (header, mut payload) = open_blob(&blob)?;
     // The payload starts with the absent name and the usage code: 2 accept, 3 both.
-    let usage = payload.get_mut(..2).context("a name and a usage")?;
-    assert_eq!(usage, [0, 2]);
-    usage[1] = 3;
+    assert_eq!(payload.get(..2), Some([0, 2].as_slice()));
+    *payload.get_mut(1).context("a usage code")? = 3;
     let both = Credential::import(
         &seal_blob(&header, &payload)?,
         &TransferKey::new(KEY),

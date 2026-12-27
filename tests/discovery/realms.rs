@@ -783,10 +783,11 @@ async fn a_local_name_with_a_colon_that_is_no_ipv6_address_is_a_default_realm_er
     Ok(())
 }
 
-/// A local name of digits and three dots that forms no TXT name (an empty label, a label of more
-/// than 63 bytes, a name too long with the `_kerberos.` prefix) is no address literal: it asks
-/// nothing and never takes the global `_kerberos` record. Its neighbours that do form a name
-/// still take the global record.
+/// A local name of only digits and three dots that forms no TXT name is a default-realm error.
+///
+/// Such a name (an empty label, a label of more than 63 bytes, too long with the `_kerberos.`
+/// prefix) is no address literal: it asks nothing and never takes the global `_kerberos` record.
+/// Its neighbours that do form a name still take the global record.
 #[tokio::test]
 async fn an_address_shaped_local_name_that_forms_no_txt_name_is_a_default_realm_error()
 -> Result<(), TestError> {
