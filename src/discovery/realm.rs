@@ -11,7 +11,7 @@ use crate::{
     config::Config,
     discovery::{
         locate::EndpointRole,
-        records::{MAX_HOST_BYTES, txt_realm, txt_resolver},
+        records::{MAX_HOST_BYTES, owner_name, txt_realm, txt_resolver},
     },
     error::Client as Error,
     extensions::{Interface, RealmQuery, Registry, order},
@@ -215,16 +215,19 @@ impl<'config> HostRealmResolver<'config> {
     /// one that holds a NUL byte, has more than 253 bytes, the root dot not counted, or
     /// holds a colon and is no IPv6 address included) is an error and nothing is asked:
     /// it never falls back to the global record. An address literal (an IPv6 address,
-    /// or digits with three dots such as an IPv4 address) asks no record of its own and
-    /// takes the global one.
+    /// or a name of only digits and three dots that forms a TXT name, such as an IPv4
+    /// address) asks no record of its own and takes the global one; a name of only digits
+    /// and three dots that forms no TXT name (an empty label, a label of more than 63
+    /// bytes, or too long with the `_kerberos.` prefix) is no address literal and is that
+    /// error.
     ///
     /// # Errors
     ///
     /// Returns [`Error::Locate`] for a failing mapper, [`Error::DnsSrvLookup`] for a TXT lookup
     /// that fails other than by finding no record or a `local_fqdn` that forms no TXT name (no
-    /// question is sent; such a name that the NUL, 253-byte and colon rules keep, a label of more
-    /// than 63 bytes for one, is [`Error::DnsResolverConfig`] instead when the system resolver
-    /// cannot be built), and [`Error::DnsResolverConfig`] when
+    /// question is sent; such a name that the empty-name, NUL, 253-byte, colon and digits-and-dots
+    /// rules all keep, a label of more than 63 bytes for one, is [`Error::DnsResolverConfig`]
+    /// instead when the system resolver cannot be built), and [`Error::DnsResolverConfig`] when
     /// the `dns` module is asked (`dns_lookup_realm`) and the system resolver cannot be built
     /// (without an explicit DNS server: the system resolver reads `/etc/resolv.conf` on Unix
     /// systems other than Apple's and Android, the System Configuration store on Apple systems, the
@@ -235,8 +238,8 @@ impl<'config> HostRealmResolver<'config> {
     /// the store or the computer's search list or domain on Windows holds a name that the resolver
     /// refuses as a DNS name). The global `_kerberos` lookup builds the resolver whatever
     /// `local_fqdn` is, unless it is empty or the root alone, holds a NUL byte, has more than
-    /// 253 bytes, the root dot not counted, or holds a colon and is no IPv6 address, so this
-    /// arises for an address literal
+    /// 253 bytes, the root dot not counted, holds a colon and is no IPv6 address, or is only
+    /// digits and three dots and forms no TXT name, so this arises for an address literal
     /// `local_fqdn` and for none as well, where [`Self::fallback_realm`] never builds it for an
     /// address literal.
     ///
@@ -272,8 +275,9 @@ impl<'config> HostRealmResolver<'config> {
     /// # Errors
     ///
     /// [`Error::DnsSrvLookup`] for a `local_fqdn` that is empty or the root alone, holds a NUL
-    /// byte, has more than 253 bytes, the root dot not counted, or holds a colon and is no IPv6
-    /// address (nothing is asked), the errors of [`txt_realm`], and
+    /// byte, has more than 253 bytes, the root dot not counted, holds a colon and is no IPv6
+    /// address, or is only digits and three dots ([`is_numeric_address`]) and forms no TXT name
+    /// ([`owner_name`]) (nothing is asked), the errors of [`txt_realm`], and
     /// [`Error::DnsResolverConfig`].
     ///
     /// # Cancel safety
@@ -281,14 +285,19 @@ impl<'config> HostRealmResolver<'config> {
     /// cancel-safe: DNS lookups change no state.
     async fn dns_default_realm(&self, local_fqdn: Option<&str>) -> Result<Option<String>, Error> {
         if let Some(local) = local_fqdn {
-            let Some(host) =
-                clean(local).filter(|host| !host.contains(':') || host.parse::<Ipv6Addr>().is_ok())
-            else {
+            let Some(host) = clean(local).filter(|host| {
+                if host.contains(':') {
+                    host.parse::<Ipv6Addr>().is_ok()
+                } else {
+                    !is_numeric_address(host) || owner_name(&format!("_kerberos.{host}.")).is_ok()
+                }
+            }) else {
                 return Err(Error::DnsSrvLookup {
                     realm: local.to_owned(),
                     protocol: KdcProtocol::Auto,
                     message: "the local host name is empty, holds a NUL byte, is longer than 253 \
-                              bytes or holds a colon and is no IPv6 address, and forms no TXT name"
+                              bytes, holds a colon and is no IPv6 address, or is digits and dots \
+                              that form no TXT name"
                         .to_owned(),
                 });
             };

@@ -407,15 +407,18 @@ impl<'keytab> Acceptor<'keytab> {
     /// KRB-CRED that does not decode, that no key opens, or that is refused
     /// after one did (a `usec` outside 0 to 999999, a malformed encrypted part,
     /// a key, ticket or session key whose enctype the crypto policy forbids,
-    /// tickets that do not match their ticket information), and
+    /// tickets that do not match their ticket information),
     /// [`Error::DefectiveToken`] for a delegated KRB-CRED that holds no
-    /// credential.
+    /// credential, and [`Error::NoCredential`] when the acceptor's credential
+    /// would compose a proxy credential but has no name.
     ///
     /// Without a delegated credential, an acceptor made by [`Self::new`] from
     /// a credential that can also initiate ([`CredentialUsage::Both`]) composes
     /// a proxy credential for the client from the accepted ticket (MIT
     /// `kg_compose_deleg_cred`); its tickets come by `S4U2Proxy`, which the
-    /// KDC allows or refuses.
+    /// KDC allows or refuses. Such a credential without a name (only an
+    /// imported one can lack it) composes none: the accept fails, as in MIT
+    /// (`s4u_gss_glue.c:226-231`, `accept_sec_context.c:954-955`).
     #[inline]
     pub fn accept_sec_context(&mut self, input_token: &[u8]) -> Result<Accepted, Error> {
         acceptor::accept(self, input_token)
