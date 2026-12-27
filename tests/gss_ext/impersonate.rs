@@ -28,7 +28,7 @@ use tokio::runtime::Builder;
 
 use super::{
     context::{Context as _, TestError},
-    support::{AES256_SHA1, HOST, REALM, USER, credential, keytab, refused, target},
+    support::{AES256_SHA1, HOST, REALM, USER, credential, keytab, refused, sequenced, target},
 };
 
 /// A scratch directory of this test process.
@@ -89,6 +89,37 @@ fn a_both_credential_composes_a_proxy_credential() -> Result<(), TestError> {
     };
     let unproxied = plain.accept_sec_context(&second)?;
     assert!(unproxied.context().delegated_credential().is_none());
+    Ok(())
+}
+
+/// FU-GSS-P19: a DCE-style accept composes no proxy credential (FU-GSX-P01).
+///
+/// MIT returns no delegated credential of a DCE-style context (`accept_sec_context.c:1086-1087`,
+/// `:349-351`).
+#[test]
+fn a_both_credential_composes_no_proxy_credential_in_dce_style() -> Result<(), TestError> {
+    let directory = scratch("both-dce")?;
+    let path = directory.join("service.keytab");
+    keytab().save(&path)?;
+    let file = format!("FILE:{}", path.display());
+    let store = CredStore::new()
+        .with("client_keytab", &file)?
+        .with("keytab", &file)?;
+    let both =
+        Credential::acquire_cred_from(Some(&service_name()?), CredentialUsage::Both, &store)?;
+    fs::remove_dir_all(&directory)?;
+    let client = credential(AES256_SHA1)?;
+    let mut init = Initiator::new(
+        target()?,
+        InitiatorOptions::new().with_flags(sequenced() | ContextFlags::DCE_STYLE),
+    );
+    let InitStep::Continue(token) = init.init_sec_context(&client, None)? else {
+        return Err("a DCE-style initiator waits".into());
+    };
+    let accepted = Acceptor::new(&both, AcceptorOptions::new())?.accept_sec_context(&token)?;
+    let context = accepted.context();
+    assert!(!context.inquire().flags().contains(ContextFlags::DELEG));
+    assert!(context.delegated_credential().is_none());
     Ok(())
 }
 
