@@ -703,3 +703,82 @@ async fn a_local_name_that_forms_no_txt_name_is_a_default_realm_error() -> Resul
     assert_eq!(found.as_deref(), Some("GLOBAL.REALM"));
     Ok(())
 }
+
+/// FU-DSC-P77: a local host name with a colon that is no IPv6 address is a default-realm error.
+///
+/// Such a name forms no TXT name, so it asks nothing and never takes the global `_kerberos`
+/// record: a host with a port, two names around a colon, a bracketed address and an address with
+/// a zone. An address literal (an IPv6 address, or four dot-separated digit groups) asks no record
+/// of its own and takes the global one.
+#[tokio::test]
+async fn a_local_name_with_a_colon_that_is_no_ipv6_address_is_a_default_realm_error()
+-> Result<(), TestError> {
+    let on = profile(
+        "dns_lookup_realm = true",
+        "[plugins]\nhostrealm = {\n enable_only = dns\n}\n",
+    )?;
+    let records = || {
+        [(
+            "_kerberos.",
+            RecordType::TXT,
+            Reply::Records(vec![txt("GLOBAL.REALM")]),
+        )]
+    };
+    for local in [
+        "host.example.com:88",
+        "1.2.3.4:88",
+        "a:b",
+        "a:b.example",
+        ":",
+        ":::",
+        "::1:",
+        "::g",
+        "[::1]",
+        "[fe80::1]:88",
+        "fe80::1%eth0",
+        "fe80::1%25eth0",
+    ] {
+        // Given a peer with a global record.
+        let dns = Dns::start(records()).await?;
+        // When the default realm is asked with the local name.
+        let found = via(&dns)?
+            .host_realms(&on)
+            .default_realm(None, Some(local))
+            .await;
+        // Then it is a lookup error and nothing was asked.
+        assert!(
+            matches!(
+                &found,
+                Err(ClientError::DnsSrvLookup {
+                    realm: _,
+                    protocol: _,
+                    message: _
+                })
+            ),
+            "{local:?}: {found:?}"
+        );
+        assert_eq!(dns.questions()?, Vec::<String>::new(), "{local:?}");
+    }
+    for local in [
+        "::1",
+        "fe80::1",
+        "FE80::1",
+        "fe80::1.",
+        "::ffff:1.2.3.4",
+        "2001:db8::8:800:200c:417a",
+        "1.2.3.4",
+    ] {
+        let dns = Dns::start(records()).await?;
+        let found = via(&dns)?
+            .host_realms(&on)
+            .default_realm(None, Some(local))
+            .await?;
+        assert_eq!(found.as_deref(), Some("GLOBAL.REALM"), "{local:?}");
+        assert_eq!(
+            dns.questions()?,
+            vec!["TXT _kerberos.".to_owned()],
+            "{local:?}"
+        );
+    }
+    Ok(())
+}

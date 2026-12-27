@@ -7,16 +7,29 @@
 //! are joined by `+`; each attribute is `short-name=value` (the OpenSSL short
 //! name, or the dotted OID when it has none). Nothing is escaped. A value is
 //! the code points OpenSSL prints for it (`code_points`): the characters of a
-//! `UTF8String`, the units of a `BMPString`, and one per byte for every other
-//! type, so a NUL byte reaches the text whatever the type. A code point below
+//! `UTF8String`, the units of a `BMPString`, and for every other type one per
+//! byte that OpenSSL prints (a `BIT STRING`'s unused-bits byte is not printed),
+//! so a NUL that OpenSSL prints reaches the text whatever the type, and a 0x00
+//! byte that it does not print (the unused-bits byte, the high byte of a
+//! `BMPString` unit) is no NUL in the text. A code point below
 //! U+0100 is the single character (OpenSSL writes the raw byte; here it is the
 //! Latin-1 character, so a pattern sees one character per byte as in the C
 //! locale), U+0100 to U+FFFF is `\UXXXX` and above is `\WXXXXXXXX`.
 //!
-//! OpenSSL's decoder refuses a certificate whose name holds a value of some
-//! types (OpenSSL 3.5.5 refuses a `GeneralString`, a `VideotexString`, a
-//! `GraphicString`, a `VisibleString`, an `OCTET STRING`, a `UTCTime`, a
-//! `GeneralizedTime` and a `SET`), so MIT cannot load such a certificate.
+//! OpenSSL's decoder takes a name value only of the universal class and of a
+//! type that the `ASN1_PRINTABLE` mask admits through `tag2bit`
+//! (`tasn_dec.c:65-92,239-255` and `tasn_typ.c:57` at OpenSSL 3.0.15): a
+//! `NumericString`, a `PrintableString`, a `TeletexString`, an `IA5String`, a
+//! `BIT STRING`, a `UniversalString`, a `BMPString`, a `UTF8String`, a
+//! `SEQUENCE` or a universal tag it knows no type of (7, 8, 9, 11, 13, 14, 15
+//! and 29). MIT cannot load a certificate whose name holds any other value.
+//! This crate loads such a value whenever its DER parser accepts it, which is
+//! every other universal type but tag 0 and `GraphicString` (a `BOOLEAN`, an
+//! `INTEGER`, an `OCTET STRING`, a `NULL`, an `OBJECT IDENTIFIER`, an
+//! `ENUMERATED`, a `SET`, a `VideotexString`, a `UTCTime`, a
+//! `GeneralizedTime`, a `VisibleString` and a `GeneralString`) and every value
+//! of the application, context-specific or private class, and renders it as
+//! `do_print_ex` prints it.
 
 use core::fmt::Write as _;
 
