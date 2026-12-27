@@ -237,7 +237,10 @@ GSS-API, service and messages:
   imported one can hold such an impersonator) is refused for that
   (`NoCredential` or `WrongCredentialUsage`) before its evidence is looked up;
   MIT refuses a nameless or acceptor-only impersonator first (FU-GSS-P17,
-  FU-DOC-P195, FU-DOC-P200).
+  FU-DOC-P195, FU-DOC-P200). An acceptor whose credential can also initiate
+  but has no name (only an imported one can lack it) composes no proxy
+  credential: `gss::Acceptor::accept_sec_context` fails with `NoCredential`,
+  as MIT fails the accept (FU-GSS-P18).
 - Verified AD-CAMMAC authentication indicators: the `auth-indicators` name
   attribute, `ValidatedApReq::auth_indicators` and the multivalue
   `NameAttribute::values`. A CAMMAC whose service verifier is absent or does not
@@ -2523,12 +2526,16 @@ Further behaviour changes of this release:
   refuses a local host name that holds a NUL byte with `DnsSrvLookup` when it
   asks the `dns` module, sending no question, as it refuses an empty or
   root-only local host name, one of more than 253 bytes (the root dot not
-  counted) and one that holds a colon and is no IPv6 address, which never take
-  the global `_kerberos` record, while an IPv6 or IPv4 address literal asks no
-  record of its own and takes the global one (FU-DSC-P76, FU-DSC-P77,
-  FU-DOC-P198); an `auth_to_local` `RULE` whose
-  selection string holds a NUL byte gives `InvalidLocalName` whatever its
-  pattern, so no later rule or localauth module maps the principal. MIT uses
+  counted), one that holds a colon and is no IPv6 address and one of only
+  digits and three dots that forms no TXT name (an empty label, a label of
+  more than 63 bytes, or too long with the `_kerberos.` prefix), which never
+  take the global `_kerberos` record, while an IPv6 address literal and a name
+  of only digits and three dots that forms a TXT name (an IPv4 address
+  literal) ask no record of their own and take the global one (FU-DSC-P76,
+  FU-DSC-P77, FU-DSC-P78, FU-DOC-P198, FU-DOC-P203); an `auth_to_local`
+  `RULE` whose selection string holds a NUL byte gives `InvalidLocalName`
+  whatever its pattern, so no later rule or localauth module maps the
+  principal. MIT uses
   the text before the NUL of a host and of a selection string, and reads the
   local host name from the system itself (FU-CFG-P07, FU-DSC-P75, FU-CFG-P08).
 
