@@ -161,10 +161,10 @@ Pre-authentication and tickets:
   `pkinit_cert_match` `<SUBJECT>` component never matches a certificate whose
   subject name prints a NUL, and an `<ISSUER>` component never matches one
   whose issuer name prints one, where MIT matches the text before the NUL
-  (FU-PKI-P14, FU-DOC-P201). A name value that is not a `UTF8String` or a `BMPString` is
-  matched as OpenSSL prints it with MIT's flags, one character per byte (its
-  content, the whole encoding of a `SEQUENCE` or `SET`, the bits of a
-  `BIT STRING`), so this holds for a NUL character that a value of any type
+  (FU-PKI-P14, FU-DOC-P201). A name value that is not a `UTF8String` or a
+  `BMPString` is matched as OpenSSL prints it with MIT's flags, one character
+  per byte (its content, the whole encoding of a `SEQUENCE` or `SET`, the bits
+  of a `BIT STRING`), so this holds for a NUL character that a value of any type
   prints, and a `BIT STRING` value that OpenSSL cannot decode fails the
   selection (FU-PKI-P15, FU-DOC-P196).
 - `[realms] disable_encrypted_timestamp` is honoured by every exchange
