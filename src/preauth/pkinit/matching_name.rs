@@ -24,12 +24,14 @@
 //! `SEQUENCE` or a universal tag it knows no type of (7, 8, 9, 11, 13, 14, 15
 //! and 29). MIT cannot load a certificate whose name holds any other value.
 //! This crate loads such a value whenever its DER parser accepts it, which is
-//! every other universal type but tag 0 and `GraphicString` (a `BOOLEAN`, an
-//! `INTEGER`, an `OCTET STRING`, a `NULL`, an `OBJECT IDENTIFIER`, an
-//! `ENUMERATED`, a `SET`, a `VideotexString`, a `UTCTime`, a
-//! `GeneralizedTime`, a `VisibleString` and a `GeneralString`) and every value
-//! of the application, context-specific or private class, and renders it as
-//! `do_print_ex` prints it.
+//! every other universal type of tag number 30 or below but tag 0 and
+//! `GraphicString` (a `BOOLEAN`, an `INTEGER`, an `OCTET STRING`, a `NULL`,
+//! an `OBJECT IDENTIFIER`, an `ENUMERATED`, a `SET`, a `VideotexString`, a
+//! `UTCTime`, a `GeneralizedTime`, a `VisibleString` and a `GeneralString`)
+//! and every value of the application, context-specific or private class, and
+//! renders it as `do_print_ex` prints it. A universal tag number above 30 is
+//! refused by its DER parser, as OpenSSL refuses it (`ASN1_tag2bit`,
+//! `tasn_dec.c:87-92`).
 
 use core::fmt::Write as _;
 
