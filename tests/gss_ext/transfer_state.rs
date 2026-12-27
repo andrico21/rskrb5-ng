@@ -14,14 +14,18 @@ use rskrb5_ng::{
     crypto::{AesSha2Etype, CryptoPolicy},
     error::Gss,
     gss::{
-        ContextFlags, CredStore, Credential, CredentialUsage, EstablishedContext,
-        MemoryTransferLedger, Name, NameType, TransferBlob, TransferKey,
+        Acceptor, AcceptorOptions, ContextFlags, CredStore, Credential, CredentialUsage,
+        EstablishedContext, InitStep, Initiator, InitiatorOptions, MemoryTransferLedger, Name,
+        NameType, TransferBlob, TransferKey,
     },
 };
 
 use super::{
     context::{Context as _, TestError},
-    support::{AES128_SHA1, DES3, establish, establish_with, keytab, legacy_policy, sequenced},
+    support::{
+        AES128_SHA1, AES256_SHA1, DES3, credential, establish, establish_with, keytab,
+        legacy_policy, sequenced, target,
+    },
 };
 
 /// The transfer key of every blob here.
@@ -290,5 +294,40 @@ fn certificate_names_survive_a_credential_transfer() -> Result<(), TestError> {
     let kept = inquiry.name().context("a name")?;
     assert_eq!(kept.certificate(), Some(&certificate[..]));
     assert_eq!(kept.name_type(), NameType::X509Cert);
+    Ok(())
+}
+
+/// FU-GSS-P18: an acceptor credential that can also initiate but has no name composes no proxy
+/// credential: the accept fails, as MIT's accept fails when `kg_compose_deleg_cred` refuses a
+/// nameless impersonator (`accept_sec_context.c:944-956`, `s4u_gss_glue.c:226-231`).
+///
+/// Only an import makes such a credential: the test seals an exported nameless acceptor
+/// credential again with the usage code of `GSS_C_BOTH`.
+#[test]
+fn a_nameless_both_credential_composes_no_proxy_credential() -> Result<(), TestError> {
+    let blob = Credential::from_keytab(keytab()).export(&TransferKey::new(KEY))?;
+    let (header, mut payload) = open_blob(&blob)?;
+    // The payload starts with the absent name and the usage code: 2 accept, 3 both.
+    let usage = payload.get_mut(..2).context("a name and a usage")?;
+    assert_eq!(usage, [0, 2]);
+    usage[1] = 3;
+    let both = Credential::import(
+        &seal_blob(&header, &payload)?,
+        &TransferKey::new(KEY),
+        &mut MemoryTransferLedger::new(),
+    )?;
+    let inquiry = both.inquire();
+    assert_eq!(inquiry.usage(), CredentialUsage::Both);
+    assert!(inquiry.name().is_none());
+    let client = credential(AES256_SHA1)?;
+    let mut init = Initiator::new(target()?, InitiatorOptions::new());
+    let InitStep::Continue(token) = init.init_sec_context(&client, None)? else {
+        return Err("a mutual initiator waits".into());
+    };
+    let accepted = Acceptor::new(&both, AcceptorOptions::new())?.accept_sec_context(&token);
+    assert!(
+        matches!(accepted, Err(Gss::NoCredential(_))),
+        "{accepted:?}"
+    );
     Ok(())
 }
