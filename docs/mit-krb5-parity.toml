@@ -3529,6 +3529,7 @@ test_names = [
   "tests/gss/delegation.rs::a_delegated_credential_stores_into_a_cache",
   "tests/gss/forged_requests.rs::the_delegated_credential_holds_the_first_credential_only",
   "tests/gss/forged_requests.rs::a_cleartext_delegated_credential_is_refused",
+  "tests/gss/forged_requests.rs::dce_and_framed_accepts_refuse_the_same_delegations",
   "tests/interop_gss/mit_initiator.rs::a_delegated_mit_tgt_serves_the_rust_acceptor",
 ]
 feature_flags = []
@@ -3788,6 +3789,7 @@ test_names = [
   "tests/gss_ext/transfer_state.rs::a_nameless_both_credential_composes_no_proxy_credential",
   "tests/gss_ext/transfer_state.rs::a_nameless_both_credential_refuses_a_dce_style_accept",
   "tests/gss/delegation.rs::a_nameless_both_credential_accepts_a_delegating_initiator",
+  "tests/gss/forged_requests.rs::dce_and_framed_accepts_refuse_the_same_delegations",
   "tests/gss_ext/impersonate.rs::a_proxy_credential_transfers_with_its_impersonator",
   "tests/gss_ext/impersonate.rs::impersonation_needs_an_initiator_credential",
 ]

@@ -275,12 +275,20 @@ fn context(own: Option<&Credential>, outcome: Outcome<'_, '_>) -> Result<Accepte
     if checked.bound {
         flags = flags | ContextFlags::CHANNEL_BOUND;
     }
-    // DCE style never returns a delegated credential (`accept_sec_context.c:349-351`).
+    // Every delegated KRB-CRED is read, DCE style included, as MIT's
+    // `process_checksum` reads it on every first leg and fails the accept when
+    // it cannot (`accept_sec_context.c:571-577`, `:841-848`); DCE style then
+    // drops it and never returns a delegated credential (`:349-352`, `:1086-1087`).
     let from_initiator = match &checked.delegation {
-        Some(_) if dce_style => None,
         Some(bytes) => {
-            flags = flags | ContextFlags::DELEG;
-            Some(Box::new(delegated(&validated, bytes)?))
+            let credential = delegated(&validated, bytes)?;
+            if dce_style {
+                drop(credential);
+                None
+            } else {
+                flags = flags | ContextFlags::DELEG;
+                Some(Box::new(credential))
+            }
         }
         None => None,
     };
