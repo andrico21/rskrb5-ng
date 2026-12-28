@@ -241,8 +241,13 @@ GSS-API, service and messages:
   but has no name (only an imported one can lack it) composes no proxy
   credential: when the initiator delegates no credential,
   `gss::Acceptor::accept_sec_context` fails with `NoCredential`, DCE style
-  included, as MIT fails the accept; an initiator that delegates one is
-  accepted, as in MIT (FU-GSS-P18, FU-GSS-P19).
+  included, as MIT fails the accept; an initiator that delegates one that the
+  accept can read is accepted, as in MIT (FU-GSS-P18, FU-GSS-P19). A DCE-style
+  first leg reads and checks a delegated KRB-CRED as the framed accept does,
+  as MIT's first leg reads it too: where the framed accept fails, it fails
+  with the same error (`DelegatedCredential` or `DefectiveToken`); a readable
+  one is dropped, with no delegated credential and no `DELEG` flag
+  (FU-GSS-P20).
 - Verified AD-CAMMAC authentication indicators: the `auth-indicators` name
   attribute, `ValidatedApReq::auth_indicators` and the multivalue
   `NameAttribute::values`. A CAMMAC whose service verifier is absent or does not
