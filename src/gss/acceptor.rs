@@ -251,8 +251,8 @@ struct Outcome<'request, 'token> {
 /// # Errors
 ///
 /// Returns the DCE-style, delegation, sequence, key and AP-REP errors, and
-/// [`Error::NoCredential`] for an own credential that would compose a proxy
-/// credential but has no name.
+/// [`Error::NoCredential`] for an own credential that can also initiate but
+/// has no name when the initiator delegates no credential.
 fn context(own: Option<&Credential>, outcome: Outcome<'_, '_>) -> Result<Accepted, Error> {
     let Outcome {
         request,
@@ -284,19 +284,27 @@ fn context(own: Option<&Credential>, outcome: Outcome<'_, '_>) -> Result<Accepte
         }
         None => None,
     };
-    // An acceptor that can also initiate composes a proxy credential
-    // (`kg_compose_deleg_cred`, `accept_sec_context.c:943-952`); a nameless one
-    // fails the accept, as MIT's refusal does (`s4u_gss_glue.c:226-231`,
-    // `accept_sec_context.c:954-955`).
+    // An acceptor that can also initiate composes a proxy credential when the
+    // initiator delegates none (`kg_compose_deleg_cred`,
+    // `accept_sec_context.c:944-957`); a nameless one fails the accept, DCE
+    // style included, as MIT's refusal does (`s4u_gss_glue.c:226-231`,
+    // `accept_sec_context.c:952-956`). A DCE-style first leg composes nothing:
+    // MIT returns no output of that leg (`accept_sec_context.c:1086-1087`).
     let delegated_credential = match (from_initiator, own) {
-        (None, Some(both)) if both.usage == CredentialUsage::Both && !dce_style => {
+        (None, Some(both))
+            if both.usage == CredentialUsage::Both && checked.delegation.is_none() =>
+        {
             if both.name.is_none() {
                 return Err(Error::NoCredential("the impersonator has no name"));
             }
-            let client = principal(validated.client());
-            let evidence = impersonate::evidence(request.der, &client, &validated)?;
-            flags = flags | ContextFlags::DELEG;
-            Some(Box::new(impersonate::proxy(&evidence, both)))
+            if dce_style {
+                None
+            } else {
+                let client = principal(validated.client());
+                let evidence = impersonate::evidence(request.der, &client, &validated)?;
+                flags = flags | ContextFlags::DELEG;
+                Some(Box::new(impersonate::proxy(&evidence, both)))
+            }
         }
         (other, _) => other,
     };

@@ -409,16 +409,20 @@ impl<'keytab> Acceptor<'keytab> {
     /// a key, ticket or session key whose enctype the crypto policy forbids,
     /// tickets that do not match their ticket information),
     /// [`Error::DefectiveToken`] for a delegated KRB-CRED that holds no
-    /// credential, and [`Error::NoCredential`] when the acceptor's credential
-    /// would compose a proxy credential but has no name.
+    /// credential, and [`Error::NoCredential`] when the initiator delegates no
+    /// credential and the acceptor's credential can also initiate but has no
+    /// name.
     ///
-    /// Without a delegated credential, an acceptor made by [`Self::new`] from
-    /// a credential that can also initiate ([`CredentialUsage::Both`]) composes
-    /// a proxy credential for the client from the accepted ticket (MIT
-    /// `kg_compose_deleg_cred`); its tickets come by `S4U2Proxy`, which the
-    /// KDC allows or refuses. Such a credential without a name (only an
-    /// imported one can lack it) composes none: the accept fails, as in MIT
-    /// (`s4u_gss_glue.c:226-231`, `accept_sec_context.c:954-955`).
+    /// When the initiator delegates no credential and the context is not DCE
+    /// style, an acceptor made by [`Self::new`] from a credential that can
+    /// also initiate ([`CredentialUsage::Both`]) composes a proxy credential
+    /// for the client from the accepted ticket (MIT `kg_compose_deleg_cred`);
+    /// its tickets come by `S4U2Proxy`, which the KDC allows or refuses. Such
+    /// a credential without a name (only an imported one can lack it) fails
+    /// every accept whose initiator delegates no credential, DCE style
+    /// included, as in MIT (`s4u_gss_glue.c:226-231`,
+    /// `accept_sec_context.c:952-956`); when the initiator delegates one,
+    /// nothing is composed and the accept goes on, as in MIT.
     #[inline]
     pub fn accept_sec_context(&mut self, input_token: &[u8]) -> Result<Accepted, Error> {
         acceptor::accept(self, input_token)
@@ -439,7 +443,10 @@ impl fmt::Debug for Accepted {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Accepted")
             .field("context", &self.context)
-            .field("output_token_len", &self.output_token.as_ref().map(Vec::len))
+            .field(
+                "output_token_len",
+                &self.output_token.as_ref().map(Vec::len),
+            )
             .finish()
     }
 }
@@ -633,7 +640,11 @@ impl EstablishedContext {
     /// [`Error::NotNegotiated`] for `SIGN_ONLY` data in a sealed Camellia
     /// token, and the errors of [`Self::wrap`].
     #[inline]
-    pub fn wrap_iov(&mut self, buffers: &mut [IovBuffer], confidential: bool) -> Result<bool, Error> {
+    pub fn wrap_iov(
+        &mut self,
+        buffers: &mut [IovBuffer],
+        confidential: bool,
+    ) -> Result<bool, Error> {
         iov::wrap(self, buffers, confidential)
     }
 
@@ -644,7 +655,11 @@ impl EstablishedContext {
     ///
     /// Returns the layout and context errors of [`Self::wrap_iov`].
     #[inline]
-    pub fn wrap_iov_length(&self, buffers: &mut [IovBuffer], confidential: bool) -> Result<bool, Error> {
+    pub fn wrap_iov_length(
+        &self,
+        buffers: &mut [IovBuffer],
+        confidential: bool,
+    ) -> Result<bool, Error> {
         iov::wrap_length(self, buffers, confidential)
     }
 

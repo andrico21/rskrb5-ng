@@ -330,3 +330,34 @@ fn a_nameless_both_credential_composes_no_proxy_credential() -> Result<(), TestE
     );
     Ok(())
 }
+
+/// FU-GSS-P19: a nameless credential that can also initiate fails a DCE-style accept too.
+///
+/// MIT composes the proxy credential on the first leg of a DCE-style context as well, with no DCE
+/// condition (`accept_sec_context.c:944-957`), so the nameless impersonator fails it there too.
+#[test]
+fn a_nameless_both_credential_refuses_a_dce_style_accept() -> Result<(), TestError> {
+    let blob = Credential::from_keytab(keytab()).export(&TransferKey::new(KEY))?;
+    let (header, mut payload) = open_blob(&blob)?;
+    *payload.get_mut(1).context("a usage code")? = 3;
+    let both = Credential::import(
+        &seal_blob(&header, &payload)?,
+        &TransferKey::new(KEY),
+        &mut MemoryTransferLedger::new(),
+    )?;
+    assert!(both.inquire().name().is_none());
+    let client = credential(AES256_SHA1)?;
+    let mut init = Initiator::new(
+        target()?,
+        InitiatorOptions::new().with_flags(sequenced() | ContextFlags::DCE_STYLE),
+    );
+    let InitStep::Continue(token) = init.init_sec_context(&client, None)? else {
+        return Err("a DCE-style initiator waits".into());
+    };
+    let accepted = Acceptor::new(&both, AcceptorOptions::new())?.accept_sec_context(&token);
+    assert!(
+        matches!(accepted, Err(Gss::NoCredential(_))),
+        "{accepted:?}"
+    );
+    Ok(())
+}
