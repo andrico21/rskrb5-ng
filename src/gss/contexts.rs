@@ -428,7 +428,8 @@ impl<'keytab> Acceptor<'keytab> {
     /// every accept whose initiator delegates no credential, DCE style
     /// included, as in MIT (`s4u_gss_glue.c:226-231`,
     /// `accept_sec_context.c:952-956`); when the initiator delegates one that
-    /// the accept reads, nothing is composed and the accept goes on, as in MIT.
+    /// yields a credential, nothing is composed and the accept goes on, as in
+    /// MIT.
     #[inline]
     pub fn accept_sec_context(&mut self, input_token: &[u8]) -> Result<Accepted, Error> {
         acceptor::accept(self, input_token)
