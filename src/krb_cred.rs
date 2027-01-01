@@ -5,9 +5,11 @@
 //!
 //! # Security
 //! Raw conversion preserves opaque enctype IDs and historical records for tools
-//! and RFC fixtures; it does not authorize credential use. Raw encrypt/decrypt
-//! helpers require caller-authorized keys. Checked import calls private shared
-//! machinery only after `ImportedCredential` checks, never these public raw wrappers.
+//! and RFC fixtures; it does not authorize credential use. Raw decoding does not
+//! check a ticket's `tkt-vno`; the checked import refuses one that is not 5. Raw
+//! encrypt/decrypt helpers require caller-authorized keys. Checked import calls
+//! private shared machinery only after `ImportedCredential` checks, never these
+//! public raw wrappers.
 
 /// Policy-checked semantic credential import.
 pub mod import;

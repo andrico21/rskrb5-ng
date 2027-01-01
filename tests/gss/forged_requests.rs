@@ -314,7 +314,7 @@ fn only_the_cbt_option_demands_bindings() -> Result<(), TestError> {
 }
 
 /// A DCE-style acceptor never takes a delegated credential, even a readable
-/// one the checksum carries (MIT `accept_sec_context.c:349-351`): it reads the
+/// one the checksum carries (MIT `accept_sec_context.c:349-352`): it reads the
 /// KRB-CRED and drops it (FU-GSS-P20).
 #[test]
 fn dce_contexts_take_no_delegation() -> Result<(), TestError> {
@@ -721,6 +721,15 @@ fn krb_cred_variant(refusal: &KrbCred) -> &'static str {
         "Crypto Policy"
     } else if matches!(refusal, KrbCred::Crypto(Crypto::IntegrityCheckFailed)) {
         "Crypto IntegrityCheckFailed"
+    } else if matches!(
+        refusal,
+        KrbCred::InvalidMessage {
+            field: "tkt-vno",
+            expected: 5_i32,
+            actual
+        } if actual == "4"
+    ) {
+        "InvalidMessage tkt-vno"
     } else {
         "another"
     }
@@ -759,7 +768,9 @@ fn outcome(result: &Result<Accepted, Gss>) -> String {
 /// KRB-CRED succeeds (`:199-206`); a DCE-style first leg returns no delegated credential and no
 /// `DELEG` flag (`:349-352`, `:1086-1087`). The table runs every acceptor credential kind over
 /// no option, a readable KRB-CRED, an option that is no KRB-CRED, a KRB-CRED without credentials,
-/// one no key opens and one whose RC4 ticket the default policy refuses.
+/// one no key opens, one whose RC4 ticket the default policy refuses and one whose ticket's
+/// `tkt-vno` is 4, which MIT refuses while it decodes the KRB-CRED (`asn1_k_encode.c:30`, `:360`,
+/// `asn1_encode.c:1229-1230`).
 #[test]
 fn dce_and_framed_accepts_refuse_the_same_delegations() -> Result<(), TestError> {
     let alice = || forwarded(USER, &["krbtgt", REALM], 18);
@@ -783,6 +794,14 @@ fn dce_and_framed_accepts_refuse_the_same_delegations() -> Result<(), TestError>
                 Some(&session_key()),
             )?),
         ),
+        ("a ticket of tkt-vno 4", {
+            let (info, mut ticket) = alice()?;
+            ticket.tkt_vno = Integer::from(4_i32);
+            Some(credentials_message(
+                vec![(info, ticket)],
+                Some(&session_key()),
+            )?)
+        }),
     ];
     let kinds = [
         ("keytab only", Credential::from_keytab(keytab(&[HOST]))),
@@ -863,6 +882,11 @@ fn expected_delegations() -> Vec<String> {
                 "an RC4 ticket",
                 "DelegatedCredential Crypto Policy",
                 "DelegatedCredential Crypto Policy",
+            ),
+            (
+                "a ticket of tkt-vno 4",
+                "DelegatedCredential InvalidMessage tkt-vno",
+                "DelegatedCredential InvalidMessage tkt-vno",
             ),
         ] {
             expected.push(format!("{kind} | {option} | framed | {framed}"));

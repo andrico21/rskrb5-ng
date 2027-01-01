@@ -1,8 +1,9 @@
 //! KRB-CRED through the context and its transports.
 
+use rasn::{der, types::Integer};
 use rskrb5_ng::{
     ccache::{self, Credential},
-    error::AuthMessage as Error,
+    error::{AuthMessage as Error, KrbCred as CredError},
     krb_cred::{self, decode_enc_krb_cred_part},
     messages::{AuthContext, CredentialTransport, MessagePolicy, ProtectedChannel},
 };
@@ -129,6 +130,42 @@ fn a_proven_channel_carries_an_unencrypted_credential() -> Result<(), TestError>
     let delivered = receiver.rd_cred(&wire, CredentialTransport::Protected(&channel))?;
 
     assert_eq!(delivered.content().len(), sent.len());
+    Ok(())
+}
+
+/// Pins that `rd_cred` refuses a second ticket whose `tkt-vno` is not 5, as MIT's decoder does.
+///
+/// See `asn1_k_encode.c:30`, `:360`, `asn1_encode.c:1229-1230`, `rd_cred.c:161-163`.
+#[test]
+fn a_forwarded_ticket_of_another_version_is_refused() -> Result<(), TestError> {
+    let channel = ProtectedChannel::vouch("TLS with channel binding");
+    let mut sender = AuthContext::without_key(MessagePolicy::new().checking_time(false));
+    let mut receiver = AuthContext::without_key(MessagePolicy::new().checking_time(false));
+    let wire = sender.mk_cred(&credentials()?, CredentialTransport::Protected(&channel))?;
+
+    let mut message = krb_cred::decode(&wire)?;
+    assert_eq!(message.tickets.len(), 2);
+    message
+        .tickets
+        .last_mut()
+        .context("a second ticket")?
+        .tkt_vno = Integer::from(4_i32);
+    let refused = receiver.rd_cred(
+        &der::encode(&message)?,
+        CredentialTransport::Protected(&channel),
+    );
+
+    assert!(
+        matches!(
+            &refused,
+            Err(Error::Cred(CredError::InvalidMessage {
+                field: "tkt-vno",
+                expected: 5_i32,
+                actual
+            })) if actual == "4"
+        ),
+        "{refused:?}"
+    );
     Ok(())
 }
 

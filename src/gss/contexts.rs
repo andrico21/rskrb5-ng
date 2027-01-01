@@ -406,8 +406,9 @@ impl<'keytab> Acceptor<'keytab> {
     /// required and absent, [`Error::DelegatedCredential`] for a delegated
     /// KRB-CRED that does not decode, that no key opens, or that is refused
     /// after one did (a `usec` outside 0 to 999999, a malformed encrypted part,
-    /// a key, ticket or session key whose enctype the crypto policy forbids,
-    /// tickets that do not match their ticket information),
+    /// a ticket whose `tkt-vno` is not 5, a key, ticket or session key whose
+    /// enctype the crypto policy forbids, tickets that do not match their ticket
+    /// information),
     /// [`Error::DefectiveToken`] for a delegated KRB-CRED that holds no
     /// credential, and [`Error::NoCredential`] when the initiator delegates no
     /// credential and the acceptor's credential can also initiate but has no
