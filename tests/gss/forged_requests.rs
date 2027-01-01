@@ -6,7 +6,7 @@
 //! nested in `AD-IF-RELEVANT` (MIT `accept_sec_context.c:413-597`).
 
 use core::sync::atomic::{AtomicU32, Ordering};
-use std::time::SystemTime;
+use std::{env, fs, process, time::SystemTime};
 
 use md5::{Digest as _, Md5};
 use rasn::{der, types::Integer};
@@ -14,8 +14,11 @@ use rskrb5_ng::{
     ap_req,
     config::Config,
     crypto::{CryptoPolicy, KerberosEtype},
-    error::{Gss, KrbCred, Service},
-    gss::{Accepted, Acceptor, AcceptorOptions, ChannelBindings, ContextFlags},
+    error::{Crypto, Gss, KrbCred, Service},
+    gss::{
+        Accepted, Acceptor, AcceptorOptions, ChannelBindings, ContextFlags, CredStore, Credential,
+        CredentialUsage, Name, NameType,
+    },
     keytab::EncryptionKey,
     service::Validator,
     spnego::Krb5MechToken,
@@ -23,6 +26,7 @@ use rskrb5_ng::{
 
 use super::{
     context::TestError,
+    delegation::nameless_both,
     support::{HOST, REALM, USER, keytab, name, session_key, text, ticket_for, time},
 };
 
@@ -309,9 +313,9 @@ fn only_the_cbt_option_demands_bindings() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A DCE-style acceptor never takes a delegated credential, even one the
-/// checksum carries (MIT `accept_sec_context.c:349-351`): the bytes are not
-/// even decoded.
+/// A DCE-style acceptor never takes a delegated credential, even a readable
+/// one the checksum carries (MIT `accept_sec_context.c:349-351`): it reads the
+/// KRB-CRED and drops it (FU-GSS-P20).
 #[test]
 fn dce_contexts_take_no_delegation() -> Result<(), TestError> {
     let mut request = Request::plain();
@@ -322,7 +326,10 @@ fn dce_contexts_take_no_delegation() -> Result<(), TestError> {
         .union(ContextFlags::DCE_STYLE)
         .bits();
     request.mutual = true;
-    request.delegation = Some(vec![0x76, 0x00]);
+    request.delegation = Some(credentials_message(
+        vec![forwarded(USER, &["krbtgt", REALM], 18)?],
+        Some(&session_key()),
+    )?);
     request.raw = true;
     let accepted = accept(&request, AcceptorOptions::new())?;
     let flags = accepted.context().inquire().flags();
@@ -678,4 +685,189 @@ fn a_delegated_credential_is_imported_under_the_acceptors_policy() -> Result<(),
         assert_eq!(result.is_ok(), !refused, "ticket etype {ticket_etype}");
     }
     Ok(())
+}
+
+/// An acceptor credential of `HTTP/<HOST>` that has a name and can also initiate, acquired from
+/// a keytab file in a scratch directory of this process that is removed again.
+fn named_both() -> Result<Credential, TestError> {
+    let directory = env::temp_dir().join(format!("gss-forged-both-{}", process::id()));
+    fs::create_dir_all(&directory)?;
+    let path = directory.join("service.keytab");
+    keytab(&[HOST]).save(&path)?;
+    let file = format!("FILE:{}", path.display());
+    let store = CredStore::new()
+        .with("client_keytab", &file)?
+        .with("keytab", &file)?;
+    let own = Name::import(
+        format!("HTTP/{HOST}@{REALM}").as_bytes(),
+        NameType::Principal,
+    )?;
+    let both = Credential::acquire_cred_from(Some(&own), CredentialUsage::Both, &store);
+    fs::remove_dir_all(&directory)?;
+    Ok(both?)
+}
+
+/// The variant of a KRB-CRED refusal.
+fn krb_cred_variant(refusal: &KrbCred) -> &'static str {
+    if matches!(
+        refusal,
+        KrbCred::Decode {
+            target: _,
+            message: _
+        }
+    ) {
+        "Decode"
+    } else if matches!(refusal, KrbCred::Crypto(Crypto::Policy(_))) {
+        "Crypto Policy"
+    } else if matches!(refusal, KrbCred::Crypto(Crypto::IntegrityCheckFailed)) {
+        "Crypto IntegrityCheckFailed"
+    } else {
+        "another"
+    }
+}
+
+/// What an accept gave: the refusal's variant, or the `DELEG` flag and the delegated credential.
+fn outcome(result: &Result<Accepted, Gss>) -> String {
+    match result {
+        Ok(accepted) => {
+            let context = accepted.context();
+            let delegated = context.delegated_credential().map(|credential| {
+                (
+                    credential.inquire().usage(),
+                    credential.impersonator().is_some(),
+                )
+            });
+            format!(
+                "accepted, DELEG {}, delegated {delegated:?}",
+                context.inquire().flags().contains(ContextFlags::DELEG)
+            )
+        }
+        Err(Gss::DelegatedCredential(refusal)) => {
+            format!("DelegatedCredential {}", krb_cred_variant(refusal))
+        }
+        Err(Gss::DefectiveToken(_)) => "DefectiveToken".to_owned(),
+        Err(Gss::NoCredential(_)) => "NoCredential".to_owned(),
+        Err(other) => format!("another refusal {other:?}"),
+    }
+}
+
+/// FU-GSS-P20: a DCE-style first leg reads the delegated KRB-CRED exactly as the framed accept
+/// does and refuses the same options with the same errors, then drops what it read.
+///
+/// MIT's `process_checksum` runs on every first leg (`accept_sec_context.c:841-848`) and reads
+/// the option through `rd_and_store_for_creds` (`:571-577`), which fails when no read of the
+/// KRB-CRED succeeds (`:199-206`); a DCE-style first leg returns no delegated credential and no
+/// `DELEG` flag (`:349-352`, `:1086-1087`). The table runs every acceptor credential kind over
+/// no option, a readable KRB-CRED, an option that is no KRB-CRED, a KRB-CRED without credentials,
+/// one no key opens and one whose RC4 ticket the default policy refuses.
+#[test]
+fn dce_and_framed_accepts_refuse_the_same_delegations() -> Result<(), TestError> {
+    let alice = || forwarded(USER, &["krbtgt", REALM], 18);
+    let stranger = EncryptionKey::new(18, vec![0x77; 32]);
+    let options = [
+        ("no option", None),
+        (
+            "a readable KRB-CRED",
+            Some(credentials_message(vec![alice()?], Some(&session_key()))?),
+        ),
+        ("no KRB-CRED", Some(vec![0x76, 0x00])),
+        (
+            "no credential",
+            Some(credentials_message(Vec::new(), Some(&session_key()))?),
+        ),
+        ("no key opens", Some(sealed_credential(5, &stranger)?)),
+        (
+            "an RC4 ticket",
+            Some(credentials_message(
+                vec![forwarded(USER, &["krbtgt", REALM], 23)?],
+                Some(&session_key()),
+            )?),
+        ),
+    ];
+    let kinds = [
+        ("keytab only", Credential::from_keytab(keytab(&[HOST]))),
+        ("named Both", named_both()?),
+        ("nameless Both", nameless_both()?),
+    ];
+    let mut table = Vec::new();
+    for (kind, own) in &kinds {
+        for (option, credential) in &options {
+            for dce in [false, true] {
+                let mut request = Request::plain();
+                let mut flags = ContextFlags::CONF.union(ContextFlags::INTEG);
+                if credential.is_some() {
+                    flags = flags.union(ContextFlags::DELEG);
+                }
+                if dce {
+                    flags = flags
+                        .union(ContextFlags::MUTUAL)
+                        .union(ContextFlags::DCE_STYLE);
+                }
+                request.flags = flags.bits();
+                request.mutual = dce;
+                request.raw = dce;
+                request.delegation.clone_from(credential);
+                let result = Acceptor::new(own, AcceptorOptions::new())?
+                    .accept_sec_context(&request.token()?);
+                let style = if dce { "DCE" } else { "framed" };
+                table.push(format!(
+                    "{kind} | {option} | {style} | {}",
+                    outcome(&result)
+                ));
+            }
+        }
+    }
+    let refused = |style: &str| -> Vec<String> {
+        table
+            .iter()
+            .filter(|row| row.contains(&format!("| {style} |")) && !row.contains("| accepted"))
+            .map(|row| row.replace(&format!("| {style} |"), "|"))
+            .collect()
+    };
+    assert_eq!(
+        refused("framed"),
+        refused("DCE"),
+        "the refused set and errors"
+    );
+    assert_eq!(table, expected_delegations());
+    Ok(())
+}
+
+/// The outcomes `dce_and_framed_accepts_refuse_the_same_delegations` expects, in its order.
+fn expected_delegations() -> Vec<String> {
+    let none = "accepted, DELEG false, delegated None";
+    let tgt = "accepted, DELEG true, delegated Some((Initiate, false))";
+    let proxy = "accepted, DELEG true, delegated Some((Initiate, true))";
+    let mut expected = Vec::new();
+    for kind in ["keytab only", "named Both", "nameless Both"] {
+        let [framed_none, dce_none] = match kind {
+            "keytab only" => [none, none],
+            "named Both" => [proxy, none],
+            _ => ["NoCredential", "NoCredential"],
+        };
+        for (option, framed, dce) in [
+            ("no option", framed_none, dce_none),
+            ("a readable KRB-CRED", tgt, none),
+            (
+                "no KRB-CRED",
+                "DelegatedCredential Decode",
+                "DelegatedCredential Decode",
+            ),
+            ("no credential", "DefectiveToken", "DefectiveToken"),
+            (
+                "no key opens",
+                "DelegatedCredential Crypto IntegrityCheckFailed",
+                "DelegatedCredential Crypto IntegrityCheckFailed",
+            ),
+            (
+                "an RC4 ticket",
+                "DelegatedCredential Crypto Policy",
+                "DelegatedCredential Crypto Policy",
+            ),
+        ] {
+            expected.push(format!("{kind} | {option} | framed | {framed}"));
+            expected.push(format!("{kind} | {option} | DCE | {dce}"));
+        }
+    }
+    expected
 }

@@ -44,7 +44,7 @@ const HEADER: usize = 30;
 ///
 /// Only an import makes one: the exported nameless acceptor credential is sealed again with the
 /// usage code of `GSS_C_BOTH` (3) after the absent name.
-fn nameless_both() -> Result<Credential, TestError> {
+pub(super) fn nameless_both() -> Result<Credential, TestError> {
     let key = TransferKey::new(KEY);
     let blob = Credential::from_keytab(keytab(&[HOST])).export(&key)?;
     let (header, ciphertext) = blob
