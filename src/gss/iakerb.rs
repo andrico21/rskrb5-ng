@@ -418,8 +418,9 @@ impl Context {
     /// [`Error::RoundLimit`], [`Error::TokenTooLarge`] and
     /// [`Error::TranscriptTooLarge`] at the bounds, [`Error::RelayFailed`] and
     /// [`Error::BadRelayReply`] for the relay, and for the AP-REQ the
-    /// validation errors, [`Error::MissingFinished`], [`Error::BadFinished`]
-    /// and [`Error::UnexpectedFinished`].
+    /// validation, checksum, channel-binding and delegation errors of
+    /// [`Acceptor::accept_sec_context`], [`Error::MissingFinished`],
+    /// [`Error::BadFinished`] and [`Error::UnexpectedFinished`].
     ///
     /// # Security
     ///

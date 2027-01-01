@@ -110,8 +110,10 @@ fn principal(value: &service::Principal) -> Principal {
 ///
 /// # Errors
 ///
-/// Returns [`Error::DelegatedCredential`] when no key opens it, or when it is refused after one
-/// did, and [`Error::DefectiveToken`] when it holds no credential.
+/// Returns [`Error::DelegatedCredential`] when it does not decode, no key opens it, or it is
+/// refused after one did, [`Error::DefectiveToken`] when it holds no credential, and
+/// [`Error::NoCredential`] when its first credential names a client without name components
+/// (MIT 1.22.2 accepts that one).
 fn delegated(validated: &ValidatedApReq, bytes: &[u8]) -> Result<Credential, Error> {
     let policy = validated.crypto_policy();
     let message = krb_cred::decode(bytes).map_err(Error::DelegatedCredential)?;

@@ -768,9 +768,11 @@ fn outcome(result: &Result<Accepted, Gss>) -> String {
 /// KRB-CRED succeeds (`:199-206`); a DCE-style first leg returns no delegated credential and no
 /// `DELEG` flag (`:349-352`, `:1086-1087`). The table runs every acceptor credential kind over
 /// no option, a readable KRB-CRED, an option that is no KRB-CRED, a KRB-CRED without credentials,
-/// one no key opens, one whose RC4 ticket the default policy refuses and one whose ticket's
+/// one no key opens, one whose RC4 ticket the default policy refuses, one whose ticket's
 /// `tkt-vno` is 4, which MIT refuses while it decodes the KRB-CRED (`asn1_k_encode.c:30`, `:360`,
-/// `asn1_encode.c:1229-1230`).
+/// `asn1_encode.c:1229-1230`), and one whose first credential names a client without name
+/// components, which this acceptor refuses and MIT accepts (`rd_cred.c:101`,
+/// `accept_sec_context.c:213-217`).
 #[test]
 fn dce_and_framed_accepts_refuse_the_same_delegations() -> Result<(), TestError> {
     let alice = || forwarded(USER, &["krbtgt", REALM], 18);
@@ -797,6 +799,14 @@ fn dce_and_framed_accepts_refuse_the_same_delegations() -> Result<(), TestError>
         ("a ticket of tkt-vno 4", {
             let (info, mut ticket) = alice()?;
             ticket.tkt_vno = Integer::from(4_i32);
+            Some(credentials_message(
+                vec![(info, ticket)],
+                Some(&session_key()),
+            )?)
+        }),
+        ("a client without name components", {
+            let (mut info, ticket) = alice()?;
+            info.pname = Some(name(1, &[])?);
             Some(credentials_message(
                 vec![(info, ticket)],
                 Some(&session_key()),
@@ -887,6 +897,11 @@ fn expected_delegations() -> Vec<String> {
                 "a ticket of tkt-vno 4",
                 "DelegatedCredential InvalidMessage tkt-vno",
                 "DelegatedCredential InvalidMessage tkt-vno",
+            ),
+            (
+                "a client without name components",
+                "NoCredential",
+                "NoCredential",
             ),
         ] {
             expected.push(format!("{kind} | {option} | framed | {framed}"));
