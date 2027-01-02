@@ -1633,7 +1633,7 @@ callers.
   - every rustc lint group and allow-by-default lint;
   - every rustdoc lint;
   - the Clippy groups `all`, `pedantic`, `nursery` and `cargo`;
-  - every Clippy `restriction` lint that stable Rust 1.100 provides;
+  - every Clippy `restriction` lint that stable Rust 1.101 provides;
   - every Cargo lint (Cargo 1.100+): the groups `default` and `pedantic`, plus one side of
     each mutually exclusive `restriction` pair.
 
@@ -1973,10 +1973,10 @@ doc-valid-idents = [".."]             # ".." keeps Clippy's defaults; append pro
 | `non_exhaustive_omitted_patterns` | rustc | unstable on Rust 1.100 (nightly-only); stable rustc reports it as an unknown lint |
 | `resolving_to_items_shadowing_supertrait_items` | rustc | unstable on Rust 1.100 (nightly-only); stable rustc reports it as an unknown lint |
 | `shadowing_supertrait_items` | rustc | unstable on Rust 1.100 (nightly-only); stable rustc reports it as an unknown lint |
+| `unmarked_unchecked_type_aliases` | rustc | unstable on Rust 1.101 (nightly-only); stable rustc reports it as an unknown lint |
 | `unqualified_local_imports` | rustc | unstable on Rust 1.100 (nightly-only); stable rustc reports it as an unknown lint |
 | `linker_info` | rustc | informational by design; the actionable lint is `linker_messages` (denied below) |
 | `unused_crate_dependencies` | rustc | per-compilation-unit false positives in multi-target packages; use `cargo machete` (and Cargo 1.100's `cargo::unused_dependencies`) |
-| `unmarked_unchecked_type_aliases` | rustc | it asks for `#[rustc_unchecked_type_aliases]`, a rustc-internal attribute; and Rust 1.100, the declared `rust-version`, does not know the lint, so denying it fails that build under `unknown_lints` |
 | `clippy::arbitrary_source_item_ordering` | restriction | it demands alphabetical enum variants; reordering changes implicit discriminants and derived `Ord` |
 | `clippy::big_endian_bytes` | restriction | endianness is protocol-defined; the guide mandates explicit `from_be_bytes`/`from_le_bytes` |
 | `clippy::deprecated_attributes_without_note` | restriction | unknown to the pinned `nightly-2026-10-03` and to Rust 1.100: the fuzz-lint step applies the root profile with that nightly, which rejects an unknown lint; deny it when the nightly pin is bumped |
@@ -1984,7 +1984,7 @@ doc-valid-idents = [".."]             # ".." keeps Clippy's defaults; append pro
 | `clippy::inline_asm_x86_intel_syntax` | restriction | mutually exclusive with `inline_asm_x86_att_syntax` (chosen: Intel, Rust's default) |
 | `clippy::little_endian_bytes` | restriction | endianness is protocol-defined; the guide mandates explicit `from_be_bytes`/`from_le_bytes` |
 | `clippy::missing_trait_methods` | restriction | its docs: enable on a specific `impl`, not globally (Section 9 shows per-impl use) |
-| `clippy::must_use_without_reason` | restriction | contradicts this guide's bare `#[must_use]` examples (Section 3) and `must_use_candidate` (pedantic, denied), which suggests a bare attribute; a project has about 1,500 of them |
+| `clippy::must_use_without_reason` | restriction | contradicts `must_use_candidate` (pedantic, denied), which asks for a bare `#[must_use]` on every pure public function; a reason on each would only repeat the signature |
 | `clippy::pattern_type_mismatch` | restriction | requires `ref` bindings, which `ref_patterns` (denied) forbids |
 | `clippy::pub_with_shorthand` | restriction | mutually exclusive with `pub_without_shorthand` (kept). Despite its name it rejects the shorthand `pub(crate)` and asks for `pub(in crate)`, which rustfmt rewrites back to `pub(crate)` |
 | `clippy::question_mark_used` | restriction | contradicts the core rule "propagate errors with `?`" and `question_mark` (style) |

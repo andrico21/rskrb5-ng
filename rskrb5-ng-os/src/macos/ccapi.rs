@@ -281,7 +281,7 @@ impl<F> Drop for Owned<F> {
         // SAFETY: every table this type wraps is `#[repr(C)]` with the
         // `release` slot as its first field, at offset 0.
         #[expect(unsafe_code, reason = "reading the release slot")]
-        let release = unsafe { slot.read() };
+        let release = unsafe { slot.read_unaligned() };
         if let Some(function) = release {
             // SAFETY: the object is owned and released exactly once here.
             #[expect(unsafe_code, reason = "FFI call")]

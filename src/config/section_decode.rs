@@ -3,8 +3,10 @@
 use alloc::collections::BTreeMap;
 
 use super::{
-    Config, ConfigDiagnostic, Error, Line, ParseMode, Realm, parse_assignment, realm_values,
-    section_values::Route,
+    Config, ConfigDiagnostic, Error, LibDefaults, Line, ParseMode, Realm,
+    counted::{CountedList, CountedMap},
+    parse_assignment, realm_values,
+    section_values::{Applications, Capaths, Plugins, Route},
 };
 
 /// Non-realm dynamic-relation catalogue, with the same six-column schema.
@@ -64,14 +66,21 @@ pub(crate) const SECTION_RELATIONS: [(&str, &str, &str, &str, &str, &str); 6] = 
 ];
 
 /// Decode graph, applications, realm maps and plugin lists without executing them.
+///
+/// Each target is a field of the configuration being decoded; the realms are not among them, so
+/// that they are reached only through the counting calls of `realms`.
 /// # Errors
 /// Rejects malformed subtrees, mixed direct/intermediate routes and strict diagnostics.
 pub(super) fn finish(
-    config: &mut Config,
-    values: &BTreeMap<Vec<String>, Vec<Line>>,
+    realms: &mut CountedList<Realm>,
+    capaths: &mut Capaths,
+    applications: &mut Applications,
+    plugins: &mut BTreeMap<String, Plugins>,
+    libdefaults: &mut LibDefaults,
+    values: &CountedMap<Vec<String>, Vec<Line>>,
 ) -> Result<(), Error> {
-    let positions = RealmIndex::of(&config.realms);
-    for (path, lines) in values {
+    let positions = RealmIndex::of(realms);
+    for (path, lines) in values.walk() {
         let Some(first) = lines.first() else {
             continue;
         };
@@ -81,31 +90,30 @@ pub(super) fn finish(
                 if !(1..=3).contains(&rest.len()) {
                     return Err(invalid(first));
                 }
-                config.applications.insert(rest.to_vec(), text.to_owned());
+                applications.insert(rest.to_vec(), text.to_owned());
             }
             [section, client, server] if section == "capaths" => {
-                let realms = strings(lines)?;
-                if let Some(line) = unusable_name_line(lines, &realms) {
+                let via = strings(lines)?;
+                if let Some(line) = unusable_name_line(lines, &via) {
                     return Err(invalid(line));
                 }
-                let route = if realms.iter().all(|name| name == ".") {
+                let route = if via.iter().all(|name| name == ".") {
                     Route::Direct
                 } else {
-                    if realms.iter().any(|name| name == ".") {
+                    if via.iter().any(|name| name == ".") {
                         // The first value decides the route kind; the first value of the
                         // other kind is the one that mixes them.
-                        let first_is_direct = realms.first().is_some_and(|name| name == ".");
+                        let first_is_direct = via.first().is_some_and(|name| name == ".");
                         let mixing = lines
                             .iter()
-                            .zip(&realms)
+                            .zip(&via)
                             .find(|&(_, name)| (name == ".") != first_is_direct);
                         return Err(invalid(mixing.map_or(first, |(line, _)| line)));
                     }
-                    Route::Via(realms)
+                    Route::Via(via)
                 };
                 drop(
-                    config
-                        .capaths
+                    capaths
                         .entry(client.clone())
                         .or_default()
                         .insert(server.clone(), route),
@@ -114,7 +122,7 @@ pub(super) fn finish(
             [section, realm, subsection, name]
                 if section == "realms" && subsection == "auth_to_local_names" =>
             {
-                if let Some(entry) = positions.entry(&mut config.realms, realm) {
+                if let Some(entry) = positions.entry(realms, realm) {
                     drop(
                         entry
                             .auth_to_local_names
@@ -129,13 +137,13 @@ pub(super) fn finish(
                 if let Some(line) = unusable_name_line(lines, &names) {
                     return Err(invalid(line));
                 }
-                let entry = config.plugins.entry(interface.clone()).or_default();
+                let entry = plugins.entry(interface.clone()).or_default();
                 if key == "disable" {
                     entry.disable = names;
                 } else {
                     entry.enable_only = names;
                 }
-                control(config, interface, key)?;
+                control(libdefaults, interface, key)?;
             }
             [section, interface, key] if section == "plugins" && key == "module" => {
                 // Only `<registered id>:<path>` values reach here (profile_syntax).
@@ -143,7 +151,7 @@ pub(super) fn finish(
                     .into_iter()
                     .filter_map(|spec| spec.split_once(':').map(|(name, _)| name.to_owned()))
                     .collect();
-                config.plugins.entry(interface.clone()).or_default().module = names;
+                plugins.entry(interface.clone()).or_default().module = names;
             }
             _ => {}
         }
@@ -153,27 +161,27 @@ pub(super) fn finish(
 
 /// Where each realm of a list sits, by name (the first of equal names).
 ///
-/// Each lookup counts as one unit of work in the linearity tests: a scan of the realm list for
-/// every relation is quadratic, so the realms are found through this index and through nothing
-/// else.
-struct RealmIndex(BTreeMap<String, usize>);
+/// A realm is found by one lookup and one access: a scan of the realm list for every relation
+/// is quadratic.
+struct RealmIndex(CountedMap<String, usize>);
 
 impl RealmIndex {
     /// The index of `realms`.
-    fn of(realms: &[Realm]) -> Self {
-        let mut positions = BTreeMap::new();
-        for (index, realm) in realms.iter().enumerate() {
+    fn of(realms: &CountedList<Realm>) -> Self {
+        let mut positions = CountedMap::default();
+        for (index, realm) in realms.walk().enumerate() {
             let _: &mut usize = positions.entry(realm.name.clone()).or_insert(index);
         }
         Self(positions)
     }
 
     /// The realm called `name` in `realms`, which is the list this index was made of.
-    fn entry<'list>(&self, realms: &'list mut [Realm], name: &str) -> Option<&'list mut Realm> {
-        #[cfg(test)]
-        super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
-        let &index = self.0.get(name)?;
-        realms.get_mut(index)
+    fn entry<'list>(
+        &self,
+        realms: &'list mut CountedList<Realm>,
+        name: &str,
+    ) -> Option<&'list mut Realm> {
+        realms.at_mut(*self.0.get(name)?)
     }
 }
 
@@ -185,7 +193,7 @@ impl RealmIndex {
 /// unknown path.
 /// # Errors
 /// Strict mode rejects the unknown interface.
-fn control(config: &mut Config, interface: &str, key: &str) -> Result<(), Error> {
+fn control(libdefaults: &mut LibDefaults, interface: &str, key: &str) -> Result<(), Error> {
     if matches!(
         interface,
         "clpreauth" | "ccselect" | "hostrealm" | "localauth"
@@ -196,8 +204,8 @@ fn control(config: &mut Config, interface: &str, key: &str) -> Result<(), Error>
         ConfigDiagnostic::UnknownRelation {
             path: vec!["plugins".to_owned(), interface.to_owned(), key.to_owned()],
         },
-        config.libdefaults.parse_mode(),
-        &mut config.libdefaults.enctype_diagnostics,
+        libdefaults.parse_mode(),
+        &mut libdefaults.enctype_diagnostics,
     )
 }
 
@@ -245,18 +253,17 @@ pub(super) fn server(section: &'static str, config: &mut Config) -> Result<(), E
 /// # Errors
 /// Propagates typed value and strict-mode diagnostic failures for each selected relation.
 pub(super) fn realms(
-    config: &mut Config,
-    values: &BTreeMap<Vec<String>, Vec<Line>>,
+    realms: &mut CountedList<Realm>,
+    libdefaults: &mut LibDefaults,
+    values: &CountedMap<Vec<String>, Vec<Line>>,
 ) -> Result<(), Error> {
     use super::realm_relations::REALM_RELATIONS;
-    let mode = config.libdefaults.parse_mode();
-    let positions = RealmIndex::of(&config.realms);
-    for (path, lines) in values {
-        #[cfg(test)]
-        super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
+    let mode = libdefaults.parse_mode();
+    let positions = RealmIndex::of(realms);
+    for (path, lines) in values.walk() {
         if let [section, name, key] = path.as_slice()
             && section == "realms"
-            && let Some(realm) = positions.entry(&mut config.realms, name)
+            && let Some(realm) = positions.entry(realms, name)
         {
             let repeated = REALM_RELATIONS
                 .iter()
@@ -268,11 +275,7 @@ pub(super) fn realms(
                 lines.get(..1).unwrap_or_default()
             };
             if let Some(diagnostic) = realm_values::decode(realm, key, selected)? {
-                realm_values::report(
-                    diagnostic,
-                    mode,
-                    &mut config.libdefaults.enctype_diagnostics,
-                )?;
+                realm_values::report(diagnostic, mode, &mut libdefaults.enctype_diagnostics)?;
             }
         }
     }

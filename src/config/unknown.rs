@@ -1,9 +1,7 @@
 //! Unknown profile paths are reported without guessing their intended policy.
 
-use alloc::collections::{BTreeMap, BTreeSet};
-
 use super::{
-    Config, ConfigDiagnostic, Error, Line, libdefaults::relations::RELATIONS,
+    Config, ConfigDiagnostic, Error, Line, counted::CountedMap, libdefaults::relations::RELATIONS,
     realm_relations::REALM_RELATIONS, realm_values,
 };
 
@@ -24,10 +22,10 @@ pub(super) const SECTIONS: [&str; 8] = [
 /// Strict mode rejects each unknown path rather than silently accepting typos.
 pub(super) fn report(
     config: &mut Config,
-    sections: &BTreeSet<String>,
-    paths: &BTreeMap<Vec<String>, Vec<Line>>,
+    sections: &CountedMap<String, ()>,
+    paths: &CountedMap<Vec<String>, Vec<Line>>,
 ) -> Result<(), Error> {
-    for section in sections {
+    for (section, ()) in sections.walk() {
         if !SECTIONS.contains(&section.as_str()) && section != "logging" {
             realm_values::report(
                 ConfigDiagnostic::UnknownSection {
@@ -38,7 +36,7 @@ pub(super) fn report(
             )?;
         }
     }
-    for path in paths.keys() {
+    for (path, _) in paths.walk() {
         if !known(path) {
             realm_values::report(
                 ConfigDiagnostic::UnknownRelation { path: path.clone() },
@@ -89,9 +87,9 @@ pub(super) fn domain_key_matchable(key: &str) -> bool {
 /// Strict mode refuses unrecognized subsection shapes.
 pub(super) fn empty_scopes(
     config: &mut Config,
-    scopes: &BTreeSet<Vec<String>>,
+    scopes: &CountedMap<Vec<String>, ()>,
 ) -> Result<(), Error> {
-    for path in scopes {
+    for (path, ()) in scopes.walk() {
         if matches!(path.as_slice(), [section, _, key]
             if section == "realms" && key == "auth_to_local_names")
             && let Some(feature) = realm_values::missing_localauth_leaf("(leaf localauth)")

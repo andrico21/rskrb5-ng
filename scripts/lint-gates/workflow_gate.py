@@ -21,6 +21,11 @@
   channel (`# stable`, `# master`, `# nightly`) to one SHA across all
   workflows, and the release workflows set up their toolchain only with the
   `# stable` revision CI exercises.
+* The `clippy-windows` and `clippy-macos` jobs of `ci.yml` lint every feature
+  closure that `feature_closures.py` computes: the `closures` job compiles them
+  for Linux only. The jobs may not be skipped or allowed to fail.
+* Every workflow that installs a gate tool (`cargo-deny`, `cargo-audit`,
+  `cargo-vet`) installs it at an exact version, `<tool>@x.y.z`.
 """
 
 from __future__ import annotations
@@ -224,6 +229,28 @@ def pin_errors(workflows: dict[str, str]) -> list[str]:
     return errors
 
 
+# Core "Required CI Tools": these tools decide whether a merge is allowed, and
+# `cargo install` ignores the dependency cooldown, so each install names one
+# exact version (FU-DOC-P14).
+GATE_TOOLS: Final = frozenset({"cargo-deny", "cargo-audit", "cargo-vet"})
+EXACT_TOOL: Final = re.compile(r"[a-z-]+@\d+\.\d+\.\d+")
+CARGO_INSTALL: Final = re.compile(r"\bcargo(?:\s+\+\S+)?\s+install\b(.*)")
+
+
+def gate_tool_errors(workflows: dict[str, str]) -> list[str]:
+    errors = []
+    for name, text in sorted(workflows.items()):
+        for number, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("#") or not (install := CARGO_INSTALL.search(line)):
+                continue
+            errors += [
+                f"{name}:{number}: {token.split('@')[0]} is a gate tool: install it as `<tool>@x.y.z`"
+                for token in install[1].split()
+                if token.split("@")[0] in GATE_TOOLS and not EXACT_TOOL.fullmatch(token)
+            ]
+    return errors
+
+
 SETID_JOB: Final = re.compile(
     r"^  setid:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", re.DOTALL | re.MULTILINE
 )
@@ -272,26 +299,50 @@ MEMBER_DOC: Final = (
 )
 
 
+# `--no-lock`: the Windows and macOS runners have no `flock`.
+SWEEP: Final = "scripts/lint-gates/feature_closures.py run --clippy-only --no-lock"
+CLOSURE_SWEEP: Final = (
+    ("clippy-windows", (f"run: python {SWEEP}",)),
+    ("clippy-macos", (f"run: python3 {SWEEP}",)),
+)
+
+
 def job_span(ci: str, job: str) -> re.Match[str] | None:
     return re.search(
         rf"^  {job}:\n(.*?)(?=^  [a-z0-9-]+:\n|\Z)", ci, re.DOTALL | re.MULTILINE
     )
 
 
-def member_doc_errors(ci: str) -> list[str]:
-    """The jobs that compile the platform items must run the rustdoc lints of `rskrb5-ng-os` (C30-U6-03)."""
+def job_line_errors(ci: str, table: tuple[tuple[str, tuple[str, ...]], ...], purpose: str) -> list[str]:
+    """Each job of `table` must exist and hold each of its lines, unchanged."""
     errors = []
-    for job, required in MEMBER_DOC:
+    for job, required in table:
         match = job_span(ci, job)
         if match is None:
             errors.append(f"ci.yml has no `{job}` job")
             continue
         lines = {line.strip().removeprefix("- ") for line in match[1].splitlines()}
         errors += [
-            f"ci.yml {job} lacks `{needle}` (rustdoc lints of rskrb5-ng-os)"
+            f"ci.yml {job} lacks `{needle}` ({purpose})"
             for needle in required
             if needle not in lines
         ]
+    return errors
+
+
+def member_doc_errors(ci: str) -> list[str]:
+    """The jobs that compile the platform items must run the rustdoc lints of `rskrb5-ng-os` (C30-U6-03)."""
+    return job_line_errors(ci, MEMBER_DOC, "rustdoc lints of rskrb5-ng-os")
+
+
+def closure_sweep_errors(ci: str) -> list[str]:
+    """The Windows and macOS clippy jobs must lint every feature closure, unskippably (FU-CI-P02)."""
+    errors = job_line_errors(ci, CLOSURE_SWEEP, "clippy over every feature closure")
+    for job, _ in CLOSURE_SWEEP:
+        match = job_span(ci, job)
+        for line in match[1].splitlines() if match else []:
+            if SETID_FORBIDDEN.search(line) or SETID_IF.search(line):
+                errors.append(f"ci.yml {job} may not be skipped or tolerated: `{line.strip()}`")
     return errors
 
 
@@ -337,6 +388,8 @@ def check(root: Path) -> list[str]:
         + link_errors
         + setid_errors(workflows.get("ci.yml", ""))
         + member_doc_errors(workflows.get("ci.yml", ""))
+        + closure_sweep_errors(workflows.get("ci.yml", ""))
+        + gate_tool_errors(workflows)
         + wiring_errors(
             workflows.get("ci.yml", ""),
             (root / "prek.toml").read_text(encoding="utf-8"),
@@ -375,6 +428,24 @@ def self_test() -> int:
             hostile = actual_ci[: span.start(1)] + body + actual_ci[span.end(1) :]
             assert [e for e in member_doc_errors(hostile) if f"{job} lacks" in e], (
                 f"{job}: removed `{needle}` accepted"
+            )
+    assert closure_sweep_errors(actual_ci) == [], closure_sweep_errors(actual_ci)
+    assert closure_sweep_errors("jobs:\n  docs:\n    name: docs\n"), "a missing closure sweep accepted"
+    for job, (needle,) in CLOSURE_SWEEP:
+        span = job_span(actual_ci, job)
+        assert span is not None and needle in span[1], job
+        for before, after in (
+            (needle, "run: true"),
+            (needle, f"# {needle}"),
+            (needle, f"{needle} || true"),
+            (needle, f"if: false\n        {needle}"),
+            ("    runs-on:", "    continue-on-error: true\n    runs-on:"),
+            ("    runs-on:", "    needs: mutants\n    runs-on:"),
+        ):
+            assert before in span[1], before
+            hostile = actual_ci[: span.start(1)] + span[1].replace(before, after, 1) + actual_ci[span.end(1) :]
+            assert [e for e in closure_sweep_errors(hostile) if f"ci.yml {job} " in e], (
+                f"{job}: weakened closure sweep accepted: {after}"
             )
     setid_job = SETID_JOB.search(actual_ci)
     assert setid_job is not None
@@ -589,6 +660,18 @@ def self_test() -> int:
         "    steps:\n", "    continue-on-error: true\n    steps:\n", 1
     )
     assert any("continue-on-error" in error for error in wiring_errors(advisory, prek))
+    assert gate_tool_errors({"ci.yml": actual_ci}) == [], gate_tool_errors({"ci.yml": actual_ci})
+    for tool in sorted(GATE_TOOLS):
+        for command in (
+            f"cargo install {tool} --locked",
+            f"cargo install {tool}@0 --locked",
+            f"cargo install {tool}@^0.23 --locked",
+            f"cargo +stable install --locked {tool}@0.23",
+        ):
+            assert gate_tool_errors({"ci.yml": f"        run: {command}\n"}), command
+        assert gate_tool_errors({"ci.yml": f"        run: cargo install {tool}@1.2.3 --locked\n"}) == []
+        assert gate_tool_errors({"ci.yml": f"      # cargo install {tool} --locked\n"}) == []
+    assert gate_tool_errors({"ci.yml": "        run: cargo install cargo-machete --locked\n"}) == []
     sha = "a" * 40
     for key in ('"uses"', "'uses'"):
         assert pin_errors({"release.yml": f"      - {key}: actions/checkout@v7\n"}), (
