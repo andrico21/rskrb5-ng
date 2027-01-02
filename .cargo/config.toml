@@ -5,3 +5,12 @@
 # `CARGO_BUILD_WARNINGS=allow` (see docs/lint-policy.md).
 [build]
 warnings = "deny"
+
+# Dependency cooldown (vendored core Section 10): the resolver ignores a version
+# published less than 3 days ago unless `Cargo.lock` already holds it. A RUSTSEC
+# fix younger than that takes the core's "Emergency path" in one commit.
+[registry]
+global-min-publish-age = "3 days"
+
+[resolver]
+incompatible-publish-age = "deny"
