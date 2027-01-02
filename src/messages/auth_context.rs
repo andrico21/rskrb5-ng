@@ -339,7 +339,8 @@ impl AuthContext {
     ///
     /// Returns [`Error::UnauthenticatedTransport`] for an unencrypted KRB-CRED
     /// without a [`ProtectedChannel`], [`Error::NoKey`], the codec and policy
-    /// errors, and the time, replay and sequence refusals.
+    /// errors ([`Error::Cred`] for a ticket whose `tkt-vno` is not 5), and the
+    /// time, replay and sequence refusals.
     #[inline]
     pub fn rd_cred(
         &mut self,

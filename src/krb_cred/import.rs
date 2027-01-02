@@ -1,23 +1,32 @@
 //! Policy-checked semantic import, separate from raw ASN.1 conversion.
 
-use super::{convert_credentials, decode, decrypt_part};
+use super::{convert_credentials, decode, decrypt_part, ticket_error};
 use crate::{
     ccache::Credential,
     crypto::{CryptoPolicy, Use},
     error::{KrbCred as Error, Policy},
     keytab::EncryptionKey,
+    ticket,
 };
 
 /// Import decrypted credentials only after checking every ticket and session key.
 ///
+/// MIT refuses a ticket whose `tkt-vno` is not 5 while it decodes the KRB-CRED
+/// (`asn1_k_encode.c:30`, `:360`, `asn1_encode.c:1229-1230`, `rd_cred.c:161-163`); every checked
+/// import refuses it here.
+///
 /// # Errors
-/// Returns typed policy errors before conversion, or raw conversion errors.
+/// Returns [`Error::InvalidMessage`] for a ticket whose `tkt-vno` is not 5, typed policy errors
+/// before conversion, or raw conversion errors.
 #[inline]
 pub fn decrypted(
     policy: &CryptoPolicy,
     credential: &rasn_kerberos::KrbCred,
     part: &rasn_kerberos::EncKrbCredPart,
 ) -> Result<Vec<Credential>, Error> {
+    for ticket in &credential.tickets {
+        ticket::validate(ticket).map_err(ticket_error)?;
+    }
     for info in &part.ticket_info {
         policy.check_use(info.key.r#type, Use::ImportedCredential)?;
     }
@@ -32,7 +41,8 @@ pub fn decrypted(
 /// # Errors
 /// Rejects wrapping/ticket enctypes before decryption and session enctypes as
 /// soon as authenticated plaintext exposes them, before credential conversion,
-/// and returns [`Error::InvalidMessage`] for a `usec` outside `0..=999999`.
+/// and returns [`Error::InvalidMessage`] for a `usec` outside `0..=999999` or a
+/// ticket whose `tkt-vno` is not 5.
 #[inline]
 pub fn decrypt(
     policy: &CryptoPolicy,
@@ -109,8 +119,8 @@ where
 /// Decode and import a protected KRB-CRED under explicit runtime policy.
 ///
 /// # Errors
-/// Returns policy, DER, `usec` range ([`Error::InvalidMessage`]) or authenticated
-/// conversion errors.
+/// Returns policy, DER, `usec` range or ticket version ([`Error::InvalidMessage`])
+/// or authenticated conversion errors.
 #[inline]
 pub fn decode_decrypt(
     policy: &CryptoPolicy,

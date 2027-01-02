@@ -241,13 +241,17 @@ GSS-API, service and messages:
   but has no name (only an imported one can lack it) composes no proxy
   credential: when the initiator delegates no credential,
   `gss::Acceptor::accept_sec_context` fails with `NoCredential`, DCE style
-  included, as MIT fails the accept; an initiator that delegates one that the
-  accept can read is accepted, as in MIT (FU-GSS-P18, FU-GSS-P19). A DCE-style
-  first leg reads and checks a delegated KRB-CRED as the framed accept does,
-  as MIT's first leg reads it too: where the framed accept fails, it fails
-  with the same error (`DelegatedCredential` or `DefectiveToken`); a readable
-  one is dropped, with no delegated credential and no `DELEG` flag
-  (FU-GSS-P20).
+  included, as MIT fails the accept; an initiator that delegates one that
+  yields a credential is accepted, as in MIT (FU-GSS-P18, FU-GSS-P19). A
+  DCE-style first leg reads and checks a delegated KRB-CRED as the framed
+  accept does, as MIT's first leg reads it too: where the framed accept fails,
+  it fails with the same error (`DelegatedCredential`, `DefectiveToken`, or
+  `NoCredential` for a first credential that names a client without name
+  components, which MIT accepts); one that yields a credential is dropped, with
+  no delegated credential and no `DELEG` flag (FU-GSS-P20, FU-DOC-P206). The
+  framed and DCE-style accepts refuse a delegated KRB-CRED with a ticket whose
+  `tkt-vno` is not 5 (`DelegatedCredential`), as MIT refuses it while decoding
+  it (FU-GSS-P21).
 - Verified AD-CAMMAC authentication indicators: the `auth-indicators` name
   attribute, `ValidatedApReq::auth_indicators` and the multivalue
   `NameAttribute::values`. A CAMMAC whose service verifier is absent or does not
@@ -273,7 +277,9 @@ GSS-API, service and messages:
   store key takes the same names (FU-RPL-P01, FU-RPL-P03).
 - The authenticated message API `messages::AuthContext` for KRB-SAFE,
   KRB-PRIV and KRB-CRED; a plaintext KRB-CRED travels only over a channel the
-  caller vouches for (FU-RPL-P02).
+  caller vouches for (FU-RPL-P02). `AuthContext::rd_cred` and the checked
+  import functions of `krb_cred::import` refuse a KRB-CRED with a ticket whose
+  `tkt-vno` is not 5, as MIT krb5 does (FU-GSS-P21).
 
 Local authorization and HTTP:
 

@@ -406,16 +406,18 @@ impl<'keytab> Acceptor<'keytab> {
     /// required and absent, [`Error::DelegatedCredential`] for a delegated
     /// KRB-CRED that does not decode, that no key opens, or that is refused
     /// after one did (a `usec` outside 0 to 999999, a malformed encrypted part,
-    /// a key, ticket or session key whose enctype the crypto policy forbids,
-    /// tickets that do not match their ticket information),
+    /// a ticket whose `tkt-vno` is not 5, a key, ticket or session key whose
+    /// enctype the crypto policy forbids, tickets that do not match their ticket
+    /// information),
     /// [`Error::DefectiveToken`] for a delegated KRB-CRED that holds no
-    /// credential, and [`Error::NoCredential`] when the initiator delegates no
-    /// credential and the acceptor's credential can also initiate but has no
-    /// name. The two delegation errors hold in DCE style too: a DCE-style first
-    /// leg reads and checks a delegated KRB-CRED as the framed accept does, as
-    /// MIT's `process_checksum` does (`accept_sec_context.c:571-577`), then
-    /// drops it and returns no delegated credential and no
-    /// [`ContextFlags::DELEG`].
+    /// credential, and [`Error::NoCredential`] for a delegated KRB-CRED whose
+    /// first credential names a client without name components, which MIT
+    /// 1.22.2 accepts, and when the initiator delegates no credential and the
+    /// acceptor's credential can also initiate but has no name. The errors of a
+    /// delegated KRB-CRED hold in DCE style too: a DCE-style first leg reads
+    /// and checks it as the framed accept does, as MIT's `process_checksum`
+    /// does (`accept_sec_context.c:571-577`), then drops it and returns no
+    /// delegated credential and no [`ContextFlags::DELEG`].
     ///
     /// When the initiator delegates no credential and the context is not DCE
     /// style, an acceptor made by [`Self::new`] from a credential that can
@@ -426,7 +428,8 @@ impl<'keytab> Acceptor<'keytab> {
     /// every accept whose initiator delegates no credential, DCE style
     /// included, as in MIT (`s4u_gss_glue.c:226-231`,
     /// `accept_sec_context.c:952-956`); when the initiator delegates one that
-    /// the accept reads, nothing is composed and the accept goes on, as in MIT.
+    /// yields a credential, nothing is composed and the accept goes on, as in
+    /// MIT.
     #[inline]
     pub fn accept_sec_context(&mut self, input_token: &[u8]) -> Result<Accepted, Error> {
         acceptor::accept(self, input_token)

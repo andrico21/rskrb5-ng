@@ -1,6 +1,6 @@
 use core::error::Error;
 
-use rasn::types::Integer;
+use rasn::{der, types::Integer};
 use rasn_kerberos::{
     EncKrbCredPart, EncryptedData, EncryptionKey as WireKey, KrbCred, KrbCredInfo,
 };
@@ -215,6 +215,91 @@ fn credential_with_ticket(
             cipher: vec![0_u8; 16].into(),
         },
     })
+}
+
+/// A KRB-CRED of one forwarded credential whose ticket has the version `tkt_vno`, its encrypted
+/// part sealed under `key` (key usage 14, zero confounder), and that encrypted part.
+fn credential_of_version(
+    tkt_vno: i32,
+    key: &EncryptionKey,
+) -> Result<(KrbCred, EncKrbCredPart), Box<dyn Error>> {
+    use rasn::types::GeneralString;
+    use rskrb5_ng::crypto::KerberosEtype;
+    let name = rasn_kerberos::PrincipalName {
+        r#type: 1,
+        string: vec![GeneralString::try_from("alice")?],
+    };
+    let part = EncKrbCredPart {
+        ticket_info: vec![KrbCredInfo {
+            key: WireKey {
+                r#type: 18,
+                value: vec![0x31_u8; 32].into(),
+            },
+            prealm: Some(GeneralString::try_from("EXAMPLE.COM")?),
+            pname: Some(name.clone()),
+            flags: None,
+            auth_time: None,
+            start_time: None,
+            end_time: None,
+            renew_till: None,
+            srealm: Some(GeneralString::try_from("EXAMPLE.COM")?),
+            sname: Some(name),
+            caddr: None,
+        }],
+        nonce: None,
+        timestamp: None,
+        usec: None,
+        sender_address: None,
+        recipient_address: None,
+    };
+    let mut cred = credential_with_ticket(key.etype(), 18)?;
+    for ticket in &mut cred.tickets {
+        ticket.tkt_vno = Integer::from(tkt_vno);
+    }
+    let cipher = KerberosEtype::from_etype_id(key.etype())
+        .ok_or("the etype of the key")?
+        .encrypt_message_with_confounder(key.value(), &der::encode(&part)?, 14, &[0; 16])?;
+    cred.enc_part.cipher = cipher.into();
+    Ok((cred, part))
+}
+
+/// Every checked import refuses a ticket whose `tkt-vno` is not 5 and takes version 5.
+///
+/// MIT refuses such a ticket while it decodes the KRB-CRED (`asn1_k_encode.c:30`, `:360`,
+/// `asn1_encode.c:1229-1230`, `rd_cred.c:161-163`).
+#[test]
+fn imported_tickets_of_another_version_are_refused() -> Result<(), Box<dyn Error>> {
+    let key = EncryptionKey::new(18, vec![0x42_u8; 32]);
+    let policy = CryptoPolicy::default();
+    for (tkt_vno, refused) in [(5_i32, false), (4_i32, true), (6_i32, true)] {
+        let (cred, part) = credential_of_version(tkt_vno, &key)?;
+        let wire = der::encode(&cred)?;
+        for (door, outcome) in [
+            ("decrypted", import::decrypted(&policy, &cred, &part)),
+            ("decrypt", import::decrypt(&policy, &cred, &key)),
+            (
+                "decode_decrypt",
+                import::decode_decrypt(&policy, &wire, &key),
+            ),
+        ] {
+            if refused {
+                assert!(
+                    matches!(
+                        &outcome,
+                        Err(ImportError::InvalidMessage {
+                            field: "tkt-vno",
+                            expected: 5_i32,
+                            actual
+                        }) if *actual == tkt_vno.to_string()
+                    ),
+                    "{door}, tkt-vno {tkt_vno}: {outcome:?}"
+                );
+            } else {
+                assert_eq!(outcome?.len(), 1, "{door}, tkt-vno {tkt_vno}");
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether `failure` is the policy refusal of AES256 for an imported credential.
