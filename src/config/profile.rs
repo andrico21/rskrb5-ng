@@ -1,19 +1,21 @@
 //! Ordered profile storage, independent of typed relation consumers.
 
-use alloc::collections::{BTreeMap, BTreeSet};
 use core::slice;
 
-use super::{Config, EnctypeDefaults as _, EnctypeParseState, Error, Line, ParseMode, Realm};
+use super::{
+    Config, EnctypeDefaults as _, EnctypeParseState, Error, Line, ParseMode, Realm,
+    counted::{CountedList, CountedMap},
+};
 
 /// A section/subsection path followed by its relation name.
 type Key = Vec<String>;
 
 /// The final relation and subsection paths, probed one path at a time.
 ///
-/// Every probe counts as one unit of work in the linearity tests, and the set is private, so a
-/// scan of every final scope cannot be written outside this type without bypassing it.
+/// The linearity tests count the probes and, through [`CountedMap`], any walk: a scan of
+/// every final scope for each header is quadratic.
 #[derive(Default)]
-struct Finals(BTreeSet<Key>);
+struct Finals(CountedMap<Key, ()>);
 
 impl Finals {
     /// Whether exactly `path` is final.
@@ -33,62 +35,48 @@ impl Finals {
 
     /// Record `path` as final.
     fn insert(&mut self, path: Key) {
-        let _: bool = self.0.insert(path);
+        let _: Option<()> = self.0.insert(path, ());
     }
 }
 
-/// The lines each realm contributes, gathered in one pass over the profile entries.
+/// The lines each realm contributes, gathered in one walk of the profile entries: the lists of
+/// servers whole, every other relation by its first value.
 ///
-/// Gathering visits each entry once and taking a realm costs one probe, both counted by the
-/// linearity tests: the per-realm scan of every entry that this replaces is quadratic.
-struct RealmLines<'values>(BTreeMap<&'values str, Vec<Line>>);
-
-impl<'values> RealmLines<'values> {
-    /// The lines of every realm relation in `values`: the lists of servers whole, every other
-    /// relation by its first value.
-    fn gather(values: &'values BTreeMap<Key, Vec<Line>>) -> Self {
-        let mut by_realm: BTreeMap<&str, Vec<Line>> = BTreeMap::new();
-        for (path, lines) in values {
-            #[cfg(test)]
-            super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
-            if let [section, realm, key] = path.as_slice()
-                && section == "realms"
-            {
-                let gathered = by_realm.entry(realm.as_str()).or_default();
-                if matches!(
-                    key.as_str(),
-                    "kdc" | "admin_server" | "kpasswd_server" | "master_kdc" | "primary_kdc"
-                ) {
-                    gathered.extend_from_slice(lines);
-                } else {
-                    gathered.extend(lines.first().cloned());
-                }
+/// A realm's lines are then taken by one lookup: a scan of every entry for each realm is
+/// quadratic.
+fn realm_lines(values: &CountedMap<Key, Vec<Line>>) -> CountedMap<&str, Vec<Line>> {
+    let mut by_realm: CountedMap<&str, Vec<Line>> = CountedMap::default();
+    for (path, lines) in values.walk() {
+        if let [section, realm, key] = path.as_slice()
+            && section == "realms"
+        {
+            let gathered = by_realm.entry(realm.as_str()).or_default();
+            if matches!(
+                key.as_str(),
+                "kdc" | "admin_server" | "kpasswd_server" | "master_kdc" | "primary_kdc"
+            ) {
+                gathered.extend_from_slice(lines);
+            } else {
+                gathered.extend(lines.first().cloned());
             }
         }
-        Self(by_realm)
     }
-
-    /// The lines of the realm `name`, which no later call returns again.
-    fn take(&mut self, name: &str) -> Vec<Line> {
-        #[cfg(test)]
-        super::fork_tests::bump(&super::fork_tests::REALM_VISITS);
-        self.0.remove(name).unwrap_or_default()
-    }
+    by_realm
 }
 
 /// Relations in source order and scopes closed against later contributions.
 #[derive(Default)]
 pub(super) struct Profile {
     /// Ordered values; scalar consumers select the first element.
-    values: BTreeMap<Key, Vec<Line>>,
+    values: CountedMap<Key, Vec<Line>>,
     /// Final relation or subsection paths.
     finals: Finals,
     /// Realm names in first appearance order, including empty realms.
-    realms: Vec<String>,
+    realms: CountedList<String>,
     /// Section headers, including empty sections.
-    sections: BTreeSet<String>,
+    sections: CountedMap<String, ()>,
     /// All admitted subsection paths, including empty ones.
-    scopes: BTreeSet<Key>,
+    scopes: CountedMap<Key, ()>,
 }
 
 impl Profile {
@@ -109,9 +97,9 @@ impl Profile {
 
     /// Preserve realm appearance independently of relation sorting.
     pub(super) fn scope(&mut self, path: &[String]) {
-        let first_sight = self.scopes.insert(path.to_vec());
+        let first_sight = self.scopes.insert(path.to_vec(), ()).is_none();
         if let [section] = path {
-            let _: bool = self.sections.insert(section.clone());
+            let _: Option<()> = self.sections.insert(section.clone(), ());
         }
         if first_sight
             && let [section, realm] = path
@@ -134,7 +122,7 @@ impl Profile {
         let mut config = Config::new();
         config.libdefaults.enctype_parse_mode = mode;
         let mut enctypes = EnctypeParseState::default();
-        for (path, values) in &self.values {
+        for (path, values) in self.values.walk() {
             if let [section, key] = path.as_slice()
                 && let Some(first) = values.first()
             {
@@ -150,11 +138,13 @@ impl Profile {
                 }
             }
         }
-        let mut realm_lines = RealmLines::gather(&self.values);
-        for name in &self.realms {
-            config
-                .realms
-                .push(Realm::parse(name, &realm_lines.take(name))?);
+        // The realms stay out of `config` until the sections are decoded into them, so that
+        // decoding reaches them only through counting calls.
+        let mut lines_of = realm_lines(&self.values);
+        let mut realms = CountedList::default();
+        for name in self.realms.walk() {
+            let lines = lines_of.remove(name.as_str()).unwrap_or_default();
+            realms.push(Realm::parse(name, &lines)?);
         }
         config.libdefaults.validate_explicit_enctypes(enctypes)?;
         if mode == ParseMode::Strict
@@ -164,15 +154,23 @@ impl Profile {
         }
         let selected = self
             .values
-            .keys()
-            .filter_map(|path| match path.as_slice() {
+            .walk()
+            .filter_map(|(path, _)| match path.as_slice() {
                 [section, key] if section == "libdefaults" => Some(key.clone()),
                 _ => None,
             })
             .collect::<Vec<_>>();
         super::libdefaults::classify(&mut config.libdefaults, &selected)?;
-        super::section_decode::realms(&mut config, &self.values)?;
-        super::section_decode::finish(&mut config, &self.values)?;
+        super::section_decode::realms(&mut realms, &mut config.libdefaults, &self.values)?;
+        super::section_decode::finish(
+            &mut realms,
+            &mut config.capaths,
+            &mut config.applications,
+            &mut config.plugins,
+            &mut config.libdefaults,
+            &self.values,
+        )?;
+        config.realms = realms.into_vec();
         for section in ["kdcdefaults", "dbmodules", "logging"] {
             if self.sections.contains(section) {
                 super::section_decode::server(section, &mut config)?;

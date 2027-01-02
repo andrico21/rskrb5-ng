@@ -60,6 +60,10 @@ mod diagnostic_tests;
 #[path = "config/hostname.rs"]
 pub mod hostname;
 
+/// The collections profile decoding walks, reached only through counting calls.
+#[path = "config/counted.rs"]
+mod counted;
+
 /// C1 relation parsing and classification.
 #[path = "config/libdefaults.rs"]
 mod libdefaults;

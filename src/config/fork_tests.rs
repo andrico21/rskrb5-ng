@@ -12,14 +12,16 @@ use std::{
 use super::{
     Config, Error, LibDefaults, MAX_INCLUDE_BYTES, MAX_INCLUDE_DEPTH, MAX_INCLUDE_FILES, Realm,
     Toggle,
+    counted::{CountedList, CountedMap},
     section_values::{Location, Route, Value},
 };
 
 thread_local! {
     /// Suffix lines visited by include lookahead, isolated per test thread.
     pub(super) static LOOKAHEAD_SCANS: Cell<usize> = const { Cell::new(0) };
-    /// Profile entries and realm lookups visited while decoding realms, per test thread.
-    pub(super) static REALM_VISITS: Cell<usize> = const { Cell::new(0) };
+    /// Elements walked and keyed lookups made by the collections of profile decoding, per
+    /// test thread.
+    pub(super) static DECODE_WORK: Cell<usize> = const { Cell::new(0) };
     /// Probes of the final scopes made while testing section headers, per test thread.
     pub(super) static FINAL_PROBES: Cell<usize> = const { Cell::new(0) };
 }
@@ -74,8 +76,8 @@ fn numbered(count: u32, template: &str) -> String {
     })
 }
 
-/// Decoding the realms visits each profile entry a bounded number of times,
-/// however many realms there are: no per-realm scan of every entry.
+/// Decoding the realms walks each profile entry a bounded number of times, however many
+/// realms there are: no per-realm scan of every entry or of every realm.
 #[test]
 fn realm_decoding_work_is_linear() -> Result<(), Box<dyn error::Error>> {
     for template in [
@@ -83,11 +85,11 @@ fn realm_decoding_work_is_linear() -> Result<(), Box<dyn error::Error>> {
         "R#.EXAMPLE = {\n auth_to_local_names = {\n  u = v\n }\n}\n",
     ] {
         let input = format!("[realms]\n{}", numbered(2000, template));
-        let visits = counted_work(&input, &REALM_VISITS)?;
+        let work = counted_work(&input, &DECODE_WORK)?;
         let lines = input.lines().count();
         assert!(
-            visits <= lines.saturating_mul(8),
-            "realm decoding visited {visits} times for {lines} source lines"
+            (2000..=lines.saturating_mul(8)).contains(&work),
+            "decoding 2000 realms did {work} units of work for {lines} source lines"
         );
     }
     Ok(())
@@ -98,12 +100,46 @@ fn realm_decoding_work_is_linear() -> Result<(), Box<dyn error::Error>> {
 #[test]
 fn final_scope_checks_are_linear() -> Result<(), Box<dyn error::Error>> {
     let input = numbered(2000, "[s#]*\n");
-    let probes = counted_work(&input, &FINAL_PROBES)?;
     let lines = input.lines().count();
+    let probes = counted_work(&input, &FINAL_PROBES)?;
     assert!(
-        probes <= lines.saturating_mul(8),
+        (lines..=lines.saturating_mul(8)).contains(&probes),
         "final scope checks made {probes} comparisons for {lines} headers"
     );
+    let work = counted_work(&input, &DECODE_WORK)?;
+    assert!(
+        work <= lines.saturating_mul(8),
+        "decoding {lines} headers did {work} units of work"
+    );
+    Ok(())
+}
+
+/// The units of work that `step` counts.
+fn work_of<T>(step: impl FnOnce() -> T) -> (T, usize) {
+    DECODE_WORK.with(|count| count.set(0));
+    let value = step();
+    (value, DECODE_WORK.with(Cell::get))
+}
+
+/// Every counting call of the decoding collections counts one unit for each element a walk
+/// yields, and one for each lookup and positional access, so a scan through them is seen by
+/// the linearity tests.
+#[test]
+fn decoding_collections_count_every_element_and_lookup() -> Result<(), Box<dyn error::Error>> {
+    let mut map = CountedMap::<&str, u8>::default();
+    for key in ["a", "b", "c"] {
+        let _: Option<u8> = map.insert(key, 1);
+    }
+    let mut list = CountedList::default();
+    list.push(Realm::parse("A.EXAMPLE", &[])?);
+    list.push(Realm::parse("B.EXAMPLE", &[])?);
+    assert_eq!(work_of(|| map.walk().count()), (3, 3));
+    assert_eq!(work_of(|| map.get("a").copied()), (Some(1), 1));
+    assert_eq!(work_of(|| map.contains("b")), (true, 1));
+    assert_eq!(work_of(|| map.remove("c")), (Some(1), 1));
+    assert_eq!(work_of(|| list.walk().count()), (2, 2));
+    let (second, work) = work_of(|| list.at_mut(1).map(|realm| realm.name.clone()));
+    assert_eq!((second.as_deref(), work), (Some("B.EXAMPLE"), 1));
     Ok(())
 }
 
