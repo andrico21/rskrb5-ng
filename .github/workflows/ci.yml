@@ -252,6 +252,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Clippy (--all-features, Windows)
         run: cargo clippy --all-targets --all-features -- -D warnings
+      # Plan 2 todo 31 (FU-CI-P02): the `closures` job compiles the feature
+      # closures for Linux only.
+      - name: Clippy (every feature closure, Windows)
+        run: python scripts/lint-gates/feature_closures.py run --clippy-only --no-lock
 
   clippy-macos:
     name: clippy-macos
@@ -282,6 +286,10 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
       - name: Clippy (rskrb5-ng-os, macOS)
         run: cargo clippy -p rskrb5-ng-os --all-targets -- -D warnings
+      # Plan 2 todo 31 (FU-CI-P02): the `closures` job compiles the feature
+      # closures for Linux only.
+      - name: Clippy (every feature closure, macOS)
+        run: python3 scripts/lint-gates/feature_closures.py run --clippy-only --no-lock
 
   platform-macos:
     name: platform-macos

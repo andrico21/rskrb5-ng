@@ -567,6 +567,11 @@ def main() -> int:
     mode = run.add_mutually_exclusive_group()
     mode.add_argument("--clippy-only", action="store_true")
     mode.add_argument("--test-only", action="store_true")
+    run.add_argument(
+        "--no-lock",
+        action="store_true",
+        help="run cargo without `flock`: the Windows and macOS runners have none, and run one cargo",
+    )
     sub.add_parser("check-ci").add_argument("workflow", type=Path)
     args = parser.parse_args()
     if args.self_test:
@@ -579,6 +584,7 @@ def main() -> int:
         check_ci(closures, args.workflow)
         check_cargo_config(args.root / ".cargo/config.toml")
     elif args.command == "run":
+        lock = [] if args.no_lock else ["flock", "/tmp/rskrb5-cargo.lock"]
         failures = 0
         for closure in closures:
             commands = []
@@ -598,11 +604,7 @@ def main() -> int:
             for command in commands:
                 print(f"{closure.label}: cargo {shlex.join(command)}", flush=True)
                 failures += (
-                    subprocess.run(
-                        ["flock", "/tmp/rskrb5-cargo.lock", "cargo", *command],
-                        cwd=args.root,
-                    ).returncode
-                    != 0
+                    subprocess.run([*lock, "cargo", *command], cwd=args.root).returncode != 0
                 )
         return int(bool(failures))
     else:
